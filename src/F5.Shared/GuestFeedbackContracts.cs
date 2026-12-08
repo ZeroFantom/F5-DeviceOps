@@ -3,9 +3,9 @@ using System.Text.RegularExpressions;
 namespace F5.Shared;
 public sealed record GuestIdeaRequest(string Text,bool Confirmed);
 public sealed record GuestIdeaReceipt(string Id);
-public sealed record GuestBonusRequest(string Status,string Kind,decimal? Amount=null,decimal? HourlyRate=null,int? Minutes=null);
+public sealed record GuestBonusRequest(string Status,string Kind,decimal? Amount=null,decimal? HourlyRate=null,int? Minutes=null,decimal? PaidRubles=null,decimal? PaidBonuses=null,bool? FullRegistration=null,int? QuarterHours=null,bool? QuarterEnd=null,string? Club=null,string? Zone=null,string? DayType=null);
 public sealed record GuestBonusRule(string Status,string Kind,string Basis,decimal Value,string Source);
-public sealed record GuestBonusResult(bool Available,decimal? Bonuses,string Message);
+public sealed record GuestBonusResult(bool Available,decimal? Bonuses,string Message,decimal? RefundRubles=null,decimal? RefundBonuses=null,bool NeedsReview=false);
 public static class GuestBonusCalculator {
     public static bool Kind(string? x)=>x is "session" or "compensation" or "period" or "topup" or "birthday";
     static bool Text(string? s,int max)=>s!=null&&s.Length>=1&&s.Length<=max&&s.Trim()==s&&!s.Any(char.IsControl);
@@ -25,11 +25,22 @@ public static class GuestBonusCalculator {
         var result=decimal.Round(amount.Value*r.Value/100m,2,MidpointRounding.AwayFromZero);
         return new(true,result,$"Расчёт: {amount.Value:0.##} × {r.Value:0.##}% = {result:0.##} бонусов. Источник: {r.Source}. Это оценка; фактическое округление и начисление проверяет администратор.");
     }
-    public static bool IsQuestion(string q)=>q.Contains("бонус",StringComparison.OrdinalIgnoreCase)||q.Contains("кешб",StringComparison.OrdinalIgnoreCase)||q.Contains("кэшб",StringComparison.OrdinalIgnoreCase)||q.Contains("компенсац",StringComparison.OrdinalIgnoreCase);
-    public const string Help="Для расчёта напишите: Бонусы: статус; сессия; 500 (сумма в рублях). Или: Бонусы: статус; компенсация; 200/час; 45 мин. Причины: сессия, компенсация, период, пополнение, день рождения. Для периода используйте фактическую общую сумму подходящих расходов. Не указывайте имя или телефон.";
+    public static bool IsQuestion(string q)=>q.Contains("бонус",StringComparison.OrdinalIgnoreCase)||q.Contains("кешб",StringComparison.OrdinalIgnoreCase)||q.Contains("кэшб",StringComparison.OrdinalIgnoreCase)||q.Contains("компенсац",StringComparison.OrdinalIgnoreCase)||q.Contains("возврат",StringComparison.OrdinalIgnoreCase)||q.Contains("лояльност",StringComparison.OrdinalIgnoreCase)||q.Contains("статус гостя",StringComparison.OrdinalIgnoreCase)||q.Contains("тариф",StringComparison.OrdinalIgnoreCase);
+    public const string Help="Бонусы: Золото; возврат; 150; 120; 100; 58 (рубли, бонусы, тариф за час, минуты). Бонусы: Золото; сессия; 500; 60 (рубли, минуты, без бонусов). Бонусы: Золото; квартал; 280; конец. Бонусы: Золото; день рождения. Бонусы: лояльность. Тарифы: Выхино; Premium; будни. Не указывайте личные данные.";
     public static GuestBonusRequest? Parse(string q){
-        if(q.Length>240||!q.StartsWith("Бонусы:",StringComparison.OrdinalIgnoreCase))return null;
-        var p=q[7..].Split(';',StringSplitOptions.TrimEntries);if(p.Length<2||p.Length>4||!Text(p[0],50))return null;
+        if(q.Length>240)return null;
+        if(q.StartsWith("Тарифы:",StringComparison.OrdinalIgnoreCase)){var parts=q[7..].Split(';',StringSplitOptions.TrimEntries);return parts.Length==3?new("","tariff",Club:parts[0],Zone:parts[1],DayType:parts[2]):null;}
+        if(!q.StartsWith("Бонусы:",StringComparison.OrdinalIgnoreCase))return null;
+        var p=q[7..].Split(';',StringSplitOptions.TrimEntries);if(p.Length==1&&p[0].Equals("лояльность",StringComparison.OrdinalIgnoreCase))return new("","loyalty");if(p.Length<2||p.Length>6||!Text(p[0],50))return null;
+        bool Dec(string s,out decimal d)=>decimal.TryParse(s.Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out d);
+        bool Int(string s,out int i)=>int.TryParse(s,NumberStyles.None,CultureInfo.InvariantCulture,out i);
+        var mode=p[1].ToLowerInvariant();
+        if(mode=="возврат"&&p.Length==6&&Dec(p[2],out var rub)&&Dec(p[3],out var bonus)&&Dec(p[4],out var hourly)&&Int(p[5],out var mins))return new(p[0],"refund",HourlyRate:hourly,Minutes:mins,PaidRubles:rub,PaidBonuses:bonus);
+        if(mode=="квартал"&&p.Length==4&&Int(p[2],out var hours)&&(p[3] is "конец" or "сейчас"))return new(p[0],"quarter",QuarterHours:hours,QuarterEnd:p[3]=="конец");
+        if(mode=="регистрация"&&p.Length==2)return new(p[0],"registration");
+        if((mode is "сессия" or "период")&&p.Length==4&&Dec(p[2],out var money)&&Int(p[3],out var duration))return new(p[0],mode=="сессия"?"session":"period",Amount:money,Minutes:duration,PaidBonuses:0);
+        if(mode=="компенсация"&&p.Length==3&&(p[2] is "полная" or "неполная"))return new(p[0],"compensation",FullRegistration:p[2]=="полная");
+        if(p.Length>4)return null;
         var kind=p[1].ToLowerInvariant() switch{"сессия"=>"session","компенсация"=>"compensation","период"=>"period","пополнение"=>"topup","день рождения"=>"birthday",_=>null};if(kind==null)return null;
         bool Num(string s,out decimal d)=>decimal.TryParse(s.Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out d);
         if(p.Length==2)return new(p[0],kind);

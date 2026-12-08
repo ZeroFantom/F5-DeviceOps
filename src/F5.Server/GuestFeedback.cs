@@ -31,10 +31,10 @@ sealed class GuestFeedback {
         agent.MapPost("/guest-ideas",(HttpContext ctx,string id,GuestIdeaRequest req)=>{
             if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Add(id,club,req,DateTimeOffset.UtcNow);});
         agent.MapPost("/guest-bonus-estimate",(HttpContext ctx,string id,GuestBonusRequest req)=>{
-            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Results.Ok(GuestBonusCalculator.Calculate(req,Rules(club)));});
+            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Results.Ok(F5Loyalty.Calculate(req));});
     }
     internal static void SelfTest(){
-        GuestBonusCalculator.SelfTest();var root=Path.Combine(Path.GetTempPath(),"f5-ideas-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        GuestBonusCalculator.SelfTest();F5Loyalty.SelfTest();var root=Path.Combine(Path.GetTempPath(),"f5-ideas-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{var db=new Database(root);var s=new GuestFeedback(db,root);var now=DateTimeOffset.UtcNow;
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest idea contract failed");}
             Assert(s.Add("pc","club",new("Add a game",false),now) is IStatusCodeHttpResult{StatusCode:400});
