@@ -63,7 +63,10 @@ try:
                 data[k]={'revision':body['revision']+1,'groups':body['groups']}
                 return route.fulfill(json=data[k])
             if k=='guest-scenario-catalog':
-                return route.fulfill(json={'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись','Воспроизведение'],'buttons':['Свойства']}]})
+                return route.fulfill(json={'revision':1,'maxSteps':4,'aiEnabled':True,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись','Воспроизведение'],'buttons':['Свойства']}]})
+            if k=='guest-scenario-suggest' and route.request.method=='POST':
+                assert route.request.post_data_json['dialog']=='sound'
+                return route.fulfill(json={'steps':[{'kind':'tab','name':'Запись'}]})
             if k=='guest-scenario-draft' and route.request.method=='POST':
                 body=route.request.post_data_json
                 data['lastDraft']=body
@@ -206,6 +209,12 @@ try:
         page.locator('[data-open-studio]').first.click()
         page.locator('#scenarioStudio').wait_for()
         page.locator('#studioPalette [data-name="Запись"]').wait_for()
+        page.locator('#studioAiGoal').fill('Открыть вкладку записи')
+        page.locator('#studioAiSuggest').click()
+        page.locator('#studioNodes button').first.wait_for()
+        assert 'Запись' in page.locator('#studioNodes button').first.inner_text()
+        assert page.locator('#studioExport').is_disabled()
+        page.locator('#studioProperties').get_by_role('button',name='Удалить').click()
         page.locator('#studioId').fill('visual-sound')
         page.locator('#studioName').fill('Визуальная проверка')
         page.locator('#studioPalette [data-name="Запись"]').click()

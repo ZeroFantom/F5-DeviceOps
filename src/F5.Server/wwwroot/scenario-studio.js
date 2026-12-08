@@ -2,6 +2,7 @@
 (()=>{
 const by=id=>document.getElementById(id), modal=by('scenarioStudio'), viewport=by('studioViewport'), graph=by('studioGraph'), sizer=by('studioSizer'), nodes=by('studioNodes'), paths=by('studioPaths'), mini=by('studioMini'), palette=by('studioPalette'), props=by('studioProperties'), dialog=by('studioDialog'), search=by('studioSearch'), id=by('studioId'), name=by('studioName'), days=by('studioDays'), status=by('studioStatus'), preview=by('studioPreview'), check=by('studioValidate'), save=by('studioExport'), ns='http://www.w3.org/2000/svg';
 const W=760,H=780,NW=270,NH=76,dy=110;
+const aiGoal=by('studioAiGoal'),aiSuggest=by('studioAiSuggest'),aiInfo=by('studioAiInfo');
 let catalog=null,steps=[],serial=0,selectedId=null,verified=null,revision=0,busy=false,scale=1,drag=null,fromPalette=null;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
 const svg=(tag,attrs)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n};
@@ -12,7 +13,7 @@ function message(text,state=''){status.textContent=text;status.dataset.state=sta
 function invalidate(){revision++;verified=null;preview.textContent='';message('Есть непроверенные изменения.');sync();}
 function options(){const d=current();return d?[...d.tabs.map(name=>({kind:'tab',name})),...d.buttons.map(name=>({kind:'button',name}))]:[];}
 function legal(xs){return !!current()&&xs.length<=Math.min(4,catalog.maxSteps)&&new Set(xs.map(x=>x.kind+':'+x.name)).size===xs.length&&xs.every((x,i)=>options().some(o=>o.kind===x.kind&&o.name===x.name)&&(x.kind!=='button'||i===xs.length-1));}
-function sync(){check.disabled=busy||!steps.length||!legal(steps);save.disabled=busy||!verified;dialog.disabled=busy||!catalog;for(const e of [id,name,days,by('studioNew'),by('studioImport')])e.disabled=busy;by('studioCount').textContent=steps.length+' / '+(catalog?.maxSteps||4)+' действия';}
+function sync(){aiGoal.disabled=busy||!catalog?.aiEnabled;aiSuggest.disabled=aiGoal.disabled||aiGoal.value.trim().length<3;aiInfo.textContent=catalog?.aiEnabled?'Только черновик. Задача передаётся локальной модели сервера.':'Локальная модель не настроена на сервере.';check.disabled=busy||!steps.length||!legal(steps);save.disabled=busy||!verified;dialog.disabled=busy||!catalog;for(const e of [id,name,days,by('studioNew'),by('studioImport')])e.disabled=busy;by('studioCount').textContent=steps.length+' / '+(catalog?.maxSteps||4)+' действия';}
 function at(index){return {x:Math.min(W-NW-30,44+index*67),y:24+index*dy};}
 function insertIndex(step,y){const proposed=steps.slice();let i=y==null?proposed.length:Math.max(0,Math.min(proposed.length,Math.round((y-24)/dy)-2));if(step.kind==='button')i=proposed.length;else if(proposed.at(-1)?.kind==='button')i=Math.min(i,proposed.length-1);return i;}
 function add(step,y){if(busy||!modal.open||!authenticated)return;const next=steps.slice(),v={uid:++serial,...step};next.splice(insertIndex(step,y),0,v);if(!legal(next)){message('Действие уже есть, достигнут лимит или нарушен порядок.','error');return;}steps=next;selectedId=v.uid;invalidate();render();}
@@ -28,7 +29,7 @@ function beginDrag(e,n,b){if(busy||e.button!==0||drag)return;e.preventDefault();
 function render(){renderGraph();paletteRender();properties();sync();}
 function zoom(value){scale=Math.max(.35,Math.min(1.6,value));graph.style.transform='scale('+scale+')';sizer.style.width=W*scale+'px';sizer.style.height=H*scale+'px';by('studioZoom').textContent=Math.round(scale*100)+'%';}
 function fit(){zoom(Math.min(1,(viewport.clientWidth-16)/W,(viewport.clientHeight-12)/H));viewport.scrollTop=0;viewport.scrollLeft=0;}
-function resetDraft(){steps=[];selectedId=null;id.value='';name.value='';days.value='7';search.value='';invalidate();render();}
+function resetDraft(){aiGoal.value='';steps=[];selectedId=null;id.value='';name.value='';days.value='7';search.value='';invalidate();render();}
 async function open(){if(!authenticated||modal.open)return;modal.showModal();if(catalog){render();fit();return;}const r=++revision,k=key;busy=true;message('Загружаем разрешённые действия…');render();try{const next=await api('/guest-scenario-catalog');if(!live(r,k))return;catalog=next;dialog.replaceChildren(...next.dialogs.map(d=>new Option(d.name,d.id)));message('Добавьте действия в сценарий.');}catch(e){if(live(r,k))message(e.message,'error');}finally{if(live(r,k)){busy=false;render();fit();}}}
 function close(){if(modal.open)modal.close();revision++;busy=false;drag=null;fromPalette=null;viewport.classList.remove('studio-drop');}
 document.querySelectorAll('[data-open-studio]').forEach(b=>b.onclick=open);
@@ -40,6 +41,21 @@ by('studioZoomIn').onclick=()=>zoom(scale+.1);by('studioZoomOut').onclick=()=>zo
 viewport.ondragover=e=>{if(fromPalette&&!busy){e.preventDefault();e.dataTransfer.dropEffect='copy';viewport.classList.add('studio-drop');}};
 viewport.ondragleave=e=>{if(!viewport.contains(e.relatedTarget))viewport.classList.remove('studio-drop');};
 viewport.ondrop=e=>{if(!fromPalette)return;e.preventDefault();const step=fromPalette;fromPalette=null;viewport.classList.remove('studio-drop');add(step,(e.clientY-graph.getBoundingClientRect().top)/scale);};
+aiGoal.oninput=sync;
+aiSuggest.onclick=async()=>{
+ if(aiSuggest.disabled||busy||!authenticated)return;
+ if(steps.length&&!confirm('Заменить текущие действия предложением AI?'))return;
+ const r=++revision,k=key,target=dialog.value;busy=true;message('Локальная модель подбирает действия…');render();
+ try{
+  const result=await api('/guest-scenario-suggest','POST',{dialog:target,goal:aiGoal.value.trim()});
+  if(!live(r,k))return;
+  if(!Array.isArray(result.steps)||!legal(result.steps)){message('Предложение не прошло проверку. Сценарий не изменён.','error');return;}
+  if(!result.steps.length){message('Для задачи не найдено разрешённых действий. Сценарий не изменён.');return;}
+  steps=result.steps.map(s=>({uid:++serial,kind:s.kind,name:s.name}));selectedId=steps[0].uid;verified=null;preview.textContent='';
+  message('AI подготовил черновик. Проверьте действия и нажмите «Проверить».');
+ }catch(e){if(live(r,k))message(e.message,'error');}
+ finally{if(live(r,k)){busy=false;render();}}
+};
 check.onclick=async()=>{if(check.disabled||!authenticated)return;const r=++revision,k=key;verified=null;preview.textContent='';busy=true;message('Проверяем черновик на сервере…');render();try{const draft=await api('/guest-scenario-draft','POST',{id:id.value.trim(),name:name.value.trim(),dialog:dialog.value,days:Number(days.value),steps:stepData()});if(!live(r,k))return;verified=draft;preview.textContent=JSON.stringify(draft,null,2);message('Черновик проверен. Можно скачать для независимого подписания.','ok');}catch(e){if(live(r,k))message(e.message,'error');}finally{if(live(r,k)){busy=false;render();}}};
 save.onclick=()=>{if(save.disabled||!verified||!authenticated)return;const url=URL.createObjectURL(new Blob([JSON.stringify(verified,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download=verified.id+'.draft.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 by('studioImport').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file||busy||!catalog||!authenticated)return;if(file.size<1||file.size>16384){message('Допустим JSON до 16 КиБ.','error');return;}const r=++revision,k=key;busy=true;render();try{const raw=JSON.parse(await file.text());if(!live(r,k))return;const allowed=['schema','id','name','dialog','issuedAt','expiresAt','steps'];if(!raw||Array.isArray(raw)||Object.keys(raw).some(x=>!allowed.includes(x))||raw.schema!==1||typeof raw.id!=='string'||typeof raw.name!=='string'||!catalog.dialogs.some(x=>x.id===raw.dialog)||!Array.isArray(raw.steps)||raw.steps.length<1||raw.steps.length>4||raw.steps.some(s=>!s||Object.keys(s).length!==2||typeof s.kind!=='string'||typeof s.name!=='string'))throw Error('Нужен неподписанный черновик версии 1.');const duration=Math.ceil((Date.parse(raw.expiresAt)-Date.parse(raw.issuedAt))/86400000);if(!Number.isFinite(duration)||duration<1||duration>90)throw Error('Недопустимый срок.');const old=dialog.value;dialog.value=raw.dialog;if(!legal(raw.steps)){dialog.value=old;throw Error('Недопустимые действия или порядок.');}steps=raw.steps.map(s=>({uid:++serial,kind:s.kind,name:s.name}));id.value=raw.id;name.value=raw.name;days.value=duration;selectedId=null;verified=null;preview.textContent='';message('Импортировано. Проверьте черновик на сервере.');}catch(e){if(live(r,k))message(e.message,'error');}finally{if(live(r,k)){busy=false;render();}}};

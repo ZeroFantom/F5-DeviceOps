@@ -14,7 +14,7 @@ const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener
 const base='http://127.0.0.1:'+port, sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let child;
 async function start(){
-    child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false',F5_NETWORK_GEO:'false',F5_ROUTEROS_URL:'',F5_ROUTEROS_USER:'',F5_ROUTEROS_PASSWORD:'',Logging__LogLevel__Default:'Warning'},stdio:'inherit'});
+    child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false',F5_NETWORK_GEO:'false',F5_ROUTEROS_URL:'',F5_ROUTEROS_USER:'',F5_ROUTEROS_PASSWORD:'',F5_SCENARIO_AI_MODEL:'',Logging__LogLevel__Default:'Warning'},stdio:'inherit'});
     let failure;child.on('error',e=>failure=e);
     for(let i=0;i<80;i++){if(failure)throw failure;if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok')return;}catch{}await sleep(250);}
     throw Error('server start timeout');
@@ -50,6 +50,10 @@ try{
     await call('admin/guest-scenario-catalog','GET',a.token,undefined,401);
     const catalog=await call('admin/guest-scenario-catalog');
     assert.equal(catalog.maxSteps,4);
+    assert.equal(catalog.aiEnabled,false);
+    await call('admin/guest-scenario-suggest','POST',a.token,{dialog:'sound',goal:'Открыть запись'},401);
+    await call('admin/guest-scenario-suggest','POST',key,{dialog:'browser',goal:'Открыть запись'},400);
+    await call('admin/guest-scenario-suggest','POST',key,{dialog:'sound',goal:'Открыть запись'},503);
     assert.deepEqual(catalog.dialogs.map(x=>x.id),['sound','mouse']);
     const draftRequest={id:'sound-draft',name:'Проверка записи',dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'},{kind:'button',name:'Свойства'}]};
     await call('admin/guest-scenario-draft','POST',a.token,draftRequest,401);

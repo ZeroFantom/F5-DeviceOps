@@ -69,7 +69,8 @@ sealed class GuestScenarioLibrary {
             return entries.Where(e=>!e.Revoked&&e.Agents.Contains(id,StringComparer.Ordinal)&&SignedGuestScenarios.Verify(e.Envelope,key,now)).Select(e=>e.Envelope with{Scenario=e.Envelope.Scenario with{Steps=e.Envelope.Scenario.Steps.ToArray()}}).ToArray();}
     }
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
-        admin.MapGet("/guest-scenario-catalog",()=>Results.Ok(new{revision=GuestScenarioCatalog.Revision,maxSteps=GuestScenarioCatalog.MaxSteps,dialogs=GuestScenarioCatalog.List()}));
+        admin.MapGet("/guest-scenario-catalog",()=>Results.Ok(new{revision=GuestScenarioCatalog.Revision,maxSteps=GuestScenarioCatalog.MaxSteps,dialogs=GuestScenarioCatalog.List(),aiEnabled=GuestScenarioDraftAi.Enabled}));
+        admin.MapPost("/guest-scenario-suggest",async Task<IResult>(HttpContext ctx,GuestScenarioDraftAi.Request req)=>!AdminSessions.SameOrigin(ctx)?Results.Unauthorized():await GuestScenarioDraftAi.Suggest(req,ctx.RequestAborted));
         admin.MapPost("/guest-scenario-draft",(HttpContext ctx,DraftRequest req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
             var draft=BuildDraft(req,DateTimeOffset.UtcNow);
@@ -104,6 +105,7 @@ sealed class GuestScenarioLibrary {
         });
     }
     internal static void SelfTest(){
+        GuestScenarioDraftAi.SelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-signed-library-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{
             var now=DateTimeOffset.UtcNow;using var rsa=RSA.Create(3072);using var wrong=RSA.Create(3072);
