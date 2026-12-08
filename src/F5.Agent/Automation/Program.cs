@@ -61,7 +61,7 @@ internal static partial class Program {
             Thread.Sleep(1000);
         }return 0;}finally{File.Delete(ready);ComponentEventSpool.Add(Root,"worker","worker-stopped");}
     }
-    static bool DesktopReady(){if((uint)Process.GetCurrentProcess().SessionId!=WTSGetActiveConsoleSessionId())return false;var desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;try{var b=new byte[256];return GetUserObjectInformation(desktop,2,b,b.Length,out _)&&System.Text.Encoding.Unicode.GetString(b).TrimEnd('\0').Equals("Default",StringComparison.OrdinalIgnoreCase);}finally{CloseDesktop(desktop);}}
+    internal static bool DesktopReady(){if((uint)Process.GetCurrentProcess().SessionId!=WTSGetActiveConsoleSessionId())return false;var desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;try{var b=new byte[256];return GetUserObjectInformation(desktop,2,b,b.Length,out _)&&System.Text.Encoding.Unicode.GetString(b).TrimEnd('\0').Equals("Default",StringComparison.OrdinalIgnoreCase);}finally{CloseDesktop(desktop);}}
     [DllImport("kernel32.dll")]static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("user32.dll")]static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
     [DllImport("user32.dll")]static extern bool CloseDesktop(IntPtr h);

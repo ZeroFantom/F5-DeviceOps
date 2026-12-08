@@ -80,9 +80,9 @@ internal sealed class LocalWindow : Window {
     }
     static TextBlock Label(string text,double size,IBrush brush)=>new(){Text=text,FontSize=size,Foreground=brush,TextWrapping=TextWrapping.Wrap};
     Button Btn(string label,Func<Task> run,bool primary=false,bool guard=true){var b=new Button{Content=label,CornerRadius=new CornerRadius(10),Padding=new Thickness(13,10),Margin=new Thickness(0,0,5,4),Background=primary?Accent:Surface,Foreground=primary?Canvas:Ink};b.Click+=async(_,_)=>{try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}};return b;}
-    Window? recoveryDialog;
+    Window? recoveryDialog;CancellationTokenSource? recoveryAutomation;
     void LockAdmin(){
-        recoveryDialog?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
+        recoveryAutomation?.Cancel();recoveryDialog?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
         lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;
         adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;
         software.Text="";logs.Text="";RenderProcesses([]);transfers?.Locked();
@@ -156,6 +156,7 @@ internal sealed class LocalWindow : Window {
     async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide){
         if(!Unlocked||DateTimeOffset.UtcNow-job.Created>TimeSpan.FromMinutes(10))return new("declined","Сеанс или запрос истёк.");
         var epoch=lockEpoch;
+        using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);recoveryAutomation=autoCancel;
         var dialog=new Window{Title="F5 · "+guide.Name,Width=540,Height=440,Background=Canvas,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         recoveryDialog=dialog;
         var body=new StackPanel{Spacing=12,Margin=new Thickness(20)};
@@ -169,15 +170,41 @@ internal sealed class LocalWindow : Window {
         var fail=new Button{Content="Проверено техником: проблема осталась",IsEnabled=false};
         consent.IsCheckedChanged+=(_,_)=>{open.IsEnabled=consent.IsChecked==true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true&&began;};
         open.Click+=(_,_)=>{if(!Unlocked||lockEpoch!=epoch||consent.IsChecked!=true)return;try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;}catch{body.Children.Add(Label("Не удалось открыть источник.",13,Accent));}};
-        ok.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("completed",guide.Name+": техник вручную подтвердил успешный запуск. Автоматическая проверка файлов не выполнялась."));};
+        ok.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("completed",guide.Name+": техник подтвердил успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));};
         fail.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("failed",guide.Name+": техник сообщил, что проблема осталась."));};
         var cancel=new Button{Content="Отменить / не проверено"};cancel.Click+=(_,_)=>dialog.Close(new JobResult("declined","Техник не подтвердил результат."));
-        body.Children.Add(open);body.Children.Add(ok);body.Children.Add(fail);body.Children.Add(cancel);dialog.Content=new ScrollViewer{Content=body};
+        body.Children.Add(open);
+        if(SteamGameVerification.Supports(job.Kind)){
+            body.Children.Add(Label("FlaUI (экспериментально): откройте в Steam свойства именно этой игры → Установленные файлы. Нажатие выполняется один раз, только при однозначном распознавании кнопки и окна. Завершение проверки не отслеживается автоматически.",13,Muted));
+            var automationStatus=Label("Ожидает локального подтверждения.",13,Muted);
+            var verify=new Button{Content="FlaUI · запустить проверку файлов",IsEnabled=false};
+            bool attempted=false;
+            consent.IsCheckedChanged+=(_,_)=>verify.IsEnabled=consent.IsChecked==true&&!attempted;
+            verify.Click+=async(_,_)=>
+            {
+                if(attempted||!Unlocked||lockEpoch!=epoch||consent.IsChecked!=true)return;
+                attempted=true;verify.IsEnabled=false;automationStatus.Text="Поиск кнопки в окне Steam…";
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(autoCancel.Token);
+                var remaining=adminExpires-DateTimeOffset.UtcNow;
+                if(remaining<=TimeSpan.Zero){automationStatus.Text="PIN-сеанс истёк.";return;}
+                deadline.CancelAfter(remaining<TimeSpan.FromSeconds(15)?remaining:TimeSpan.FromSeconds(15));
+                var token=deadline.Token;
+                try{
+                    var outcome=await Task.Run(()=>SteamGameVerification.TryInvoke(job.Kind,token)).WaitAsync(token);
+                    automationStatus.Text=outcome.Message;
+                    if(outcome.Invoked&&Unlocked&&lockEpoch==epoch){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
+                }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте Steam вручную: нажатие могло уже произойти. Повтор не выполняется.";}
+                catch(Exception){automationStatus.Text="FlaUI: результат не подтверждён. Продолжите вручную.";}
+                finally{deadline.Cancel();}
+            };
+            body.Children.Add(verify);body.Children.Add(automationStatus);
+        }
+        body.Children.Add(ok);body.Children.Add(fail);body.Children.Add(cancel);dialog.Content=new ScrollViewer{Content=body};
         Reveal();
         try{return await dialog.ShowDialog<JobResult?>(this).WaitAsync(TimeSpan.FromMinutes(10),lifetime.Token)??new("declined","Окно закрыто без результата.");}
         catch(TimeoutException){dialog.Close();return new("declined","Время ручной проверки истекло; результат не подтверждён.");}
         catch(OperationCanceledException){dialog.Close();return new("declined","Проверка отменена.");}
-        finally{recoveryDialog=null;}
+        finally{autoCancel.Cancel();recoveryAutomation=null;recoveryDialog=null;}
     }
     async Task Tick(){if(TryPauseForUpdate())return;if(exiting||cfg==null||busy||localBusy){if(busy)wake=true;return;}busy=true;try{
         hintLoop??=ListenHints();
