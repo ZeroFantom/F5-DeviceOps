@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "0.9.9"
+    "version": "1.0.0"
   },
   "paths": {
     "/api/health": {
@@ -51,7 +51,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "equipment: состояние комплектации и категории peripheral/cpu/gpu/ram/board/disk. В Telegram только право hardware и свой клуб; иначе null."
       },
       "post": {
         "summary": "Регистрация агента и выдача токена",
@@ -384,6 +385,13 @@
                       "rgb-mouse",
                       "browser-normal",
                       "browser-private",
+                      "fix-browser-privacy",
+                      "fix-apex-diagnose",
+                      "fix-windows-diagnose",
+                      "fix-apex-network",
+                      "fix-apex-network-restart",
+                      "fix-apex-warp",
+                      "fix-network-stage-zapret",
                       "browser-no-private",
                       "update-ghub",
                       "update-nvidia-app",
@@ -392,7 +400,15 @@
                       "restart-pc",
                       "update-software-scan",
                       "update-nvidia-check",
-                      "agent-fullscreen"
+                      "agent-fullscreen",
+                      "fix-windows-sfc-verify",
+                      "fix-windows-dism-check",
+                      "fix-windows-dism-scan",
+                      "fix-windows-dism-restore",
+                      "fix-windows-sfc-repair",
+                      "fix-storage-health",
+                      "fix-windows-chkdsk-read",
+                      "fix-boot-diagnose"
                     ]
                   },
                   "color": {
@@ -409,6 +425,14 @@
                   "confirmRestart": {
                     "type": "boolean",
                     "default": false
+                  },
+                  "confirmNetwork": {
+                    "type": "boolean",
+                    "description": "Явное подтверждение изменения сетевого соединения для сетевого фикса Apex."
+                  },
+                  "confirmServicing": {
+                    "type": "boolean",
+                    "description": "Явное подтверждение SFC/DISM на одном ПК"
                   }
                 }
               }
@@ -552,14 +576,14 @@
           "200": {
             "description": "Успешно"
           },
+          "400": {
+            "description": "Неверный формат"
+          },
           "401": {
             "description": "Неверный токен"
           },
           "404": {
             "description": "Нет задания или сценария"
-          },
-          "400": {
-            "description": "Неверный формат"
           }
         }
       }
@@ -576,14 +600,14 @@
           "200": {
             "description": "Успешно"
           },
+          "400": {
+            "description": "Неверный формат"
+          },
           "401": {
             "description": "Неверный токен"
           },
           "404": {
             "description": "Нет задания или сценария"
-          },
-          "400": {
-            "description": "Неверный формат"
           }
         }
       },
@@ -598,14 +622,14 @@
           "204": {
             "description": "Успешно"
           },
+          "400": {
+            "description": "Неверный формат"
+          },
           "401": {
             "description": "Неверный токен"
           },
           "404": {
             "description": "Нет задания или сценария"
-          },
-          "400": {
-            "description": "Неверный формат"
           }
         },
         "requestBody": {
@@ -678,14 +702,14 @@
           "204": {
             "description": "Успешно"
           },
+          "400": {
+            "description": "Неверный формат"
+          },
           "401": {
             "description": "Неверный токен"
           },
           "404": {
             "description": "Нет задания или сценария"
-          },
-          "400": {
-            "description": "Неверный формат"
           }
         },
         "parameters": [
@@ -743,14 +767,14 @@
               }
             }
           },
+          "400": {
+            "description": "Неверный формат"
+          },
           "401": {
             "description": "Неверный токен"
           },
           "404": {
             "description": "Нет задания или сценария"
-          },
-          "400": {
-            "description": "Неверный формат"
           },
           "502": {
             "description": "Кеш или источник недоступен"
@@ -807,14 +831,14 @@
           "200": {
             "description": "Успешно"
           },
+          "400": {
+            "description": "Неверный формат"
+          },
           "401": {
             "description": "Неверный токен"
           },
           "404": {
             "description": "Нет задания или сценария"
-          },
-          "400": {
-            "description": "Неверный формат"
           }
         },
         "parameters": [
@@ -1064,6 +1088,122 @@
                 ]
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/hardware/component-baseline": {
+      "post": {
+        "summary": "Подтвердить текущую конфигурацию комплектующих как эталон",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirm",
+                  "readingAt"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "readingAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Эталон сохранён"
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился, неполный или недоступен"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/hardware/peripheral-baseline": {
+      "post": {
+        "summary": "Подтвердить текущий состав периферии как эталон",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirm",
+                  "inventoryAt"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "inventoryAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Эталон сохранён"
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
           }
         }
       }
@@ -1966,7 +2106,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "equipment: состояние комплектации и категории peripheral/cpu/gpu/ram/board/disk. В Telegram только право hardware и свой клуб; иначе null."
       }
     },
     "/api/v1/telegram/{clubId}/pc/{id}/{section}": {
@@ -2207,17 +2348,17 @@
           "200": {
             "description": "OK"
           },
-          "403": {
-            "description": "Недостаточно прав"
-          },
-          "409": {
-            "description": "Конфликт сессии или устаревший снимок"
-          },
           "401": {
             "description": "Нет доступа"
           },
+          "403": {
+            "description": "Недостаточно прав"
+          },
           "404": {
             "description": "ПК не найден в клубе"
+          },
+          "409": {
+            "description": "Конфликт сессии или устаревший снимок"
           }
         },
         "security": [
@@ -2270,17 +2411,17 @@
           "204": {
             "description": "OK"
           },
-          "403": {
-            "description": "Недостаточно прав"
-          },
-          "409": {
-            "description": "Конфликт сессии или устаревший снимок"
-          },
           "401": {
             "description": "Нет доступа"
           },
+          "403": {
+            "description": "Недостаточно прав"
+          },
           "404": {
             "description": "ПК не найден в клубе"
+          },
+          "409": {
+            "description": "Конфликт сессии или устаревший снимок"
           }
         },
         "security": [
@@ -2345,17 +2486,17 @@
           "204": {
             "description": "OK"
           },
-          "403": {
-            "description": "Недостаточно прав"
-          },
-          "409": {
-            "description": "Конфликт сессии или устаревший снимок"
-          },
           "401": {
             "description": "Нет доступа"
           },
+          "403": {
+            "description": "Недостаточно прав"
+          },
           "404": {
             "description": "ПК не найден в клубе"
+          },
+          "409": {
+            "description": "Конфликт сессии или устаревший снимок"
           }
         },
         "security": [
@@ -2425,6 +2566,433 @@
           },
           "401": {
             "description": "Неверный токен"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/admin-pin": {
+      "post": {
+        "summary": "Назначить или заменить PIN администратора на выбранных ПК",
+        "description": "Требуется ключ администратора. Старые сеансы отзываются. PIN не возвращается.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentIds",
+                  "pin"
+                ],
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    }
+                  },
+                  "pin": {
+                    "type": "string",
+                    "format": "password",
+                    "pattern": "^[0-9]{6,10}$",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "PIN назначен"
+          },
+          "400": {
+            "description": "Некорректный PIN или список"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "Неизвестный ПК; изменения не применены"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/admin-pin/verify": {
+      "post": {
+        "summary": "Проверить PIN текущего агента",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pin"
+                ],
+                "properties": {
+                  "pin": {
+                    "type": "string",
+                    "format": "password",
+                    "pattern": "^[0-9]{6,10}$",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Сеанс на 5 минут",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "403": {
+            "description": "PIN не задан или неверен"
+          },
+          "429": {
+            "description": "Временная блокировка попыток"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/admin-pin/software": {
+      "post": {
+        "summary": "Чтение инвентаризации в административном сеансе",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "session"
+                ],
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Инвентаризация"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "403": {
+            "description": "Сеанс не подтверждён"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deployment/preflight": {
+      "post": {
+        "summary": "Проверить доступ к обнаруженной станции без установки",
+        "description": "Требуются сетевой HTTPS, свежий результат LAN, однозначный DNS и явное подтверждение. WinRM и SSH проверяют имя, IP и административные права; WMI и SMB проверяются только на чтение. Результат не является разрешением на установку.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ip",
+                  "hostname",
+                  "confirmed"
+                ],
+                "properties": {
+                  "ip": {
+                    "type": "string",
+                    "format": "ipv4"
+                  },
+                  "hostname": {
+                    "type": "string",
+                    "maxLength": 253
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результаты каналов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ip": {
+                      "type": "string"
+                    },
+                    "hostname": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "winRm": {
+                      "type": "string"
+                    },
+                    "ssh": {
+                      "type": "string"
+                    },
+                    "wmi": {
+                      "type": "string"
+                    },
+                    "smb": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или нет HTTPS"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "409": {
+            "description": "Проверка недоступна, занята или не подтверждена"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deployment/acceptance/{id}": {
+      "get": {
+        "summary": "Отчёт приёмки станции по текущим heartbeat и отчёту обновления",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отчёт; ручные проверки не заменяются heartbeat"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "ПК не найден"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/telegram/{id}/equipment-alerts": {
+      "post": {
+        "summary": "Настроить уведомления о комплектации ПК клуба",
+        "description": "Отключены по умолчанию. Только новые события после сохранения. Получатели с правом hardware. Попытки сохраняются до отправки.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "cooldownMinutes",
+                  "recipients"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "cooldownMinutes": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  },
+                  "recipients": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Политика сохранена"
+          },
+          "400": {
+            "description": "Некорректная политика или получатели"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Клуб не найден"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/telegram/{id}/health-alerts": {
+      "post": {
+        "summary": "Настроить уведомления о здоровье ПК для бота клуба",
+        "description": "Только администратор. Рассылка отключена по умолчанию. Получатели — сотрудники с правом hardware. Интервал между попытками сохраняется в SQLite.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "threshold",
+                  "minimumCoverage",
+                  "cooldownMinutes",
+                  "recipients"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 85
+                  },
+                  "minimumCoverage": {
+                    "type": "integer",
+                    "minimum": 40,
+                    "maximum": 100
+                  },
+                  "cooldownMinutes": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 1440
+                  },
+                  "recipients": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Политика сохранена"
+          },
+          "400": {
+            "description": "Некорректная политика или получатели"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "Бот не найден"
           }
         }
       }

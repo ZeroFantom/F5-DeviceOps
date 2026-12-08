@@ -8,29 +8,51 @@ static class Operations {
     internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware) {
         if(!MaintenanceJobs.Privileged(j.Kind)||!MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("declined","Недопустимое или устаревшее задание.");
         if(File.Exists(Path.Combine(Root,"automation","studio.claim")))return new("declined","Выполняется запись сценария или требуется ручная проверка.");
-        if(j.Kind=="restart-pc")return await RestartOperation.Run(j,progress);
+        if(MaintenanceJobs.Restart(j.Kind))return await RestartOperation.Run(j,progress);
         var dir=Path.Combine(Root,"journal");Directory.CreateDirectory(dir);var f=Path.Combine(dir,j.Id+".json");
         if(File.Exists(f))return JsonSerializer.Deserialize<JobResult>(File.ReadAllText(f))??new("failed","Прерванное задание.");
         if(DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(30)||j.Created>DateTimeOffset.UtcNow.AddMinutes(2))return new("declined","Срок начала задания истёк.");
         // Durable marker before side effects: never replay an interrupted installation.
         using(var stream=new FileStream(f,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,new JobResult("failed","Предыдущее выполнение прервано. Проверьте компьютер вручную."));stream.Flush(true);}
         JobResult result;
-        try { var summary=j.Kind switch {
+        try { if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
+            "fix-browser-privacy"=>Browser(2,true,j.Id),
+            MaintenanceJobs.BrowserRollback=>BrowserPolicyRollback.Run(j,Root),
+            "fix-apex-diagnose"=>ApexDiagnostic.Run(),
+            "fix-game-network-diagnose"=>await GameNetworkDiagnostic.Run(progress),
+            "fix-storage-health"=>await StorageHealth.Run(progress),
+            "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
+            "fix-apex-warp"=>await F5.Network.WarpFallback.Run(CancellationToken.None),
+            "fix-apex-network"=>F5.Network.ApexNetwork.Run(false,CancellationToken.None),
+            "fix-apex-network-restart"=>F5.Network.ApexNetwork.Run(true,CancellationToken.None),
             "browser-normal"=>Browser(0),"browser-private"=>Browser(2),"browser-no-private"=>Browser(1),
             "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j.Kind,j.Id,central,progress),
-            _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }
+            _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }}
         catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
         File.WriteAllText(f+".tmp",JsonSerializer.Serialize(result));File.Move(f+".tmp",f,true);return result;
     }
-    static string Browser(int mode){
+    static string Browser(int mode,bool privacy=false,string? jobId=null){
         using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
-        var paths=new[]{(@"SOFTWARE\Policies\Google\Chrome","IncognitoModeAvailability"),(@"SOFTWARE\Policies\Microsoft\Edge","InPrivateModeAvailability")};
+        var paths=new List<(string Path,string Name,int Value)>{(@"SOFTWARE\Policies\Google\Chrome","IncognitoModeAvailability",mode),(@"SOFTWARE\Policies\Microsoft\Edge","InPrivateModeAvailability",mode)};
+        if(privacy)foreach(var path in new[]{@"SOFTWARE\Policies\Google\Chrome",@"SOFTWARE\Policies\Microsoft\Edge"}){
+            paths.Add((path,"SavingBrowserHistoryDisabled",1));
+            foreach(var name in new[]{"PasswordManagerEnabled","AutofillAddressEnabled","AutofillCreditCardEnabled"})paths.Add((path,name,0));
+        }
         var before=new List<(string Path,string Name,object? Value,RegistryValueKind Kind)>();
+        var attempted=0;
         try{
-            foreach(var (path,name) in paths){using var k=h.CreateSubKey(path,true);var old=k.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);before.Add((path,name,old,old==null?RegistryValueKind.DWord:k.GetValueKind(name)));k.SetValue(name,mode,RegistryValueKind.DWord);if(k.GetValue(name) is not int v||v!=mode)throw new IOException("Ошибка чтения после записи: "+path);}
-        }catch(Exception e){var failures=new List<string>();foreach(var old in before){try{using var k=h.CreateSubKey(old.Path,true);if(old.Value==null)k.DeleteValue(old.Name,false);else k.SetValue(old.Name,old.Value,old.Kind);}catch(Exception r){failures.Add(r.Message);}}throw new IOException(e.Message+(failures.Count==0?"; прежние значения восстановлены.":"; ошибка отката: "+string.Join("; ",failures)));}
+            foreach(var (path,name,_) in paths){using var k=h.OpenSubKey(path,false);var old=k?.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);before.Add((path,name,old,old==null?RegistryValueKind.DWord:k!.GetValueKind(name)));}
+            if(privacy){
+                if(!Guid.TryParseExact(jobId,"N",out _))throw new InvalidOperationException("Некорректный ID резервной копии.");
+                var backup=Path.Combine(Root,"journal",jobId+".browser-backup.json");
+                using var stream=new FileStream(backup,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                JsonSerializer.Serialize(stream,before.Select(x=>new{x.Path,x.Name,x.Value,Kind=x.Kind.ToString()}));stream.Flush(true);
+            }
+            foreach(var (path,name,value) in paths){attempted++;using var k=h.CreateSubKey(path,true);k.SetValue(name,value,RegistryValueKind.DWord);if(k.GetValue(name) is not int v||v!=value)throw new IOException("Ошибка чтения после записи: "+path+"/"+name);}
+        }catch(Exception e){var failures=new List<string>();foreach(var old in before.Take(attempted).Reverse()){try{using var k=h.CreateSubKey(old.Path,true);if(old.Value==null)k.DeleteValue(old.Name,false);else k.SetValue(old.Name,old.Value,old.Kind);}catch(Exception r){failures.Add(r.Message);}}throw new IOException(e.Message+(failures.Count==0?"; прежние значения восстановлены.":"; ошибка отката: "+string.Join("; ",failures)));}
+        if(privacy)return "Chrome/Edge: записаны и прочитаны политики инкогнито, запрета истории, паролей и автозаполнения. Существующие данные не удалялись. Резервная копия прежних значений: "+jobId+".browser-backup.json. Проверьте chrome://policy и edge://policy после обычного перезапуска.";
         return $"Chrome/Edge: политика {mode} записана и прочитана. Проверьте chrome://policy и edge://policy после обычного перезапуска браузеров. История, пароли и автозаполнение не изменялись.";
     }
 }

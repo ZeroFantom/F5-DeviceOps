@@ -1,0 +1,204 @@
+using System.Diagnostics;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+namespace F5.AgentInternal;
+internal sealed class GuestModel {
+    const string Name="qwen2.5-1.5b-instruct", Download="Qwen/Qwen2.5-1.5B-Instruct-GGUF@q4_k_m", Identifier="f5-guest-support";
+    static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:12344/"),Timeout=TimeSpan.FromSeconds(90)};
+    readonly SemaphoreSlim gate=new(1,1);
+    bool prepared,mayBeLoaded;
+    GuestProfile? loadedProfile;
+    AiInference? lastInference;
+    AiPreparation? preparationReport;
+    static long RequiredVram(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?6144:10240;
+    static string? DownloadFor(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?"Qwen/Qwen2.5-3B-Instruct-GGUF@q4_k_m":p.Model==AiResourceProfiles.Enhanced.Model?"Qwen/Qwen2.5-7B-Instruct-GGUF@q4_k_m":null;
+    readonly object metricsGate=new();readonly Queue<AiInference> recent=new();
+    static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model==AiResourceProfiles.Balanced.Model?"balanced":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
+    internal bool Prepared=>prepared;
+    internal bool MayBeLoaded=>mayBeLoaded;
+    static string? Cli(){var p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".lmstudio","bin","lms.exe");return File.Exists(p)?p:null;}
+    static async Task<string> Run(string exe,string[] args,TimeSpan timeout,CancellationToken ct){
+        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
+        using var p=Process.Start(info)??throw new IOException("Не удалось запустить локальный инструмент.");p.StandardInput.Close();
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(timeout);
+        var output=p.StandardOutput.ReadToEndAsync(limit.Token);var errors=p.StandardError.ReadToEndAsync(limit.Token);
+        try{await p.WaitForExitAsync(limit.Token);var result=await output;await errors;if(p.ExitCode!=0)throw new IOException("Локальная операция завершилась с ошибкой "+p.ExitCode);return result;}
+        catch{try{if(!p.HasExited)p.Kill(true);}catch{}throw;}
+    }
+    static Task<string> Lms(string[] args,TimeSpan timeout,CancellationToken ct)=>Run(Cli()??throw new IOException("LM Studio CLI не обнаружен. Требуется первый запуск LM Studio."),args,timeout,ct);
+    public async Task Prepare(Action<string> status,CancellationToken ct){
+        await gate.WaitAsync(ct);try{if(prepared)return;
+            if(Cli()==null){
+                status("Установка LM Studio…");var winget=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft","WindowsApps","winget.exe");
+                if(!File.Exists(winget))throw new IOException("WinGet недоступен. Сообщите администратору.");
+                await Run(winget,["install","--id","ElementLabs.LMStudio","--exact","--source","winget","--scope","user","--silent","--disable-interactivity","--accept-package-agreements","--accept-source-agreements"],TimeSpan.FromMinutes(20),ct);
+                if(Cli()==null){var app=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","LM Studio","LM Studio.exe");if(File.Exists(app))Process.Start(new ProcessStartInfo(app){UseShellExecute=true});for(var i=0;i<20&&Cli()==null;i++)await Task.Delay(1000,ct);}
+            }
+            status("Проверка локальной модели…");var models=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
+            if(!models.Contains(Name,StringComparison.OrdinalIgnoreCase)){status("Загрузка модели · около 1 ГБ…");await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);}
+            prepared=true;status("Модель на диске · не загружена");
+        }finally{gate.Release();}
+    }
+    async Task<bool> Loaded(CancellationToken ct){
+        var data=await Lms(["ps","--json"],TimeSpan.FromSeconds(20),ct);using var doc=JsonDocument.Parse(data);
+        return HasIdentifier(doc.RootElement);
+    }
+    static bool HasIdentifier(JsonElement element)=>element.ValueKind switch{
+        JsonValueKind.String=>element.GetString()==Identifier,
+        JsonValueKind.Array=>element.EnumerateArray().Any(HasIdentifier),
+        JsonValueKind.Object=>element.EnumerateObject().Any(x=>HasIdentifier(x.Value)),
+        _=>false};
+    internal async Task<AiRuntime> Observe(bool enabled,bool busy,CancellationToken ct){
+        AiRuntime Report(string state,string? profile=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray(),preparationReport);}
+        if(busy||!await gate.WaitAsync(0,ct))return Report("busy");
+        try{
+            if(!enabled&&!mayBeLoaded)return Report("disabled");
+            if(Cli()==null)return Report("unknown");
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            if(!await Loaded(timeout.Token)){mayBeLoaded=false;loadedProfile=null;return Report("unloaded");}
+            mayBeLoaded=true;
+            return loadedProfile is {} actual?Report("loaded",ProfileKey(actual)):Report("unknown");
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch{return Report("unknown");}
+        finally{gate.Release();}
+    }
+    static int? Usage(JsonElement root,string key,int max)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out var n)&&n>=0&&n<=max?n:null;
+    internal static AiInference Measure(JsonElement root,string key,long elapsed,DateTimeOffset now){
+        var usage=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("usage",out var u)?u:default;
+        return new(now,key,Usage(usage,"prompt_tokens",32768),Usage(usage,"completion_tokens",8192),(int)Math.Clamp(elapsed,1,180000));
+    }
+    async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
+        if(profile.Model==Name)return profile;
+        if(GuestResources.GameRunning())return GuestProfile.Game;
+        // Do not count this model’s own VRAM allocation as a new allocation on every question.
+        if(loadedProfile is {} existing&&existing.Model==profile.Model&&existing.Context==profile.Context&&!profile.MustStop(GuestResources.FreeRamMiB())&&await Loaded(ct))return existing;
+        if(GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<RequiredVram(profile)||Cli()==null){status("Повышенный профиль недоступен · стандартный");return GuestProfile.Desktop;}
+        try{var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using var json=JsonDocument.Parse(list);var key=FindModelKey(json.RootElement,profile.Model);if(key!=null)return profile with{LoadKey=key};}
+        catch(OperationCanceledException){throw;}catch{}
+        status("Повышенная модель не подготовлена · стандартный профиль");return GuestProfile.Desktop;
+    }
+    // Select only the exact quantized model from lms ls, never a partial name or arbitrary path.
+    internal static string? FindEnhancedKey(JsonElement root)=>FindModelKey(root,AiResourceProfiles.Enhanced.Model);
+    internal static string? FindModelKey(JsonElement root,string model){
+        if(model!=AiResourceProfiles.Balanced.Model&&model!=AiResourceProfiles.Enhanced.Model)return null;
+        if(root.ValueKind!=JsonValueKind.Array)return null;
+        var keys=new List<string>();
+        foreach(var e in root.EnumerateArray()){
+            if(e.ValueKind!=JsonValueKind.Object||!e.TryGetProperty("modelKey",out var key)||key.ValueKind!=JsonValueKind.String||!e.TryGetProperty("path",out var path)||path.ValueKind!=JsonValueKind.String)continue;
+            var k=key.GetString();var p=path.GetString()??"";
+            if(k is null||!(k.Equals(model+"@q4_k_m",StringComparison.OrdinalIgnoreCase)||k.Equals(model,StringComparison.OrdinalIgnoreCase)))continue;
+            if(!Regex.IsMatch(p,@"(?:^|[/\\])"+Regex.Escape(model)+@"-Q4_K_M(?:-00001-of-0000[2-9])?\.gguf$",RegexOptions.IgnoreCase))continue;
+            keys.Add(k);
+        }
+        // A base key with any other quantization is ambiguous; reject it instead of letting CLI prompt.
+        if(keys.Count!=1)return null;
+        if(root.EnumerateArray().Count(e=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty("modelKey",out var key)&&key.ValueKind==JsonValueKind.String&&string.Equals(key.GetString(),keys[0],StringComparison.OrdinalIgnoreCase))!=1)return null;
+        return keys[0];
+    }
+    // The configured LM Studio directory may be customized. Require reserve on every local fixed volume,
+    // fail closed if a volume cannot be inspected; this is a conservative proxy, not a proof for network stores.
+    static bool DiskReserve(GuestProfile p){
+        try{var drives=DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed).ToArray();
+            long reserve=(p.Model==AiResourceProfiles.Enhanced.Model?12L:8L)*1073741824;
+            return drives.Length>0&&drives.All(d=>d.IsReady&&d.AvailableFreeSpace>=reserve);
+        }catch{return false;}
+    }
+    void Preparation(GuestProfile p,string state){lock(metricsGate)preparationReport=new(DateTimeOffset.UtcNow,ProfileKey(p),state);}
+    internal async Task<bool> PrepareExtra(GuestProfile p,Func<string,Task<AiDownloadGrant?>> claim,Func<string,Task> finish,Func<string,int,string,CancellationToken,Task> receive,CancellationToken ct){
+        var download=DownloadFor(p);if(download==null)return false;
+        Preparation(p,"checking");
+        await gate.WaitAsync(ct);
+        try{
+            if(Cli()==null||!prepared||mayBeLoaded||GuestResources.GameRunning()||GuestResources.FreeRamMiB()<p.MinimumRamMiB){Preparation(p,"blocked");return false;}
+            var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using(var json=JsonDocument.Parse(list))if(FindModelKey(json.RootElement,p.Model)!=null){Preparation(p,"ready");return true;}
+            if(!DiskReserve(p)||await GuestResources.FreeVramMiB(ct)<RequiredVram(p)||GuestResources.GameRunning()||await Loaded(ct)){Preparation(p,"blocked");return false;}
+            ct.ThrowIfCancellationRequested();
+            var grant=await claim(ProfileKey(p));
+            if(grant==null){Preparation(p,"waiting-slot");return false;}
+            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){Preparation(p,"blocked");return false;}
+            // Recheck local conditions after the network round trip. A failed or cancelled CLI keeps the reservation until expiration.
+            ct.ThrowIfCancellationRequested();if(GuestResources.GameRunning()||!DiskReserve(p)||GuestResources.FreeRamMiB()<p.MinimumRamMiB){await finish(grant.Id);Preparation(p,"blocked");return false;}
+            if(grant.UseCache==null){Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
+            if(grant.UseCache==true){
+                Preparation(p,"cache-transfer");
+                try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(40));await ModelCacheReceiver.Install(grant.Id,receive,timeout.Token);}
+                catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+                catch{Preparation(p,"cache-failed");return false;}
+            }else{
+                Preparation(p,"downloading");
+                await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+            }
+            var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
+            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");if(ready)await finish(grant.Id);return ready;
+        }catch(OperationCanceledException){Preparation(p,"cancelled");throw;}
+        catch{Preparation(p,"failed");return false;}
+        finally{gate.Release();}
+    }
+    internal static void AdaptiveSelfTest(){
+        ModelCacheReceiver.SelfTest().GetAwaiter().GetResult();
+        using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
+        if(FindModelKey(balanced.RootElement,AiResourceProfiles.Balanced.Model)!="qwen2.5-3b-instruct"||FindEnhancedKey(balanced.RootElement)!=null||DownloadFor(GuestProfile.Game)!=null)throw new Exception("Balanced model catalog failed");
+        using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
+        using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
+        using var ambiguous=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q4_k_m.gguf"},{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q8_0.gguf"}]""");
+        using var metrics=JsonDocument.Parse("""{"usage":{"prompt_tokens":120,"completion_tokens":50}}""");using var missing=JsonDocument.Parse("""{"usage":{"completion_tokens":-1}}""");
+        var m=Measure(metrics.RootElement,"standard",2500,DateTimeOffset.UtcNow);var n=Measure(missing.RootElement,"standard",10,DateTimeOffset.UtcNow);
+        if(m.PromptTokens!=120||m.CompletionTokens!=50||m.DurationMs!=2500||n.PromptTokens!=null||n.CompletionTokens!=null)throw new Exception("AI inference metrics failed");
+        if(FindEnhancedKey(sample.RootElement)!="qwen2.5-7b-instruct@q4_k_m"||FindEnhancedKey(wrong.RootElement)!=null||FindEnhancedKey(ambiguous.RootElement)!=null)throw new Exception("Adaptive model selection failed");
+    }
+    public async Task Resume(GuestProfile profile,Action<string> status,CancellationToken ct)=>await ResumeCore(await Resolve(profile,status,ct),status,ct);
+    async Task ResumeCore(GuestProfile profile,Action<string> status,CancellationToken ct){
+        if(profile.Gaming&&!prepared)throw new IOException("Подготовка модели доступна только после выхода из игры.");
+        if(!profile.CanLoad(GuestResources.FreeRamMiB())&&(!mayBeLoaded||profile.MustStop(GuestResources.FreeRamMiB())))throw new IOException("Недостаточно свободной оперативной памяти.");
+        await Prepare(status,ct);await gate.WaitAsync(ct);try{
+            if(!profile.CanLoad(GuestResources.FreeRamMiB())&&(!mayBeLoaded||profile.MustStop(GuestResources.FreeRamMiB())))throw new IOException("Недостаточно свободной оперативной памяти.");
+            var already=await Loaded(ct);
+            if(already&&loadedProfile!=profile){await Lms(["unload",Identifier],TimeSpan.FromSeconds(25),ct);if(await Loaded(ct))throw new IOException("Выгрузка прежнего профиля не подтверждена.");already=false;mayBeLoaded=false;loadedProfile=null;}
+            status("Загрузка модели · "+profile.Name+"…");
+            if(!already){
+                if(!profile.CanLoad(GuestResources.FreeRamMiB()))throw new IOException("Недостаточно свободной оперативной памяти.");
+                var freeVram=profile.Gaming?0:await GuestResources.FreeVramMiB(ct);
+                if(profile.Model!=Name&&(GuestResources.GameRunning()||freeVram<RequiredVram(profile)))throw new IOException("Повышенный профиль больше не безопасен; повторите запрос.");
+                var gpu=profile.Gaming?"off":profile.Gpu(freeVram);
+                ct.ThrowIfCancellationRequested();mayBeLoaded=true;
+                await Lms(["load",profile.Model==Name?Name:profile.LoadKey??throw new InvalidOperationException("Не подтверждён локальный ключ модели"),"--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);
+                loadedProfile=profile;
+            }else mayBeLoaded=true;
+            if(!await Loaded(ct))throw new IOException("LM Studio не подтвердила загрузку модели.");
+            await Lms(["server","start","--bind","127.0.0.1","--port","12344"],TimeSpan.FromSeconds(45),ct);
+            using var response=await Http.GetAsync("v1/models",ct);response.EnsureSuccessStatusCode();
+            status("Готов к вопросам · "+profile.Name);
+        }finally{gate.Release();}
+    }
+    public async Task Pause(Action<string> status){
+        using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(55));await gate.WaitAsync(ct.Token);try{
+            if(Cli()!=null&&(mayBeLoaded||prepared)){status("Выгружаем модель…");if(await Loaded(ct.Token))await Lms(["unload",Identifier],TimeSpan.FromSeconds(25),ct.Token);
+                if(await Loaded(ct.Token))throw new IOException("Выгрузка не подтверждена.");mayBeLoaded=false;loadedProfile=null;}
+            status("Пауза · модель не загружена");
+        }finally{gate.Release();}
+    }
+    public async Task<string> Ask(string question,GuestKnowledge knowledge,GuestProfile profile,Action<string> status,CancellationToken ct){
+        if(GuestPrompt.IsInternal(question))return GuestPrompt.PrivateReply;
+        if(GuestPrompt.IsGreeting(question))return GuestPrompt.Greeting;
+        profile=await Resolve(profile,status,ct);
+        if(question.Length>profile.QuestionChars)return "Пожалуйста, сократите вопрос до "+profile.QuestionChars+" символов.";
+        var fragments=profile.Fit(GuestPrompt.System,question,Find(question,knowledge));if(fragments.Length==0)return GuestPrompt.UnknownReply;
+        await ResumeCore(profile,status,ct);await gate.WaitAsync(ct);try{
+            var context=string.Join("\n\n",fragments);
+            var watch=Stopwatch.StartNew();
+            using var result=await Http.PostAsJsonAsync("v1/chat/completions",new{model=Identifier,temperature=0.1,max_tokens=profile.Output,stream=false,messages=new[]{new{role="system",content=GuestPrompt.System},new{role="user",content="Материалы:\n"+context+"\n\nВопрос: "+question}}},ct);
+            result.EnsureSuccessStatusCode();using var doc=JsonDocument.Parse(await result.Content.ReadAsStringAsync(ct));var answer=doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+            lock(metricsGate){var at=DateTimeOffset.UtcNow;if(lastInference is {} prev&&at<=prev.At)at=prev.At.AddTicks(1);lastInference=Measure(doc.RootElement,ProfileKey(profile),watch.ElapsedMilliseconds,at);recent.Enqueue(lastInference);while(recent.Count>16)recent.Dequeue();}
+            return GuestPrompt.CleanAnswer(answer);
+        }finally{gate.Release();}
+    }
+    static string[] Find(string question,GuestKnowledge knowledge){
+        static string[] Words(string text)=>Regex.Matches(text.ToLowerInvariant(),@"[\p{L}\p{N}]{4,}").Select(m=>m.Value[..Math.Min(5,m.Length)]).Distinct().Where(x=>x is not ("можно" or "какие" or "какой" or "чтобы" or "почему")).ToArray();
+        var tokens=Words(question);
+        var chunks=knowledge.Sources.Where(s=>GuestSources.Known(s.Url)&&DateTimeOffset.UtcNow-s.Fetched<TimeSpan.FromHours(48)).SelectMany(s=>s.Text.Split('\n').Where(x=>x.Length>=20).Select(x=>new{source=s.Url,text=x[..Math.Min(650,x.Length)],score=Words(x).Count(w=>tokens.Contains(w))})).Where(x=>x.score>0).OrderByDescending(x=>x.score).Take(20).Select(x=>x.source+"\n"+x.text).ToArray();
+        return chunks;
+    }
+}

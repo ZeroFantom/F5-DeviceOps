@@ -1,13 +1,30 @@
 namespace F5.Shared;
 public record Device(string Class, string Name, string Status);
-public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false);
-public record Heartbeat(Snapshot? Snapshot);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null);
-public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null);
-public record JobResult(string State, string Summary);
+public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false, RgbWatch? Rgb = null, AiRuntime? Ai = null);
+public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null, bool PinProtection = false, bool StationTools = false);
+public record AdminPinSet(string[] AgentIds, string Pin);
+public record AdminPinAttempt(string Pin);
+public record AdminPinSession(string Session);
+public record AdminPinStatus(bool Configured, bool SessionValid);
+public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null);
+public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false);
+public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
+public record DiagnosticFinding(string Key,string State);
+public static class DiagnosticFindings {
+    public static string[] Keys(string kind)=>kind switch {
+        "fix-boot-diagnose"=>["boot-bcd","boot-efi","boot-winre"],
+        "fix-windows-diagnose"=>["filesystem","update-services","profile-markers","tpm","secure-boot","vbs","hvci"],
+        "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore"=>["component-store"],
+        "fix-windows-sfc-verify" or "fix-windows-sfc-repair"=>["system-files"],
+        "fix-windows-chkdsk-read"=>["chkdsk"],
+        _=>[]
+    };
+    public static bool Valid(string kind,DiagnosticFinding[]? data)=>data==null||data.Length<=Keys(kind).Length&&data.All(x=>x!=null&&Keys(kind).Contains(x.Key)&&x.State is "ok" or "attention" or "unknown")&&data.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==data.Length;
+}
 public record RegisterAgent(string Name, string Club);
-public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false);
-public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false);
+public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false);
+public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false);
 public static class DeviceTests
 {
     public const string AutoLaunchAgentVersion = "0.3.1";
@@ -16,29 +33,47 @@ public static class DeviceTests
     public static readonly string[] Urls = ["https://checkdevice.online/ru/audio/headphones/", "https://checkdevice.online/ru/mic/", "https://checkdevice.online/ru/keyboard/", "https://checkdevice.online/ru/mouse/"];
 }
 
-public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false);
+public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false, bool ConfirmNetwork = false, bool ConfirmServicing = false);
 public static class MaintenanceJobs {
-    public static bool SupportsFullscreen(string? v) => Version.TryParse(v,out var n) && n.Major==0 && n.Minor==9 && n.Build>=2;
-    public static bool SupportsSoftwareRefresh(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=9);
-    public static bool SupportsRestart(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=6);
-    public static bool SupportsSteamUpdate(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 && n.Build>=3);
+    public static bool SupportsFullscreen(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && n.Minor==9 && n.Build>=2;
+    public static bool SupportsSoftwareRefresh(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=9);
+    public static bool SupportsRestart(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=6);
+    public static bool SupportsSteamUpdate(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 && n.Build>=3);
     public static bool NeedsAutomation(string kind) => CentralAssets.KindValid(kind);
-    public static bool Privileged(string kind) => kind == "restart-pc" || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool Restart(string? kind)=>kind is "restart-pc" or "restart-firmware";
+    public static bool ZapretNetworkFix(string? kind)=>kind is "fix-apex-network" or "fix-apex-network-restart";
+    public static bool WarpFix(string? kind)=>kind=="fix-apex-warp";
+    public static bool NetworkFix(string? kind)=>ZapretNetworkFix(kind)||WarpFix(kind);
+    public static bool PackageStage(string? kind)=>kind=="fix-network-stage-zapret";
+    public static bool StorageHealth(string? kind)=>kind is "fix-storage-health" or "fix-windows-chkdsk-read";
+    public static bool Servicing(string? kind)=>kind is "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair";
+    public static bool BootHealth(string? kind)=>kind=="fix-boot-diagnose";
+    public static bool WindowsHealth(string? kind)=>kind=="fix-windows-diagnose";
+    public static bool GameNetwork(string? kind)=>kind=="fix-game-network-diagnose";
+    public const string BrowserRollback="fix-browser-privacy-rollback";
+    public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
+    public static bool Privileged(string kind) => Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
     public static bool Valid(string? kind, string? color) => kind switch {
+        BrowserRollback=>Guid.TryParseExact(color,"N",out _),
+        "rgb-signal-on" or "rgb-signal-off"=>color is null,
+        "rgb-signal-brightness"=>int.TryParse(color,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var brightness)&&brightness is >=0 and <=100,
         "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),
-        "inventory" or "device-test" or "agent-fullscreen" or "restart-pc" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
+        "fix-boot-diagnose" or "fix-storage-health" or "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair" or "fix-windows-diagnose" or "fix-apex-warp" or "fix-network-stage-zapret" or "fix-apex-network" or "fix-apex-network-restart" or "fix-browser-privacy" or "fix-apex-diagnose" or "fix-game-network-diagnose" or "inventory" or "device-test" or "agent-fullscreen" or "restart-pc" or "restart-firmware" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
         _ => false
     };
 }
 
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
-    // 0.5.x–0.9.x releases retain v1 protocol; for later minors upgrade server first.
-    public static bool ServiceCompatible(string? v)=>v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
+    // Only the explicitly reviewed stable release is added; future versions require review.
+    public static bool StableV1(string? v)=>v=="1.0.0";
+    public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
+    public static bool UpdateCompatible(string? v)=>StableV1(v)||v!=null&&System.Text.RegularExpressions.Regex.IsMatch(v,@"\A0\.9\.\d{1,5}\z")&&Version.TryParse(v,out var n)&&n>=new Version(0,9,5)&&n.ToString(3)==v;
 }
 
 public static class LauncherReview {
-    public static bool Supports(string? v)=>Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==9||n.Minor==8||n.Minor==7&&n.Build>=4);
+    public static bool Supports(string? v)=>ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==9||n.Minor==8||n.Minor==7&&n.Build>=4);
     public static bool SupportsKind(string kind,string? v)=>kind.StartsWith("software-review-",StringComparison.Ordinal)?MaintenanceJobs.SupportsSteamUpdate(v):Supports(v);
     public static string? Url(string kind)=>kind switch {
         "software-review-msi"=>"https://www.msi.com/support/technical_details/MB_SW_MSI_Center",
@@ -52,3 +87,51 @@ public static class LauncherReview {
         _=>null};
     public static bool Valid(string kind)=>Url(kind)!=null;
 }
+
+public record GameRecoveryRequest(bool Confirm);
+public record GameRecoveryGuide(string Name,string Url,string Steps);
+public static class GameRecovery {
+    public static GameRecoveryGuide? Guide(string kind)=>kind switch {
+        "game-recovery-roblox"=>new("Roblox","https://en.help.roblox.com/hc/en-us/articles/203312870-General-Desktop-Roblox-Issues","Закройте Roblox штатно. Проверьте обновление клиента и запуск; переустановка только вручную после согласования."),
+        "game-recovery-pubg"=>new("PUBG","https://support.pubg.com/hc/en-us/articles/18408669229465-How-to-verify-the-integrity-of-game-files","Закройте игру. Steam → Библиотека → Свойства PUBG → Установленные файлы → Проверить целостность. После завершения проверьте запуск."),
+        "game-recovery-fortnite"=>new("Fortnite","https://www.epicgames.com/help/c-32735058/c-36403860/a17813569?lang=en-US","Закройте игру. Epic Games Launcher → Библиотека → Fortnite → Управление → Проверить. Дождитесь окончания и проверьте запуск."),
+        "game-recovery-phasmophobia"=>new("Phasmophobia","https://help.steampowered.com/en/faqs/view/0C48-FCBD-DA71-93EB","Закройте игру. Steam → Свойства Phasmophobia → Установленные файлы → Проверить целостность. Проверьте запуск и подключение."),
+        "game-recovery-warzone"=>new("Warzone","https://support.activision.com/content/atvi/support/web/en/warzone-2/articles/warzone-2-pc-troubleshooting.html","Закройте игру. Убедитесь, что установлен пакет Warzone; запустите штатную проверку Steam или Scan and Repair Battle.net. FlaUI поддерживает только однозначную область Call of Duty/Warzone в Battle.net; финальное подтверждение ремонта вручную. Не отключайте защиту."),
+        _=>null};
+}
+
+public record RgbProcess(string Key,string State);
+public record OpenRgbDevice(string Name,string Vendor,int Type,int Leds,string Mode,string[] Zones,bool Direct,string? Target=null);
+public record RgbWatch(DateTimeOffset At,RgbProcess[] Processes,OpenRgbDevice[]? OpenRgb=null,RgbRecoveryReport? Recovery=null);
+public static class RgbControllers {
+    public static readonly string[] Keys=["ghub","msi","signalrgb","fury-ctrl","openrgb"];
+    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5&&RgbRecoveryPolicy.Valid(watch.Recovery,now)&&(watch.OpenRgb==null||watch.OpenRgb.Length<=32&&watch.OpenRgb.All(d=>d!=null&&Safe(d.Name,160)&&Safe(d.Vendor,160)&&Safe(d.Mode,160)&&d.Leds is >=0 and <=4096&&d.Zones is {Length:<=64}&&d.Zones.All(z=>Safe(z,160))&&(d.Target==null||OpenRgbCommand.ValidTarget(d.Target)))&&watch.OpenRgb.Sum(d=>d.Name.Length+d.Vendor.Length+d.Mode.Length+d.Zones.Sum(z=>z.Length))<=24000);
+    static bool Safe(string? s,int max)=>s!=null&&s.Length<=max&&!s.Any(char.IsControl);
+}
+
+public record SignalRgbRequest(string Mode,int? Brightness,bool Confirm);
+
+public record OpenRgbRequest(string Target,string Color,bool Confirm);
+public static class OpenRgbCommand {
+    public const string Kind="rgb-openrgb-device";
+    public static bool ValidTarget(string? s)=>s is {Length:64}&&s.All(Uri.IsHexDigit);
+    public static bool ValidColor(string? s)=>s is {Length:7}&&s[0]=='#'&&s.Skip(1).All(Uri.IsHexDigit);
+    public static bool Decode(string? value,out string target,out string color){
+        target="";color="";if(value is not {Length:72}||value[64]!=':')return false;
+        target=value[..64];color=value[65..];return ValidTarget(target)&&ValidColor(color);
+    }
+    public static bool Ready(RgbWatch? w,string? value,DateTimeOffset now){
+        if(!Decode(value,out var key,out _)||w==null||w.At>now.AddMinutes(1)||now-w.At>TimeSpan.FromSeconds(90)||!RgbControllers.Valid(w,now)||w.OpenRgb==null||!w.Processes.All(p=>p.Key=="openrgb"?p.State=="observed":p.State=="not-observed"))return false;
+        var matches=w.OpenRgb.Where(d=>d.Target==key).ToArray();return matches.Length==1&&matches[0].Direct&&matches[0].Leds>0;
+    }
+}
+
+public record RgbRecoveryReport(string Controller,string State,int Attempts,DateTimeOffset At,bool Persistent=false);
+public static class RgbRecoveryPolicy {
+    public static bool Supported(string? key)=>key is "ghub" or "openrgb";
+    public static bool Valid(RgbRecoveryReport? r,DateTimeOffset now)=>r==null||Supported(r.Controller)&&r.Attempts is >=0 and <=2&&r.At!=default&&r.At<=now.AddMinutes(2)&&r.State is ("armed" or "observed" or "waiting" or "blocked" or "started" or "failed" or "limit" or "changed");
+    public static bool Clear(RgbWatch watch,string key)=>RgbControllers.Keys.All(k=>watch.Processes.Any(p=>p.Key==k&&p.State=="not-observed"));
+    public static bool Due(DateTimeOffset? absent,DateTimeOffset now,DateTimeOffset next,int attempts)=>absent is {} a&&now-a>=TimeSpan.FromSeconds(90)&&now>=next&&attempts<2;
+}
+
+public record BrowserRollbackRequest(string BackupId,bool Confirm);

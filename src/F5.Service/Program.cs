@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+if(args is ["--network-package-self-test"]){F5.Network.ZapretPackageStage.SelfTest();SshManagement.SelfTest();WindowsHealth.SelfTest();WindowsServicing.SelfTest();StorageHealth.SelfTest();BootHealth.SelfTest();GameNetworkDiagnostic.SelfTest();BrowserPolicyRollback.SelfTest();return;}
 var builder=Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o=>o.ServiceName="F5DeviceOpsService");
 builder.Services.AddHostedService<Worker>();
@@ -35,6 +36,14 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var softwareMonitoring=SoftwareMonitor();
         async Task ComponentLogs(){while(!stoppingToken.IsCancellationRequested){try{await Task.Delay(TimeSpan.FromSeconds(30+Random.Shared.Next(0,10)),stoppingToken);foreach(var source in new[]{"worker","updater"})await ComponentEventSpool.Flush(Operations.Root,source,cfg.Id,batch=>Post("component-events/"+source,batch));}catch(OperationCanceledException){break;}}}
         var componentLogging=ComponentLogs();
+        async Task RefreshSsh(){
+            while(!stoppingToken.IsCancellationRequested){
+                try{await Task.Delay(TimeSpan.FromMinutes(1),stoppingToken);if(!File.Exists(Path.Combine(Operations.Root,"managed-ssh.json")))continue;var ip=await SshManagement.Discover(u,cfg.Id,cfg.Token,stoppingToken);if(ip!=null)await ManagedSsh.Run(Operations.Root,"refresh",ip,null,stoppingToken);}
+                catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+                catch(Exception){log.LogWarning("Managed SSH address refresh was not confirmed.");}
+            }
+        }
+        var sshRefresh=RefreshSsh();
         Job? active=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;
         while(!stoppingToken.IsCancellationRequested){
             try {
@@ -43,7 +52,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 if(work is {IsCompleted:true}){try{pending=await work;}catch(Exception e){pending=new("failed",e.Message);}work=null;}
                 if(active!=null&&pending!=null){using var r=await Post($"jobs/{active.Id}/result",pending);if(r.StatusCode!=HttpStatusCode.NotFound)r.EnsureSuccessStatusCode();log.LogInformation("Job {JobId}: {State}",active.Id,pending.State);journal.Add("job-"+pending.State,active.Id);active=null;pending=null;Volatile.Write(ref progress,null);}
                 var migrationPaused=File.Exists(Path.Combine(Operations.Root,"migration.json"));
-                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),!migrationPaused&&InteractiveInstall.IsReady(),migrationPaused&&active==null));resp.EnsureSuccessStatusCode();File.WriteAllText(Path.Combine(Operations.Root,"service-health.json"),JsonSerializer.Serialize(new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow}));var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);
+                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),!migrationPaused&&InteractiveInstall.IsReady(),migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.ApexNetwork.Ready(),ZapretStageReady:true,WarpFallbackReady:F5.Network.WarpFallback.Ready(),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true));resp.EnsureSuccessStatusCode();File.WriteAllText(Path.Combine(Operations.Root,"service-health.json"),JsonSerializer.Serialize(new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow}));var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
                 if(active==null&&!migrationPaused&&data?.Job is {} j){active=j;journal.Add("job-started",j.Id);Volatile.Write(ref progress,"Подготовка");work=Task.Run(async()=>{var result=await Operations.Run(j,central,message=>{
                     if(Interlocked.Exchange(ref progress,message)==message)return;
@@ -61,6 +70,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await monitoring;
         await softwareMonitoring;
         await componentLogging;
+        await sshRefresh;
         // A running installer is not killed deliberately. The durable journal prevents automatic replay.
     }
 }

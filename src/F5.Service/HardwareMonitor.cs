@@ -8,11 +8,12 @@ sealed class HardwareMonitor {
     readonly FastHardware fast=new();
     HardwareSample? cached; DateTimeOffset? detailedAt; DateTimeOffset nextDetailed; bool detailFailed;
     static readonly TimeSpan DetailedInterval=TimeSpan.FromMinutes(10);
+    WindowsEventHealth? eventHealth;DateTimeOffset nextEvents;
     const string Script = """
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $warnings=[Collections.Generic.List[string]]::new()
-$r=@{cpu=$null;cpuLoad=$null;cpuTemperature=$null;ramTotal=$null;ramFree=$null;board=$null;bios=$null;windows=$null;gpus=@();disks=@();volumes=@();warnings=@();software=@()}
+$r=@{cpu=$null;cpuLoad=$null;cpuTemperature=$null;ramTotal=$null;ramFree=$null;board=$null;bios=$null;windows=$null;gpus=@();disks=@();volumes=@();warnings=@();software=@();monitors=@()}
 try { $p=@(Get-CimInstance Win32_Processor); $r.cpu=($p.Name -join ' / '); $r.cpuLoad=($p | Where-Object {$null -ne $_.LoadPercentage} | Measure-Object LoadPercentage -Average).Average } catch {$warnings.Add('CPU: CIM unavailable')}
 try { $o=Get-CimInstance Win32_OperatingSystem; $r.windows=$o.Caption+' / '+$o.Version+' / '+$o.BuildNumber; $r.ramTotal=[long]$o.TotalVisibleMemorySize*1024; $r.ramFree=[long]$o.FreePhysicalMemory*1024 } catch {$warnings.Add('RAM/OS: CIM unavailable')}
 try { $b=Get-CimInstance Win32_BaseBoard | Select-Object -First 1; $r.board=$b.Manufacturer+' '+$b.Product; $r.bios=(Get-CimInstance Win32_BIOS | Select-Object -First 1).SMBIOSBIOSVersion } catch {$warnings.Add('Board/BIOS: CIM unavailable')}
@@ -23,6 +24,14 @@ try { $r.volumes=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Whe
 try { $r.disks=@(Get-PhysicalDisk | Select-Object -First 16 | ForEach-Object { $d=$_; $t=$null; try {$t=$d | Get-StorageReliabilityCounter -ErrorAction Stop} catch {}; @{name=[string]$d.FriendlyName;health=[string]$d.HealthStatus;temperature=if($null -ne $t.Temperature -and $t.Temperature -gt 0){[double]$t.Temperature}else{$null};wear=if($null -ne $t.Wear){[double]$t.Wear}else{$null}} }) } catch {$warnings.Add('Physical disks: Storage provider unavailable')}
 try { $r.gpus=@(Get-CimInstance Win32_VideoController | Select-Object -First 16 | ForEach-Object {@{name=[string]$_.Name;driver=[string]$_.DriverVersion;bus=$null;temperature=$null;load=$null;usedMiB=$null;totalMiB=$null}}) } catch {$warnings.Add('GPU: CIM unavailable')}
 try { $r.software=@(Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object {$_.DisplayName -match '^(Logitech G HUB|NVIDIA App|NVIDIA Graphics Driver|NVIDIA GeForce Experience|MSI Center)(\s|$)'} | Select-Object -First 32 | ForEach-Object {@{name=[string]$_.DisplayName;version=[string]$_.DisplayVersion}}) } catch {$warnings.Add('Software versions: registry unavailable')}
+try {
+    $r.monitors=@(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | Where-Object Active | Select-Object -First 16 | ForEach-Object {
+        $m=$_; $name=-join @($m.UserFriendlyName | Where-Object {$_ -gt 0} | ForEach-Object {[char]$_})
+        $parts=$m.InstanceName.Split('\');$code=if($parts.Length -gt 1){$parts[1]}else{''}
+        if(-not $name){$name=$code}
+        if($name -and $code){@{model=$name;code=$code}}
+    })
+} catch {$warnings.Add('Monitor EDID: WMI unavailable')}
 $r.warnings=@($warnings.ToArray())
 ConvertTo-Json -InputObject $r -Depth 6 -Compress
 """;
@@ -47,10 +56,11 @@ ConvertTo-Json -InputObject $r -Depth 6 -Compress
         detailedAt=DateTimeOffset.UtcNow;freshDetail=true;detailFailed=false;
         }catch(Exception) when(!ct.IsCancellationRequested){nextDetailed=now.AddMinutes(2);detailFailed=true;}
         }
+        if(now>=nextEvents){nextEvents=now.AddMinutes(10);try{eventHealth=await WindowsEventHealthProbe.Read(ct);if(eventHealth==null)nextEvents=now.AddMinutes(2);}catch(Exception) when(!ct.IsCancellationRequested){eventHealth=null;nextEvents=now.AddMinutes(2);}}
         var sample=cached??new HardwareSample(null,null,null,null,null,null,null,null,[],[],[],["Detailed inventory unavailable"]);
         var (total,free)=FastHardware.Memory();
         var cpu=fast.Cpu();
-        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail};
+        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth};
         if(detailFailed&&cached!=null)sample=sample with{Warnings=[..sample.Warnings.Take(31),"Detailed inventory refresh pending"]};
         var smi=new[]{Path.Combine(Environment.SystemDirectory,"nvidia-smi.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"NVIDIA Corporation","NVSMI","nvidia-smi.exe")}.FirstOrDefault(File.Exists);
         if(smi!=null){try{

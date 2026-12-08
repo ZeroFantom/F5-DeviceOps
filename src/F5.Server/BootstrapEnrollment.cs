@@ -1,0 +1,59 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+sealed record BootstrapApproval(string Id,string Code);
+sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin):BackgroundService {
+    const string Settings="bootstrap-defaults";
+    readonly object gate=new();
+    readonly Dictionary<string,Entry> pending=new(StringComparer.Ordinal);
+    sealed record Entry(BootstrapPending View,BootstrapEnvelope? Envelope=null);
+    readonly Uri? origin=BootstrapPairing.Origin(configuredOrigin);
+    BootstrapDefaults? defaults=Load(database);
+    static bool User(string? s)=>s!=null&&Regex.IsMatch(s,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z");
+    static BootstrapDefaults Validate(BootstrapDefaults d){
+        if(string.IsNullOrWhiteSpace(d.Club)||d.Club.Length>80||!User(d.AgentUser)||d.Ssh==null||d.AgentUser.Equals(d.Ssh.AdminUser,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Укажите клуб и разные существующие учётные записи гостя и администратора.");
+        return d with{Club=d.Club.Trim(),ReleasePublicKey=ReleaseTrust.PublicKey(d.ReleasePublicKey),Ssh=SshManagement.Validate(d.Ssh)};
+    }
+    static BootstrapDefaults? Load(Database db){using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",Settings));return cmd.ExecuteScalar() is string json?Validate(Database.Decode<BootstrapDefaults>(json)):null;}
+    IResult Configure(BootstrapDefaults d){try{d=Validate(d);lock(gate){using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, RSA ключ выпуска и публичный Ed25519 SSH."});}}
+    bool Ready=>origin!=null&&defaults!=null;
+    internal BootstrapDefaults? RemoteDefaults(){lock(gate)return Ready?defaults:null;}
+    string? Remote(HttpContext c){
+        if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;
+        var ip=a.MapToIPv4().ToString();return SshManagement.OnLink(ip)?ip:null;
+    }
+    void Prune(){foreach(var k in pending.Where(x=>x.Value.View.ExpiresAt<=DateTimeOffset.UtcNow).Select(x=>x.Key).ToArray())pending.Remove(k);}
+    IResult Hello(HttpContext c,BootstrapHello req){
+        var ip=Remote(c);if(ip==null)return Results.StatusCode(403);
+        if(!BootstrapPairing.IdValid(req.Id)||!Regex.IsMatch(req.Machine??"",@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z")||req.Version!=ReleaseVersion.Current)return Results.BadRequest();
+        lock(gate){if(!Ready)return Results.Conflict();Prune();if(pending.TryGetValue(req.Id,out var old))return old.View.Ip==ip&&old.View.Machine==req.Machine?Results.Ok(new BootstrapReply(old.View.State,old.Envelope)):Results.Conflict();
+            if(pending.Count>=100||pending.Values.Count(e=>e.View.Ip==ip)>=3)return Results.StatusCode(429);
+            pending.Add(req.Id,new(new(req.Id,req.Machine,ip,req.Version,DateTimeOffset.UtcNow.AddMinutes(15),"pending")));return Results.Ok(new BootstrapReply("pending"));}
+    }
+    IResult Approve(BootstrapApproval req){
+        if(!BootstrapPairing.CodeValid(req.Code)||!BootstrapPairing.IdValid(req.Id)||!string.Equals(BootstrapPairing.Id(req.Code),req.Id,StringComparison.OrdinalIgnoreCase))return Results.BadRequest(new{error="Код не соответствует запросу."});
+        lock(gate){Prune();if(!Ready||!pending.TryGetValue(req.Id,out var e)||e.View.State!="pending")return Results.Conflict();var d=defaults!;
+            try{var pc=store.CreateBatch([new(e.View.Machine,e.View.Machine,d.Club)])[0];var grant=new BootstrapGrant(origin!.AbsoluteUri,e.View.Machine,pc.Id,pc.ServiceToken,pc.Token,d.AgentUser,d.ReleasePublicKey,d.Ssh);
+                pending[req.Id]=e with{View=e.View with{State="approved"},Envelope=BootstrapPairing.Seal(req.Code,grant)};return Results.NoContent();
+            }catch(InvalidDataException ex){return Results.Conflict(new{error=ex.Message});}
+        }
+    }
+    internal void Map(WebApplication app,RouteGroupBuilder admin){
+        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,origin=origin?.AbsoluteUri,defaults,pending=pending.Values.Select(e=>e.View).ToArray()});}});
+        admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
+        admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
+        admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(pending.TryGetValue(r.Id??"",out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
+        app.MapPost("/api/bootstrap/hello",(HttpContext c,BootstrapHello r)=>Hello(c,r));
+    }
+    protected override async Task ExecuteAsync(CancellationToken ct){
+        if(origin==null)return;
+        try{
+            using var udp=new UdpClient(new IPEndPoint(IPAddress.Any,BootstrapPairing.Port));
+            var query=Encoding.ASCII.GetBytes(BootstrapPairing.Query);var answer=Encoding.UTF8.GetBytes(origin.AbsoluteUri);
+            while(!ct.IsCancellationRequested){var packet=await udp.ReceiveAsync(ct);bool ready;lock(gate)ready=Ready;if(ready&&packet.Buffer.AsSpan().SequenceEqual(query)&&SshManagement.OnLink(packet.RemoteEndPoint.Address.ToString()))await udp.SendAsync(answer,packet.RemoteEndPoint,ct);}
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){}catch(SocketException){Console.Error.WriteLine("F5 bootstrap discovery unavailable; check UDP 5276.");}
+    }
+}

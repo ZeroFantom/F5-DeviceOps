@@ -1,0 +1,24 @@
+// Isolated HTTP localhost test: bootstrap cannot enroll over HTTP even with valid public inputs.
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,randomBytes,createHash} from 'node:crypto';
+const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275',key=process.env.F5_ADMIN_KEY;
+async function req(path,method='GET',body,token=key,status=200){
+ const r=await fetch(base+path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});assert.equal(r.status,status,path);const t=await r.text();return t&&r.ok?JSON.parse(t):null;
+}
+const {publicKey}=generateKeyPairSync('rsa',{modulusLength:3072});const jwk=publicKey.export({format:'jwk'});const b64=x=>Buffer.from(x,'base64url').toString('base64');
+const blob=Buffer.alloc(51);blob.writeUInt32BE(11,0);blob.write('ssh-ed25519',4);blob.writeUInt32BE(32,15);randomBytes(32).copy(blob,19);
+const d={club:'LAB-BOOTSTRAP',agentUser:'gamer',releasePublicKey:'<RSAKeyValue><Modulus>'+b64(jwk.n)+'</Modulus><Exponent>'+b64(jwk.e)+'</Exponent></RSAKeyValue>',ssh:{adminUser:'admin',publicKey:'ssh-ed25519 '+blob.toString('base64'),allowPreviewMsi:true}};
+await req('/api/v1/admin/bootstrap','GET',undefined,'bad',401);
+await req('/api/v1/admin/bootstrap/defaults','POST',d,'bad',401);
+await req('/api/v1/admin/bootstrap/defaults','POST',{...d,agentUser:'admin'},key,400);
+await req('/api/v1/admin/bootstrap/defaults','POST',d,key,204);
+const s=await req('/api/v1/admin/bootstrap');assert.equal(s.ready,false);assert.equal(s.defaults.club,d.club);assert.deepEqual(s.pending,[]);
+const code=randomBytes(16).toString('hex'),id=createHash('sha256').update(Buffer.from(code,'hex')).digest('hex').toUpperCase();
+await req('/api/bootstrap/hello','POST',{id,machine:'PC-BOOT',version:'0.9.9'},'',403);
+await req('/api/v1/admin/bootstrap/approve','POST',{id,code},key,409);
+await req('/api/v1/admin/bootstrap/approve','POST',{id,code},'bad',401);
+const remote=await req('/api/v1/admin/deployment/remote');assert.equal(remote.sshReady,false);assert.deepEqual(remote.sshTrusted,[]);
+await req('/api/v1/admin/deployment/remote','GET',undefined,'bad',401);
+await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostname:'PC01',confirmed:true},'bad',401);
+await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostname:'PC01',confirmed:true},key,400);
+console.log('PASS: bootstrap settings admin authorization, HTTP denial, no grant without pending request and SSH readiness fail-closed');

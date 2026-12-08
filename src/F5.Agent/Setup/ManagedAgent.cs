@@ -38,5 +38,6 @@ sealed partial class SetupForm {
             folder.RegisterTaskDefinition(AgentTask,def,2,sid.Value,null,3,null);
         }catch{try{File.Delete(path);Directory.Delete(AgentEnrollmentRoot);}catch{}throw;}
     }
+    static void TryStartManagedAgent(){try{dynamic task=TaskFolder().GetTask(AgentTask);task.Run(null);}catch{/* Interactive account may not be logged on. Logon trigger remains active. */}}
     static void RemoveManagedAgent(){dynamic folder=TaskFolder();foreach(dynamic task in folder.GetTasks(1))if(string.Equals((string)task.Name,AgentTask,StringComparison.OrdinalIgnoreCase)){folder.DeleteTask(AgentTask,0);break;}if(Directory.Exists(AgentEnrollmentRoot)){CheckTree(AgentEnrollmentRoot);Directory.Delete(AgentEnrollmentRoot,true);}}
 }

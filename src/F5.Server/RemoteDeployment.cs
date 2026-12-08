@@ -10,19 +10,26 @@ using F5.Shared;
 
 // A fixed installation workflow, not a remote shell API. Only a trusted local build
 // can be delivered. Windows administration credentials are never stored by F5.
-sealed record RemoteDeployRequest(string Hostname,string? Username,string? Password,bool Confirmed,string? AgentUser=null);
-sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events) {
+sealed record RemoteDeployRequest(string Hostname,string? Username,string? Password,bool Confirmed,string? AgentUser=null,string? UpdaterFingerprint=null,bool UseClubPolicy=false);
+sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap,SemaphoreSlim single) {
     static readonly string[] Parts=["agent","service","updater"];
     static readonly string Kit=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
-    readonly SemaphoreSlim single=new(1,1);
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host,string machine)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&host.Split('.')[0].Equals(machine,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(host,@"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z");
     static bool Ready(){try{return OperatingSystem.IsWindows()&&Parts.All(p=>File.Exists(Path.Combine(Kit,p,"F5."+p+".exe"))&&AssemblyName.GetAssemblyName(Path.Combine(Kit,p,"F5.Shared.dll")).Version?.ToString(3)==ReleaseVersion.Current);}catch{return false;}}
+    static string? TrustedKey(){
+        var path=Environment.GetEnvironmentVariable("F5_RELEASE_PUBLIC_KEY_FILE");
+        if(string.IsNullOrWhiteSpace(path))return null;
+        if(!Path.IsPathFullyQualified(path)||!File.Exists(path)||new FileInfo(path).Length>4096)throw new InvalidDataException("Некорректный файл доверенного ключа выпуска на сервере.");
+        for(string? p=Path.GetFullPath(path);p!=null;p=Path.GetDirectoryName(p))if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Путь к ключу выпуска содержит ссылку.");
+        return ReleaseTrust.PublicKey(File.ReadAllText(path));
+    }
+    object Status(){string? fingerprint=null;string? keyError=null;try{if(TrustedKey() is {} key)fingerprint=ReleaseTrust.Fingerprint(key);}catch{keyError="Доверенный публичный ключ выпуска недействителен.";}return new{ready=Ready(),version=ReleaseVersion.Current,channel="WinRM HTTPS",sshReady=Ready()&&SshDeployment.Ready()&&bootstrap.RemoteDefaults()!=null,sshTrusted=SshDeployment.TrustedHosts(discovery.SshCandidates()),updaterFingerprint=fingerprint,updaterKeyError=keyError,clubPolicy=bootstrap.RemoteDefaults() is {} d?new{d.Club,d.AgentUser,sshAdmin=d.Ssh.AdminUser}:null};}
     static string Origin(HttpContext ctx){var origin=$"https://{ctx.Request.Host}/";if(!ctx.Request.IsHttps||!Uri.TryCreate(origin,UriKind.Absolute,out var u)||u.IsLoopback||u.UserInfo.Length!=0||u.AbsolutePath!="/"||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Откройте веб-панель по доверенному сетевому HTTPS-адресу сервера.");return origin;}
     static void AddTree(ZipArchive z,string path,string prefix,ref long size,ref int count){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");foreach(var f in Directory.EnumerateFiles(path)){if((File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");size+=new FileInfo(f).Length;if(size>1_073_741_824||++count>20000)throw new InvalidDataException("Комплект слишком большой");z.CreateEntryFromFile(f,prefix+"/"+Path.GetFileName(f),CompressionLevel.Fastest);}foreach(var d in Directory.EnumerateDirectories(path))AddTree(z,d,prefix+"/"+Path.GetFileName(d),ref size,ref count);}
     static string Package(string path){long bytes=0;int count=0;using(var z=ZipFile.Open(path,ZipArchiveMode.Create)){foreach(var part in Parts)AddTree(z,Path.Combine(Kit,part),part,ref bytes,ref count);}using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));}
     public static void Map(RouteGroupBuilder admin,RemoteDeployment self){
-        admin.MapGet("/deployment/remote",()=>Results.Ok(new{ready=Ready(),version=ReleaseVersion.Current,channel="WinRM HTTPS"}));
+        admin.MapGet("/deployment/remote",()=>Results.Ok(self.Status()));
         admin.MapPost("/lan/approvals/{id}/execute",(HttpContext ctx,string id,RemoteDeployRequest req)=>self.Execute(ctx,id,req));
         admin.MapPost("/lan/approvals/{id}/reviewed",(string id)=>self.Acknowledge(id));
         admin.MapPost("/lan/approvals/{id}/agent-enrollment",(HttpContext ctx,string id)=>self.AgentEnrollment(ctx,id));
@@ -33,6 +40,12 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         string origin;try{origin=Origin(ctx);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         var proposed=discovery.Find(id);if(proposed==null)return Results.NotFound();
         if(req==null||!req.Confirmed||(req.AgentUser!=null&&!Regex.IsMatch(req.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z"))||!HostValid(req.Hostname,proposed.Machine)||req.Username?.Length>256||req.Password?.Length>1024||string.IsNullOrEmpty(req.Username)!=string.IsNullOrEmpty(req.Password))return Results.BadRequest(new{error="Подтвердите установку, укажите проверенное DNS-имя ПК и, при необходимости, отдельные реквизиты Windows."});
+        if(proposed.Channel is not ("WinRM HTTPS" or "SSH")||!SshManagement.OnLink(proposed.Ip)||discovery.FreshHost(proposed.Ip) is not {} observed||!string.Equals(observed.Hostname,req.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен поддерживаемый канал и свежий локальный ПК с совпадающим DNS-именем."});
+        bool overSsh=proposed.Channel=="SSH";
+        if(overSsh&&(!req.UseClubPolicy||!string.IsNullOrEmpty(req.Username)||!string.IsNullOrEmpty(req.Password)||!SshDeployment.Trusted(proposed.Ip)))return Results.Conflict(new{error="Для SSH нужны общая политика клуба, локальный ключ администратора и подтверждённый Ed25519 ключ ПК в known_hosts. Пароли SSH не принимаются."});
+        string? releaseKey=null;
+        if(req.UpdaterFingerprint!=null){try{releaseKey=TrustedKey();if(releaseKey==null||!ReleaseTrust.Fingerprint(releaseKey).Equals(req.UpdaterFingerprint,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Доверенный ключ выпуска изменился или не настроен. Обновите страницу и сверьте отпечаток."});}catch{return Results.Conflict(new{error="Доверенный публичный ключ выпуска недействителен."});}}
+        SshProfile? ssh=null;string? sshUser=null;if(req.UseClubPolicy){var policy=bootstrap.RemoteDefaults();if(policy==null||!policy.Club.Equals(proposed.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Общие параметры другого клуба или не настроены."});req=req with{AgentUser=policy.AgentUser};releaseKey=policy.ReleasePublicKey;ssh=overSsh?null:policy.Ssh;sshUser=policy.Ssh.AdminUser;}
         if(!Ready())return Results.Conflict(new{error="Нужен Windows-сервер с доверенным комплектом текущей версии рядом с F5.Server."});
         if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется развёртывание другого ПК."});
         var claimed=false;string? stage=null;string? agentId=null;bool done=false;string detail="Не подтверждено";
@@ -46,16 +59,16 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
             stage=Path.Combine(dataDir,"deployment-stage",id);Directory.CreateDirectory(stage);var archive=Path.Combine(stage,"kit.zip");var sha=await Task.Run(()=>Package(archive));
             operations.Update(id,"Регистрация индивидуальных токенов",15);
             var r=store.CreateBatch([new(plan.Machine,plan.Machine,plan.Club)])[0];agentId=r.Id;discovery.Associate(id,r.Id);
-            var enrollment=JsonSerializer.Serialize(new{schema=1,role="service",machine=plan.Machine,server=origin,id=r.Id,token=r.ServiceToken,allowInsecureLab=false,agentUser=req.AgentUser,agentToken=req.AgentUser==null?null:r.Token},Json);
+            var enrollment=JsonSerializer.Serialize(new{schema=1,role="service",machine=plan.Machine,server=origin,id=r.Id,token=r.ServiceToken,allowInsecureLab=false,agentUser=req.AgentUser,agentToken=req.AgentUser==null?null:r.Token,releasePublicKey=releaseKey,ssh},Json);
             var input=JsonSerializer.Serialize(new{hostname=req.Hostname,ip=plan.Ip,machine=plan.Machine,username=req.Username,password=req.Password,archive,sha,operation=id,enrollment},Json);
-            operations.Update(id,"Подключение WinRM HTTPS",20);
-            var exit=await RunBridge(input,id);
+            operations.Update(id,overSsh?"Подключение SSH":"Подключение WinRM HTTPS",20);
+            var exit=overSsh?await SshDeployment.Run(stage,archive,sha,id,plan.Ip,plan.Machine,sshUser!,enrollment,(message,percent)=>operations.Update(id,message,percent)):await RunBridge(input,id);
             if(exit!=0)throw new IOException("Графический комплект не подтвердил установку");
             operations.Update(id,"Проверка heartbeat на сервере",90);
-            for(int i=0;i<30;i++){if(store.PcServiceOnline(r.Id,ReleaseVersion.Current)){done=true;detail=req.AgentUser==null?"Служба в сети; подключите агент в пользовательском сеансе.":"Служба в сети; автозапуск агента подготовлен для указанного пользователя. Ожидается его вход и отдельный heartbeat.";break;}await Task.Delay(2000);}
+            for(int i=0;i<30;i++){if(store.PcServiceOnline(r.Id,ReleaseVersion.Current)){done=true;detail=req.AgentUser==null?"Служба в сети; подключите агент в пользовательском сеансе.":"Служба в сети; автозапуск агента подготовлен для указанного пользователя. Ожидается его вход и отдельный heartbeat.";if(releaseKey!=null)detail+=" Updater установлен с утверждённым ключом выпуска.";if(overSsh)detail+=" Существующий OpenSSH сохранён.";break;}await Task.Delay(2000);}
             if(!done)detail="Установщик завершился, но heartbeat не подтверждён; требуется ручная проверка.";
         }catch(InvalidDataException e){detail=e.Message;if(!claimed)return Results.Conflict(new{error=detail});}
-        catch(Exception){detail="Развёртывание не подтверждено. Этап: "+(operations.Get(id)?.Stage??"Подготовка")+". Проверьте WinRM, журнал Windows и состояние ПК. Автоматический повтор запрещён.";if(!claimed)return Results.Conflict(new{error=detail});}
+        catch(Exception){detail="Развёртывание не подтверждено. Этап: "+(operations.Get(id)?.Stage??"Подготовка")+". Проверьте выбранный канал, журнал Windows и состояние ПК. Автоматический повтор запрещён.";if(!claimed)return Results.Conflict(new{error=detail});}
         finally{
             try{if(stage!=null&&Directory.Exists(stage))Directory.Delete(stage,true);}catch{try{events.Audit("remote-deployment "+id+": local staging cleanup failed");}catch{}}
             try{if(claimed){discovery.Finish(id,done?"completed":"review",detail);operations.End(id,done);}}finally{single.Release();}

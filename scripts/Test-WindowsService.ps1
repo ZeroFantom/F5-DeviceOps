@@ -17,7 +17,9 @@ $env:F5_ADMIN_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString
 function Admin([string]$path,[string]$method='GET',$body=$null) {
     $request = @{ Uri="$url/api/v1/admin/$path"; Method=$method; Headers=@{Authorization="Bearer $env:F5_ADMIN_KEY"}; TimeoutSec=5 }
     if ($null -ne $body) { $request.ContentType='application/json'; $request.Body=ConvertTo-Json -InputObject $body -Compress }
-    Invoke-RestMethod @request
+    $response = Invoke-RestMethod @request
+    if ($response -is [array]) { foreach ($row in $response) { Write-Output $row } }
+    else { Write-Output $response }
 }
 function Require($condition,[string]$message) { if (-not $condition) { throw $message } }
 function Read-Full([IO.Stream]$stream,[byte[]]$buffer,[Threading.CancellationToken]$ct) {

@@ -6,7 +6,7 @@ p=Path(__file__).resolve().parents[1]
 v=ET.parse(p/'Directory.Build.props').findtext('./PropertyGroup/Version')
 assert json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['info']['version']==v
 assert f'data-release="{v}"' in (p/'src/F5.Server/wwwroot/index.html').read_text()
-assert 'or "0.9.8" || v==ReleaseVersion.Current' in (p/'src/F5.Agent/Setup/Upgrade.cs').read_text()
+assert 'or "0.9.9" || v==ReleaseVersion.Current' in (p/'src/F5.Agent/Setup/Upgrade.cs').read_text()
 ci=(p/'.github/workflows/ci.yml').read_text()
 order=['./scripts/Build.ps1 -SelfContained','./scripts/Smoke.ps1','./scripts/Test-WindowsService.ps1','./scripts/Package-Windows.ps1','./scripts/Test-WindowsInstaller.ps1','name: F5-DeviceOps-win-x64']
 assert all(ci.index(a)<ci.index(b) for a,b in zip(order,order[1:]))

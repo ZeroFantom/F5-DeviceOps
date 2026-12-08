@@ -1,0 +1,99 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+// Explicit, read-only diagnostics under the server process account. No remote installation,
+// file writes, credential collection, password attempts or security configuration changes.
+sealed record PreflightRequest(string Ip,string Hostname,bool Confirmed);
+sealed record PreflightResult(string Ip,string Hostname,DateTimeOffset CheckedAt,string WinRm,string Ssh,string Wmi,string Smb);
+sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment bootstrap,string dataDir,SemaphoreSlim single) {
+    static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    static bool HostValid(string? host)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&Regex.IsMatch(host,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}(?:\.[A-Za-z0-9-]+)*\z");
+    internal void Map(RouteGroupBuilder admin)=>admin.MapPost("/deployment/preflight",(HttpContext ctx,PreflightRequest r)=>Check(ctx,r));
+    async Task<IResult> Check(HttpContext ctx,PreflightRequest r){
+        if(!ctx.Request.IsHttps||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
+        if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Проверка Windows-каналов доступна на Windows-сервере."});
+        var host=discovery.FreshHost(r.Ip);
+        if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен свежий результат обнаружения с тем же DNS-именем."});
+        if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется проверка канала или развёртывание."});
+        try{
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(80));
+            var ips=await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token);
+            if(ips.Length==0||ips.Any(ip=>ip.ToString()!=r.Ip))return Results.Conflict(new{error="DNS не соответствует однозначно выбранному IPv4."});
+            var ports=host.Ports;
+            var input=new{host=r.Hostname,machine=r.Hostname.Split('.')[0],ip=r.Ip,winrm=ports.Contains("WinRM HTTPS"),wmi=ports.Contains("RPC / WMI"),smb=ports.Contains("SMB")};
+            var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Bridge))})p.ArgumentList.Add(a);
+            using var proc=Process.Start(p)??throw new IOException("PowerShell unavailable");
+            try{
+                var output=proc.StandardOutput.ReadToEndAsync(timeout.Token);var errors=proc.StandardError.ReadToEndAsync(timeout.Token);
+                await proc.StandardInput.WriteAsync(JsonSerializer.Serialize(input,Json).AsMemory(),timeout.Token);proc.StandardInput.Close();
+                await proc.WaitForExitAsync(timeout.Token);var raw=await output;_ = await errors;
+                if(proc.ExitCode!=0||raw.Length>4096)throw new IOException("Preflight failed");
+                using var doc=JsonDocument.Parse(raw);var j=doc.RootElement;
+                string State(string name)=>j.GetProperty(name).GetString() switch{"verified"=>"verified","read-only"=>"read-only","denied"=>"denied","not-observed"=>"not-observed","unsupported"=>"unsupported","identity-required"=>"identity-required","existing-session"=>"existing-session",_=>"unknown"};
+                var policy=bootstrap.RemoteDefaults();var ssh=!ports.Contains("SSH")?"not-observed":!SshDeployment.Trusted(r.Ip)?"untrusted-key":policy==null?"key-pinned":await SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,timeout.Token);
+                return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,State("winrm"),ssh,State("wmi"),State("smb")));
+            }catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}throw;}
+        }catch{return Results.Conflict(new{error="Проверка не завершена. Проверьте DNS, доменные права и доступность каналов. Установка не запускалась."});}
+        finally{single.Release();}
+    }
+    const string Bridge="""
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$WarningPreference='SilentlyContinue'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+if($r.host -notmatch '^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$' -or $r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}$'){exit 1}
+$address=[Net.IPAddress]::Parse($r.ip)
+if($address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $address.ToString() -ne $r.ip){exit 1}
+$resolved=@([Net.Dns]::GetHostAddresses($r.host))
+if(-not $resolved.Count -or @($resolved|Where-Object {$_.ToString() -ne $r.ip}).Count){exit 1}
+$result=@{winrm='not-observed';wmi='not-observed';smb='not-observed'}
+if($r.winrm){
+    $s=$null;$result.winrm='denied'
+    try{
+        $s=New-PSSession -ComputerName $r.host -UseSSL -Port 5986 -Authentication Kerberos -SessionOption (New-PSSessionOption -OpenTimeout 5000 -OperationTimeout 10000 -MaximumRedirection 0)
+        $check=Invoke-Command -Session $s -ScriptBlock {
+            param($machine,$ip)
+            if($env:COMPUTERNAME -ine $machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $ip)){throw 'Identity mismatch'}
+            $admin=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            if($admin){'verified'}else{'read-only'}
+        } -ArgumentList $r.machine,$r.ip
+        if($check -eq 'verified' -or $check -eq 'read-only'){$result.winrm=$check}
+    }catch{}finally{if($s){Remove-PSSession $s -ErrorAction SilentlyContinue}}
+}
+if($r.wmi){
+    $s=$null;$result.wmi='denied'
+    try{
+        $option=New-CimSessionOption -Protocol Dcom -PacketIntegrity -PacketPrivacy -Impersonation Impersonate
+        $s=New-CimSession -ComputerName $r.host -Authentication Kerberos -SessionOption $option -OperationTimeoutSec 5
+        $computer=Get-CimInstance -CimSession $s -ClassName Win32_ComputerSystem -OperationTimeoutSec 5
+        $adapters=Get-CimInstance -CimSession $s -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -OperationTimeoutSec 5
+        if($computer.Name -ieq $r.machine -and $computer.PartOfDomain -and @($adapters|Where-Object {$_.IPAddress -contains $r.ip}).Count){$result.wmi='read-only'}
+    }catch{}finally{if($s){Remove-CimSession $s -ErrorAction SilentlyContinue}}
+}
+if($r.smb){
+    $result.smb='identity-required'
+    if($result.wmi -eq 'read-only' -or $result.winrm -in @('verified','read-only')){
+        $mapping=$false;$remote='\\'+$r.host+'\ADMIN$'
+        try{
+            $cmd=Get-Command New-SmbMapping
+            if(-not ($cmd.Parameters.ContainsKey('BlockNTLM') -and $cmd.Parameters.ContainsKey('RequirePrivacy') -and $cmd.Parameters.ContainsKey('RequireIntegrity'))){$result.smb='unsupported'}
+            elseif(@(Get-SmbMapping | Where-Object RemotePath -eq $remote).Count -or @(Get-SmbConnection | Where-Object {$_.ServerName -ieq $r.host -or $_.ServerName -ieq $r.machine -or $_.ServerName -eq $r.ip}).Count){$result.smb='existing-session'}
+            else{
+                $result.smb='denied'
+                New-SmbMapping -RemotePath $remote -Persistent:$false -BlockNTLM:$true -RequireIntegrity:$true -RequirePrivacy:$true | Out-Null
+                $mapping=$true
+                if((Get-Item -LiteralPath $remote).PSIsContainer){$result.smb='read-only'}
+            }
+        }catch{}finally{
+            if($mapping){try{Remove-SmbMapping -RemotePath $remote -Force -Confirm:$false}catch{$result.smb='unknown'}}
+        }
+    }
+}
+[Console]::WriteLine(($result|ConvertTo-Json -Compress))
+""";
+}

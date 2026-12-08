@@ -1,11 +1,27 @@
 param([string]$Url = 'http://127.0.0.1:5275', [string]$Key = $env:F5_ADMIN_KEY)
 $ErrorActionPreference = 'Stop'
 if (-not $Key) { throw 'F5_ADMIN_KEY missing' }
+$origin=[Uri]$Url
+if(-not $origin.IsAbsoluteUri -or $origin.Scheme -notin @('http','https') -or $origin.UserInfo -or $origin.Query -or $origin.Fragment -or $origin.AbsolutePath -ne '/') { throw 'Invalid smoke API origin' }
+Set-Variable -Name SmokeApiOrigin -Value $origin -Option ReadOnly -Scope Script
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
 function Call($Path, $Method = 'GET', $Token = $Key, $Body = $null) {
-    $p = @{Uri = "$Url$Path"; Method = $Method; Headers = @{Authorization="Bearer $Token"}; ErrorAction='Stop'}
+    if(-not $Path.StartsWith('/') -or $Path.StartsWith('//') -or $Path.Contains('\')) { throw 'Invalid smoke API route' }
+    $target=[Uri]::new($script:SmokeApiOrigin,$Path)
+    if($target.GetLeftPart([UriPartial]::Authority) -ne $script:SmokeApiOrigin.GetLeftPart([UriPartial]::Authority)) { throw 'Smoke API origin mismatch' }
+    $p = @{Uri = $target; Method = $Method; Headers = @{Authorization="Bearer $Token"}; ErrorAction='Stop'; MaximumRedirection=0}
     if ($null -ne $Body) { $p.ContentType = 'application/json'; $p.Body = ConvertTo-Json -InputObject $Body -Depth 10 -Compress }
-    Invoke-RestMethod @p
+    # Invoke-RestMethod can emit a JSON array as a single pipeline object.
+    # Enumerate it explicitly so Where-Object filters records, not the array.
+    # Keep route/method in CI logs, without tokens or request bodies.
+    Write-Host "[SMOKE] $Method $Path"
+    try { $response = Invoke-RestMethod @p }
+    catch {
+        if ($_.Exception.Response) { Write-Host "[SMOKE] HTTP $([int]$_.Exception.Response.StatusCode) $Method $Path" }
+        throw
+    }
+    if ($response -is [array]) { foreach ($item in $response) { Write-Output $item } }
+    else { Write-Output $response }
 }
 Assert ((Call '/api/health').status -eq 'ok') 'Health check failed'
 try { Call '/api/v1/admin/lan' 'GET' 'invalid'; throw 'LAN view leaked' } catch { if ([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
@@ -51,7 +67,10 @@ try {
     Call "$ap/jobs/$($j.id)/result" 'POST' $a.token $result | Out-Null
     Call "$ap/jobs/$($j.id)/result" 'POST' $a.token $result | Out-Null
     $v = (Call '/api/v1/admin/agents' | Where-Object id -eq $a.id)
-    Assert ($v.online -and $v.snapshot.devices[0].name -eq 'Test mouse' -and $v.jobs[-1].state -eq 'completed') 'State not saved'
+    Assert ($null -ne $v -and $v.id -eq $a.id) 'Fleet record missing'
+    Assert ($v.online -eq $true) 'Agent heartbeat not saved'
+    Assert ($v.snapshot.devices[0].name -eq 'Test mouse') 'Snapshot not saved'
+    Assert ($v.jobs[-1].id -eq $j.id -and $v.jobs[-1].state -eq 'completed' -and $v.jobs[-1].result -eq $result.summary) 'Job result not saved'
     $batch = '/api/v1/admin/jobs/batch'
     foreach ($invalid in @(@{agentIds=@($a.id);kind='shell'},@{agentIds=@($a.id);kind='rgb-pc';color='bad'})) {
         try { Call $batch 'POST' $Key $invalid; throw 'Invalid batch accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
@@ -109,8 +128,8 @@ try {
         $pkg = "$sp/jobs/$($update.job.id)/package"
         $sha = 'A' * 64
         $scenarioPath = "$sp/jobs/$($update.job.id)/scenario/$sha"
-        foreach ($url in @('http://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe','https://example.org/installer.exe','https://download01.logi.com/other.exe','https://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe?x=1')) {
-            try { Call $pkg 'POST' $a.serviceToken @{url=$url}; throw 'Invalid vendor source accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
+        foreach ($vendorUrl in @('http://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe','https://example.org/installer.exe','https://download01.logi.com/other.exe','https://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe?x=1')) {
+            try { Call $pkg 'POST' $a.serviceToken @{url=$vendorUrl}; throw 'Invalid vendor source accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
         }
         try { Call $pkg 'POST' $a.token @{url='https://example.org/installer.exe'}; throw 'Tray token accepted on package route' } catch { if ([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
         try { Call "$sp/jobs/00000000000000000000000000000000/package" 'POST' $a.serviceToken @{url='https://example.org/installer.exe'}; throw 'Package request accepted without job' } catch { if ([int]$_.Exception.Response.StatusCode -ne 404) { throw } }
@@ -180,6 +199,28 @@ if($Url.StartsWith('http://')) {
     try { Call $remote 'POST' $Key $body; throw 'Remote deployment accepted on HTTP' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
 }
 try { Call "/api/v1/admin/lan/approvals/$unknown/reviewed" 'POST' $Key; throw 'Unknown plan reviewed' } catch { if ([int]$_.Exception.Response.StatusCode -ne 409) { throw } }
+
+# Apex network: simulated heartbeat only, never start or restart a Windows service.
+$apexPc = Call '/api/v1/admin/agents' 'POST' $Key @{name='SMOKE-APEX';club='LAB'}
+try {
+    $sp="/api/v1/service/$($apexPc.id)"; $ap="/api/v1/agent/$($apexPc.id)"
+    $batch='/api/v1/admin/jobs/batch'
+    $body=@{agentIds=@($apexPc.id);kind='fix-apex-network';confirmNetwork=$true}
+    try { Call $batch 'POST' $Key @{agentIds=@($apexPc.id);kind='fix-apex-network'}; throw 'Network action without confirmation accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
+    Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9'} | Out-Null
+    $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'old-service') 'Old service accepted Apex network'
+    Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true} | Out-Null
+    $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'network-profile-not-ready') 'Unapproved profile accepted'
+    Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true;apexNetworkReady=$true} | Out-Null
+    $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'queued') 'Approved network job not queued'
+    $poll=Call "$ap/heartbeat" 'POST' $apexPc.token @{snapshot=$null}; Assert ($null -eq $poll.job) 'Privileged network job leaked to guest agent'
+    $poll=Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true}; Assert ($null -eq $poll.job) 'Revoked network profile received queued job'
+    $poll=Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true;apexNetworkReady=$true}
+    Assert ($poll.job.kind -eq 'fix-apex-network' -and $poll.job.id -eq $r[0].jobId) 'Apex network job mismatch'
+    Call "$sp/jobs/$($poll.job.id)/result" 'POST' $apexPc.serviceToken @{state='completed';summary='Mock only: service running'} | Out-Null
+    $view=Call '/api/v1/admin/agents' | Where-Object id -eq $apexPc.id
+    Assert ($view.jobs[-1].state -eq 'completed') 'Apex network result not saved'
+} finally { Call "/api/v1/admin/agents/$($apexPc.id)" 'DELETE' | Out-Null }
 
 # Restart jobs: simulate service heartbeats only; never invoke shutdown on CI.
 $restartPc = Call '/api/v1/admin/agents' 'POST' $Key @{name='SMOKE-RESTART';club='LAB'}

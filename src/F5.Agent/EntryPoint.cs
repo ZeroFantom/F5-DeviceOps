@@ -10,12 +10,20 @@ internal static class EntryPoint {
     internal static Func<Avalonia.Controls.Window>? WindowFactory;
     internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=factory;return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
+        if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();return 0;}
+        if(args is ["--guest-profile-self-test"])return GuestProfile.SelfTest();
         if(args is ["--migration-self-test"]){F5.Shared.DirectorySwap.SelfTest();return 0;}
-        if(args is ["--scenario-self-test"])return Automation.Program.RunMode(["--self-test"]);
+        if(args is ["--scenario-self-test"]){SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
         if(args is ["--local-operation",var kind])return LocalAdmin.Run(kind).GetAwaiter().GetResult();
-        if(args is ["--setup"])return Setup.Program.RunMode([]);
+        if(args is ["--setup"]){
+            // Managed station maintenance cannot be opened directly by a guest account.
+            var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
+            var registered=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","settings.json");
+            if(Directory.Exists(installed)||File.Exists(registered)){using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))return 3;}
+            return Setup.Program.RunMode([]);
+        }
         if(args is ["--managed-install",_])return Setup.Program.RunMode(args);
         if(args.Any(x=>x is not ("--tray" or "--managed")))return 2;
         Tray=args.Contains("--tray");Managed=args.Contains("--managed");

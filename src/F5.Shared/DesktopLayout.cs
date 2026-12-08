@@ -1,0 +1,59 @@
+namespace F5.Shared;
+
+public record DesktopIcon(string Key,int X,int Y);
+public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons);
+public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid);
+public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt);
+public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null);
+public record DesktopCaptureRequest(string SourceId);
+public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm);
+public record DesktopRepairRequest(string[] AgentIds,bool Confirm);
+public record DesktopTaskView(string Id,string AgentId,string Kind,string State,string? Summary,DateTimeOffset ExpiresAt);
+public record DesktopDashboard(DesktopLayoutProfile[] Profiles,DesktopTaskView[] Tasks);
+public static class DesktopLayout {
+    public static bool ValidKey(string? k)=>k is {Length:>0 and <=240}&&!k.Any(char.IsControl);
+    public static bool Valid(DesktopGrid? g)=>g!=null&&g.Width is >=100 and <=32768&&g.Height is >=100 and <=32768&&g.StepX is >=16 and <=1024&&g.StepY is >=16 and <=1024&&g.Icons is {Length:<=500}&&g.Icons.All(i=>i!=null&&ValidKey(i.Key)&&i.X>=0&&i.Y>=0&&i.X<g.Width&&i.Y<g.Height)&&g.Icons.Select(i=>i.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count()==g.Icons.Length;
+    // Keep proportional position in usable grid extents, use target's spacing and preserve other icons.
+    public static DesktopIcon[] Plan(DesktopGrid source,DesktopGrid target){
+        if(!Valid(source)||!Valid(target))throw new InvalidDataException("Invalid desktop grid");
+        int cols=Math.Max(1,target.Width/target.StepX),rows=Math.Max(1,target.Height/target.StepY);
+        var available=target.Icons.ToDictionary(i=>i.Key,StringComparer.OrdinalIgnoreCase);
+        var matched=source.Icons.Where(i=>available.ContainsKey(i.Key)).OrderBy(i=>i.X).ThenBy(i=>i.Y).ThenBy(i=>i.Key,StringComparer.OrdinalIgnoreCase).ToArray();
+        var moving=matched.Select(i=>i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var occupied=new HashSet<(int x,int y)>();
+        static int Cell(int p,int step,int count)=>Math.Clamp((int)Math.Round((double)p/step),0,count-1);
+        foreach(var i in target.Icons.Where(i=>!moving.Contains(i.Key)))occupied.Add((Cell(i.X,target.StepX,cols),Cell(i.Y,target.StepY,rows)));
+        if((long)cols*rows-occupied.Count<matched.Length)throw new InvalidOperationException("Недостаточно свободных ячеек рабочего стола.");
+        var result=new List<DesktopIcon>();
+        // Normalize to the actual usable extent, rather than raw resolution or absolute pixels.
+        static int Scale(int p,int srcSize,int srcStep,int count)=>Math.Clamp((int)Math.Round(Math.Clamp((double)p/Math.Max(1,srcSize-srcStep),0,1)*(count-1)),0,count-1);
+        foreach(var i in matched){
+            var x=Scale(i.X,source.Width,source.StepX,cols);var y=Scale(i.Y,source.Height,source.StepY,rows);
+            (int x,int y) chosen=(-1,-1);long best=long.MaxValue;
+            // Search nearest grid ring; stop once a later ring cannot improve squared distance.
+            for(int radius=0;radius<cols+rows;radius++){
+                for(int dx=-radius;dx<=radius;dx++){
+                    int dy=radius-Math.Abs(dx);
+                    foreach(var sign in dy==0?new[]{1}:new[]{-1,1}){
+                        var xx=x+dx;var yy=y+dy*sign;
+                        if(xx<0||xx>=cols||yy<0||yy>=rows||occupied.Contains((xx,yy)))continue;
+                        long dist=(long)dx*dx+(long)dy*dy;
+                        if(dist<best){best=dist;chosen=(xx,yy);}
+                    }
+                }
+                if(best!=long.MaxValue&&(long)(radius+1)*(radius+1)>2*best)break;
+            }
+            if(chosen.x<0)throw new InvalidOperationException("Нет свободной ячейки.");
+            occupied.Add(chosen);result.Add(new(i.Key,chosen.x*target.StepX,chosen.y*target.StepY));
+        }
+        return result.ToArray();
+    }
+    public static void SelfTest(){
+        var s=new DesktopGrid(1920,1040,80,80,[new("A",0,0),new("B",1760,880),new("C",80,0),new("Missing",160,0)]);
+        var t=new DesktopGrid(1280,680,100,100,[new("A",0,0),new("B",0,100),new("C",0,200),new("Extra",0,0)]);
+        var p=Plan(s,t);if(p.Length!=3||p.Select(i=>(i.X,i.Y)).Distinct().Count()!=3||p.Any(i=>i.X<0||i.X>1100||i.Y<0||i.Y>500||i.X==0&&i.Y==0)||p.Single(i=>i.Key=="B").X<900)throw new Exception("Desktop smaller grid mapping failed");
+        var large=new DesktopGrid(2560,1400,120,100,t.Icons);var q=Plan(s,large);if(q.Single(i=>i.Key=="B").X<=p.Single(i=>i.Key=="B").X)throw new Exception("Desktop larger grid mapping failed");
+        var bad=s with{Icons=[new("same",0,0),new("Same",1,1)]};if(Valid(bad))throw new Exception("Duplicate shell key accepted");
+        Console.WriteLine("PASS: desktop resolution/DPI grid adaptation, collision avoidance, missing icons and bounds");
+    }
+}
