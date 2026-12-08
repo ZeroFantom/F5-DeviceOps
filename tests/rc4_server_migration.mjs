@@ -64,7 +64,9 @@ try{
  assert.deepEqual((await service(pc)).websitePolicy.domains,['example.org']);
  await agent(pc,{snapshot:null},other.token,401);
  assert.equal((await agent(pc,{snapshot:null})).job.id,job.id);
- await call('agent/'+pc.id+'/jobs/'+job.id+'/result','POST',{state:'completed',summary:'Migration fixture'},pc.token,204);
+ await call('agent/'+pc.id+'/jobs/'+job.id+'/result','POST',{state:'completed',summary:'Migration fixture'},pc.token,200);
+ const completed=(await admin('agents')).find(x=>x.id===pc.id).jobs.find(x=>x.id===job.id);
+ assert.equal(completed.state,'completed');
  const updated=await admin('station-groups','POST',{confirm:true,revision:migrated.revision,groups:[{...group,tariffZone:'vip'}]});
  assert.equal(updated.groups[0].tariffZone,'vip');
  const creds={login:'migration-'+uuid().slice(0,8),password:'Fixture-'+uuid(),name:'Migration operator'};
