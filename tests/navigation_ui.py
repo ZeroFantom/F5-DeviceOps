@@ -413,7 +413,15 @@ try:
         page.set_viewport_size({'width':390,'height':844})
         page.locator('#navToggle').click()
         assert page.locator('#navToggle').get_attribute('aria-expanded')=='true'
+        data['lan']['hosts']=[
+            {'ip':'192.168.50.21','hostname':None,'lastSeen':now,'checkedAt':now,'reachable':True,'ports':['HTTP'],'deviceType':'cabinet-relay-candidate','deviceModel':'GKIoT GT1001 Ethernet to TTL','typeSource':'http-fingerprint'},
+            {'ip':'192.168.50.22','hostname':None,'lastSeen':now,'checkedAt':now,'reachable':True,'ports':['HTTP','IPP'],'deviceType':'printer','deviceModel':'Test printer','typeSource':'http-fingerprint'},
+            {'ip':'192.168.50.23','hostname':None,'lastSeen':now,'checkedAt':now,'reachable':True,'ports':['IPP','RAW 9100'],'deviceType':'printer-candidate','deviceModel':'Printer candidate','typeSource':'print-ports'}]
         page.locator('#navNetwork').click();page.locator('#lanPanel').wait_for()
+        page.locator('#lanPeripheralRows').get_by_text('GKIoT GT1001 Ethernet to TTL').wait_for()
+        assert page.locator('#lanPeripheralRows tr').count()==3
+        assert page.locator('#lanTotal').inner_text()=='0'
+        assert page.locator('#lanRows').get_by_text('192.168.50.21').count()==0
         assert page.locator('#navToggle').get_attribute('aria-expanded')=='false'
         assert page.locator('#mainNav').is_hidden()
         capture('network-mobile')

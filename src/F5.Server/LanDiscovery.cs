@@ -6,7 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 // Only directly attached private IPv4 networks. No remote login, credentials, or execution.
-sealed record LanHost(string Ip, string? Hostname, DateTimeOffset LastSeen, DateTimeOffset CheckedAt, bool Reachable, string[] Ports, string DeviceType="unknown", string NameSource="none", DateTimeOffset? TypeVerifiedAt=null);
+sealed record LanHost(string Ip, string? Hostname, DateTimeOffset LastSeen, DateTimeOffset CheckedAt, bool Reachable, string[] Ports, string DeviceType="unknown", string NameSource="none", DateTimeOffset? TypeVerifiedAt=null, string? DeviceModel=null, string? TypeSource=null);
 sealed record DeploymentApproval(string Id, string Ip, string Machine, string Club, string Channel, DateTimeOffset ApprovedAt, DateTimeOffset ExpiresAt, string State, string? AgentId = null, string? Detail = null);
 sealed record ApproveHost(string Ip,string Machine,string Club,string Channel);
 sealed record ApproveHostBatch(ApproveHost[] Hosts,bool Confirmed);
@@ -17,7 +17,7 @@ sealed class LanDiscovery : BackgroundService {
     readonly bool enabled; readonly HashSet<string> excluded; readonly SemaphoreSlim scanRequest=new(0,1);
     internal bool RequestScan(){if(!enabled)return false;try{scanRequest.Release();}catch(SemaphoreFullException){}return true;}
     string[] networks=[]; DateTimeOffset? lastCycle; string state="Ожидание";
-    static readonly (int Port,string Name)[] protocols=[(22,"SSH"),(135,"RPC / WMI"),(445,"SMB"),(5985,"WinRM HTTP"),(5986,"WinRM HTTPS"),(3389,"RDP")];
+    static readonly (int Port,string Name)[] protocols=[(22,"SSH"),(135,"RPC / WMI"),(445,"SMB"),(5985,"WinRM HTTP"),(5986,"WinRM HTTPS"),(3389,"RDP"),(80,"HTTP"),(631,"IPP"),(515,"LPD"),(9100,"RAW 9100")];
     public LanDiscovery(string dir,bool enabled){this.enabled=enabled;excluded=(Environment.GetEnvironmentVariable("F5_LAN_EXCLUDE_IPS")??"").Split([',',';',' ','\r','\n'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Where(s=>IPAddress.TryParse(s,out var a)&&a.AddressFamily==AddressFamily.InterNetwork).Select(s=>IPAddress.Parse(s).ToString()).ToHashSet(StringComparer.Ordinal);approvalFile=Path.Combine(dir,"lan-approvals.json");approvals=File.Exists(approvalFile)?JsonSerializer.Deserialize<List<DeploymentApproval>>(File.ReadAllText(approvalFile))??[]:[];for(int i=0;i<approvals.Count;i++)if(approvals[i].State=="running")approvals[i]=approvals[i] with{State="review",Detail="Сервер перезапущен во время установки; проверьте ПК."};if(File.Exists(approvalFile))Save();}
     static uint Number(IPAddress a){var b=a.GetAddressBytes();return ((uint)b[0]<<24)|((uint)b[1]<<16)|((uint)b[2]<<8)|b[3];}
     static IPAddress Address(uint n)=>new(new byte[]{(byte)(n>>24),(byte)(n>>16),(byte)(n>>8),(byte)n});
@@ -35,13 +35,15 @@ sealed class LanDiscovery : BackgroundService {
         string? netbios=null;if(ports.Contains("RPC / WMI")||ports.Contains("SMB")||ports.Contains("RDP"))netbios=await LanIdentity.NodeName(ip,stop);
         var name=dns??netbios;var source=dns!=null?"dns":netbios!=null?"netbios":"none";
         var type=LanIdentity.Classify(name,ports,netbios!=null);
+        var peripheral=await LanPeripheralIdentity.Probe(ip,name,ports,type,stop);
         var verified=previous?.TypeVerifiedAt;
-        if(previous!=null&&verified.HasValue&&now-verified.Value<TimeSpan.FromMinutes(10)&&dns!=null&&string.Equals(previous.Hostname,dns,StringComparison.OrdinalIgnoreCase)&&ports.SequenceEqual(previous.Ports)&&previous.DeviceType is "windows-workstation" or "windows-server")type=previous.DeviceType;else verified=null;
-        hosts[address]=new(address,name,now,now,true,ports,type,source,verified);
+        if(peripheral!=null){type=peripheral.Type;verified=peripheral.Source=="http-fingerprint"?DateTimeOffset.UtcNow:null;}
+        else if(previous!=null&&verified.HasValue&&now-verified.Value<TimeSpan.FromMinutes(10)&&dns!=null&&string.Equals(previous.Hostname,dns,StringComparison.OrdinalIgnoreCase)&&ports.SequenceEqual(previous.Ports)&&previous.DeviceType is "windows-workstation" or "windows-server")type=previous.DeviceType;else verified=null;
+        hosts[address]=new(address,name,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,true,ports,type,source,verified,peripheral?.Model,peripheral?.Source);
     }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){if(!enabled){lock(gate)state="Отключено";return;}while(!stoppingToken.IsCancellationRequested){try{var (nets,ips)=Targets();lock(gate){networks=nets;state=ips.Length==0?"Нет подходящей локальной сети":"Обновление";}var targets=ips.Select(x=>x.ToString()).ToHashSet();foreach(var k in hosts.Keys)if(!targets.Contains(k))hosts.TryRemove(k,out _);await Parallel.ForEachAsync(ips,new ParallelOptions{MaxDegreeOfParallelism=12,CancellationToken=stoppingToken},async (ip,ct)=>await Probe(ip,ct));foreach(var (k,v) in hosts)if(DateTimeOffset.UtcNow-v.LastSeen>TimeSpan.FromHours(24))hosts.TryRemove(k,out _);lock(gate){lastCycle=DateTimeOffset.UtcNow;state=ips.Length==0?"Нет подходящей локальной сети":"Наблюдение";}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception){lock(gate)state="Ошибка обнаружения; повтор в следующем цикле";}await scanRequest.WaitAsync(TimeSpan.FromSeconds(30),stoppingToken);}}
     static bool IsPc(LanHost h)=>h.DeviceType is "windows-candidate" or "windows-workstation";
-    internal void RecordType(string ip,string hostname,string type){if(type is not ("windows-workstation" or "windows-server"))return;if(hosts.TryGetValue(ip,out var h)&&h.Reachable&&h.NameSource=="dns"&&string.Equals(h.Hostname,hostname,StringComparison.OrdinalIgnoreCase)&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2))hosts.TryUpdate(ip,h with{DeviceType=type,TypeVerifiedAt=DateTimeOffset.UtcNow},h);}
+    internal void RecordType(string ip,string hostname,string type){if(type is not ("windows-workstation" or "windows-server"))return;if(hosts.TryGetValue(ip,out var h)&&IsPc(h)&&h.Reachable&&h.NameSource=="dns"&&string.Equals(h.Hostname,hostname,StringComparison.OrdinalIgnoreCase)&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2))hosts.TryUpdate(ip,h with{DeviceType=type,TypeVerifiedAt=DateTimeOffset.UtcNow},h);}
     internal LanHost? FreshHost(string ip)=>hosts.TryGetValue(ip,out var h)&&IsPc(h)&&h.NameSource=="dns"&&h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)?h:null;
     internal string[] SshCandidates()=>hosts.Values.Where(h=>IsPc(h)&&h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)&&h.Ports.Contains("SSH")).Select(h=>h.Ip).ToArray();
     public object View(){lock(gate){var now=DateTimeOffset.UtcNow;return new {enabled,state,networks,lastCycle,hosts=hosts.Values.OrderBy(x=>Number(IPAddress.Parse(x.Ip))).Select(x=>x with{Reachable=x.Reachable&&now-x.CheckedAt<TimeSpan.FromMinutes(2)}).ToArray(),approvals=approvals.Select(x=>x.State=="approved"&&x.ExpiresAt<=now?x with{State="expired"}:x).ToArray()};}}
