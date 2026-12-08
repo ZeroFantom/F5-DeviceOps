@@ -77,6 +77,7 @@ let switching=false;
 async function switchDraft(work){if(switching||busy)return;switching=true;try{if(await finishCurrent())await work();}finally{switching=false;}}
 by('studioClose').onclick=()=>switchDraft(()=>close());modal.addEventListener('cancel',e=>{e.preventDefault();void switchDraft(()=>close());});
 by('studioNew').onclick=()=>switchDraft(()=>resetDraft());
+by('openGraphStudio').onclick=()=>switchDraft(()=>document.dispatchEvent(new Event('f5-open-graph-studio')));
 persistButton.onclick=()=>flushDraft();
 by('studioReloadSaved').onclick=refreshSaved;
 by('studioOpenSaved').onclick=()=>{const chosen=savedSelect.value;if(!chosen)return;void switchDraft(async()=>{

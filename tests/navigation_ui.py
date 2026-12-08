@@ -64,6 +64,26 @@ try:
                 return route.fulfill(json=data[k])
             if k=='guest-scenario-catalog':
                 return route.fulfill(json={'revision':1,'maxSteps':4,'aiEnabled':True,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись','Воспроизведение'],'buttons':['Свойства']}]})
+            if k=='guest-scenario-graph-drafts':
+                graphs=data.setdefault('graphDrafts',{})
+                if route.request.method=='GET':
+                    return route.fulfill(json=list(graphs.values()))
+                body=route.request.post_data_json
+                old=graphs.get(body['key'])
+                if old and body['revision']!=old['revision']:
+                    return route.fulfill(status=409,json={'error':'Конфликт ревизии'})
+                row={**body,'revision':(old['revision'] if old else 0)+1,'name':body.get('name') or 'Звук · граф','description':body.get('description') or 'Автоматическое описание','autoName':not body.get('name'),'autoDescription':not body.get('description'),'createdAt':now,'updatedAt':now}
+                graphs[body['key']]=row
+                return route.fulfill(json=row)
+            if k=='guest-scenario-graph/validate':
+                data['lastGraph']=route.request.post_data_json
+                return route.fulfill(json={'valid':True,'longestActions':1,'longestTimeoutMs':5000})
+            if k=='guest-scenario-graph/simulate':
+                body=route.request.post_data_json
+                obs=body['observations']
+                if not obs:
+                    return route.fulfill(json={'state':'awaiting-observation','waitingFor':body['graph']['entry'],'trace':[],'actionCount':0,'timeoutBudgetMs':0})
+                return route.fulfill(json={'state':'success','waitingFor':None,'trace':[{'nodeId':obs[0]['nodeId'],'outcome':obs[0]['outcome']}],'actionCount':1,'timeoutBudgetMs':5000})
             if k=='guest-scenario-drafts':
                 drafts=data.setdefault('editableDrafts',{})
                 if route.request.method=='GET':
@@ -268,6 +288,35 @@ try:
         assert page.locator('#studioNodes button').count()==3
         page.locator('#studioDraftLibrary > summary').click()
         capture('scenario-studio-desktop')
+        page.locator('#openGraphStudio').click()
+        page.locator('#graphStudio').wait_for()
+        page.locator('#graphPalette [data-kind=action]').click()
+        page.locator('#graphPalette [data-kind=end]').click()
+        action=page.locator('#graphNodes [data-kind=action]')
+        end=page.locator('#graphNodes [data-kind=end]')
+        for port in ['next','onFailure','onTimeout']:
+            action.locator('[data-port="'+port+'"]').click()
+            end.locator('.graph-in').click()
+        assert page.locator('#graphPaths path').count()==3
+        page.locator('#graphName').fill('Граф проверки')
+        page.locator('#graphPersist').click()
+        page.wait_for_function("document.getElementById('graphSaveState').dataset.state==='ok'")
+        row=next(x for x in data['graphDrafts'].values() if x['name']=='Граф проверки')
+        assert len(row['positions'])==2
+        page.locator('#graphNew').click()
+        page.locator('#graphNodes .graph-card').first.wait_for(state='detached')
+        page.locator('#graphSaved').select_option(row['key'])
+        page.locator('#graphOpenSaved').click()
+        page.wait_for_function("document.getElementById('graphName').value==='Граф проверки'")
+        assert page.locator('#graphPaths path').count()==3
+        page.locator('#graphValidate').click()
+        page.locator('#graphSimStart').wait_for()
+        page.locator('#graphSimStart').click()
+        page.locator('#graphSimulation').get_by_role('button',name='Успех').click()
+        page.locator('#graphSimulation').get_by_text('Симуляция: успех').wait_for()
+        capture('scenario-graph-desktop')
+        page.locator('#graphClose').click()
+        page.locator('#graphStudio').wait_for(state='hidden')
         page.locator('#studioClose').click()
         page.locator('#scenarioStudio').wait_for(state='hidden')
         page.locator('#guestScenarioRefresh').click()
