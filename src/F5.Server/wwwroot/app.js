@@ -518,7 +518,7 @@ function setAdminSession(data){
  const expires=Date.parse(data.expiresAt);if(!Number.isFinite(expires)||expires<=Date.now())throw Error('Сессия истекла');
  key=data.token;sessionExpiry=expires;clearTimeout(sessionTimer);sessionTimer=setTimeout(expireAdminSession,Math.max(0,expires-Date.now()));
 }
-function expireAdminSession(){if(!key)return;clearAdminUi();$('error').textContent='Сессия истекла. Введите ключ сервера для входа.';}
+function expireAdminSession(){if(!key)return;clearAdminUi();$('error').textContent='Сессия истекла. Войдите в аккаунт снова.';}
 async function restoreAdminSession(){
  const attempt=++authAttempt;$('connect').disabled=true;
  try{const r=await fetch('/api/v1/admin/session',{headers:{'X-F5-Session':'restore'},cache:'no-store'});if(attempt!==authAttempt||!r.ok)return;const data=await r.json();if(attempt!==authAttempt)return;setAdminSession(data);await refresh();}
@@ -526,9 +526,9 @@ async function restoreAdminSession(){
  finally{$('connect').disabled=false;}
 }
 async function loginAdminSession(){
- const secret=$('adminKey').value.trim();$('adminKey').value='';$('error').textContent='';if(!secret)return;
+ const login=$('accountLogin').value.trim();const secret=$('adminKey').value;$('adminKey').value='';$('error').textContent='';if(!secret)return;
  const attempt=++authAttempt;$('connect').disabled=true;
- try{const r=await fetch('/api/v1/admin/session',{method:'POST',headers:{Authorization:'Bearer '+secret},cache:'no-store'});if(attempt!==authAttempt)return;if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();if(attempt!==authAttempt)return;setAdminSession(data);await refresh();}
+ try{const r=await fetch(login?'/api/v1/auth/session':'/api/v1/admin/session',login?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login,password:secret}),cache:'no-store'}:{method:'POST',headers:{Authorization:'Bearer '+secret.trim()},cache:'no-store'});if(attempt!==authAttempt)return;if(!r.ok)throw Error('HTTP '+r.status);const data=await r.json();if(attempt!==authAttempt)return;setAdminSession(data);await refresh();}
  catch(e){if(attempt===authAttempt)$('error').textContent=e.message;}
  finally{$('connect').disabled=false;}
 }

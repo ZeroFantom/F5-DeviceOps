@@ -1,0 +1,67 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+// All accounts have exactly the same privileges. Telegram IDs are verified by TelegramClub.
+internal sealed class AdminAccounts {
+    internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId);
+    internal sealed record Credentials(string Login,string Password,string? Name=null);
+    readonly object gate=new();
+    readonly string file;
+    Account[] rows;
+    readonly Dictionary<string,int> attempts=new(StringComparer.Ordinal);
+    DateTimeOffset window=DateTimeOffset.UtcNow;
+    int totalAttempts;
+    const int Iterations=600_000;
+    static readonly byte[] DummySalt=new byte[32];
+    internal AdminAccounts(string dataDir){
+        file=Path.Combine(dataDir,"admin-accounts.json");
+        rows=File.Exists(file)?JsonSerializer.Deserialize<Account[]>(File.ReadAllText(file))??throw new InvalidDataException("Нет данных аккаунтов."): [];
+    }
+    static string? Normalize(string? login)=>login!=null&&Regex.IsMatch(login,@"\A[A-Za-z0-9_.-]{3,48}\z")?login.ToLowerInvariant():null;
+    static bool ValidPassword(string? password)=>password!=null&&password.Length is >=12 and <=128;
+    static byte[] Hash(string password,byte[] salt)=>Rfc2898DeriveBytes.Pbkdf2(password,salt,Iterations,HashAlgorithmName.SHA256,32);
+    internal bool AllowAttempt(HttpContext ctx){
+        var source=ctx.Connection.RemoteIpAddress?.ToString()??"unknown";
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            if(now-window>=TimeSpan.FromMinutes(1)){attempts.Clear();totalAttempts=0;window=now;}
+            if(totalAttempts>=60||attempts.GetValueOrDefault(source)>=10)return false;
+            attempts[source]=attempts.GetValueOrDefault(source)+1;totalAttempts++;return true;
+        }
+    }
+    void Save(Account[] next){
+        var temp=file+".tmp";
+        using(var stream=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,next);stream.Flush(true);}
+        File.Move(temp,file,true);rows=next;
+    }
+    internal Account? FindTelegram(long id){lock(gate)return rows.FirstOrDefault(x=>x.TelegramId==id);}
+    internal Account? Authenticate(Credentials? input){
+        var login=Normalize(input?.Login);
+        if(login==null||input==null||!ValidPassword(input.Password))return null;
+        Account? account;lock(gate)account=rows.FirstOrDefault(x=>x.Login==login);
+        var actual=Hash(input.Password,account==null?DummySalt:Convert.FromHexString(account.Salt));
+        return account!=null&&CryptographicOperations.FixedTimeEquals(actual,Convert.FromHexString(account.Hash))?account:null;
+    }
+    internal Account? Create(Credentials? input,long? telegramId=null){
+        var login=Normalize(input?.Login);var name=input?.Name?.Trim();
+        if(login==null||input==null||!ValidPassword(input.Password)||name==null||name.Length is <1 or >80)return null;
+        var salt=RandomNumberGenerator.GetBytes(32);
+        var account=new Account(Guid.NewGuid().ToString("N"),login,name,Convert.ToHexString(salt),Convert.ToHexString(Hash(input.Password,salt)),telegramId);
+        lock(gate){
+            if(rows.Length>=100||rows.Any(x=>x.Login==login||telegramId!=null&&x.TelegramId==telegramId))return null;
+            Save([..rows,account]);return account;
+        }
+    }
+    internal Account? Link(Credentials? input,long telegramId){
+        var account=Authenticate(input);if(account==null)return null;
+        lock(gate){
+            var current=rows.FirstOrDefault(x=>x.Id==account.Id);
+            if(current==null||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.TelegramId==telegramId&&x.Id!=current.Id))return null;
+            if(current.TelegramId==telegramId)return current;
+            var linked=current with{TelegramId=telegramId};
+            Save(rows.Select(x=>x.Id==linked.Id?linked:x).ToArray());return linked;
+        }
+    }
+    internal object[] List(){lock(gate)return rows.Select(x=>(object)new{x.Id,x.Login,x.Name,x.TelegramId,role="admin"}).ToArray();}
+}
