@@ -104,7 +104,7 @@ var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataPro
 assets.Nas=clubStorage;assets.Audit=events.Audit;
 ClubStorage.Map(admin,clubStorage,operations,store);
 var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
-TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live);
+TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic);
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverHealthAlerts(store,hardware,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram health worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverEquipmentAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram equipment worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverNotices(store,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram notification worker stopped");}});});

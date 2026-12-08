@@ -25,7 +25,7 @@ try:
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[]},
               'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],
-              'server-club':{'name':None,'conflict':False,'existingClubs':[]},'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
+              'server-club':{'name':None,'conflict':False,'existingClubs':[]},'network-traffic':[],'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
         session={'active':False}
         def api(route):
             path=route.request.url.split('?')[0]
@@ -89,13 +89,15 @@ try:
         assert page.locator('#newClubChoice').count()==0
         page.locator('#enroll').evaluate('(d)=>d.close()')
 
-        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
+        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
             page.locator('#'+screen).wait_for()
             for other in screens.values():
                 if other!=screen: assert page.locator('#'+other).is_hidden(),(screen,other)
             assert page.locator('#'+nav).get_attribute('aria-current')=='page'
+        page.locator('#navTraffic').click();page.locator('#trafficPanel').wait_for()
+        page.wait_for_function("document.getElementById('trafficCount').textContent==='0 / 0'")
         page.locator('#navWebRules').click()
         page.locator('#webRulesList').get_by_text('Казино',exact=True).wait_for()
         page.locator('#webRulesNew').click();page.locator('#webRulesDialog').wait_for();page.locator('#webRulesCancel').click()

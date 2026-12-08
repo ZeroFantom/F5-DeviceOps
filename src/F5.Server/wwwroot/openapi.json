@@ -3254,6 +3254,42 @@
           }
         }
       }
+    },
+    "/api/v1/admin/network-traffic": {
+      "get": {
+        "summary": "Сводка скорости зарегистрированных ПК, Мбит/с",
+        "responses": {
+          "200": {
+            "description": "Сетевые измерения"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/network-traffic/{id}": {
+      "get": {
+        "summary": "Трафик станции, приложения, IP и история",
+        "responses": {
+          "200": {
+            "description": "Измерения"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/network-traffic": {
+      "post": {
+        "summary": "Отправка сетевой телеметрии от службы",
+        "responses": {
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "429": {
+            "description": "Слишком частые измерения"
+          }
+        }
+      }
     }
   },
   "components": {
