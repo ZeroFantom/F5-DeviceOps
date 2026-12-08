@@ -38,6 +38,16 @@ try:
         assert page.locator('#logout').is_hidden()
         page.locator('#adminKey').fill('demo');page.locator('#connect').click()
         page.locator('#stationPanel').wait_for()
+        assert page.locator('#fleetConnectionChart svg').count()==1
+        page.evaluate("""()=>{const r=document.getElementById('rows');for(let i=0;i<32;i++){const tr=document.createElement('tr');for(let j=0;j<9;j++){const td=document.createElement('td');td.textContent='item '+i;tr.append(td)}r.append(tr)}}""")
+        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
+        tools=page.locator('#rows').locator('xpath=ancestor::table/parent::div/following-sibling::div[contains(@class,\"list-tools\")][1]')
+        tools.get_by_role('button',name='Далее').click()
+        assert page.locator('#rows tr:not(.page-off)').count()==7
+        tools.get_by_role('button',name='Назад').click()
+        assert page.locator('#rows tr:not(.page-off)').count()==25
+        page.locator('#rows').locator('xpath=ancestor::table/parent::div/preceding-sibling::div[contains(@class,\"list-view-tools\")][1]').get_by_role('button',name='Карточки').click()
+        assert page.locator('table.table-card-view #rows').count()==1
         assert page.locator('#storageDialog').is_hidden()
         assert page.locator('#hardwarePanel').is_hidden()
         assert page.locator('#logout').is_visible()

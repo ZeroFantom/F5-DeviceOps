@@ -110,6 +110,9 @@ jobs:
         run: |
           node --check src/F5.Server/wwwroot/app.js
           node --check src/F5.Server/wwwroot/realtime.js
+          node --check src/F5.Server/wwwroot/visuals.js
+          node tests/visuals.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Visualization geometry failed' }
           node --check src/F5.Server/wwwroot/telegram-admin.js
           node --check src/F5.Server/wwwroot/telegram/mini.js
           node tests/realtime_client.cjs

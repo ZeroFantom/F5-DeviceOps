@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict');
+const {smoothPath,segments}=require('../src/F5.Server/wwwroot/visuals.js');
+const p=[{x:0,y:8},{x:1,y:2},{x:3,y:9},{x:4,y:9}];
+const path=smoothPath(p);assert(path.startsWith('M 0 8 C '));
+const edges=path.split(' C ').slice(1);assert.equal(edges.length,3);
+edges.forEach((v,i)=>{const n=v.split(' ').map(Number),lo=Math.min(p[i].y,p[i+1].y),hi=Math.max(p[i].y,p[i+1].y);assert(n.every(Number.isFinite));assert(n[1]>=lo&&n[1]<=hi&&n[3]>=lo&&n[3]<=hi);});
+const at=t=>new Date(t).toISOString(),data=[{at:at(1000),v:4},{at:at(2000),v:null},{at:at(3000),v:6},{at:at(400000),v:5},{at:at(500000),v:0}];
+assert.deepEqual(segments(data,'v',0,600000).map(s=>s.map(p=>p.value)),[[4],[6],[5,0]]);
+assert.equal(smoothPath([]),'');assert.equal(smoothPath([{x:1,y:2}]),'M 1 2');
+console.log('PASS: monotone smooth curves, missing data gaps and actual zero measurements');
