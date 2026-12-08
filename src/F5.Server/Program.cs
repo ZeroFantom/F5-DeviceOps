@@ -7,6 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
+if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
 if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync();return;}
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
@@ -82,6 +83,7 @@ builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanD
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 var app = builder.Build();
+var workerDiagnostics = new WorkerDiagnostics(app.Logger, events.Audit);
 app.Use((HttpContext ctx, RequestDelegate next) => ApiDiagnostics.InvokeAsync(ctx, next, app.Logger));
 app.Use(async (ctx, next) => {
     if (!ctx.Request.IsHttps && (ctx.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip))) { ctx.Response.StatusCode = 403; await ctx.Response.WriteAsync("HTTPS required"); return; }
@@ -108,6 +110,7 @@ app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
+admin.MapGet("/diagnostics/workers", () => Results.Ok(workerDiagnostics.Snapshot()));
 admin.MapGet("/session",(HttpContext ctx)=>adminSessions.Restore(ctx));
 admin.MapPost("/session",(HttpContext ctx)=>adminSessions.Login(ctx,Bearer(ctx)));
 admin.MapDelete("/session",(HttpContext ctx)=>adminSessions.Logout(ctx,Bearer(ctx)));
@@ -175,10 +178,10 @@ admin.MapPost("/accounts/{id}/unlink-telegram",async Task<IResult>(HttpContext c
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     return await telegram.UnlinkAccount(id,adminSessions,ctx.RequestAborted);
 });
-app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverHealthAlerts(store,hardware,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram health worker stopped");}});});
-app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverGuestAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram guest ticket worker stopped");}});});
-app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverEquipmentAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram equipment worker stopped");}});});
-app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverNotices(store,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram notification worker stopped");}});});
+workerDiagnostics.Register(app.Lifetime, "telegram-health", ct => telegram.DeliverHealthAlerts(store,hardware,database,events,ct));
+workerDiagnostics.Register(app.Lifetime, "telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
+workerDiagnostics.Register(app.Lifetime, "telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
+workerDiagnostics.Register(app.Lifetime, "telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
@@ -317,7 +320,7 @@ admin.MapPost("/jobs/batch", (BatchJob req) => {
 admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
 var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);
-app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await stationTransfers.Cleanup(app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}});});
+workerDiagnostics.Register(app.Lifetime, "station-transfer-cleanup", ct => stationTransfers.Cleanup(ct));
 var desktopLayouts=new DesktopLayouts(store,signals,database);desktopLayouts.Map(admin,agent,Bearer);
 agent.MapPost("/admin-pin/verify",(HttpContext ctx,string id,AdminPinAttempt req)=>store.Auth(id,Bearer(ctx))?store.VerifyPin(id,req.Pin):Results.Unauthorized());
 guestLanRooms.Map(admin,agent,Bearer);
@@ -389,8 +392,20 @@ admin.MapPost("/guest-support/{id}/ai-profile",(string id,AiTuningRequest req)=>
     var pc=store.Views().FirstOrDefault(a=>a.Id==id);if(pc==null)return Results.NotFound();if(!req.Confirm)return Results.BadRequest();
     try{var result=aiTuning.Change(pc,req);signals.Wake(id,false);return Results.Ok(result);}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
 });
-app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{using var timer=new PeriodicTimer(TimeSpan.FromMinutes(10));do{foreach(var pc in store.Views().Where(a=>a.ServiceOnline&&guestSupport.State(a.Id).Enabled)){try{if(aiTuning.Review(pc))signals.Wake(pc.Id,false);}catch{events.Audit("ai profile review failed");}}}while(await timer.WaitForNextTickAsync(app.Lifetime.ApplicationStopping));}catch(OperationCanceledException){}catch{events.Audit("ai profile worker stopped");}});});
-app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await guestSupport.Run(app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("guest knowledge refresh stopped");}});});
+workerDiagnostics.Register(app.Lifetime, "ai-profile", async ct =>
+{
+    using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
+    do
+    {
+        foreach (var pc in store.Views().Where(a => a.ServiceOnline && guestSupport.State(a.Id).Enabled))
+        {
+            ct.ThrowIfCancellationRequested();
+            try { if (aiTuning.Review(pc)) signals.Wake(pc.Id, false); }
+            catch (Exception e) { workerDiagnostics.Report("ai-profile", e); }
+        }
+    } while (await timer.WaitForNextTickAsync(ct));
+});
+workerDiagnostics.Register(app.Lifetime, "guest-knowledge", ct => guestSupport.Run(ct));
 agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():events.Append(id,"agent",batch)?Results.NoContent():Results.BadRequest());
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();

@@ -6514,6 +6514,777 @@
           }
         }
       }
+    },
+    "/api/v1/admin/diagnostics/workers": {
+      "get": {
+        "summary": "Диагностика фоновых задач сервера",
+        "description": "Состояния семи зарегистрированных задач, число отказов с запуска, последний код и рекомендации. Не подтверждает состояние внешних зависимостей. Без автоматического повтора после терминального отказа.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Массив состояний задач",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "registered",
+                          "running",
+                          "failed",
+                          "stopped"
+                        ]
+                      },
+                      "changedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "failureCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "lastFailureAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "lastCode": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "recommendation": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется административная авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/bootstrap": {
+      "get": {
+        "summary": "Состояние первичной регистрации",
+        "description": "Готовность, настроенный origin, профиль и незавершённые заявки. Требуется администратор.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Текущая конфигурация и заявки"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/bootstrap/defaults": {
+      "post": {
+        "summary": "Настроить профиль регистрации",
+        "description": "Проверяет клуб, отдельные имена пользователей, публичные ключи выпуска и SSH. Сохраняет профиль и очищает ожидающие заявки.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "club": {
+                    "type": "string"
+                  },
+                  "agentUser": {
+                    "type": "string"
+                  },
+                  "releasePublicKey": {
+                    "type": "string"
+                  },
+                  "ssh": {
+                    "type": "object",
+                    "description": "SshProfile; см. BOOTSTRAP.md и SshManagement.cs"
+                  }
+                },
+                "required": [
+                  "club",
+                  "agentUser",
+                  "releasePublicKey",
+                  "ssh"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "400": {
+            "description": "Профиль не принят"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/bootstrap/approve": {
+      "post": {
+        "summary": "Одобрить заявку регистрации",
+        "description": "Сопоставляет код с ID заявки, регистрирует станцию и создаёт зашифрованный grant. Не записывать код в лог.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Одобрено"
+          },
+          "400": {
+            "description": "Код не соответствует заявке"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "Заявка отсутствует или конфликт регистрации"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/bootstrap/reject": {
+      "post": {
+        "summary": "Отклонить ожидающую заявку",
+        "description": "Удаляет только заявку pending.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Отклонено"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Ожидающая заявка не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/bootstrap/hello": {
+      "post": {
+        "summary": "Запрос первичного подключения",
+        "description": "Только HTTPS и допустимый локальный адрес; версия должна совпасть с сервером. Возвращает pending либо зашифрованный grant по ранее одобренной заявке; заявки ограничены по времени и количеству.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "machine": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "machine",
+                  "version"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "BootstrapReply"
+          },
+          "400": {
+            "description": "Некорректная заявка"
+          },
+          "403": {
+            "description": "Недопустимый источник"
+          },
+          "409": {
+            "description": "Не готово или конфликт"
+          },
+          "429": {
+            "description": "Лимит заявок"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/transfer/list": {
+      "post": {
+        "summary": "Список доступных станций и передач",
+        "description": "Только онлайн-станции своего клуба с поддержкой инструментов и настроенным PIN; возвращает передачи участника.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID станции"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "description": "Действующая PIN-сессия администратора станции; не журналировать."
+                  }
+                },
+                "required": [
+                  "session"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TransferList"
+          },
+          "403": {
+            "description": "Недопустимый токен станции, PIN-сессия или роль участника"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/transfer/offer": {
+      "post": {
+        "summary": "Предложить передачу файла",
+        "description": "До 16 МиБ, только другая станция того же клуба. Предложение действует 10 минут; требуется отдельное принятие.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID станции"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "description": "Действующая PIN-сессия администратора станции; не журналировать."
+                  },
+                  "targetId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16777216
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "session",
+                  "targetId",
+                  "name",
+                  "size",
+                  "sha256"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TransferView"
+          },
+          "400": {
+            "description": "Неверный файл или параметры"
+          },
+          "403": {
+            "description": "Недопустимый токен станции, PIN-сессия или роль участника"
+          },
+          "409": {
+            "description": "Станция недоступна"
+          },
+          "429": {
+            "description": "Лимит предложений"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/transfer/accept": {
+      "post": {
+        "summary": "Принять предложение",
+        "description": "Только получатель; резервируется память в пределах общего лимита 64 МиБ.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID станции"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "description": "Действующая PIN-сессия администратора станции; не журналировать."
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "session",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TransferView"
+          },
+          "403": {
+            "description": "Недопустимый токен станции, PIN-сессия или роль участника"
+          },
+          "404": {
+            "description": "Передача отсутствует"
+          },
+          "409": {
+            "description": "Неверное состояние"
+          },
+          "429": {
+            "description": "Лимит памяти"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/transfer/cancel": {
+      "post": {
+        "summary": "Отменить передачу",
+        "description": "Участник может отменить незавершённую передачу. Буфер очищается.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID станции"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "description": "Действующая PIN-сессия администратора станции; не журналировать."
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "session",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Отменено"
+          },
+          "403": {
+            "description": "Недопустимый токен станции, PIN-сессия или роль участника"
+          },
+          "404": {
+            "description": "Передача отсутствует"
+          },
+          "409": {
+            "description": "Передача завершена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/transfer/upload": {
+      "post": {
+        "summary": "Загрузить очередной фрагмент",
+        "description": "Только отправитель, последовательно по offset, фрагмент до 128 КиБ после декодирования base64; SHA-256 проверяется в конце.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID станции"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "description": "Действующая PIN-сессия администратора станции; не журналировать."
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "data": {
+                    "type": "string",
+                    "contentEncoding": "base64"
+                  }
+                },
+                "required": [
+                  "session",
+                  "id",
+                  "offset",
+                  "data"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TransferView"
+          },
+          "400": {
+            "description": "Неверные данные или SHA-256"
+          },
+          "403": {
+            "description": "Недопустимый токен станции, PIN-сессия или роль участника"
+          },
+          "404": {
+            "description": "Передача отсутствует"
+          },
+          "409": {
+            "description": "Неверный offset или состояние"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/transfer/read": {
+      "post": {
+        "summary": "Прочитать фрагмент готовой передачи",
+        "description": "Только получатель; offset в пределах файла. Ответ содержит offset и base64 data.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID станции"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "description": "Действующая PIN-сессия администратора станции; не журналировать."
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "session",
+                  "id",
+                  "offset"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TransferChunk"
+          },
+          "403": {
+            "description": "Недопустимый токен станции, PIN-сессия или роль участника"
+          },
+          "404": {
+            "description": "Передача отсутствует"
+          },
+          "409": {
+            "description": "Неверный offset или состояние"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/transfer/receipt": {
+      "post": {
+        "summary": "Подтвердить получение",
+        "description": "Только получатель, с совпадающим SHA-256. Повтор подтверждения completed допустим пока запись существует.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID станции"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "description": "Действующая PIN-сессия администратора станции; не журналировать."
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "session",
+                  "id",
+                  "sha256"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Получение подтверждено"
+          },
+          "400": {
+            "description": "Неверный SHA-256"
+          },
+          "403": {
+            "description": "Недопустимый токен станции, PIN-сессия или роль участника"
+          },
+          "404": {
+            "description": "Передача отсутствует"
+          },
+          "409": {
+            "description": "Неверное состояние"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
     }
   },
   "components": {
