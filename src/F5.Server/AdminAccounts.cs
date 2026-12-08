@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 // All accounts have exactly the same privileges. Telegram IDs are verified by TelegramClub.
 internal sealed class AdminAccounts {
-    internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId);
+    internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId,bool Disabled=false);
     internal sealed record Credentials(string Login,string Password,string? Name=null);
     readonly object gate=new();
     readonly string file;
@@ -35,13 +35,13 @@ internal sealed class AdminAccounts {
         using(var stream=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,next);stream.Flush(true);}
         File.Move(temp,file,true);rows=next;
     }
-    internal Account? FindTelegram(long id){lock(gate)return rows.FirstOrDefault(x=>x.TelegramId==id);}
+    internal Account? FindTelegram(long id){lock(gate)return rows.FirstOrDefault(x=>x.TelegramId==id&&!x.Disabled);}
     internal Account? Authenticate(Credentials? input){
         var login=Normalize(input?.Login);
         if(login==null||input==null||!ValidPassword(input.Password))return null;
         Account? account;lock(gate)account=rows.FirstOrDefault(x=>x.Login==login);
         var actual=Hash(input.Password,account==null?DummySalt:Convert.FromHexString(account.Salt));
-        return account!=null&&CryptographicOperations.FixedTimeEquals(actual,Convert.FromHexString(account.Hash))?account:null;
+        return account!=null&&!account.Disabled&&CryptographicOperations.FixedTimeEquals(actual,Convert.FromHexString(account.Hash))?account:null;
     }
     internal Account? Create(Credentials? input,long? telegramId=null){
         var login=Normalize(input?.Login);var name=input?.Name?.Trim();
@@ -57,11 +57,19 @@ internal sealed class AdminAccounts {
         var account=Authenticate(input);if(account==null)return null;
         lock(gate){
             var current=rows.FirstOrDefault(x=>x.Id==account.Id);
-            if(current==null||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.TelegramId==telegramId&&x.Id!=current.Id))return null;
+            if(current==null||current.Disabled||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.TelegramId==telegramId&&x.Id!=current.Id))return null;
             if(current.TelegramId==telegramId)return current;
             var linked=current with{TelegramId=telegramId};
             Save(rows.Select(x=>x.Id==linked.Id?linked:x).ToArray());return linked;
         }
     }
-    internal object[] List(){lock(gate)return rows.Select(x=>(object)new{x.Id,x.Login,x.Name,x.TelegramId,role="admin"}).ToArray();}
+    internal bool IsActive(string id){lock(gate)return rows.Any(x=>x.Id==id&&!x.Disabled);}
+    internal bool SetEnabled(string id,bool enabled){
+        lock(gate){
+            var account=rows.FirstOrDefault(x=>x.Id==id);if(account==null)return false;
+            if(account.Disabled==!enabled)return true;
+            Save(rows.Select(x=>x.Id==id?x with{Disabled=!enabled}:x).ToArray());return true;
+        }
+    }
+    internal object[] List(){lock(gate)return rows.Select(x=>(object)new{x.Id,x.Login,x.Name,x.TelegramId,enabled=!x.Disabled,role="admin"}).ToArray();}
 }

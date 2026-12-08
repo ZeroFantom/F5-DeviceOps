@@ -33,7 +33,20 @@ async function load(){if(!authenticated)return;const session=typeof key==='undef
  }catch(e){notice(e.message)}}
 node('tgRefresh').onclick=load;
 node('tgSave').onclick=async()=>{if(busy)return;busy=true;node('tgSave').disabled=true;node('tgProgress').hidden=false;try{const users=node('tgUsers').value.split(/[\s,;]+/).filter(Boolean).map(Number);if(users.some(x=>!Number.isSafeInteger(x)||x<=0))throw Error('Введите числовые Telegram ID');notice('Проверка токена и настройка меню Telegram…');const r=await api('/telegram','POST',{club:typeof serverClub!=='undefined'?serverClub.name||'':node('tgClub').value.trim(),baseUrl:node('tgUrl').value.trim(),token:node('tgToken').value.trim(),userIds:users});notice('Бот @'+r.username+' подключён. Откройте его меню F5 Control.');await load()}catch(e){notice(e.message)}finally{node('tgToken').value='';busy=false;node('tgSave').disabled=false;node('tgProgress').hidden=true}};
-function clearTelegramAdmin(){closeEmployees();closeHealth();closeEquipment();node('tgToken').value='';node('tgUsers').value='';node('tgList').replaceChildren();node('tgClub').value='';node('tgUrl').value=''}
+async function loadAccounts(){
+ const session=typeof key==='undefined'?null:key;if(!authenticated)return;
+ const root=node('tgAccountRows');try{
+ const rows=await api('/accounts');if(!authenticated||(session!==null&&key!==session)||node('tgAccountPanel').hidden)return;
+ root.replaceChildren();
+ if(!rows.length)root.append(make('p','Аккаунтов пока нет.'));
+ for(const a of rows){const row=make('article');row.className='tg-employee';const line=make('div');line.className='inline';line.append(make('strong',a.name),make('span',a.login+' · '+(a.enabled?'Активен':'Заблокирован')),make('span',a.telegramId?'Telegram: '+a.telegramId:'Telegram не привязан'));const button=make('button',a.enabled?'Заблокировать':'Восстановить');button.className='secondary';button.onclick=async()=>{if(!confirm((a.enabled?'Заблокировать аккаунт и завершить все его сессии?':'Восстановить доступ аккаунта?')))return;button.disabled=true;try{await api('/accounts/'+encodeURIComponent(a.id)+(a.enabled?'':'/enable'),a.enabled?'DELETE':'POST');await loadAccounts();}catch(e){node('tgAccountNotice').textContent=e.message;}finally{button.disabled=false;}};line.append(button);row.append(line);root.append(row);}
+ }catch(e){node('tgAccountNotice').textContent=e.message;}
+}
+function closeAccounts(){node('tgAccountPanel').hidden=true;node('tgAccountRows').replaceChildren();node('tgAccountName').value='';node('tgAccountLogin').value='';node('tgAccountPassword').value='';node('tgAccountNotice').textContent='';}
+node('tgAccountManage').onclick=()=>{node('tgAccountPanel').hidden=false;node('tgAccountNotice').textContent='';loadAccounts();};
+node('tgAccountClose').onclick=closeAccounts;
+node('tgAccountCreate').onclick=async()=>{const name=node('tgAccountName').value.trim(),login=node('tgAccountLogin').value.trim(),password=node('tgAccountPassword').value;node('tgAccountPassword').value='';node('tgAccountCreate').disabled=true;try{await api('/accounts','POST',{name,login,password});node('tgAccountName').value='';node('tgAccountLogin').value='';node('tgAccountNotice').textContent='Аккаунт создан.';await loadAccounts();}catch(e){node('tgAccountNotice').textContent=e.message;}finally{node('tgAccountCreate').disabled=false;}};
+function clearTelegramAdmin(){closeAccounts();closeEmployees();closeHealth();closeEquipment();node('tgToken').value='';node('tgUsers').value='';node('tgList').replaceChildren();node('tgClub').value='';node('tgUrl').value=''}
 node('logout').addEventListener('click',clearTelegramAdmin);
 document.addEventListener('f5-admin-session-ended',clearTelegramAdmin);
 })();

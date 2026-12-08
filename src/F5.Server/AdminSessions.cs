@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-internal sealed class AdminSessions(string adminKey){
+internal sealed class AdminSessions(string adminKey,AdminAccounts? accounts=null){
     const string Cookie="F5.AdminSession";
     internal static readonly TimeSpan Lifetime=TimeSpan.FromMinutes(30);
     readonly object gate=new();
@@ -16,7 +16,7 @@ internal sealed class AdminSessions(string adminKey){
     internal Entry? Find(HttpContext ctx,string? marker=null){
         if(!SameOrigin(ctx))return null;
         var hash=CookieHash(ctx);if(hash==null)return null;
-        lock(gate){if(!entries.TryGetValue(hash,out var s)||s.End.IsCancellationRequested||s.ExpiresAt<=DateTimeOffset.UtcNow||marker!=null&&marker!=s.Marker)return null;return s;}
+        lock(gate){if(!entries.TryGetValue(hash,out var s)||s.End.IsCancellationRequested||s.ExpiresAt<=DateTimeOffset.UtcNow||s.AccountId!=null&&accounts?.IsActive(s.AccountId)!=true||marker!=null&&marker!=s.Marker)return null;return s;}
     }
     internal bool Authorize(HttpContext ctx,string bearer)=>bearer.StartsWith("f5-session:",StringComparison.Ordinal)?Find(ctx,bearer)!=null:KeyValid(bearer);
     internal IResult Restore(HttpContext ctx){
@@ -31,6 +31,7 @@ internal sealed class AdminSessions(string adminKey){
     IResult Issue(HttpContext ctx,string? accountId){
         Entry s;string token;
         lock(gate){
+            if(accountId!=null&&accounts?.IsActive(accountId)!=true)return Results.Unauthorized();
             foreach(var k in entries.Where(x=>x.Value.ExpiresAt<=DateTimeOffset.UtcNow||x.Value.End.IsCancellationRequested).Select(x=>x.Key).ToArray()){entries[k].End.Dispose();entries.Remove(k);}
             var previous=CookieHash(ctx);if(previous!=null&&entries.Remove(previous,out var prior)){prior.End.Cancel();prior.End.Dispose();}
             if(entries.Count>=128)return Results.StatusCode(429);
@@ -38,6 +39,13 @@ internal sealed class AdminSessions(string adminKey){
             entries.Add(Secrets.Hash(token),s);
         }
         ctx.Response.Cookies.Append(Cookie,token,Options(ctx));return Results.Ok(new{token=s.Marker,expiresAt=s.ExpiresAt,accountId=s.AccountId});
+    }
+    internal void RevokeAccount(string id){
+        lock(gate){
+            foreach(var key in entries.Where(x=>x.Value.AccountId==id).Select(x=>x.Key).ToArray()){
+                if(entries.Remove(key,out var session)){session.End.Cancel();session.End.Dispose();}
+            }
+        }
     }
     internal IResult Logout(HttpContext ctx,string bearer){
         if(!SameOrigin(ctx))return Results.Unauthorized();

@@ -39,8 +39,8 @@ var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
 builder.Services.AddHostedService<DatabaseMaintenance>();
 var store = new Store(database);
-var adminSessions=new AdminSessions(key!);
 var accounts=new AdminAccounts(dataDir);
+var adminSessions=new AdminSessions(key!,accounts);
 var signals = new RealtimeSignals(store,key!,adminSessions);
 store.Changed=signals.Fleet;store.Queued=signals.Wake;
 builder.Services.AddSingleton(signals);
@@ -111,6 +111,16 @@ app.MapPost("/api/v1/auth/session",(HttpContext ctx,AdminAccounts.Credentials re
     return adminSessions.LoginAccount(ctx,account);
 });
 admin.MapGet("/accounts",()=>accounts.List());
+admin.MapDelete("/accounts/{id}",(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.SetEnabled(id,false))return Results.NotFound();
+    adminSessions.RevokeAccount(id);
+    return Results.NoContent();
+});
+admin.MapPost("/accounts/{id}/enable",(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    return accounts.SetEnabled(id,true)?Results.NoContent():Results.NotFound();
+});
 admin.MapPost("/accounts",(HttpContext ctx,AdminAccounts.Credentials req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
