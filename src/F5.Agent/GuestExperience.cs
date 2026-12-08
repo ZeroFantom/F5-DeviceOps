@@ -32,6 +32,7 @@ internal sealed class GuestExperience {
     ProgressBar? progress;
     CancellationTokenSource? active,preparation;
     GuestProfile profile=GuestProfile.Game;
+    AiResourceProfile? resourcePolicy;
     DateTimeOffset nextProfileCheck,nextMemoryCheck,nextUnloadRetry;
     Task<bool>? profileProbe;
     DateTimeOffset lastGameSeen=DateTimeOffset.UtcNow;
@@ -59,6 +60,7 @@ internal sealed class GuestExperience {
     static bool DesktopForeground(){if(!OperatingSystem.IsWindows())return false;var h=GetForegroundWindow();if(h==IntPtr.Zero)return false;var b=new StringBuilder(128);GetClassName(h,b,b.Capacity);return b.ToString() is "Progman" or "WorkerW";}
     public async Task Apply(GuestState? state){
         if(stopping||state==null)return;
+        resourcePolicy=AiResourceProfiles.Valid(state.AiProfile)?state.AiProfile:null;
         policyAt=DateTimeOffset.UtcNow;networkTools=state.Enabled&&state.NetworkTools;if(pendingAction is {} a&&GuestMcp.Network(a.Name)&&!networkTools)ClearAction();
         if(enabled!=state.Enabled){enabled=state.Enabled;if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         foreach(var n in state.Notices??[]){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){if(notice!=null)continue;if(n.Kind is not ("center" or "toast"))continue;ShowNotice(n);shown.Add(n.Id);if(shown.Count>500)shown.Clear();}
@@ -73,7 +75,8 @@ internal sealed class GuestExperience {
         if(profileProbe is {IsCompletedSuccessfully:true}){
             bool game=profileProbe.Result;profileProbe=null;if(game)lastGameSeen=now;
             // Keep the cheaper profile for 10 seconds after the last known game exits.
-            var next=GuestProfile.Select(game||now-lastGameSeen<TimeSpan.FromSeconds(10));
+            var next=GuestProfile.Select(game||now-lastGameSeen<TimeSpan.FromSeconds(10),resourcePolicy);
+            if(!next.Gaming&&(working||preparing||unloading))next=profile;
             if(next!=profile){profile=next;if(question!=null){question.MaxLength=profile.QuestionChars;if(question.Text?.Length>profile.QuestionChars)question.Text=question.Text[..profile.QuestionChars];}preparation?.Cancel();Set("Режим "+profile.Name+" · модель будет загружена по запросу");if(working||model.MayBeLoaded)_ = Suspend();}
         }else if(profileProbe is {IsCompleted:true}){profileProbe=null;lastGameSeen=now;profile=GuestProfile.Game;if(working||model.MayBeLoaded)_ = Suspend();}
         if(profileProbe==null&&now>=nextProfileCheck){nextProfileCheck=now.AddSeconds(3);profileProbe=Task.Run(GuestResources.GameRunning);}

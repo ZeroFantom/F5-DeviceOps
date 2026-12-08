@@ -62,4 +62,11 @@ try{
   await call(path2,'GET',pc.token,undefined,401);
  }finally{await call('admin/agents/'+eventPc.id,'DELETE',key,undefined,204);}
  console.log('PASS: display modes, EDID, peripherals, health coverage, gaming load and API role isolation');
+ const ai='admin/guest-support/'+pc.id+'/ai-profile';const av=await call(ai);assert.equal(av.state.profile.key,'standard');assert.equal(av.state.automatic,true);
+ await call(ai,'POST',pc.token,{confirm:true,automatic:false},401);
+ await call(ai,'POST',key,{confirm:false,automatic:false},400);
+ await call(ai,'POST',key,{confirm:true,expected:'enhanced'},409);
+ const changed=await call(ai,'POST',key,{confirm:true,automatic:false});assert.equal(changed.state.automatic,false);
+ assert.equal((await call(ai)).state.automatic,false);
+ console.log('PASS: adaptive AI policy authorization and persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

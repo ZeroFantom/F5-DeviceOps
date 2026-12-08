@@ -45,7 +45,20 @@ internal sealed class GuestModel {
         JsonValueKind.Array=>element.EnumerateArray().Any(HasIdentifier),
         JsonValueKind.Object=>element.EnumerateObject().Any(x=>HasIdentifier(x.Value)),
         _=>false};
-    public async Task Resume(GuestProfile profile,Action<string> status,CancellationToken ct){
+    async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
+        if(profile.Model==Name)return profile;
+        if(GuestResources.GameRunning()||GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<10240||Cli()==null){status("Повышенный профиль недоступен · стандартный");return GuestProfile.Desktop;}
+        try{var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using var json=JsonDocument.Parse(list);if(HasModel(json.RootElement,profile.Model))return profile;}
+        catch(OperationCanceledException){throw;}catch{}
+        status("Повышенная модель не подготовлена · стандартный профиль");return GuestProfile.Desktop;
+    }
+    static bool HasModel(JsonElement e,string name)=>e.ValueKind switch{
+        JsonValueKind.String=>e.GetString() is {} s&&s.Contains(name,StringComparison.OrdinalIgnoreCase)&&s.Contains("q4_k_m",StringComparison.OrdinalIgnoreCase),
+        JsonValueKind.Array=>e.EnumerateArray().Any(x=>HasModel(x,name)),
+        JsonValueKind.Object=>e.EnumerateObject().Any(x=>HasModel(x.Value,name)),
+        _=>false};
+    public async Task Resume(GuestProfile profile,Action<string> status,CancellationToken ct)=>await ResumeCore(await Resolve(profile,status,ct),status,ct);
+    async Task ResumeCore(GuestProfile profile,Action<string> status,CancellationToken ct){
         if(profile.Gaming&&!prepared)throw new IOException("Подготовка модели доступна только после выхода из игры.");
         if(!profile.CanLoad(GuestResources.FreeRamMiB())&&(!mayBeLoaded||profile.MustStop(GuestResources.FreeRamMiB())))throw new IOException("Недостаточно свободной оперативной памяти.");
         await Prepare(status,ct);await gate.WaitAsync(ct);try{
@@ -55,9 +68,11 @@ internal sealed class GuestModel {
             status("Загрузка модели · "+profile.Name+"…");
             if(!already){
                 if(!profile.CanLoad(GuestResources.FreeRamMiB()))throw new IOException("Недостаточно свободной оперативной памяти.");
-                var gpu=profile.Gaming?"off":profile.Gpu(await GuestResources.FreeVramMiB(ct));
+                var freeVram=profile.Gaming?0:await GuestResources.FreeVramMiB(ct);
+                if(profile.Model!=Name&&(GuestResources.GameRunning()||freeVram<10240))throw new IOException("Повышенный профиль больше не безопасен; повторите запрос.");
+                var gpu=profile.Gaming?"off":profile.Gpu(freeVram);
                 ct.ThrowIfCancellationRequested();mayBeLoaded=true;
-                await Lms(["load",Name,"--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);
+                await Lms(["load",profile.Model==Name?Name:profile.Model+"-q4_k_m","--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);
                 loadedProfile=profile;
             }else mayBeLoaded=true;
             if(!await Loaded(ct))throw new IOException("LM Studio не подтвердила загрузку модели.");
@@ -74,11 +89,12 @@ internal sealed class GuestModel {
         }finally{gate.Release();}
     }
     public async Task<string> Ask(string question,GuestKnowledge knowledge,GuestProfile profile,Action<string> status,CancellationToken ct){
+        profile=await Resolve(profile,status,ct);
         if(question.Length>profile.QuestionChars)return "Пожалуйста, сократите вопрос до "+profile.QuestionChars+" символов.";
         if(GuestPrompt.IsInternal(question))return GuestPrompt.PrivateReply;
         if(GuestPrompt.IsGreeting(question))return GuestPrompt.Greeting;
         var fragments=profile.Fit(GuestPrompt.System,question,Find(question,knowledge));if(fragments.Length==0)return GuestPrompt.UnknownReply;
-        await Resume(profile,status,ct);await gate.WaitAsync(ct);try{
+        await ResumeCore(profile,status,ct);await gate.WaitAsync(ct);try{
             var context=string.Join("\n\n",fragments);
             using var result=await Http.PostAsJsonAsync("v1/chat/completions",new{model=Identifier,temperature=0.1,max_tokens=profile.Output,stream=false,messages=new[]{new{role="system",content=GuestPrompt.System},new{role="user",content="Материалы:\n"+context+"\n\nВопрос: "+question}}},ct);
             result.EnsureSuccessStatusCode();using var doc=JsonDocument.Parse(await result.Content.ReadAsStringAsync(ct));var answer=doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();

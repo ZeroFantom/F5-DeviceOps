@@ -2,18 +2,27 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Globalization;
 using System.Text;
+using F5.Shared;
 namespace F5.AgentInternal;
 
-internal sealed record GuestProfile(string Name,int Context,int Output,int Fragments,int Ttl,int MinimumRamMiB,int StopRamMiB,int QuestionChars,bool Gaming) {
+internal sealed record GuestProfile(string Name,int Context,int Output,int Fragments,int Ttl,int MinimumRamMiB,int StopRamMiB,int QuestionChars,bool Gaming,string Model="qwen2.5-1.5b-instruct",int Input=0) {
     internal static readonly GuestProfile Game=new("Gaming",2048,128,2,30,5120,3584,240,true);
     internal static readonly GuestProfile Desktop=new("Desktop",4096,384,6,90,4096,2560,500,false);
-    internal static GuestProfile Select(bool game)=>game?Game:Desktop;
+    internal static GuestProfile Select(bool game,AiResourceProfile? policy=null){
+        if(game)return Game;
+        if(!AiResourceProfiles.Valid(policy))return Desktop;
+        return policy!.Key switch{
+            "economy"=>new("Economy",policy.Context,policy.Output,2,30,5120,3584,240,false,policy.Model,policy.Input),
+            "enhanced"=>new("Enhanced",policy.Context,policy.Output,12,60,12288,8192,800,false,policy.Model,policy.Input),
+            _=>Desktop with{Input=policy.Input}
+        };
+    }
     internal bool CanLoad(long freeMiB)=>freeMiB>=MinimumRamMiB;
     internal bool MustStop(long freeMiB)=>freeMiB<StopRamMiB;
     internal string Gpu(long freeMiB)=>!Gaming&&freeMiB>=4096?"max":"off";
     // A conservative UTF-8 byte budget, not an actual tokenizer. Qwen uses byte-level BPE.
     internal string[] Fit(string system,string question,IEnumerable<string> ranked){
-        int remaining=Context-Output-128-Encoding.UTF8.GetByteCount(system)-Encoding.UTF8.GetByteCount("Материалы:\n\n\nВопрос: "+question);
+        int remaining=Math.Min(Context-Output-128,Input>0?Input:Context)-Encoding.UTF8.GetByteCount(system)-Encoding.UTF8.GetByteCount("Материалы:\n\n\nВопрос: "+question);
         var selected=new List<string>();
         foreach(var fragment in ranked){if(selected.Count>=Fragments)break;int bytes=Encoding.UTF8.GetByteCount(fragment)+4;if(bytes>remaining)continue;selected.Add(fragment);remaining-=bytes;}
         return selected.ToArray();
@@ -28,6 +37,8 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
         Assert(Game.Fit("sys","question",Enumerable.Repeat("фрагмент",10)).Length==2);
         Assert(Desktop.Fit("sys","question",Enumerable.Repeat("фрагмент",10)).Length==6);
         Assert(Game.Fit("sys","question",[new string('я',3000)]).Length==0);
+        Assert(Select(false,AiResourceProfiles.Enhanced).Model==AiResourceProfiles.Enhanced.Model&&Select(false,AiResourceProfiles.Enhanced).Context==8192&&Select(true,AiResourceProfiles.Enhanced)==Game);
+        Assert(Select(false,AiResourceProfiles.Economy).Output==128&&Select(false,AiResourceProfiles.Economy with{Context=99999})==Desktop);
         GuestPrompt.SelfTest();GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");
         Console.WriteLine("PASS: guest profile switching, RAM/VRAM thresholds, output and context budget");return 0;

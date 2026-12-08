@@ -1,0 +1,52 @@
+using F5.Shared;
+internal sealed record AiTuningState(AiResourceProfile Profile,bool Automatic=true,DateTimeOffset? ReviewedAt=null);
+internal sealed record AiRecommendation(AiResourceProfile? Profile,string Reason,int Samples);
+internal sealed record AiTuningView(AiTuningState State,AiRecommendation Recommendation);
+internal sealed class AiTuning(Database database,HardwareStore hardware){
+    internal static string Key(string id)=>"ai-tuning:"+id;
+    static AiTuningState Default()=>new(AiResourceProfiles.Standard);
+    AiTuningState Read(string id){using var c=database.Open();return EquipmentHistory.Read<AiTuningState>(c,null,Key(id))??Default();}
+    internal AiResourceProfile Current(string id)=>Read(id).Profile;
+    internal AiTuningView View(AgentView pc)=>new(Read(pc.Id),Recommend(hardware.Read(pc.Id),pc.ServiceOnline,DateTimeOffset.UtcNow));
+    static double Percentile(IEnumerable<double> values){var sorted=values.Order().ToArray();return sorted[(int)Math.Ceiling(sorted.Length*.9)-1];}
+    internal static AiRecommendation Recommend(HardwareView data,bool online,DateTimeOffset now){
+        var latest=data.Latest;
+        if(!online||latest==null||latest.At>now.AddMinutes(1)||now-latest.At>TimeSpan.FromMinutes(3))return new(null,"Нет свежей телеметрии",0);
+        var s=latest.Sample;var ram=s.RamFree/1048576d;
+        if(ram is null||s.CpuLoad is null||s.Gpus.Length!=1||s.Gpus[0].Load is null)return new(null,"Неполные данные CPU/RAM/GPU",0);
+        if(ram<5120||s.CpuLoad>=85||s.Gpus[0].Load>=90)return new(AiResourceProfiles.Economy,"Высокая текущая нагрузка или мало свободной RAM",0);
+        var points=data.History.Where(p=>p.At>=now.AddHours(-24)&&p.At<=now.AddMinutes(1)&&p.CpuLoad!=null&&p.GpuLoad!=null&&p.RamLoad!=null).OrderBy(p=>p.At).ToArray();
+        if(points.Length<120||points.Select(p=>p.At.UtcDateTime.ToString("yyyyMMddHH")).Distinct().Count()<8)return new(null,"Нужно минимум 120 полных измерений за 8 разных часов",points.Length);
+        var cpu=Percentile(points.Select(p=>p.CpuLoad!.Value));var gpu=Percentile(points.Select(p=>p.GpuLoad!.Value));var memory=Percentile(points.Select(p=>p.RamLoad!.Value));
+        if(cpu>=80||gpu>=85||memory>=80)return new(AiResourceProfiles.Economy,"P90 нагрузки за сутки высок",points.Length);
+        var g=s.Gpus[0];var free=g.TotalMiB-g.UsedMiB;
+        if(s.RamTotal>=32L*1024*1024*1024&&ram>=12288&&free>=10240&&cpu<=45&&gpu<=45&&memory<=55&&s.CpuLoad<=45&&g.Load<=45)return new(AiResourceProfiles.Enhanced,"Есть запас RAM/VRAM, P90 нагрузки низок; 7B требуется установить заранее",points.Length);
+        return new(AiResourceProfiles.Standard,"Умеренная нагрузка; стандартный профиль",points.Length);
+    }
+    internal AiTuningView Change(AgentView pc,AiTuningRequest req){
+        var rec=Recommend(hardware.Read(pc.Id),pc.ServiceOnline,DateTimeOffset.UtcNow);
+        using var c=database.Open();using var t=c.BeginTransaction();
+        using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",pc.Id)))if(check.ExecuteScalar()==null)throw new InvalidDataException("ПК удалён");
+        var old=EquipmentHistory.Read<AiTuningState>(c,t,Key(pc.Id))??Default();
+        if(req.Automatic==null&&req.Expected==null)throw new InvalidDataException("Нет изменения");
+        if(req.Expected!=null&&(rec.Profile==null||rec.Profile.Key!=req.Expected))throw new InvalidDataException("Рекомендация изменилась или данные устарели");
+        var next=old with{Automatic=req.Automatic??old.Automatic,Profile=req.Expected!=null?rec.Profile!:old.Profile,ReviewedAt=req.Expected!=null?DateTimeOffset.UtcNow:old.ReviewedAt};
+        Database.Put(c,t,"settings",Key(pc.Id),Database.Json(next));t.Commit();return new(next,rec);
+    }
+    internal bool Review(AgentView pc){
+        var now=DateTimeOffset.UtcNow;var existing=Read(pc.Id);
+        if(!existing.Automatic||existing.ReviewedAt is {} last&&now-last<TimeSpan.FromHours(72))return false;
+        var rec=Recommend(hardware.Read(pc.Id),pc.ServiceOnline,now);if(rec.Profile==null)return false;
+        using var c=database.Open();using var t=c.BeginTransaction();
+        using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",pc.Id)))if(check.ExecuteScalar()==null)return false;
+        var state=EquipmentHistory.Read<AiTuningState>(c,t,Key(pc.Id))??Default();
+        if(!state.Automatic||state.ReviewedAt is {} previous&&now-previous<TimeSpan.FromHours(72))return false;
+        Database.Put(c,t,"settings",Key(pc.Id),Database.Json(state with{Profile=rec.Profile,ReviewedAt=now}));t.Commit();return true;
+    }
+    internal static void SelfTest(){
+        var now=DateTimeOffset.UtcNow;var sample=new HardwareSample("CPU",10,null,32L*1073741824,20L*1073741824,"board",null,null,[new("GPU","driver",null,50,10,1024,16384)],[],[],[]);
+        var points=Enumerable.Range(0,480).Select(i=>new HardwarePoint(now.AddMinutes(-i),10,null,30,10,50)).ToArray();
+        var view=new HardwareView(new(now,sample),points);
+        if(Recommend(view,true,now).Profile!=AiResourceProfiles.Enhanced||Recommend(view with{History=[]},true,now).Profile!=null||Recommend(view,false,now).Profile!=null||Recommend(view with{Latest=new(now,sample with{CpuLoad=95})},true,now).Profile!=AiResourceProfiles.Economy)throw new Exception("Adaptive AI profile policy failed");
+    }
+}
