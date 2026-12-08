@@ -129,6 +129,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Station tools API test failed' }
             node tests/bootstrap_api.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Bootstrap API policy failed' }
+            node tests/hardware_health.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Hardware health API failed' }
             ./scripts/Smoke.ps1
             node tests/realtime_server.mjs
             if ($LASTEXITCODE -ne 0) { throw "Realtime smoke failed" }
