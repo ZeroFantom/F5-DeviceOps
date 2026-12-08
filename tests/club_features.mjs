@@ -56,6 +56,15 @@ try{
       {id:'done',kind:'end',result:'success'},{id:'failed',kind:'end',result:'failure'}]};
     await call('admin/guest-scenario-graph/validate','POST',a.token,graph,401);
     const graphCheck=await call('admin/guest-scenario-graph/validate','POST',key,graph);
+    const graphDraft={key:uuid(),revision:0,dialog:'sound',entry:'check',nodes:graph.nodes,positions:graph.nodes.map((n,i)=>({nodeId:n.id,x:20+i*100,y:50}))};
+    await call('admin/guest-scenario-graph-drafts','GET',a.token,undefined,401);
+    await call('admin/guest-scenario-graph-drafts','POST',a.token,graphDraft,401);
+    const graphSaved=await call('admin/guest-scenario-graph-drafts','POST',key,graphDraft);
+    assert.equal(graphSaved.revision,1);assert.equal(graphSaved.autoName,true);
+    await call('admin/guest-scenario-graph-drafts','POST',key,{...graphDraft,name:'Stale'},409);
+    const graphEdited=await call('admin/guest-scenario-graph-drafts','POST',key,{...graphDraft,revision:1,positions:graphDraft.positions.map(p=>({...p,y:150}))});
+    assert.equal(graphEdited.revision,2);
+    await call('admin/guest-scenario-graph-drafts','POST',key,{...graphDraft,revision:2,positions:[]},400);
     assert.equal(graphCheck.valid,true);assert.equal(graphCheck.longestActions,1);assert.equal(graphCheck.longestTimeoutMs,5000);
     const simulate=(observations,expected=200)=>call('admin/guest-scenario-graph/simulate','POST',key,{graph,observations},expected);
     assert.equal((await simulate([])).waitingFor,'check');
@@ -220,6 +229,7 @@ try{
     assert.equal((await call('admin/guest-tickets?status=closed'))[0].ticket.id,ticket.id);
     assert.equal((await call('admin/guest-ideas')).find(x=>x.id===suggestion.id).state,'planned');
     assert.deepEqual((await call('admin/guest-scenario-drafts')).find(x=>x.key===editable.key),editedDraft);
+    assert.deepEqual((await call('admin/guest-scenario-graph-drafts')).find(x=>x.key===graphDraft.key),graphEdited);
     assert.deepEqual((await call('admin/station-groups')).groups,[group]);
     assert.equal((await agent(a,{})).guest.tariff.zone,'vip');
     assert.equal((await agent(b,{})).guest.tariff.zone,'vip');
