@@ -170,7 +170,7 @@ agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Aut
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
     if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null))) return Results.BadRequest();
-    return Results.Ok(new PollResponse(store.Poll(id, req.Snapshot, false, pause:releases.Target(id)?.State=="applying",adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools), releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id),store.PinStatus(id,req.AdminSession)));
+    return Results.Ok(new PollResponse(store.Poll(id, req.Snapshot, false, pause:releases.Target(id)?.State=="applying",adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools), releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id)));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View())));
 agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View())));

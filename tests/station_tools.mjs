@@ -45,6 +45,8 @@ try{
  await tx(a,'list',{},403,'bad');await tx(a,'offer',{...offer,targetId:d.id},409);
  await tx(a,'offer',{...offer,name:'../sample.txt'},400);await tx(a,'offer',{...offer,name:'CON.txt'},400);await tx(a,'offer',{...offer,size:17*1024*1024},400);
  const t=await tx(a,'offer',offer);assert.equal(t.state,'offered');
+ const hint=await call('agent/'+b.id+'/heartbeat','POST',b.token,{snapshot:null,pinProtection:true,stationTools:true});assert.equal(hint.transferPending,true);assert(!JSON.stringify(hint).includes('sample.txt'));
+ assert.equal((await call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:null,pinProtection:true,stationTools:true})).transferPending,false);
  await tx(a,'upload',{id:t.id,offset:0,data:bytes.toString('base64')},409);
  await tx(a,'accept',{id:t.id},403);await tx(c,'accept',{id:t.id},404);
  await tx(b,'accept',{id:t.id},403,'bad');await tx(b,'read',{id:t.id,offset:0},409);
@@ -59,6 +61,7 @@ try{
  await tx(b,'receipt',{id:t.id,sha256:'0'.repeat(64)},400);
  await tx(b,'receipt',{id:t.id,sha256:sha},204);await tx(b,'receipt',{id:t.id,sha256:sha},204);
  await tx(b,'read',{id:t.id,offset:0},409);
+ assert.equal((await call('agent/'+b.id+'/heartbeat','POST',b.token,{snapshot:null,pinProtection:true,stationTools:true})).transferPending,false);
  const bad=await tx(a,'offer',{...offer,sha256:'0'.repeat(64)});await tx(b,'accept',{id:bad.id});await tx(a,'upload',{id:bad.id,offset:0,data:bytes.toString('base64')},400);await tx(b,'read',{id:bad.id,offset:0},409);
  const cancel=await tx(a,'offer',offer);await tx(b,'cancel',{id:cancel.id},204);await tx(a,'upload',{id:cancel.id,offset:0,data:bytes.toString('base64')},409);
  console.log('PASS: desktop layout authorization, batch scope, capture/repair; file consent, PIN rotation, hash and isolation');

@@ -53,6 +53,7 @@ sealed class StationTransfers(Store store,RealtimeSignals signals) {
             if(!TransferPolicy.Hash(req.Sha256)||!v.Sha256.Equals(req.Sha256,StringComparison.OrdinalIgnoreCase))return Results.BadRequest();
             if(v.State=="completed")return Results.NoContent();if(v.State!="ready")return Results.Conflict();Finish(e,"completed");return Results.NoContent();}
     }
+    internal bool PendingFor(string id){lock(gate){Prune();return entries.Values.Any(e=>e.View.TargetId==id&&e.View.State is "offered" or "ready");}}
     internal async Task Cleanup(CancellationToken ct){using var timer=new PeriodicTimer(TimeSpan.FromSeconds(30));while(await timer.WaitForNextTickAsync(ct)){lock(gate)Prune();}}
     internal void Map(RouteGroupBuilder agent,Func<HttpContext,string> bearer){
         agent.MapPost("/transfer/list",(HttpContext c,string id,AdminPinSession r)=>Authorized(id,bearer(c),r.Session)?List(id):Results.StatusCode(403));
