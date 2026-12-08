@@ -31,6 +31,29 @@ internal static class GuestScenarioClient {
         }
         return result.ToArray();
     }
+    internal static SignedGuestScenarioGraphs.Envelope[] VerifyGraphCatalog(byte[] bytes,string publicKey,DateTimeOffset now){
+        if(bytes.Length is <2 or >524288)throw new InvalidDataException("Invalid graph catalog size");
+        var trusted=ReleaseTrust.PublicKey(publicKey);
+        using var doc=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=16});
+        if(doc.RootElement.ValueKind!=JsonValueKind.Array||doc.RootElement.GetArrayLength()>100)throw new InvalidDataException("Invalid graph catalog");
+        var result=new List<SignedGuestScenarioGraphs.Envelope>();var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var element in doc.RootElement.EnumerateArray()){
+            var signed=SignedGuestScenarioGraphs.ReadEnvelope(Encoding.UTF8.GetBytes(element.GetRawText()));
+            if(!SignedGuestScenarioGraphs.Verify(signed,trusted,now)||!ids.Add(signed.Graph.Id))throw new InvalidDataException("Graph signature, scope, validity or duplicate ID rejected");
+            result.Add(signed);
+        }
+        return result.ToArray();
+    }
+    internal static async Task<SignedGuestScenarioGraphs.Envelope[]> FetchGraphs(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,string key,CancellationToken ct){
+        ct.ThrowIfCancellationRequested();
+        using var response=await send(HttpMethod.Get,"guest-graph-library",null);
+        response.EnsureSuccessStatusCode();ct.ThrowIfCancellationRequested();
+        const int max=524288;if(response.Content.Headers.ContentLength>max)throw new InvalidDataException("Graph catalog too large");
+        await using var stream=await response.Content.ReadAsStreamAsync(ct);
+        using var buffer=new MemoryStream();var chunk=new byte[4096];int read;
+        while((read=await stream.ReadAsync(chunk.AsMemory(),ct))>0){if(buffer.Length+read>max)throw new InvalidDataException("Graph catalog too large");buffer.Write(chunk,0,read);}
+        return VerifyGraphCatalog(buffer.ToArray(),key,DateTimeOffset.UtcNow);
+    }
     internal const string PlaybackAction="signed_scenario";
     internal static string? ParseId(string text){
         const string prefix="Сценарий:";
@@ -64,6 +87,11 @@ internal static class GuestScenarioClient {
         Reject("["+text.Replace("\"schema\":1","\"schema\":1,\"schema\":1")+"]",key,now);
         Reject("{}",key,now);Reject(new string(' ',MaxResponse+1),key,now);
         if(ParseId("Сценарий: sound-preview")!=draft.Id||ParseId("Сценарий: sound-preview;cmd")!=null||ParseId("Сценарий: -abc")!=null||Match([signed],draft.Id,signed.Signature)==null||Match([signed],draft.Id,"wrong")!=null||Match([],draft.Id,signed.Signature)!=null)throw new InvalidOperationException("Scenario playback selection failed");
+        var graph=new GuestScenarioGraph.Draft(2,"graph-preview","Проверка","sound","action",[new("action","action",new("tab","Запись"),5000,Next:"done",OnFailure:"done",OnTimeout:"done"),new("done","end",Result:"success")]);
+        var graphSigned=SignedGuestScenarioGraphs.Sign(graph,rsa,now,1);var raw=Encoding.UTF8.GetString(SignedGuestScenarioGraphs.Write(graphSigned));
+        if(VerifyGraphCatalog(Bytes("["+raw+"]"),key,now).Single().Graph.Id!=graph.Id)throw new InvalidOperationException("Graph catalog roundtrip failed");
+        void RejectGraph(string value,string trusted,DateTimeOffset at){bool rejected=false;try{VerifyGraphCatalog(Bytes(value),trusted,at);}catch(InvalidDataException){rejected=true;}catch(JsonException){rejected=true;}if(!rejected)throw new InvalidOperationException("Untrusted graph accepted");}
+        RejectGraph("["+raw+","+raw+"]",key,now);RejectGraph("["+raw+"]",wrong.ToXmlString(false),now);RejectGraph("["+raw+"]",key,now.AddDays(2));RejectGraph("["+raw.Replace("graph-preview","graph-modified")+"]",key,now);RejectGraph("["+text+"]",key,now);
         Console.WriteLine("PASS: station scenario catalog independent trust, expiry, tamper, duplicate, size and playback selection");
     }
 }

@@ -246,6 +246,7 @@ internal sealed class GuestExperience {
         if(GuestTimer.Parse(q) is {} timerCommand){question.Text="";history.Text+="\n\nВы: "+q;try{history.Text+="\n\nF5 · "+guestTimer.Handle(timerCommand);}catch{history.Text+="\n\nF5 · Не удалось открыть виджет таймера.";}if(history.Text.Length>8000)history.Text=history.Text[^8000..];return;}
         if(manualPaused||working||preparing||unloading||pendingAction!=null)return;
         question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}
+        if(q.TrimEnd('?','!','.').Equals("Графы помощи",StringComparison.OrdinalIgnoreCase)){await ListSignedGraphs();return;}
         if(q.TrimEnd('?','!','.').Equals("Сценарии помощи",StringComparison.OrdinalIgnoreCase)){await ListSignedScenarios();return;}
         if(q.StartsWith("Сценарий:",StringComparison.OrdinalIgnoreCase)){var id=GuestScenarioClient.ParseId(q);if(id==null){history.Text+="\n\nУкажите ID из списка «Сценарии помощи».";return;}await PrepareSignedScenario(id);return;}
         if(GuestBonusCalculator.IsQuestion(q)&&!GuestPrompt.IsInternal(q)){var request=GuestBonusCalculator.Parse(q);if(request==null){history.Text+="\n\n"+GuestBonusCalculator.Help;return;}working=true;UpdateButtons();try{using var response=await send(HttpMethod.Post,"guest-bonus-estimate",request);var result=response.IsSuccessStatusCode?await response.Content.ReadFromJsonAsync<GuestBonusResult>():null;if(history!=null)history.Text+="\n\nF5 · "+(result?.Message??"Не удалось подтвердить расчёт. Обратитесь к администратору.");}catch{if(history!=null)history.Text+="\n\nРасчёт недоступен.";}finally{working=false;UpdateButtons();}return;}
@@ -264,10 +265,27 @@ internal sealed class GuestExperience {
             if(planned!=null&&CanExecute(planned)){Offer(planned);return;}
         }
         await RefreshKnowledge();active.Token.ThrowIfCancellationRequested();var response=await model.Ask(q,knowledge,profile,Set,active.Token);if(expanded&&history!=null)history.Text+="\n\nF5 · AI: "+response;}catch(OperationCanceledException){}catch{if(expanded&&history!=null)history.Text+="\n\nК сожалению, не удалось получить ответ. Пожалуйста, попробуйте позже или обратитесь к администратору.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
+    async Task ListSignedGraphs(){
+        if(!windowExploration||!CanPlan()){if(history!=null)history.Text+="\n\nГрафы отключены на этом ПК.";return;}
+        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Text+="\n\nДоверенный ключ графов не настроен.";return;}
+        working=true;active=new();UpdateButtons();
+        try{
+            var entries=await GuestScenarioClient.FetchGraphs(send,trusted,active.Token);
+            if(!windowExploration||!CanPlan()||trusted!=GuestScenarioClient.ReadTrust())return;
+            if(history!=null){
+                history.Text+="\n\nF5 · Проверенные графы v2 для этого ПК: "+entries.Length;
+                foreach(var e in entries.Take(20))history.Text+="\n• "+e.Graph.Name+" ("+e.Graph.Id+") · "+e.Graph.Nodes.Length+" узлов";
+                if(entries.Length>20)history.Text+="\nПоказаны первые 20.";
+                history.Text+="\nГрафы пока доступны только для просмотра. Выполнение v2 не включено.";
+                if(history.Text.Length>8000)history.Text=history.Text[^8000..];
+            }
+        }catch(OperationCanceledException){}catch{if(history!=null&&expanded)history.Text+="\n\nНе удалось подтвердить графовый каталог.";}
+        finally{working=false;active.Dispose();active=null;UpdateButtons();}
+    }
     async Task ListSignedScenarios(){
         if(!windowExploration||!CanPlan()){if(history!=null)history.Text+="\n\nСценарии отключены или недоступны на этом ПК.";return;}
         var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Text+="\n\nДоверенный ключ сценариев не настроен. Обратитесь к администратору.";return;}
-        working=true;active=new();UpdateButtons();try{var entries=await GuestScenarioClient.Fetch(send,trusted,active.Token);if(!windowExploration||!CanPlan()||!string.Equals(trusted,GuestScenarioClient.ReadTrust(),StringComparison.Ordinal))return;if(history!=null){history.Text+="\n\nF5 · Проверенные сценарии для этого ПК: "+entries.Length;foreach(var entry in entries.Take(20)){var s=entry.Scenario;history.Text+="\n• "+s.Name+" ("+s.Id+") · "+string.Join(" → ",s.Steps.Select(x=>x.Name));}if(entries.Length>20)history.Text+="\nПоказаны первые 20 сценариев.";history.Text+="\nДля запуска введите «Сценарий: ID» из списка. Открытие окна и каждое нажатие требуют подтверждения.";if(history.Text.Length>8000)history.Text=history.Text[^8000..];}}catch(OperationCanceledException){}catch{if(history!=null&&expanded)history.Text+="\n\nНе удалось подтвердить каталог или подписи. Сценарии недоступны.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
+        working=true;active=new();UpdateButtons();try{var entries=await GuestScenarioClient.Fetch(send,trusted,active.Token);if(!windowExploration||!CanPlan()||!string.Equals(trusted,GuestScenarioClient.ReadTrust(),StringComparison.Ordinal))return;if(history!=null){history.Text+="\n\nF5 · Проверенные сценарии для этого ПК: "+entries.Length;foreach(var entry in entries.Take(20)){var s=entry.Scenario;history.Text+="\n• "+s.Name+" ("+s.Id+") · "+string.Join(" → ",s.Steps.Select(x=>x.Name));}if(entries.Length>20)history.Text+="\nПоказаны первые 20 сценариев.";history.Text+="\nГрафы v2: введите «Графы помощи» (просмотр). Для запуска v1 введите «Сценарий: ID» из списка. Открытие окна и каждое нажатие требуют подтверждения.";if(history.Text.Length>8000)history.Text=history.Text[^8000..];}}catch(OperationCanceledException){}catch{if(history!=null&&expanded)history.Text+="\n\nНе удалось подтвердить каталог или подписи. Сценарии недоступны.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     async Task PrepareSignedScenario(string id){
         if(!windowExploration||!CanPlan())return;
         var key=GuestScenarioClient.ReadTrust();if(key==null){if(history!=null)history.Text+="\n\nДоверенный ключ отсутствует.";return;}

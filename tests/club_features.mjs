@@ -168,6 +168,12 @@ try{
     await call('admin/guest-support/window-exploration','POST',key,{...uiPolicy,agentIds:[b.id]},400);
     await call('admin/guest-support/window-exploration','POST',key,uiPolicy,204);
     assert.equal((await agent(a,{})).guest.windowExploration,true);
+    await call('admin/guest-graph-library','GET',a.token,undefined,401);
+    assert.deepEqual((await call('admin/guest-graph-library')).graphs,[]);
+    await call('admin/guest-graph-library','POST',key,graph,400);
+    await call(guestPath(a)+'guest-graph-library','GET',b.token,undefined,401);
+    assert.deepEqual(await call(guestPath(a)+'guest-graph-library','GET',a.token),[]);
+    await call(guestPath(b)+'guest-graph-library','GET',b.token,undefined,403);
     assert.equal((await agent(b,{})).guest.windowExploration,false);
     await call('admin/guest-support/window-exploration','POST',key,{...uiPolicy,enabled:false},204);
     assert.equal((await agent(a,{})).guest.windowExploration,false);

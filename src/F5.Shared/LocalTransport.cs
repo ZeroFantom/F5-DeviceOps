@@ -8,7 +8,7 @@ public static class LocalTransport {
     public const string PipeName="F5.DeviceOps.Agent.v1";
     const int MaxFrame=2*1024*1024;
     public static bool Valid(LocalAgentRequest r)=>Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&(r.Method switch {
-        "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work" or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "guest-scenario-library")&&r.Body==null,
+        "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work" or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "guest-scenario-library" or "guest-graph-library")&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
         "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/join" or "game-rooms/attendance" or "ai-download/claim" or "ai-download/finish" or "admin-pin/verify" or "admin-pin/software" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)|| InvitationPath(r.Path)),
         _=>false});
