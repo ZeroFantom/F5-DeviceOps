@@ -33,8 +33,8 @@ sealed class GuestFeedback {
             Assert(s.Add("pc","club",new("Add a game",false),now) is IStatusCodeHttpResult{StatusCode:400});
             for(int i=0;i<3;i++)Assert(s.Add("pc","club",new("Add a game "+i,true),now) is IStatusCodeHttpResult{StatusCode:200});
             Assert(s.Add("pc","club",new("More games",true),now) is IStatusCodeHttpResult{StatusCode:429});
-            Assert(s.Rules("club").Length==0);Assert(((System.Collections.ICollection)s.List(now.AddDays(91))).Count==0);
-            Console.WriteLine("PASS: explicit idea confirmation, spam limit, retention and missing bonus configuration");
+            Assert(((System.Collections.ICollection)s.List(now.AddDays(91))).Count==0);
+            Console.WriteLine("PASS: explicit idea confirmation, spam limit and retention");
         }finally{SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }
 }

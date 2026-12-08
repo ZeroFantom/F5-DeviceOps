@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readdir,readFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
@@ -20,14 +20,43 @@ async function start(data){
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const done=once(p,'exit');p.kill();await done;}
 async function backup(){const p=spawn(exe,['--backup-data'],{cwd:dirname(exe),env:env(root),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
-async function call(path,method='GET',body){const r=await fetch(base+'/api/v1/admin/'+path,{method,signal:AbortSignal.timeout(5000),headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert(r.ok,path+' '+r.status);return r.json();}
+async function request(path,method='GET',body,token=key,status=200){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
+const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
+const uuid=()=>randomUUID().replaceAll('-','');
 try{
  await start(root);await call('server-club','POST',{name:'BACKUP-LAB',confirm:true});const pc=await call('agents','POST',{name:'Backup PC',club:'BACKUP-LAB'});
+ const creds={login:'backup-'+uuid().slice(0,8),password:'Fixture-'+uuid(),name:'Backup operator'};
+ const account=await call('accounts','POST',creds);
+ const group={id:uuid(),name:'Backup VIP',club:'BACKUP-LAB',agentIds:[pc.id],tariffZone:'vip'};
+ const groups=await call('station-groups');
+ const groupState=await call('station-groups','POST',{revision:groups.revision,groups:[group],confirm:true});
+ await call('guest-support/config','POST',{agentIds:[pc.id],enabled:true,confirmed:true},204);
+ const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token);
+ await call('guest-ideas/'+idea.id,'POST',{state:'planned',confirmed:true},204);
+ const draft=await call('guest-scenario-drafts','POST',{key:uuid(),revision:0,dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'}]});
+ const graph=await call('guest-scenario-graph-drafts','POST',{key:uuid(),revision:0,dialog:'sound',entry:'check',nodes:[{id:'check',kind:'condition',element:{kind:'tab',name:'Запись'}}],positions:[{nodeId:'check',x:200,y:300}]});
+ const originalAccountFile=await readFile(join(root,'admin-accounts.json'));
+ assert(!originalAccountFile.includes(creds.password),'plaintext password persisted');
  assert.notEqual(await backup(),0,'live backup was allowed');
  await stop();assert.equal(await backup(),0);
  const folder=join(root,'.backups');const dirs=await readdir(folder);assert.equal(dirs.length,1);
  const snapshot=join(folder,dirs[0]);assert((await stat(join(snapshot,'.backup-complete.json'))).isFile());assert((await stat(join(snapshot,'deviceops.sqlite3'))).size>0);
  assert(!(await readdir(snapshot)).includes('.server-instance.lock'));
+ for(const name of ['admin-accounts.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
+   assert.deepEqual(await readFile(join(snapshot,name)),await readFile(join(root,name)),name+' copied');
+ }
  await start(snapshot);assert.equal((await call('server-club')).name,'BACKUP-LAB');assert.equal((await call('agents'))[0].id,pc.id);
- console.log('PASS: offline SQLite backup, running instance refusal and restored registration in isolated data directory');
+ const login=await request('auth/session','POST',creds);
+ assert.equal(login.accountId,account.id);
+ assert.deepEqual(await call('station-groups'),groupState);
+ assert.equal((await call('guest-ideas')).find(x=>x.id===idea.id).state,'planned');
+ assert.deepEqual((await call('guest-scenario-drafts')).find(x=>x.key===draft.key),draft);
+ assert.deepEqual((await call('guest-scenario-graph-drafts')).find(x=>x.key===graph.key),graph);
+ await request('agent/'+pc.id+'/heartbeat','POST',{snapshot:null},pc.token);
+ await call('guest-scenario-drafts','POST',{key:draft.key,revision:draft.revision,dialog:'sound',days:7,name:'Restored edit',steps:draft.steps});
+ await stop();
+ const originalDrafts=JSON.parse(await readFile(join(root,'guest-scenario-drafts.json'),'utf8'));
+ assert.equal(originalDrafts.find(x=>x.key===draft.key).revision,draft.revision,'restore must not mutate original');
+ assert.deepEqual(await readFile(join(root,'admin-accounts.json')),originalAccountFile);
+ console.log('PASS: offline SQLite + JSON backup, live refusal, restored agent token, accounts, groups, ideas, linear and graph drafts, isolated edits');
 }finally{await stop();await rm(root,{recursive:true,force:true});}
