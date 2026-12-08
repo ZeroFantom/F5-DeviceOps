@@ -61,6 +61,8 @@ try{
  assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).windowsHealthReady,true);
  console.log('PASS: Windows diagnostic capability and service-only delivery');
  await call('admin/jobs/batch','POST',key,batch('fix-windows-sfc-repair'),400);
+ await call('admin/jobs/batch','POST',key,{agentIds:[pc.id,pc.id],kind:'fix-windows-sfc-repair',confirmServicing:true},400);
+ await call(s+'/local-job','POST',pc.serviceToken,{kind:'fix-windows-sfc-repair'},400);
  assert.equal((await enqueue('fix-windows-sfc-verify',{confirmServicing:true})).status,'old-service');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsServicingReady:true});
  for(const kind of ["fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair"]){
