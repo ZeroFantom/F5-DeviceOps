@@ -1,6 +1,6 @@
 using F5.Shared;
 internal sealed record RgbAdvice(string Key,string Name,bool Installed,string Recommendation,string Observation,string Control);
-internal sealed record RgbAdviceView(RgbAdvice[] Controllers,string Note,OpenRgbDevice[]? OpenRgb=null);
+internal sealed record RgbAdviceView(RgbAdvice[] Controllers,string Note,OpenRgbDevice[]? OpenRgb=null,RgbRecoveryReport? Recovery=null);
 internal static class RgbRecommendation {
     internal static RgbAdviceView Assess(PcSoftware? sample,Snapshot? snapshot,HardwareReading? hw,DateTimeOffset now){
         bool swFresh=sample!=null&&sample.At<=now.AddMinutes(1)&&now-sample.At<=TimeSpan.FromHours(1);
@@ -18,7 +18,7 @@ internal static class RgbRecommendation {
             var recommendation=k=="openrgb"&&watchFresh&&snapshot!.Rgb!.OpenRgb is {Length:>0} devices&&active.Length==1&&snapshot!.Rgb!.Processes.All(p=>p.Key=="openrgb"?p.State=="observed":p.State=="not-observed")&&state=="observed"?"OpenRGB SDK обнаружил "+devices.Length+" устройств; использовать этот контроллер после визуальной проверки":installed||state=="observed"?"Оставить установленный контроллер; проверить совместимость":k=="ghub"&&logi?"Рекомендуется для Logitech G с LIGHTSYNC":k=="msi"&&msi?"Рекомендуется для совместимых RGB-зон MSI":k=="fury-ctrl"?"Только при подтверждённой Kingston FURY RGB / HyperX RGB":k is "openrgb" or "signalrgb"?"Вариант для смешанного парка; сверить точные модели":"Нет подтверждённой необходимости";
             return new RgbAdvice(k,Name(k),installed,recommendation,state=="observed"?"Процесс в сеансе обнаружен":state=="not-observed"?"Процесс не обнаружен (не доказательство отказа)":"Нет свежего наблюдения",Control(k));
         }).ToArray();
-        return new(result,active.Length>1?"Обнаружено несколько RGB-программ. Назначьте одного владельца на каждое устройство; не переключаем автоматически.":"Не устанавливаем вторую программу автоматически. Поддержка конкретной модели и физический результат требуют проверки.",watchFresh?snapshot!.Rgb!.OpenRgb:null);
+        return new(result,active.Length>1?"Обнаружено несколько RGB-программ. Назначьте одного владельца на каждое устройство; не переключаем автоматически.":"Не устанавливаем вторую программу автоматически. Поддержка конкретной модели и физический результат требуют проверки.",watchFresh?snapshot!.Rgb!.OpenRgb:null,watchFresh?snapshot!.Rgb!.Recovery:null);
     }
     internal static void SelfTest(){
         var now=DateTimeOffset.UtcNow;var snapshot=new Snapshot("PC","Windows",[new("Mouse","Logitech G502","OK")],null,InventoryAt:now);

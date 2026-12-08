@@ -13,7 +13,7 @@ internal static class EntryPoint {
         if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();return 0;}
         if(args is ["--guest-profile-self-test"])return GuestProfile.SelfTest();
         if(args is ["--migration-self-test"]){F5.Shared.DirectorySwap.SelfTest();return 0;}
-        if(args is ["--scenario-self-test"]){SteamGameVerification.SelfTest();RgbLocal.SelfTest();OpenRgbSdk.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
+        if(args is ["--scenario-self-test"]){SteamGameVerification.SelfTest();RgbLocal.SelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
         if(args is ["--local-operation",var kind])return LocalAdmin.Run(kind).GetAwaiter().GetResult();
