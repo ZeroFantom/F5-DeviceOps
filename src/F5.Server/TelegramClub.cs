@@ -302,7 +302,7 @@ sealed class TelegramClub
             Console.WriteLine("PASS: Telegram admin registration, linking, blocking, revocation and restart");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }
-    public static void Map(RouteGroupBuilder admin,WebApplication app,TelegramClub tg,Store store,SoftwareStore software,VendorCatalog vendors,HardwareStore hardware,EventStore events,Releases releases,LiveProcesses live,NetworkTrafficStore traffic,RouterTrafficLimits trafficLimits,GuestTickets tickets){
+    public static void Map(RouteGroupBuilder admin,WebApplication app,TelegramClub tg,Store store,SoftwareStore software,VendorCatalog vendors,HardwareStore hardware,EventStore events,Releases releases,LiveProcesses live,NetworkTrafficStore traffic,RouterTrafficLimits trafficLimits,GuestTickets tickets,GuestLanRooms gameRooms){
         admin.MapGet("/telegram",()=>tg.List());
         admin.MapPost("/telegram",async Task<IResult>(Setup req,HttpContext ctx)=>{try{return Results.Ok(await tg.Configure(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}catch{return Results.BadRequest(new{error="Не удалось сохранить конфигурацию Telegram."});}});
         admin.MapPost("/telegram/{id}/employees",async Task<IResult>(string id,EmployeeUpdate req,HttpContext ctx)=>{try{var result=await tg.SetEmployees(id,req.Employees,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram employee permissions changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
@@ -314,6 +314,8 @@ sealed class TelegramClub
         mini.MapPost("/account/register",(HttpContext ctx,string clubId,AdminAccounts.Credentials req)=>tg.AccountAction(ctx,clubId,req,true,events));
         mini.MapPost("/account/link",(HttpContext ctx,string clubId,AdminAccounts.Credentials req)=>tg.AccountAction(ctx,clubId,req,false,events));
         bool Own(string id,string club)=>string.Equals(store.ClubOf(id),club,StringComparison.OrdinalIgnoreCase);
+        mini.MapGet("/game-rooms",(HttpContext ctx,string clubId)=>tg.Auth(ctx,clubId) is {} a?Results.Ok(gameRooms.List(a.Club)):Results.Unauthorized());
+        mini.MapPost("/game-rooms/invite",(HttpContext ctx,string clubId,GuestLanInviteRequest req)=>tg.Auth(ctx,clubId) is {} a?gameRooms.Invite(req,a.Club):Results.Unauthorized());
         mini.MapGet("/guest-tickets",(HttpContext ctx,string clubId,string? status)=>{
             if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();
             if(!Allowed(a.Employee,"guest-tickets"))return Results.StatusCode(403);
