@@ -386,6 +386,7 @@
                       "browser-private",
                       "fix-browser-privacy",
                       "fix-apex-diagnose",
+                      "fix-windows-diagnose",
                       "fix-apex-network",
                       "fix-apex-network-restart",
                       "fix-apex-warp",

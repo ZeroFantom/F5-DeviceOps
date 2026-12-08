@@ -51,5 +51,14 @@ try{
  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
  const wp=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});assert.equal(wp.job.kind,'fix-apex-warp');
  await call(s+'/jobs/'+warp.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+ assert.equal((await enqueue('fix-windows-diagnose')).status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
+ const diag=await enqueue('fix-windows-diagnose');assert.equal(diag.status,'queued');
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
+ const dp=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});assert.equal(dp.job.id,diag.jobId);
+ await call(s+'/jobs/'+diag.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock Windows health'});
+ assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).windowsHealthReady,true);
+ console.log('PASS: Windows diagnostic capability and service-only delivery');
  console.log('PASS: Apex, WARP and package approvals, stale capability, role isolation and result persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}
