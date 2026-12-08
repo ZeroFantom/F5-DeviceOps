@@ -7401,6 +7401,121 @@
           }
         }
       }
+    },
+    "/api/v1/admin/diagnostics/stations": {
+      "get": {
+        "summary": "Диагностика рабочих станций",
+        "description": "Проекция фиксированных кодов ошибок Agent, Service, FlaUI Worker и Updater из центрального журнала. Только существующие станции; до 200 событий за семь дней по времени получения, максимум 2000 событий на станцию в исходном журнале. Не является подтверждением исправности ПК.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stationId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "component",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "service",
+                "worker",
+                "updater"
+              ]
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "error",
+                "warning"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические события станций",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "stationId": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "component": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "receivedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "severity": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "jobId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "recommendation": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный фильтр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Ошибка чтения журнала"
+          }
+        }
+      }
     }
   },
   "components": {

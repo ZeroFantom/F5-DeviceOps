@@ -19,8 +19,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||(u.Scheme!="https"&&!(u.IsLoopback&&cfg.AllowInsecureLab))||u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||cfg.Token.Length!=64||!cfg.Token.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid service settings");
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(10)};
         async Task<HttpResponseMessage> Post(string path,object body){using var req=new HttpRequestMessage(HttpMethod.Post,$"{u.GetLeftPart(UriPartial.Authority)}/api/v1/service/{cfg.Id}/{path}");req.Headers.Authorization=new("Bearer",cfg.Token);req.Content=JsonContent.Create(body);return await http.SendAsync(req,stoppingToken);}
-        var localWake=new LocalWake();var localBridge=LocalAgentBridge.Run(u,cfg.Id,cfg.Token,http,localWake,stoppingToken,log);
         var journal=new EventJournal(Path.Combine(Operations.Root,"journal"),code=>log.LogWarning("Local event journal: {Code}",code));journal.Bind(cfg.Id);bool connected=false; var hardwareCollector=new HardwareMonitor();
+        var localWake=new LocalWake();var localBridge=LocalAgentBridge.Run(u,cfg.Id,cfg.Token,http,localWake,stoppingToken,log,code=>journal.Add(code));
         using var central=new CentralClient(u,cfg.Id,cfg.Token);
         FileStream? operationGate=null;
         using var wake=new SemaphoreSlim(0,1);

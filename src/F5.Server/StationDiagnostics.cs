@@ -1,0 +1,119 @@
+using F5.Shared;
+using Microsoft.Data.Sqlite;
+
+/// <summary>Представление диагностических событий станций из существующего журнала без дублирования записей.</summary>
+internal sealed class StationDiagnostics(Database database)
+{
+    internal sealed record Entry(string Id, string StationId, string Component, DateTimeOffset At,
+        DateTimeOffset ReceivedAt, string Severity, string Code, string? JobId, string Recommendation);
+    private sealed record Rule(string Severity, string Recommendation);
+
+    private static readonly Dictionary<string, Rule> Rules = new(StringComparer.Ordinal)
+    {
+        ["disconnected"] = new("warning", "Проверьте сеть, HTTPS и доступность сервера. Не повторяйте незавершённое задание."),
+        ["job-failed"] = new("error", "Откройте результат задания; проверьте состояние операции перед повтором."),
+        ["job-declined"] = new("warning", "Проверьте ограничения задания и подтверждение администратора."),
+        ["inventory-failed"] = new("warning", "Проверьте инвентаризацию, доступ к устройствам и состояние Windows."),
+        ["hardware-failed"] = new("warning", "Проверьте службу, WMI и журнал оборудования."),
+        ["software-failed"] = new("warning", "Проверьте доступность инвентаризации ПО и лаунчеров."),
+        ["device-tests-error"] = new("error", "Повторите безопасную проверку устройства после сверки состояния."),
+        ["device-tests-defect"] = new("warning", "Проверьте периферию, кабель и подключение; при необходимости замените устройство."),
+        ["local-rgb-failed"] = new("warning", "Проверьте RGB-профиль, подключение устройства и соответствующий SDK."),
+        ["events-dropped"] = new("warning", "Часть событий утрачена. Проверьте сеть, частоту событий и свободное место."),
+        ["worker-review"] = new("error", "Проверьте результат автоматизации вручную; не повторяйте неизвестное действие."),
+        ["updater-failed"] = new("error", "Проверьте состояние обновления, журнал и подпись пакета; не повторяйте вслепую."),
+        ["updater-rolled-back"] = new("warning", "Проверьте работоспособность восстановленной версии перед новой попыткой обновления."),
+        ["migration-review"] = new("error", "Проверьте журнал миграции и наличие резервной копии."),
+        ["migration-restored"] = new("warning", "Проверьте версию и сохранность конфигурации после восстановления."),
+        ["ipc-timeout"] = new("warning", "Проверьте доступность службы и сервера; сверяйте результат ранее отправленной операции."),
+        ["ipc-invalid-frame"] = new("warning", "Проверьте совместимость Agent и Service и состояние локального канала."),
+        ["ipc-truncated-frame"] = new("warning", "Проверьте разрыв IPC-соединения и версии компонентов."),
+        ["ipc-upstream-failed"] = new("warning", "Проверьте HTTPS и связь службы с сервером."),
+        ["ipc-io-failed"] = new("warning", "Проверьте службу и состояние канала IPC."),
+        ["ipc-unexpected-failure"] = new("error", "Проверьте журнал службы и состояние IPC; не повторяйте изменяющую операцию без сверки.")
+    };
+
+    /// <summary>Возвращает события существующих станций за семь дней по времени поступления.</summary>
+    internal Entry[] Read(string? stationId, string? component, string? severity, int limit)
+    {
+        if (stationId != null && !Guid.TryParseExact(stationId, "N", out _))
+            throw new InvalidDataException("Неверный ID станции.");
+        if (component != null && component is not ("agent" or "service" or "worker" or "updater"))
+            throw new InvalidDataException("Неизвестный компонент.");
+        if (severity != null && severity is not ("error" or "warning"))
+            throw new InvalidDataException("Неизвестный уровень диагностики.");
+        var codes = Rules.Where(x => severity == null || x.Value.Severity == severity).Select(x => x.Key).ToArray();
+        var parameters = new List<(string Name, object? Value)>
+        {
+            ("$cut", Database.Time(DateTimeOffset.UtcNow.AddDays(-7))), ("$pc", stationId),
+            ("$source", component), ("$limit", Math.Clamp(limit, 1, 200))
+        };
+        var placeholders = codes.Select((code, i) => { var key = "$code" + i; parameters.Add((key, code)); return key; }).ToArray();
+        using var c = database.Open();
+        // Only fixed codes are projected. json_valid protects against an unreadable legacy payload.
+        var sql = """
+            SELECT e.pc,e.source,e.payload FROM events e
+            INNER JOIN agents a ON a.id=e.pc
+            WHERE e.received >= $cut
+              AND e.source IN ('agent','service','worker','updater')
+              AND ($pc IS NULL OR e.pc=$pc) AND ($source IS NULL OR e.source=$source)
+              AND (CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.Code') ELSE NULL END) IN (
+            """ + string.Join(",", placeholders) + ") ORDER BY e.received DESC,e.seq DESC LIMIT $limit";
+        using var cmd = Database.Command(c, null, sql, parameters.ToArray());
+        using var reader = cmd.ExecuteReader();
+        var result = new List<Entry>();
+        while (reader.Read())
+        {
+            var pc = reader.GetString(0);
+            var source = reader.GetString(1);
+            EventStore.Row row;
+            try { row = Database.Decode<EventStore.Row>(reader.GetString(2)); }
+            catch (Exception e) when (e is System.Text.Json.JsonException or InvalidDataException) { continue; }
+            if (!Guid.TryParseExact(pc, "N", out _) || !Guid.TryParseExact(row.Id, "N", out _) ||
+                row.Source != source || row.Code == null || !Rules.TryGetValue(row.Code, out var rule) ||
+                !(ComponentEventSpool.SourceValid(source) ? ComponentEventSpool.CodeValid(source, row.Code) : EventCodes.Valid(row.Code)))
+                continue;
+            var job = Guid.TryParseExact(row.JobId, "N", out _) ? row.JobId : null;
+            result.Add(new(row.Id, pc, source, row.At, row.Received, rule.Severity, row.Code, job, rule.Recommendation));
+        }
+        return result.ToArray();
+    }
+
+    /// <summary>Проверяет проекцию, фильтры, дедупликацию и отсутствие событий удалённых станций.</summary>
+    internal static void SelfTest()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "f5-station-diagnostics-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var db = new Database(root);
+            var pc = Guid.NewGuid().ToString("N");
+            var other = Guid.NewGuid().ToString("N");
+            using (var c = db.Open())
+            using (var t = c.BeginTransaction())
+            {
+                Database.Put(c,t,"agents",pc,"{}");
+                Database.Put(c,t,"agents",other,"{}");
+                t.Commit();
+            }
+            var events = new EventStore(db);
+            var now = DateTimeOffset.UtcNow;
+            var failed = new ClientEvent(Guid.NewGuid().ToString("N"),now,"job-failed",Guid.NewGuid().ToString("N"));
+            if (!events.Append(pc,"agent",new([failed,failed,new(Guid.NewGuid().ToString("N"),now,"connected")])) ||
+                !events.Append(pc,"service",new([new(Guid.NewGuid().ToString("N"),now,"ipc-timeout")])) ||
+                !events.Append(other,"updater",new([new(Guid.NewGuid().ToString("N"),now,"updater-failed")])))
+                throw new InvalidOperationException("Diagnostic test events rejected.");
+            var view = new StationDiagnostics(db);
+            if (view.Read(null,null,null,200).Length != 3 ||
+                view.Read(pc,"agent","error",200).Single().Id != failed.Id ||
+                view.Read(pc,null,"warning",200).Single().Code != "ipc-timeout" ||
+                view.Read(null,"updater",null,1).Single().StationId != other)
+                throw new InvalidOperationException("Station diagnostic projection failed.");
+            try { view.Read(null,"server",null,1); throw new InvalidOperationException("Invalid filter accepted."); }
+            catch (InvalidDataException) { }
+            using(var c = db.Open()) Database.Execute(c,null,"DELETE FROM agents WHERE id=$id",("$id",other));
+            if (view.Read(null,"updater",null,200).Length != 0)
+                throw new InvalidOperationException("Removed station visible.");
+        }
+        finally { SqliteConnection.ClearAllPools(); Directory.Delete(root,true); }
+    }
+}

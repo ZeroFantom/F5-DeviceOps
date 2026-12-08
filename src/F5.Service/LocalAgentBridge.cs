@@ -13,13 +13,13 @@ internal sealed class LocalWake {
 }
 /// <summary>Передаёт разрешённые запросы Agent на сервер, не раскрывая токен службы.</summary>
 internal static class LocalAgentBridge {
-    internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop,ILogger log){
+    internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop,ILogger log,Action<string> record){
         var acl=new PipeSecurity();acl.SetAccessRuleProtection(true,false);
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"),PipeAccessRights.FullControl,AccessControlType.Deny));
         foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.FullControl,AccessControlType.Allow));
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-4"),PipeAccessRights.ReadWrite,AccessControlType.Allow));
         long nextWarning=0;
-        void Warn(string code){var now=Environment.TickCount64;var previous=Interlocked.Read(ref nextWarning);if(now>=previous&&Interlocked.CompareExchange(ref nextWarning,now+60000,previous)==previous)log.LogWarning("Local IPC failure: {Code}",code);}
+        void Warn(string code){var now=Environment.TickCount64;var previous=Interlocked.Read(ref nextWarning);if(now>=previous&&Interlocked.CompareExchange(ref nextWarning,now+60000,previous)==previous){log.LogWarning("Local IPC failure: {Code}",code);record(code.ToLowerInvariant().Replace('_','-'));}}
         async Task Listen(){while(!stop.IsCancellationRequested){try{
             await using var pipe=NamedPipeServerStreamAcl.Create(LocalTransport.PipeName,PipeDirection.InOut,4,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,65536,65536,acl);
             await pipe.WaitForConnectionAsync(stop);using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(TimeSpan.FromSeconds(15));var ct=timeout.Token;

@@ -7,6 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
+if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();return;}
 if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
 if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync();return;}
@@ -114,6 +115,12 @@ app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
+var stationDiagnostics = new StationDiagnostics(database);
+admin.MapGet("/diagnostics/stations", (string? stationId, string? component, string? severity, int? limit) =>
+{
+    try { return Results.Ok(stationDiagnostics.Read(stationId, component, severity, limit ?? 100)); }
+    catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message }); }
+});
 admin.MapGet("/diagnostics/workers", () => Results.Ok(workerDiagnostics.Snapshot()));
 admin.MapGet("/diagnostics/errors", (string? severity, string? errorId, int? limit) =>
 {

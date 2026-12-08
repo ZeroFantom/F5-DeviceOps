@@ -78,6 +78,11 @@ jobs:
         run: |
           & ./out/server/F5.Server.exe --diagnostic-store-self-test
           if ($LASTEXITCODE -ne 0) { throw 'Diagnostic store self-test failed' }
+      - name: Verify station diagnostic projection
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --station-diagnostics-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Station diagnostic projection failed' }
       - name: Validate network package preparation
         shell: pwsh
         run: |

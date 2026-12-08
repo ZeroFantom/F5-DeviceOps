@@ -4,7 +4,7 @@ namespace F5.Shared;
 public record ClientEvent(string Id,DateTimeOffset At,string Code,string? JobId=null);
 public record EventBatch(ClientEvent[] Events);
 public static class EventCodes {
-    public static bool Valid(string? code)=>code is "started" or "connected" or "disconnected" or "job-started" or "job-completed" or "job-failed" or "job-declined" or "inventory-failed" or "inventory-completed" or "hardware-failed" or "software-failed" or "software-completed" or "device-tests-opened" or "device-tests-error" or "process-close-request" or "events-dropped" or "device-tests-defect" or "device-tests-passed" or "local-source-opened" or "local-rgb-applied" or "local-rgb-failed";
+    public static bool Valid(string? code)=>code is "started" or "connected" or "disconnected" or "job-started" or "job-completed" or "job-failed" or "job-declined" or "inventory-failed" or "inventory-completed" or "hardware-failed" or "software-failed" or "software-completed" or "device-tests-opened" or "device-tests-error" or "process-close-request" or "events-dropped" or "device-tests-defect" or "device-tests-passed" or "local-source-opened" or "local-rgb-applied" or "local-rgb-failed" or "ipc-timeout" or "ipc-invalid-frame" or "ipc-truncated-frame" or "ipc-upstream-failed" or "ipc-io-failed" or "ipc-unexpected-failure";
 }
 /// <summary>Ограниченная персистентная очередь событий; хранит только разрешённые коды и идентификаторы.</summary>
 /// <remarks>Не повторяет задания. Повторяется только доставка событий с неизменными ID.</remarks>
