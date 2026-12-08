@@ -20,6 +20,10 @@ const result=(p,body,code=204)=>call('agent/'+p.id+'/desktop/result','POST',p.to
 const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfer/'+op,'POST',p.token,{session,...body},code);
 try{
  const a=await create('Layout-A','LAB-STATION'),b=await create('Layout-B','LAB-STATION'),c=await create('Layout-C','LAB-STATION'),d=await create('Layout-D','OTHER-STATION');
+ const reportPath='admin/deployment/acceptance/'+a.id;
+ await call(reportPath,'GET',a.token,undefined,401);
+ await call('admin/deployment/acceptance/'+'0'.repeat(32),'GET',key,undefined,404);
+ const acceptance=await call(reportPath);assert.equal(acceptance.state,'pending');assert.equal(acceptance.checks.find(c=>c.key==='service').state,'pending');assert.equal(acceptance.checks.find(c=>c.key==='pin').state,'confirmed');assert.equal(acceptance.checks.find(c=>c.key==='ssh').state,'manual');assert.equal(acceptance.checks.find(c=>c.key==='updater').state,'pending');assert(!JSON.stringify(acceptance).includes(a.token));
  const grid={width:1920,height:1040,stepX:80,stepY:80,icons:[{key:'Steam.lnk',x:0,y:0},{key:'Apex.lnk',x:1760,y:880}]};
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true});
  await call('admin/desktop/capture','POST',key,{sourceId:d.id},409);

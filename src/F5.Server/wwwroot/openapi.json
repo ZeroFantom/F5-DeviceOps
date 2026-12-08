@@ -2684,6 +2684,37 @@
           }
         }
       }
+    },
+    "/api/v1/admin/deployment/acceptance/{id}": {
+      "get": {
+        "summary": "Отчёт приёмки станции по текущим heartbeat и отчёту обновления",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отчёт; ручные проверки не заменяются heartbeat"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "ПК не найден"
+          }
+        }
+      }
     }
   },
   "components": {

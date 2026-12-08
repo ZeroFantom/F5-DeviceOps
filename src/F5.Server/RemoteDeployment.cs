@@ -11,10 +11,9 @@ using F5.Shared;
 // A fixed installation workflow, not a remote shell API. Only a trusted local build
 // can be delivered. Windows administration credentials are never stored by F5.
 sealed record RemoteDeployRequest(string Hostname,string? Username,string? Password,bool Confirmed,string? AgentUser=null,string? UpdaterFingerprint=null,bool UseClubPolicy=false);
-sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap) {
+sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap,SemaphoreSlim single) {
     static readonly string[] Parts=["agent","service","updater"];
     static readonly string Kit=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
-    readonly SemaphoreSlim single=new(1,1);
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host,string machine)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&host.Split('.')[0].Equals(machine,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(host,@"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z");
     static bool Ready(){try{return OperatingSystem.IsWindows()&&Parts.All(p=>File.Exists(Path.Combine(Kit,p,"F5."+p+".exe"))&&AssemblyName.GetAssemblyName(Path.Combine(Kit,p,"F5.Shared.dll")).Version?.ToString(3)==ReleaseVersion.Current);}catch{return false;}}
@@ -41,6 +40,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         string origin;try{origin=Origin(ctx);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         var proposed=discovery.Find(id);if(proposed==null)return Results.NotFound();
         if(req==null||!req.Confirmed||(req.AgentUser!=null&&!Regex.IsMatch(req.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z"))||!HostValid(req.Hostname,proposed.Machine)||req.Username?.Length>256||req.Password?.Length>1024||string.IsNullOrEmpty(req.Username)!=string.IsNullOrEmpty(req.Password))return Results.BadRequest(new{error="Подтвердите установку, укажите проверенное DNS-имя ПК и, при необходимости, отдельные реквизиты Windows."});
+        if(proposed.Channel is not ("WinRM HTTPS" or "SSH")||!SshManagement.OnLink(proposed.Ip)||discovery.FreshHost(proposed.Ip) is not {} observed||!string.Equals(observed.Hostname,req.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен поддерживаемый канал и свежий локальный ПК с совпадающим DNS-именем."});
         bool overSsh=proposed.Channel=="SSH";
         if(overSsh&&(!req.UseClubPolicy||!string.IsNullOrEmpty(req.Username)||!string.IsNullOrEmpty(req.Password)||!SshDeployment.Trusted(proposed.Ip)))return Results.Conflict(new{error="Для SSH нужны общая политика клуба, локальный ключ администратора и подтверждённый Ed25519 ключ ПК в known_hosts. Пароли SSH не принимаются."});
         string? releaseKey=null;

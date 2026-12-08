@@ -9,8 +9,7 @@ using F5.Shared;
 // file writes, credential collection, password attempts or security configuration changes.
 sealed record PreflightRequest(string Ip,string Hostname,bool Confirmed);
 sealed record PreflightResult(string Ip,string Hostname,DateTimeOffset CheckedAt,string WinRm,string Ssh,string Wmi,string Smb);
-sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment bootstrap,string dataDir) {
-    readonly SemaphoreSlim single=new(1,1);
+sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment bootstrap,string dataDir,SemaphoreSlim single) {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&Regex.IsMatch(host,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}(?:\.[A-Za-z0-9-]+)*\z");
     internal void Map(RouteGroupBuilder admin)=>admin.MapPost("/deployment/preflight",(HttpContext ctx,PreflightRequest r)=>Check(ctx,r));
@@ -19,7 +18,7 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
         if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Проверка Windows-каналов доступна на Windows-сервере."});
         var host=discovery.FreshHost(r.Ip);
         if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен свежий результат обнаружения с тем же DNS-именем."});
-        if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется проверка канала."});
+        if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется проверка канала или развёртывание."});
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(80));
             var ips=await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token);
