@@ -33,6 +33,14 @@ try{
  await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('arbitrary')]},400);
  await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('signalrgb'),component('signalrgb')]},400);
  await call(sw,'POST',a.serviceToken,{...extended,components:extended.components.filter(x=>x.key!=='ghub')},400);
+ const rgbAt=new Date().toISOString(),sdkDevices=[{name:'Logitech G502',vendor:'Logitech',type:5,leds:2,mode:'Direct',zones:['Logo','Wheel'],direct:true}],rgb={at:rgbAt,processes:['ghub','msi','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:key==='openrgb'?'observed':'not-observed'})),openRgb:sdkDevices},rgbSnapshot={machine:'Layout-A',os:'Windows',devices:[],inventoryAt:rgbAt,rgb};
+ const hb='agent/'+a.id+'/heartbeat';
+ await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:[{...sdkDevices[0],leds:4097}]}},adminSession:a.session,pinProtection:true,stationTools:true},400);
+ await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:Array.from({length:32},()=>({...sdkDevices[0],zones:Array(64).fill('X'.repeat(160))}))}},adminSession:a.session,pinProtection:true,stationTools:true},400);
+ await call(hb,'POST',a.token,{snapshot:rgbSnapshot,adminSession:a.session,pinProtection:true,stationTools:true});
+ const sdkView=(await call(view)).rgbRecommendations;assert.deepEqual(sdkView.openRgb,sdkDevices);assert(sdkView.controllers.find(x=>x.key==='openrgb').recommendation.includes('SDK'));
+ await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,at:new Date(Date.now()-120000).toISOString()}},adminSession:a.session,pinProtection:true,stationTools:true});
+ assert.equal((await call(view)).rgbRecommendations.openRgb,null);
  await call(view,'GET',a.token,undefined,401);
  await call(sw,'POST',a.serviceToken,oldReport,204);
  assert.equal((await call(view)).sample.components.length,6);

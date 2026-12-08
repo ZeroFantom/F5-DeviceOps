@@ -13,7 +13,7 @@ internal static class RgbLocal {
         }).ToArray());
     }
     internal static bool OpenRgbExclusive(){var w=Observe();if(!Seen(w,"openrgb"))return false;try{foreach(var key in Names.Keys.Where(k=>k!="openrgb"))foreach(var name in Names[key]){var ps=Process.GetProcessesByName(name);try{if(ps.Length!=0)return false;}finally{foreach(var p in ps)p.Dispose();}}return true;}catch{return false;}}
-    internal static async Task<RgbWatch> ObserveWithSdk(){var w=Observe();if(!Seen(w,"openrgb"))return w;try{return w with{OpenRgb=(await OpenRgbSdk.List()).Select(x=>x.Public).ToArray()};}catch{return w;}}
+    internal static async Task<RgbWatch> ObserveWithSdk(){var w=Observe();if(!Seen(w,"openrgb"))return w;try{var observed=w with{OpenRgb=(await OpenRgbSdk.List()).Select(x=>x.Public).ToArray()};return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;}catch{return w;}}
     static bool Seen(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="observed");
     static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
     static bool NativeAllowed(RgbWatch w,string key)=>Clear(w,"signalrgb")&&Clear(w,"openrgb")&&(key!="msi"||Clear(w,"fury-ctrl"));
