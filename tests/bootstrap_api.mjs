@@ -19,4 +19,6 @@ await req('/api/v1/admin/bootstrap/approve','POST',{id,code},key,409);
 await req('/api/v1/admin/bootstrap/approve','POST',{id,code},'bad',401);
 const remote=await req('/api/v1/admin/deployment/remote');assert.equal(remote.sshReady,false);assert.deepEqual(remote.sshTrusted,[]);
 await req('/api/v1/admin/deployment/remote','GET',undefined,'bad',401);
+await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostname:'PC01',confirmed:true},'bad',401);
+await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostname:'PC01',confirmed:true},key,400);
 console.log('PASS: bootstrap settings admin authorization, HTTP denial, no grant without pending request and SSH readiness fail-closed');
