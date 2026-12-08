@@ -52,7 +52,10 @@ public static class MaintenanceJobs {
     public static bool GameNetwork(string? kind)=>kind=="fix-game-network-diagnose";
     public static bool Fix(string? kind)=>GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
     public static bool Privileged(string kind) => Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
     public static bool Valid(string? kind, string? color) => kind switch {
+        "rgb-signal-on" or "rgb-signal-off"=>color is null,
+        "rgb-signal-brightness"=>int.TryParse(color,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var brightness)&&brightness is >=0 and <=100,
         "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),
         "fix-boot-diagnose" or "fix-storage-health" or "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair" or "fix-windows-diagnose" or "fix-apex-warp" or "fix-network-stage-zapret" or "fix-apex-network" or "fix-apex-network-restart" or "fix-browser-privacy" or "fix-apex-diagnose" or "fix-game-network-diagnose" or "inventory" or "device-test" or "agent-fullscreen" or "restart-pc" or "restart-firmware" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
         _ => false
@@ -99,3 +102,5 @@ public static class RgbControllers {
     public static readonly string[] Keys=["ghub","msi","signalrgb","fury-ctrl","openrgb"];
     public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5;
 }
+
+public record SignalRgbRequest(string Mode,int? Brightness,bool Confirm);

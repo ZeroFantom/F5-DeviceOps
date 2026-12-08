@@ -11,7 +11,7 @@ static class Maintenance {
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps");
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     public static async Task<JobResult> Run(Job j) {
-        if(j.Kind is not ("rgb-pc" or "rgb-mouse") || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
+        if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         try {
             Directory.CreateDirectory(Journal);var file=Path.Combine(Journal,j.Id+".json");
             // Fail closed after interrupted execution; never repeat a driver installation automatically.
@@ -21,6 +21,9 @@ static class Maintenance {
             try {
                 string summary=j.Kind switch {
                     "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.FromResult(Lighting.Msi(j.Color!))), "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!)),
+                    "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0),
+                    "rgb-signal-off"=>await F5.AgentInternal.RgbLocal.Signal("off",0),
+                    "rgb-signal-brightness"=>await F5.AgentInternal.RgbLocal.Signal("brightness",int.Parse(j.Color!,System.Globalization.CultureInfo.InvariantCulture)),
                     _=>throw new InvalidOperationException("Неизвестная операция")
                 };
                 result=new("completed",summary);
