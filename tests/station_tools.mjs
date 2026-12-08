@@ -27,9 +27,9 @@ try{
  const sw='service/'+a.id+'/software',view='admin/agents/'+a.id+'/software';
  await call(sw,'POST',a.serviceToken,oldReport,204);
  assert.equal((await call(view)).sample.components.length,6);
- const extended={...oldReport,components:[...oldReport.components,...['nvidia-app','signalrgb','fury-ctrl'].map(component)]};
+ const extended={...oldReport,components:[...oldReport.components,...['nvidia-app','signalrgb','fury-ctrl'].map(component)],games:[{name:'PUBG: BATTLEGROUNDS',launcher:'Steam',drive:'D:'},{name:'Fortnite',launcher:'Epic Games',drive:'D:'},{name:'Call of Duty',launcher:'Steam',drive:'D:'},{name:'Phasmophobia',launcher:'Локальная папка (кандидат)',drive:'D:'}]};
  await call(sw,'POST',a.serviceToken,extended,204);
- let data=await call(view);assert.equal(data.sample.components.length,9);assert.equal(data.assessments.find(x=>x.key==='signalrgb').key,'signalrgb');assert.equal(data.assessments.find(x=>x.key==='fury-ctrl').key,'fury-ctrl');
+ let data=await call(view);assert.equal(data.sample.components.length,9);const gd=Object.fromEntries(data.gameDiagnostics.map(x=>[x.key,x.state]));assert.equal(gd.pubg,'manifest');assert.equal(gd.fortnite,'manifest');assert.equal(gd.warzone,'candidate');assert.equal(gd.phasmophobia,'candidate');assert.equal(gd.roblox,'not-detected');assert.equal(data.assessments.find(x=>x.key==='signalrgb').key,'signalrgb');assert.equal(data.assessments.find(x=>x.key==='fury-ctrl').key,'fury-ctrl');
  await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('arbitrary')]},400);
  await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('signalrgb'),component('signalrgb')]},400);
  await call(sw,'POST',a.serviceToken,{...extended,components:extended.components.filter(x=>x.key!=='ghub')},400);
