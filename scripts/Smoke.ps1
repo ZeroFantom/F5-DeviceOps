@@ -181,6 +181,28 @@ if($Url.StartsWith('http://')) {
 }
 try { Call "/api/v1/admin/lan/approvals/$unknown/reviewed" 'POST' $Key; throw 'Unknown plan reviewed' } catch { if ([int]$_.Exception.Response.StatusCode -ne 409) { throw } }
 
+# Apex network: simulated heartbeat only, never start or restart a Windows service.
+$apexPc = Call '/api/v1/admin/agents' 'POST' $Key @{name='SMOKE-APEX';club='LAB'}
+try {
+    $sp="/api/v1/service/$($apexPc.id)"; $ap="/api/v1/agent/$($apexPc.id)"
+    $batch='/api/v1/admin/jobs/batch'
+    $body=@{agentIds=@($apexPc.id);kind='fix-apex-network';confirmNetwork=$true}
+    try { Call $batch 'POST' $Key @{agentIds=@($apexPc.id);kind='fix-apex-network'}; throw 'Network action without confirmation accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
+    Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9'} | Out-Null
+    $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'old-service') 'Old service accepted Apex network'
+    Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true} | Out-Null
+    $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'network-profile-not-ready') 'Unapproved profile accepted'
+    Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true;apexNetworkReady=$true} | Out-Null
+    $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'queued') 'Approved network job not queued'
+    $poll=Call "$ap/heartbeat" 'POST' $apexPc.token @{snapshot=$null}; Assert ($null -eq $poll.job) 'Privileged network job leaked to guest agent'
+    $poll=Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true}; Assert ($null -eq $poll.job) 'Revoked network profile received queued job'
+    $poll=Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true;apexNetworkReady=$true}
+    Assert ($poll.job.kind -eq 'fix-apex-network' -and $poll.job.id -eq $r[0].jobId) 'Apex network job mismatch'
+    Call "$sp/jobs/$($poll.job.id)/result" 'POST' $apexPc.serviceToken @{state='completed';summary='Mock only: service running'} | Out-Null
+    $view=Call '/api/v1/admin/agents' | Where-Object id -eq $apexPc.id
+    Assert ($view.jobs[-1].state -eq 'completed') 'Apex network result not saved'
+} finally { Call "/api/v1/admin/agents/$($apexPc.id)" 'DELETE' | Out-Null }
+
 # Restart jobs: simulate service heartbeats only; never invoke shutdown on CI.
 $restartPc = Call '/api/v1/admin/agents' 'POST' $Key @{name='SMOKE-RESTART';club='LAB'}
 try {

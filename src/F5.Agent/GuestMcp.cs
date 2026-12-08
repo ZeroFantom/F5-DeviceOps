@@ -32,7 +32,7 @@ internal sealed class GuestMcp {
             if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
             if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
                 return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
-            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не подключа","не соединя","не пуска","не заходит","лобби","матч","сервер","unable to connect","бесконечная загрузка","черный экран","чёрный экран","не работает в россии","сетевой фикс","почини apex","почини апекс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не подключа","не соединя","не пуска","не заходит","не входит","не грузит","не находит матч","не видно сервер","unable to connect","бесконечная загрузка","черный экран","чёрный экран","не работает в россии","сетевой фикс","почини apex","почини апекс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
                 return (new("apex_network_fix",null,"Запустить утверждённый сетевой профиль Apex (Zapret)"),null);
             if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не запуска","не открыва","ошиб","вылет","античит","anti-cheat","eac","почин","фикс","не работает"}.Any(v=>Has(s,v)))
                 return (null,ApexHelp);
@@ -121,7 +121,7 @@ internal sealed class GuestMcp {
             ct.ThrowIfCancellationRequested();
             var pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             switch(a.Name){
-                case "apex_launch":
+                case "apex_launch": {
                     // Guest session only, fixed app ID. No process termination, elevation, validation or repair.
                     using var self=Process.GetCurrentProcess();var session=self.SessionId;
                     var running=Process.GetProcessesByName("r5apex");
@@ -132,6 +132,7 @@ internal sealed class GuestMcp {
                     if(!roots.Any(root=>File.Exists(Path.Combine(root,"steamapps","appmanifest_1172470.acf"))&&File.Exists(Path.Combine(root,"steamapps","common","Apex Legends","r5apex.exe"))))return new(false,"Установка Apex не подтверждена в стандартных папках Steam. "+ApexHelp);
                     Process.Start(new ProcessStartInfo("steam://run/1172470"){UseShellExecute=true})?.Dispose();
                     return new(true,"Запрос на запуск Apex передан Steam. Если игра не открылась, сообщите код ошибки.");
+                }
                 case "open_browser":
                 case "open_page":
                     Process.Start(new ProcessStartInfo(a.Name=="open_browser"?"https://f5center.com/":a.Value!){UseShellExecute=true})?.Dispose();
@@ -180,6 +181,9 @@ internal sealed class GuestMcp {
         Assert(Interpret("Apex не запускается").Message==ApexHelp);
         Assert(Interpret("Apex не подключается к серверам").Action?.Name=="apex_network_fix");
         Assert(Interpret("Почему Apex не подключается к серверам?").Action==null);
+        Assert(Interpret("Apex матч закончился").Action==null);
+        Assert(Interpret("Apex не пускает в матч").Action?.Name=="apex_network_fix");
+        Assert(!Tools(false).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains("apex_network_fix")));
         Assert(Network("apex_network_fix")&&!Allowed(new("apex_network_fix",null,""),false));
         Assert(!Allowed(new("apex_network_fix","ALT11",""),true));
         Assert(ApexNetworkPolicy.SelfTest());
