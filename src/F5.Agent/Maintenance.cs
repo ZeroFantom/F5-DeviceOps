@@ -10,13 +10,11 @@ using F5.Shared;
 static class Maintenance {
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps");
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
+    /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
     public static async Task<JobResult> Run(Job j) {
         if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
-        try {
-            Directory.CreateDirectory(Journal);var file=Path.Combine(Journal,j.Id+".json");
-            // Fail closed after interrupted execution; never repeat a driver installation automatically.
-            if(File.Exists(file))return JsonSerializer.Deserialize<JobResult>(File.ReadAllText(file))??new("failed","Прерванное задание; проверьте ПК вручную.");
-            File.WriteAllText(file,JsonSerializer.Serialize(new JobResult("failed","Предыдущее выполнение прервано; проверьте ПК вручную.")));
+        return await DurableJobJournal.Run(Journal,j.Id,async () =>
+        {
             JobResult result;
             try {
                 string summary=j.Kind switch {
@@ -28,8 +26,8 @@ static class Maintenance {
                 };
                 result=new("completed",summary);
             } catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
-            File.WriteAllText(file+".tmp",JsonSerializer.Serialize(result));File.Move(file+".tmp",file,true);return result;
-        }catch(Exception e){return new("failed",e.Message);}
+            return result;
+        });
     }
 }
 
