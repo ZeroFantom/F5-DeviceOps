@@ -48,6 +48,11 @@ jobs:
         run: |
           & ./out/service/F5.Service.exe --network-package-self-test
           if ($LASTEXITCODE -ne 0) { throw 'Network package policy self-test failed' }
+      - name: Validate SSH deployment trust policy
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --ssh-deployment-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'SSH deployment trust test failed' }
       - name: Validate Telegram signature contract
         shell: pwsh
         run: |
