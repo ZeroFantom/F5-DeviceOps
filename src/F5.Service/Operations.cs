@@ -8,7 +8,7 @@ static class Operations {
     internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware) {
         if(!MaintenanceJobs.Privileged(j.Kind)||!MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("declined","Недопустимое или устаревшее задание.");
         if(File.Exists(Path.Combine(Root,"automation","studio.claim")))return new("declined","Выполняется запись сценария или требуется ручная проверка.");
-        if(j.Kind=="restart-pc")return await RestartOperation.Run(j,progress);
+        if(MaintenanceJobs.Restart(j.Kind))return await RestartOperation.Run(j,progress);
         var dir=Path.Combine(Root,"journal");Directory.CreateDirectory(dir);var f=Path.Combine(dir,j.Id+".json");
         if(File.Exists(f))return JsonSerializer.Deserialize<JobResult>(File.ReadAllText(f))??new("failed","Прерванное задание.");
         if(DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(30)||j.Created>DateTimeOffset.UtcNow.AddMinutes(2))return new("declined","Срок начала задания истёк.");

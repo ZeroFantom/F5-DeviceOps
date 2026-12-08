@@ -24,7 +24,7 @@ internal static class LocalAgentBridge {
             if(request.Method=="LOCAL"){
                 if(File.Exists(Path.Combine(Operations.Root,"migration.json"))){await LocalTransport.Write(pipe,new LocalAgentReply(409,null),ct);continue;}
                 bool elevated=false;try{pipe.RunAsClient(()=>{using var identity=WindowsIdentity.GetCurrent(true);elevated=identity!=null&&new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);});}catch{}
-                if(!elevated||request.Id!=""||request.Token!=""||request.Body!=null||!MaintenanceJobs.Privileged(request.Path)||!MaintenanceJobs.Valid(request.Path,null)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
+                if(!elevated||request.Id!=""||request.Token!=""||request.Body!=null||request.Path=="restart-firmware"||!MaintenanceJobs.Privileged(request.Path)||!MaintenanceJobs.Valid(request.Path,null)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
                 using var operation=new HttpRequestMessage(HttpMethod.Post,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/local-job");operation.Headers.Authorization=new("Bearer",serviceToken);operation.Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{kind=request.Path}),Encoding.UTF8,"application/json");using var result=await http.SendAsync(operation,ct);await LocalTransport.Write(pipe,new LocalAgentReply((int)result.StatusCode,await result.Content.ReadAsStringAsync(ct)),ct);continue;
             }
             if(request.Id!=id||!LocalTransport.Valid(request)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
