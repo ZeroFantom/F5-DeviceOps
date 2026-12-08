@@ -2,10 +2,13 @@ name: Release candidate publication and public-readiness audit
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: ['Build and smoke test']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
-
 jobs:
   audit-history:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -36,15 +39,14 @@ jobs:
           exit "$status"
       - name: Record limits of automated audit
         if: always()
-        run: echo 'Review business data, third-party rights, PR discussions, historical artifacts and license separately before making this repository public.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Review business data, third-party rights, discussions, historical artifacts and license separately.' >> "$GITHUB_STEP_SUMMARY"
 
   publish-rc:
-    needs: audit-history
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     concurrency:
-      group: f5-deviceops-release-1-0-0-rc-3
+      group: f5-deviceops-release-publication
       cancel-in-progress: false
     permissions:
       actions: read
@@ -52,102 +54,90 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN_ID: '48035481622'
-      SOURCE_SHA: fb75862dbcef09bc1d8e7f17ed2628360df492b9
-      AUDIT_RUN_ID: '48035481588'
-      TAG: v1.0.0-rc.3
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - name: Check release does not already exist
-        id: existing
+      - name: Read explicit release request from tested main
+        id: request
         shell: bash
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Release already exists; no files or tags changed."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$TAG")
-            existing=$(jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref==$ref) | .object.sha' <<< "$refs")
-            if [[ -n "$existing" && "$existing" != "$SOURCE_SHA" ]]; then
-              echo "Existing tag points elsewhere; refusing to overwrite." >&2
-              exit 1
-            fi
+          echo 'publish=false' >> "$GITHUB_OUTPUT"
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$SOURCE_SHA" ]]; then echo 'Main advanced; skip stale build'; exit 0; fi
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SOURCE_SHA" --arg repo "$GH_REPO" '.name == "Build and smoke test" and .event == "push" and .head_branch == "main" and .head_sha == $sha and .head_repository.full_name == $repo and .status == "completed" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GH_REPO/git/trees/$SOURCE_SHA?recursive=1" > "$RUNNER_TEMP/tree.json"
+          jq -e '.truncated == false' "$RUNNER_TEMP/tree.json" >/dev/null
+          if ! jq -e '.tree[] | select(.path == ".github/release-request.json" and .type == "blob" and .mode == "100644")' "$RUNNER_TEMP/tree.json" >/dev/null; then
+            echo 'No release request; no release created'; exit 0
           fi
-      - name: Verify source and security audit
-        if: steps.existing.outputs.skip == 'false'
+          gh api "repos/$GH_REPO/contents/.github/release-request.json?ref=$SOURCE_SHA" --jq .content | base64 -d > "$RUNNER_TEMP/request.json"
+          python - <<'PY'
+          import os, json, re
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP']); req=json.loads((root/'request.json').read_text(encoding='utf-8'))
+          assert isinstance(req,dict) and set(req)=={'tag','notes'}, 'Expected tag and notes only'
+          tag=req['tag']; notes=req['notes']
+          assert isinstance(tag,str) and re.fullmatch(r'v\d{1,5}\.\d{1,5}\.\d{1,5}-rc\.[1-9]\d{0,5}',tag), 'Only numbered RC tags supported'
+          assert isinstance(notes,str) and 1<=len(notes)<=12000 and '\x00' not in notes, 'Invalid notes'
+          version=tag[1:].split('-rc.')[0]
+          (root/'release-tag').write_text(tag,encoding='ascii')
+          (root/'notes.md').write_text(notes+'\n\nПроверенный коммит: `'+os.environ['SOURCE_SHA']+'`.\nCI: https://github.com/'+os.environ['GH_REPO']+'/actions/runs/'+os.environ['RUN_ID']+'\n\nПредварительный релиз. Физический пилот необходим. Установщики не имеют Authenticode-подписи.\n',encoding='utf-8')
+          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f: f.write('TAG='+tag+'\nBASE=F5-DeviceOps-'+version+'-win-x64\n')
+          PY
+          tag=$(cat "$RUNNER_TEMP/release-tag")
+          # Read all release pages; a network or permission failure must not look like a missing release.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags"
+          if grep -Fxq "$tag" "$RUNNER_TEMP/release-tags"; then echo 'Release exists; no changes'; exit 0; fi
+          refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[] | [.ref,.object.sha] | @tsv')
+          existing=$(awk -v ref="refs/tags/$tag" '$1==ref {print $2}' <<< "$refs")
+          if [[ -n "$existing" ]]; then echo 'Tag exists without a release; owner review required'; exit 1; fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - name: Verify same-commit security audit
+        if: steps.request.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          for id in "$RUN_ID" "$AUDIT_RUN_ID"; do
-            gh api "repos/$GH_REPO/actions/runs/$id" | jq -e --arg sha "$SOURCE_SHA" --arg repo "$GH_REPO" '.head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and .event == "push" and .status == "completed" and .conclusion == "success"' >/dev/null
+          for attempt in $(seq 1 36); do
+            result=$(gh api "repos/$GH_REPO/actions/workflows/release-candidate.yml/runs?head_sha=$SOURCE_SHA&event=push" --jq '[.workflow_runs[] | select(.head_branch=="main")][0].conclusion // ""')
+            if [[ "$result" == success ]]; then exit 0; fi
+            if [[ -n "$result" ]]; then echo "Security audit not successful: $result"; exit 1; fi
+            sleep 10
           done
-          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e '.name == "Build and smoke test"' >/dev/null
-          gh api "repos/$GH_REPO/actions/runs/$AUDIT_RUN_ID" | jq -e '.name == "Release candidate publication and public-readiness audit"' >/dev/null
-      - name: Download successful main CI artifact
-        if: steps.existing.outputs.skip == 'false'
+          echo 'No successful audit for the tested commit'; exit 1
+      - name: Download successful CI artifact
+        if: steps.request.outputs.publish == 'true'
+        run: gh run download "$RUN_ID" --name F5-DeviceOps-win-x64 --dir "$RUNNER_TEMP/package"
+      - name: Verify release files and checksums
+        if: steps.request.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/package"
-          gh run download "$RUN_ID" --name F5-DeviceOps-win-x64 --dir "$RUNNER_TEMP/package"
-      - name: Verify exact release contents and SHA256
-        if: steps.existing.outputs.skip == 'false'
-        shell: bash
-        run: |
           cd "$RUNNER_TEMP/package"
           python - <<'PY'
+          import os, hashlib, re
           from pathlib import Path
-          import hashlib, re
-          base = 'F5-DeviceOps-1.0.0-win-x64'
-          expected = {base + suffix for suffix in ('-Setup.exe', '-Updater.exe', '-Server.exe')}
-          files = {p.name for p in Path('.').iterdir()}
-          assert files == expected | {'SHA256SUMS.txt'}, 'Unexpected artifact contents'
-          hashes = {}
-          for line in Path('SHA256SUMS.txt').read_text(encoding='ascii').splitlines():
-              digest, name = line.split('  ', 1)
-              assert name in expected and name not in hashes and re.fullmatch('[a-fA-F0-9]{64}', digest), 'Invalid checksum manifest'
-              hashes[name] = digest.lower()
-          assert set(hashes) == expected, 'Incomplete checksum manifest'
-          for name, digest in hashes.items():
-              p = Path(name)
-              assert p.is_file() and not p.is_symlink() and p.stat().st_size > 0
-              with p.open('rb') as f:
-                  assert hashlib.file_digest(f, 'sha256').hexdigest() == digest, 'Checksum mismatch: ' + name
-          print('Verified three release assets and SHA256SUMS.txt')
+          base=os.environ['BASE']; expected={base+'-'+x+'.exe' for x in ('Setup','Updater','Server')}
+          assert {p.name for p in Path('.').iterdir()}==expected|{'SHA256SUMS.txt'}, 'Unexpected artifact contents'
+          manifest=Path('SHA256SUMS.txt'); assert manifest.is_file() and not manifest.is_symlink()
+          seen=set()
+          for line in manifest.read_text(encoding='ascii').splitlines():
+              digest,name=line.split('  ',1)
+              assert name in expected and name not in seen and re.fullmatch('[a-fA-F0-9]{64}',digest), 'Invalid manifest'
+              p=Path(name); assert p.is_file() and not p.is_symlink() and p.stat().st_size>0
+              with p.open('rb') as f: assert hashlib.file_digest(f,'sha256').hexdigest()==digest.lower(), 'Checksum mismatch: '+name
+              seen.add(name)
+          assert seen==expected, 'Incomplete checksums'
+          print('Verified three EXEs and SHA256SUMS.txt')
           PY
-      - name: Publish preliminary release
-        if: steps.existing.outputs.skip == 'false'
+      - name: Publish new RC from current tested main
+        if: steps.request.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          [[ "$head" == "$SOURCE_SHA" ]] || { echo 'Main advanced; refusing stale build'; exit 1; }
           cd "$RUNNER_TEMP/package"
-          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
-          ## F5 DeviceOps 1.0.0 — RC 3
-
-          Система управления компьютерным парком киберспортивного центра: Server, Agent, Service и Updater, веб-панель, Telegram, SQLite, диагностика и автоматизация.
-
-          Пройдены Windows CI, аудит NuGet, API, миграция SQLite, синтетическая нагрузка 100 ПК, реальная служба и IPC, подписанное обновление и откат, установка и удаление на чистой Windows.
-
-          Физическая приёмка, производительность на игровых ПК и реальные интеграции клуба ещё не подтверждены. Использовать для пилота на свободных станциях, не для массового развёртывания. Установщики не имеют Authenticode-подписи. SHA256SUMS.txt проверяет целостность, но не удостоверяет издателя.
-
-          ### Изменения после RC 2
-          - README: пошаговое развёртывание сервера из EXE, автоматическое подключение через Updater и ручное подключение через Setup с отдельной регистрацией службы и агента.
-          - Сетевая настройка установленного сервера по HTTPS и проверка связи.
-          - Единая русская терминология в веб-панели, Telegram и настольном агенте: состояние ПК, периферия, оборудование, связь, полнота диагностики.
-          - Сохранены все возможности RC 2; прежние релизы не изменяются.
-
-          ### Комплект
-          - Server.exe — административный сервер.
-          - Updater.exe — первичная установка игровой станции.
-          - Setup.exe — полный комплект.
-          - SHA256SUMS.txt — контрольные суммы.
-          EOF
-          printf '\nПроверенный коммит: `%s`. CI: https://github.com/%s/actions/runs/%s\n' "$SOURCE_SHA" "$GH_REPO" "$RUN_ID" >> "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" \
-            F5-DeviceOps-1.0.0-win-x64-Setup.exe \
-            F5-DeviceOps-1.0.0-win-x64-Updater.exe \
-            F5-DeviceOps-1.0.0-win-x64-Server.exe \
-            SHA256SUMS.txt \
-            --target "$SOURCE_SHA" --title "F5 DeviceOps 1.0.0 RC 3" \
-            --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
+          gh release create "$TAG" "$BASE-Setup.exe" "$BASE-Updater.exe" "$BASE-Server.exe" SHA256SUMS.txt \
+            --target "$SOURCE_SHA" --title "F5 DeviceOps $TAG" --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" '.tagName==$tag and .isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==([$base+"-Setup.exe",$base+"-Updater.exe",$base+"-Server.exe","SHA256SUMS.txt"]|sort)'
