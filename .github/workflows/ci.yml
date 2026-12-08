@@ -168,6 +168,8 @@ jobs:
         run: node tests/server_backup.mjs out/server/F5.Server.exe
       - name: Real club groups, policy, traffic and analytics API
         run: node tests/club_features.mjs out/server/F5.Server.exe
+      - name: Verify offline scenario MCP transport
+        run: node tests/scenario_mcp.mjs out/server/F5.Server.exe
       - name: Synthetic fleet API load test (100 PCs)
         run: node tests/api_load.mjs out/server/F5.Server.exe
       - name: Real Windows client service and IPC smoke

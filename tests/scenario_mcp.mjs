@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {mkdtemp, readdir, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {once} from 'node:events';
+const exe=resolve(process.argv[2]||'out/server/F5.Server.exe');
+const root=await mkdtemp(join(tmpdir(),'f5-mcp-'));
+const child=spawn(exe,['--scenario-mcp'],{env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:''},stdio:['pipe','pipe','inherit']});
+const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+const ended=once(child,'exit');
+let seq=0;
+async function next(){let timer;try{const result=await Promise.race([lines.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('MCP timeout')),10000);})]);assert.equal(result.done,false);return JSON.parse(result.value);}finally{clearTimeout(timer);}}
+function send(value){child.stdin.write(JSON.stringify(value)+'\n');}
+async function rpc(method,params={}){const id=++seq;send({jsonrpc:'2.0',id,method,params});const response=await next();assert.equal(response.id,id);return response;}
+try{
+ assert.equal((await rpc('tools/list')).error.code,-32002);
+ const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'ci',version:'1'}});
+ assert.equal(init.result.protocolVersion,'2025-11-25');
+ send({jsonrpc:'2.0',method:'notifications/initialized'});
+ const tools=(await rpc('tools/list')).result.tools;
+ assert.deepEqual(tools.map(t=>t.name),['f5_scenario_catalog','f5_scenario_draft']);
+ const call=async(name,args={})=>await rpc('tools/call',{name,arguments:args});
+ const data=r=>JSON.parse(r.result.content[0].text);
+ assert.equal(data(await call('f5_scenario_catalog')).maxSteps,4);
+ const args={id:'mcp-draft',name:'Проверка',dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'},{kind:'button',name:'Свойства'}]};
+ const good=await call('f5_scenario_draft',args);assert.equal(good.result.isError,false);assert.deepEqual(data(good).draft.steps,args.steps);assert.equal(data(good).draft.signature,undefined);assert.equal(data(good).offline,true);
+ for(const bad of [{...args,steps:[...args.steps].reverse()},{...args,steps:[{kind:'button',name:'Применить'}]},{...args,days:91},{...args,dialog:'browser'},{...args,command:'cmd'},{...args,steps:[{kind:'tab',name:'Запись',path:'x'}]}])assert.equal((await call('f5_scenario_draft',bad)).result.isError,true);
+ assert.equal((await call('f5_scenario_publish')).error.code,-32602);
+ child.stdin.write('{invalid\n');assert.equal((await next()).error.code,-32700);
+ child.stdin.write('x'.repeat(33000)+'\n');assert.equal((await next()).error.code,-32600);
+ assert.ok((await rpc('ping')).result);
+ child.stdin.end();assert.equal((await ended)[0],0);
+ assert.deepEqual(await readdir(root),[]);
+ console.log('PASS: offline scenario MCP lifecycle, allowlisted drafts, invalid requests and no database');
+}finally{child.kill();await rm(root,{recursive:true,force:true});}
