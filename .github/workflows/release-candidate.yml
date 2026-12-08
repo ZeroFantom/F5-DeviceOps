@@ -1,0 +1,132 @@
+name: Release candidate publication and public-readiness audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-candidate.yml']
+  workflow_run:
+    workflows: ['Build and smoke test']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  audit-history:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan reachable branches and tags for secrets
+        run: |
+          docker pull ghcr.io/gitleaks/gitleaks:v8.30.1
+          docker run --rm --network none \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            -v "$GITHUB_WORKSPACE:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --log-opts="--all" --redact=100 --no-banner
+      - name: Record limits of automated audit
+        if: always()
+        run: echo 'Review business data, third-party rights, PR discussions, historical artifacts and license separately before making this repository public.' >> "$GITHUB_STEP_SUMMARY"
+
+  publish-rc:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: f5-deviceops-release-1-0-0-rc-1
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      TAG: v1.0.0-rc.1
+    steps:
+      - name: Check release does not already exist
+        id: existing
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Release already exists; no files or tags changed."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            refs=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+            existing=$(jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref==$ref) | .object.sha' <<< "$refs")
+            if [[ -n "$existing" && "$existing" != "$SOURCE_SHA" ]]; then
+              echo "Existing tag points elsewhere; refusing to overwrite." >&2
+              exit 1
+            fi
+          fi
+      - name: Download successful main CI artifact
+        if: steps.existing.outputs.skip == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/package"
+          gh run download "$RUN_ID" --name F5-DeviceOps-win-x64 --dir "$RUNNER_TEMP/package"
+      - name: Verify exact release contents and SHA256
+        if: steps.existing.outputs.skip == 'false'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/package"
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, re
+          base = 'F5-DeviceOps-1.0.0-win-x64'
+          expected = {base + suffix for suffix in ('-Setup.exe', '-Updater.exe', '-Server.exe', '-portable.zip')}
+          files = {p.name for p in Path('.').iterdir()}
+          assert files == expected | {'SHA256SUMS.txt'}, 'Unexpected artifact contents'
+          hashes = {}
+          for line in Path('SHA256SUMS.txt').read_text(encoding='ascii').splitlines():
+              digest, name = line.split('  ', 1)
+              assert name in expected and name not in hashes and re.fullmatch('[a-fA-F0-9]{64}', digest), 'Invalid checksum manifest'
+              hashes[name] = digest.lower()
+          assert set(hashes) == expected, 'Incomplete checksum manifest'
+          for name, digest in hashes.items():
+              p = Path(name)
+              assert p.is_file() and not p.is_symlink() and p.stat().st_size > 0
+              with p.open('rb') as f:
+                  assert hashlib.file_digest(f, 'sha256').hexdigest() == digest, 'Checksum mismatch: ' + name
+          print('Verified four release assets and SHA256SUMS.txt')
+          PY
+      - name: Publish preliminary release
+        if: steps.existing.outputs.skip == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/package"
+          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          ## F5 DeviceOps 1.0.0 — предварительный релиз
+
+          Система управления компьютерным парком киберспортивного центра: Server, Agent, Service и Updater, веб-панель, Telegram, SQLite, диагностика и автоматизация.
+
+          Пройдены Windows CI, аудит NuGet, API, миграция SQLite, синтетическая нагрузка 100 ПК, реальная служба и IPC, подписанное обновление и откат, установка и удаление на чистой Windows.
+
+          Физическая приёмка, производительность на игровых ПК и реальные интеграции клуба ещё не подтверждены. Использовать для пилота на свободных станциях, не для массового развёртывания. Установщики не имеют Authenticode-подписи. SHA256SUMS.txt проверяет целостность, но не удостоверяет издателя.
+
+          ### Комплект
+          - Server.exe — административный сервер.
+          - Updater.exe — первичная установка игровой станции.
+          - Setup.exe — полный комплект.
+          - portable.zip — портативная сборка.
+          - SHA256SUMS.txt — контрольные суммы.
+          EOF
+          printf '\nПроверенный коммит: `%s`. CI: https://github.com/%s/actions/runs/%s\n' "$SOURCE_SHA" "$GH_REPO" "$RUN_ID" >> "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" \
+            F5-DeviceOps-1.0.0-win-x64-Setup.exe \
+            F5-DeviceOps-1.0.0-win-x64-Updater.exe \
+            F5-DeviceOps-1.0.0-win-x64-Server.exe \
+            F5-DeviceOps-1.0.0-win-x64-portable.zip SHA256SUMS.txt \
+            --target "$SOURCE_SHA" --title "F5 DeviceOps 1.0.0 RC 1" \
+            --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
