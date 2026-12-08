@@ -23,9 +23,7 @@ sealed class HardwareStore(Database database) {
         return models.Length==0?null:models;
     }
     static string ModelKey(PeripheralModel m)=>m.Class+"\u001f"+m.Name.ToUpperInvariant();
-    PeripheralComparison Compare(string id,StationInventory? inv,DateTimeOffset now){
-        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",BaselineKey(id)));
-        var baseline=cmd.ExecuteScalar() is string json?Database.Decode<PeripheralBaseline>(json):null;
+    static PeripheralComparison Compare(PeripheralBaseline? baseline,StationInventory? inv,DateTimeOffset now){
         if(baseline==null)return new("not-configured",null,inv?.At,[],[],[]);
         var current=Models(inv,now);
         if(current==null)return new("unknown",baseline.CapturedAt,inv?.At,baseline.Models,[],[]);
@@ -35,12 +33,26 @@ sealed class HardwareStore(Database database) {
         var added=current.Where(m=>!expected.Contains(ModelKey(m))).ToArray();
         return new(missing.Length+added.Length==0?"match":"changed",baseline.CapturedAt,inv?.At,baseline.Models,missing,added);
     }
+    PeripheralComparison Compare(string id,StationInventory? inv,DateTimeOffset now){
+        using var c=database.Open();return Compare(EquipmentHistory.Read<PeripheralBaseline>(c,null,BaselineKey(id)),inv,now);
+    }
+    public void ObservePeripherals(string id,StationInventory? inv){
+        var now=DateTimeOffset.UtcNow;
+        if(Models(inv,now)==null)return;
+        using var c=database.Open();using var t=c.BeginTransaction();
+        var baseline=EquipmentHistory.Read<PeripheralBaseline>(c,t,BaselineKey(id));
+        if(baseline==null||inv!.At!.Value<=baseline.InventoryAt)return;
+        var comparison=Compare(baseline,inv,now);
+        var details=comparison.Missing.Select(m=>"− "+m.Class+": "+m.Name).Concat(comparison.Added.Select(m=>"+ "+m.Class+": "+m.Name)).ToArray();
+        EquipmentHistory.Observe(c,t,id,"peripheral",comparison.State,details,inv.At.Value,now);
+        t.Commit();
+    }
     public bool CapturePeripheralBaseline(AgentView a,DateTimeOffset expected){
         var now=DateTimeOffset.UtcNow;var inv=Inventory(a);var models=Models(inv,now);
         if(models==null||inv?.At!=expected)return false;
         using var c=database.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",a.Id)))if(check.ExecuteScalar()==null)return false;
-        Database.Put(c,t,"settings",BaselineKey(a.Id),Database.Json(new PeripheralBaseline(now,expected,models)));t.Commit();return true;
+        Database.Put(c,t,"settings",BaselineKey(a.Id),Database.Json(new PeripheralBaseline(now,expected,models)));EquipmentHistory.Reset(c,t,a.Id,"peripheral",expected,now);t.Commit();return true;
     }
     static string ComponentKey(string id)=>"component-baseline:"+id;
     ComponentComparison CompareComponents(AgentView a,HardwareReading? reading,DateTimeOffset now){
@@ -56,9 +68,12 @@ sealed class HardwareStore(Database database) {
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",a.Id)))if(cmd.ExecuteScalar() is string json)reading=Database.Decode<HardwareReading>(json);
         var now=DateTimeOffset.UtcNow;var models=ComponentInventory.Models(reading,true,now);
         if(reading?.At!=expected||models.Length!=ComponentInventory.Keys.Length)return false;
-        Database.Put(c,t,"settings",ComponentKey(a.Id),Database.Json(new ComponentBaseline(now,expected,models)));t.Commit();return true;
+        Database.Put(c,t,"settings",ComponentKey(a.Id),Database.Json(new ComponentBaseline(now,expected,models)));EquipmentHistory.Reset(c,t,a.Id,"components",expected,now);t.Commit();return true;
     }
-    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now)};}
+    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id)};}
+    EquipmentHistoryEvent[] ReadEquipmentHistory(string id){
+        using var c=database.Open();return EquipmentHistory.Read<EquipmentHistoryState>(c,null,EquipmentHistory.Key(id))?.Events??[];
+    }
     internal AgentView[] WithHealth(AgentView[] agents){
         if(agents.Length==0)return agents;
         var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;
@@ -79,6 +94,14 @@ sealed class HardwareStore(Database database) {
         double? ram=s.RamTotal is >0&&s.RamFree is {} free?100.0*(s.RamTotal.Value-free)/s.RamTotal.Value:null;
         var h=HealthAssessment.Evaluate(new(now,s),inventory,now,jobs);
         var point=new HardwarePoint(now,s.CpuLoad,s.FreshDetail==false?null:s.CpuTemperature,ram,s.Gpus.Select(g=>g.Load).DefaultIfEmpty().Max(),s.Gpus.Select(g=>g.Temperature).DefaultIfEmpty().Max(),h.Score,h.Coverage,2);
+        var baseline=EquipmentHistory.Read<ComponentBaseline>(c,t,ComponentKey(id));
+        if(baseline!=null){
+            var cmp=ComponentInventory.Compare(baseline,new(now,s),true,now);
+            foreach(var category in cmp.Categories){
+                var details=category.Expected.Select(v=>"− "+v).Concat(category.Current.Select(v=>"+ "+v)).ToArray();
+                EquipmentHistory.Observe(c,t,id,"components:"+category.Key,category.State,details,now,now);
+            }
+        }
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }
 }

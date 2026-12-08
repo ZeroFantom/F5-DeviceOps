@@ -18,13 +18,14 @@ try{
  await call(capture,'POST',key,{...confirm,inventoryAt:new Date(Date.parse(stamp)-1000).toISOString()},409);
  await call(capture,'POST',key,confirm,204);
  d=await call(path);assert.equal(d.peripheralBaseline.state,'match');assert.equal(d.peripheralBaseline.expected.length,2);
- const modified={...snapshot,devices:[snapshot.devices[0],{class:'Mouse',name:'Replacement mouse',status:'OK'}]};
+ const modified={...snapshot,inventoryAt:new Date(Date.parse(stamp)+1000).toISOString(),devices:[snapshot.devices[0],{class:'Mouse',name:'Replacement mouse',status:'OK'}]};
  await call(a+'/heartbeat','POST',pc.token,{snapshot:modified});
- d=await call(path);assert.equal(d.peripheralBaseline.state,'changed');assert.equal(d.peripheralBaseline.missing[0].name,'Test mouse');assert.equal(d.peripheralBaseline.added[0].name,'Replacement mouse');
+ d=await call(path);assert.equal(d.peripheralBaseline.state,'changed');assert.equal(d.peripheralBaseline.missing[0].name,'Test mouse');assert.equal(d.peripheralBaseline.added[0].name,'Replacement mouse');assert.deepEqual(d.equipmentHistory.map(e=>e.kind),['baseline-set','changed']);
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:modified});assert.equal((await call(path)).equipmentHistory.length,2);
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,inventoryError:'Fixture error'}});
- d=await call(path);assert.equal(d.peripheralBaseline.state,'unknown');assert.equal(d.peripheralBaseline.missing.length,0);
+ d=await call(path);assert.equal(d.peripheralBaseline.state,'unknown');assert.equal(d.peripheralBaseline.missing.length,0);assert.equal(d.equipmentHistory.length,2);
  await call(capture,'POST',key,confirm,409);
- await call(a+'/heartbeat','POST',pc.token,{snapshot});assert.equal((await call(path)).peripheralBaseline.state,'match');
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,inventoryAt:new Date(Date.parse(stamp)+2000).toISOString()}});d=await call(path);assert.equal(d.peripheralBaseline.state,'match');assert.deepEqual(d.equipmentHistory.map(e=>e.kind),['baseline-set','changed','restored']);
  const sample={cpu:'Fixture',board:'Test board',cpuLoad:100,cpuTemperature:70,ramTotal:16000000000,ramFree:8000000000,gpus:[{name:'GPU',driver:'1',temperature:70,load:100}],disks:[{name:'SSD',health:'Healthy',wear:10}],volumes:[{name:'C:',total:100*1073741824,free:50*1073741824}],warnings:[],detailedAt:stamp,monitors:[{model:'Test monitor',code:'DEL1234'}]};
  await call(s+'/hardware','POST',pc.serviceToken,{...sample,eventHealth:{at:stamp,groups:[]}},400);
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
@@ -36,7 +37,7 @@ try{
  await call(cc,'POST',key,{...creq,confirm:false},400);
  await call(cc,'POST',key,{...creq,readingAt:new Date(Date.parse(d.latest.at)-3600000).toISOString()},409);
  await call(cc,'POST',key,creq,204);
- d=await call(path);assert.equal(d.componentBaseline.state,'match');assert.equal(d.componentBaseline.categories.length,5);assert.equal(d.health.score,100);
+ d=await call(path);assert.equal(d.componentBaseline.state,'match');assert.equal(d.componentBaseline.categories.length,5);assert.equal(d.health.score,100);assert.equal(d.equipmentHistory.at(-1).scope,'components');assert.equal(d.equipmentHistory.at(-1).kind,'baseline-set');
  await call(path,'GET',pc.token,undefined,401);
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
  const [job]=await call('admin/jobs/batch','POST',key,{agentIds:[pc.id],kind:'fix-windows-diagnose'});assert.equal(job.status,'queued');
