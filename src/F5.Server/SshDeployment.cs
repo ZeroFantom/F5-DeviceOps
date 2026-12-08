@@ -49,7 +49,7 @@ sealed class SshDeployment {
             try{
                 var output=proc.StandardOutput.ReadToEndAsync(timeout.Token);var errors=proc.StandardError.ReadToEndAsync(timeout.Token);
                 await proc.StandardInput.WriteLineAsync(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new{machine,ip},Json)).AsMemory(),timeout.Token);proc.StandardInput.Close();await proc.WaitForExitAsync(timeout.Token);
-                var raw=(await output).Trim();_ = await errors;return proc.ExitCode==0?raw switch{"F5:VERIFIED"=>"verified","F5:READ-ONLY"=>"read-only",_=>"denied"}:"denied";
+                var raw=(await output).Trim();_ = await errors;return proc.ExitCode==0?raw switch{"F5:VERIFIED"=>"verified","F5:READ-ONLY"=>"read-only","F5:SERVER"=>"windows-server",_=>"denied"}:"denied";
             }catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}return "denied";}
         }catch{return "denied";}finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
@@ -96,6 +96,9 @@ try{
     if(-not $line -or $line.Length -gt 1024){exit 1}
     $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
     if($r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}$' -or $env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){exit 1}
+    $type=(Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType
+    if($type -in @(2,3)){[Console]::WriteLine('F5:SERVER');exit 0}
+    if($type -ne 1){exit 1}
     if(([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){[Console]::WriteLine('F5:VERIFIED')}
     else{[Console]::WriteLine('F5:READ-ONLY')}
     exit 0
@@ -111,6 +114,7 @@ try{
     $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
     if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
     if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
     if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
     if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
     $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)

@@ -8,7 +8,7 @@ using F5.Shared;
 // Explicit, read-only diagnostics under the server process account. No remote installation,
 // file writes, credential collection, password attempts or security configuration changes.
 sealed record PreflightRequest(string Ip,string Hostname,bool Confirmed);
-sealed record PreflightResult(string Ip,string Hostname,DateTimeOffset CheckedAt,string WinRm,string Ssh,string Wmi,string Smb);
+sealed record PreflightResult(string Ip,string Hostname,DateTimeOffset CheckedAt,string WinRm,string Ssh,string Wmi,string Smb,string DeviceType);
 sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment bootstrap,string dataDir,SemaphoreSlim single) {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&Regex.IsMatch(host,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}(?:\.[A-Za-z0-9-]+)*\z");
@@ -35,8 +35,11 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
                 if(proc.ExitCode!=0||raw.Length>4096)throw new IOException("Preflight failed");
                 using var doc=JsonDocument.Parse(raw);var j=doc.RootElement;
                 string State(string name)=>j.GetProperty(name).GetString() switch{"verified"=>"verified","read-only"=>"read-only","denied"=>"denied","not-observed"=>"not-observed","unsupported"=>"unsupported","identity-required"=>"identity-required","existing-session"=>"existing-session",_=>"unknown"};
+                var type=j.GetProperty("deviceType").GetString() switch{"windows-workstation"=>"windows-workstation","windows-server"=>"windows-server",_=>"unknown"};
                 var policy=bootstrap.RemoteDefaults();var ssh=!ports.Contains("SSH")?"not-observed":!SshDeployment.Trusted(r.Ip)?"untrusted-key":policy==null?"key-pinned":await SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,timeout.Token);
-                return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,State("winrm"),ssh,State("wmi"),State("smb")));
+                if(ssh=="windows-server")type="windows-server";else if(type=="unknown"&&(ssh is "verified" or "read-only"))type="windows-workstation";
+                discovery.RecordType(r.Ip,r.Hostname,type);
+                return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,State("winrm"),ssh,State("wmi"),State("smb"),type));
             }catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}throw;}
         }catch{return Results.Conflict(new{error="Проверка не завершена. Проверьте DNS, доменные права и доступность каналов. Установка не запускалась."});}
         finally{single.Release();}
@@ -51,7 +54,7 @@ $address=[Net.IPAddress]::Parse($r.ip)
 if($address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $address.ToString() -ne $r.ip){exit 1}
 $resolved=@([Net.Dns]::GetHostAddresses($r.host))
 if(-not $resolved.Count -or @($resolved|Where-Object {$_.ToString() -ne $r.ip}).Count){exit 1}
-$result=@{winrm='not-observed';wmi='not-observed';smb='not-observed'}
+$result=@{winrm='not-observed';wmi='not-observed';smb='not-observed';deviceType='unknown'}
 if($r.winrm){
     $s=$null;$result.winrm='denied'
     try{
@@ -59,10 +62,14 @@ if($r.winrm){
         $check=Invoke-Command -Session $s -ScriptBlock {
             param($machine,$ip)
             if($env:COMPUTERNAME -ine $machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $ip)){throw 'Identity mismatch'}
+            $type=(Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType
+            if($type -in @(2,3)){'windows-server';return}
+            if($type -ne 1){throw 'Unknown Windows product type'}
             $admin=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
             if($admin){'verified'}else{'read-only'}
         } -ArgumentList $r.machine,$r.ip
-        if($check -eq 'verified' -or $check -eq 'read-only'){$result.winrm=$check}
+        if($check -eq 'windows-server'){$result.deviceType='windows-server'}
+        elseif($check -eq 'verified' -or $check -eq 'read-only'){$result.winrm=$check;$result.deviceType='windows-workstation'}
     }catch{}finally{if($s){Remove-PSSession $s -ErrorAction SilentlyContinue}}
 }
 if($r.wmi){
@@ -72,12 +79,16 @@ if($r.wmi){
         $s=New-CimSession -ComputerName $r.host -Authentication Kerberos -SessionOption $option -OperationTimeoutSec 5
         $computer=Get-CimInstance -CimSession $s -ClassName Win32_ComputerSystem -OperationTimeoutSec 5
         $adapters=Get-CimInstance -CimSession $s -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -OperationTimeoutSec 5
-        if($computer.Name -ieq $r.machine -and $computer.PartOfDomain -and @($adapters|Where-Object {$_.IPAddress -contains $r.ip}).Count){$result.wmi='read-only'}
+        if($computer.Name -ieq $r.machine -and $computer.PartOfDomain -and @($adapters|Where-Object {$_.IPAddress -contains $r.ip}).Count){
+            $os=Get-CimInstance -CimSession $s -ClassName Win32_OperatingSystem -OperationTimeoutSec 5
+            if($os.ProductType -in @(2,3)){$result.deviceType='windows-server'}
+            elseif($os.ProductType -eq 1 -and $result.deviceType -ne 'windows-server'){$result.deviceType='windows-workstation';$result.wmi='read-only'}
+        }
     }catch{}finally{if($s){Remove-CimSession $s -ErrorAction SilentlyContinue}}
 }
 if($r.smb){
     $result.smb='identity-required'
-    if($result.wmi -eq 'read-only' -or $result.winrm -in @('verified','read-only')){
+    if($result.deviceType -eq 'windows-workstation' -and ($result.wmi -eq 'read-only' -or $result.winrm -in @('verified','read-only'))){
         $mapping=$false;$remote='\\'+$r.host+'\ADMIN$'
         try{
             $cmd=Get-Command New-SmbMapping
