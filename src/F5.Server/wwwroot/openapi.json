@@ -2438,6 +2438,168 @@
           }
         }
       }
+    },
+    "/api/v1/admin/agents/admin-pin": {
+      "post": {
+        "summary": "Назначить или заменить PIN администратора на выбранных ПК",
+        "description": "Требуется ключ администратора. Старые сеансы отзываются. PIN не возвращается.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentIds",
+                  "pin"
+                ],
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    }
+                  },
+                  "pin": {
+                    "type": "string",
+                    "format": "password",
+                    "pattern": "^[0-9]{6,10}$",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "PIN назначен"
+          },
+          "400": {
+            "description": "Некорректный PIN или список"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "Неизвестный ПК; изменения не применены"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/admin-pin/verify": {
+      "post": {
+        "summary": "Проверить PIN текущего агента",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pin"
+                ],
+                "properties": {
+                  "pin": {
+                    "type": "string",
+                    "format": "password",
+                    "pattern": "^[0-9]{6,10}$",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Сеанс на 5 минут",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "403": {
+            "description": "PIN не задан или неверен"
+          },
+          "429": {
+            "description": "Временная блокировка попыток"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/admin-pin/software": {
+      "post": {
+        "summary": "Чтение инвентаризации в административном сеансе",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "session"
+                ],
+                "properties": {
+                  "session": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Инвентаризация"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "403": {
+            "description": "Сеанс не подтверждён"
+          }
+        }
+      }
     }
   },
   "components": {
