@@ -1,3 +1,4 @@
+using F5.Shared;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
@@ -71,7 +72,7 @@ static class VendorUpdates {
         var names=logi?new[]{"Logitech G HUB","LGHUB"}:new[]{"NVIDIA App"};
         foreach(var view in new[]{RegistryView.Registry64,RegistryView.Registry32}){
             using var hive=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,view);using var uninstall=hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
-            if(uninstall==null)continue;foreach(var key in uninstall.GetSubKeyNames()){using var entry=uninstall.OpenSubKey(key);var name=entry?.GetValue("DisplayName") as string;if(name!=null&&names.Any(n=>name.Equals(n,StringComparison.OrdinalIgnoreCase)||name.StartsWith(n+" ",StringComparison.OrdinalIgnoreCase))&&entry?.GetValue("DisplayVersion") is string v&&!string.IsNullOrWhiteSpace(v))return v;}
+            if(uninstall==null)continue;foreach(var key in uninstall.GetSubKeyNames()){using var entry=uninstall.OpenSubKey(key);var name=entry?.GetValue("DisplayName") as string;if(name!=null&&names.Any(n=>SoftwareStatus.MatchesRegistryName(name,n))&&entry?.GetValue("DisplayVersion") is string v&&!string.IsNullOrWhiteSpace(v))return v;}
         }return null;
     }
     internal static async Task<string> Run(string kind,string jobId,CentralClient central,Action<string> progress){
