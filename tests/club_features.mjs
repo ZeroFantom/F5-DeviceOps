@@ -50,6 +50,22 @@ try{
     await call('admin/guest-scenario-catalog','GET',a.token,undefined,401);
     const catalog=await call('admin/guest-scenario-catalog');
     assert.equal(catalog.maxSteps,4);
+    const graph={schema:2,id:'sound-graph',name:'Проверка записи',dialog:'sound',entry:'check',nodes:[
+      {id:'check',kind:'condition',element:{kind:'tab',name:'Запись'},whenTrue:'recording',whenFalse:'failed'},
+      {id:'recording',kind:'action',element:{kind:'tab',name:'Запись'},timeoutMs:5000,next:'done',onFailure:'failed',onTimeout:'failed'},
+      {id:'done',kind:'end',result:'success'},{id:'failed',kind:'end',result:'failure'}]};
+    await call('admin/guest-scenario-graph/validate','POST',a.token,graph,401);
+    const graphCheck=await call('admin/guest-scenario-graph/validate','POST',key,graph);
+    assert.equal(graphCheck.valid,true);assert.equal(graphCheck.longestActions,1);assert.equal(graphCheck.longestTimeoutMs,5000);
+    const simulate=(observations,expected=200)=>call('admin/guest-scenario-graph/simulate','POST',key,{graph,observations},expected);
+    assert.equal((await simulate([])).waitingFor,'check');
+    assert.equal((await simulate([{nodeId:'check',outcome:'false'}])).state,'failure');
+    assert.equal((await simulate([{nodeId:'check',outcome:'true'},{nodeId:'recording',outcome:'success'}])).state,'success');
+    assert.equal((await simulate([{nodeId:'check',outcome:'true'},{nodeId:'recording',outcome:'timeout'}])).state,'failure');
+    await simulate([{nodeId:'check',outcome:'false'},{nodeId:'recording',outcome:'success'}],400);
+    await call('admin/guest-scenario-graph/validate','POST',key,{...graph,nodes:graph.nodes.map(n=>n.id==='recording'?{...n,next:'check'}:n)},400);
+    await call('admin/guest-scenario-graph/validate','POST',key,{...graph,command:'cmd'},400);
+    await call('admin/guest-scenario-library','POST',key,graph,400);
     assert.equal(catalog.aiEnabled,false);
     await call('admin/guest-scenario-suggest','POST',a.token,{dialog:'sound',goal:'Открыть запись'},401);
     await call('admin/guest-scenario-suggest','POST',key,{dialog:'browser',goal:'Открыть запись'},400);

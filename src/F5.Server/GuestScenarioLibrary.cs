@@ -68,8 +68,25 @@ sealed class GuestScenarioLibrary {
         lock(gate){var key=Key();if(key==null)return [];
             return entries.Where(e=>!e.Revoked&&e.Agents.Contains(id,StringComparer.Ordinal)&&SignedGuestScenarios.Verify(e.Envelope,key,now)).Select(e=>e.Envelope with{Scenario=e.Envelope.Scenario with{Steps=e.Envelope.Scenario.Steps.ToArray()}}).ToArray();}
     }
+    static async Task<byte[]> GraphBody(HttpContext ctx){
+        if(ctx.Request.ContentLength>GuestScenarioGraph.MaxBytes)throw new InvalidDataException("Graph body too large");
+        using var buffer=new MemoryStream();var chunk=new byte[4096];int read;
+        while((read=await ctx.Request.Body.ReadAsync(chunk.AsMemory(),ctx.RequestAborted))>0){if(buffer.Length+read>GuestScenarioGraph.MaxBytes)throw new InvalidDataException("Graph body too large");buffer.Write(chunk,0,read);}
+        return buffer.ToArray();
+    }
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
         admin.MapGet("/guest-scenario-catalog",()=>Results.Ok(new{revision=GuestScenarioCatalog.Revision,maxSteps=GuestScenarioCatalog.MaxSteps,dialogs=GuestScenarioCatalog.List(),aiEnabled=GuestScenarioDraftAi.Enabled}));
+        // Raw bounded input with strict unknown/duplicate property rejection. No persistence or execution.
+        admin.MapPost("/guest-scenario-graph/validate",async Task<IResult>(HttpContext ctx)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            try{var graph=GuestScenarioGraph.Read<GuestScenarioGraph.Draft>(await GraphBody(ctx));var result=GuestScenarioGraph.Validate(graph);return result.Valid?Results.Ok(result):Results.BadRequest(result);}
+            catch(Exception e) when(e is InvalidDataException or JsonException){return Results.BadRequest(new{error="Некорректный JSON графа."});}
+        });
+        admin.MapPost("/guest-scenario-graph/simulate",async Task<IResult>(HttpContext ctx)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            try{var req=GuestScenarioGraph.Read<GuestScenarioGraph.SimulationRequest>(await GraphBody(ctx));return Results.Ok(GuestScenarioGraph.Simulate(req.Graph,req.Observations));}
+            catch(Exception e) when(e is InvalidDataException or JsonException){return Results.BadRequest(new{error="Граф или наблюдения не прошли проверку."});}
+        });
         admin.MapPost("/guest-scenario-suggest",async Task<IResult>(HttpContext ctx,GuestScenarioDraftAi.Request req)=>!AdminSessions.SameOrigin(ctx)?Results.Unauthorized():await GuestScenarioDraftAi.Suggest(req,ctx.RequestAborted));
         admin.MapPost("/guest-scenario-draft",(HttpContext ctx,DraftRequest req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
