@@ -29,6 +29,7 @@ try{
  assert.deepEqual((await policyHeartbeat(null)).websitePolicy.domains,[]);assert.equal((await call('website-rules/status')).find(a=>a.id===pc.id).state,'pending');
  const network=await call('network-traffic/'+pc.id);assert.equal(network.fresh,false);assert.equal(network.latest,null);
  const res=await fetch(base+'/api/v1/service/'+pc.id+'/network-traffic',{method:'POST',headers:{Authorization:'Bearer '+pc.serviceToken,'Content-Type':'application/json'},body:JSON.stringify({localIps:['192.168.1.4'],downloadMbps:100,uploadMbps:20,applications:[{name:'steam',downloadMbps:90,uploadMbps:2,routing:false}],applicationState:'estimated'})});assert.equal(res.status,204);
+ const overview=await call('analytics?days=7');assert(overview.games instanceof Array);assert(overview.traffic instanceof Array);assert.equal((await call('analytics?id='+pc.id+'&days=30')).stations,1);await call('analytics?id=missing', 'GET',undefined,404);await call('analytics','GET',undefined,401,'invalid');
  const measured=await call('network-traffic/'+pc.id);assert.equal(measured.latest.sample.downloadMbps,100);assert.equal(measured.history.length,1);
  await call('network-traffic/'+pc.id+'/limit','POST',{mbps:-1,confirm:true},400);
  await call('network-traffic/'+pc.id+'/limit','POST',{mbps:100,confirm:false},400);

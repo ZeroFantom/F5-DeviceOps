@@ -7,7 +7,8 @@ sealed class ClubAnalytics {
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
-    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations);
+    public sealed record GameStation(string Game,string Id,string Name,long ActiveSeconds,long RunningSeconds,long ObservedStarts);
+    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations);
     internal ClubAnalytics(Database database){
         db=database;using var c=db.Open();using var t=c.BeginTransaction();
         Database.Execute(c,t,"""
@@ -46,7 +47,7 @@ sealed class ClubAnalytics {
             """,("$day",day),("$id",id),("$app",n),("$r",running),("$a",active),("$s",start));
     internal void Network(string id,NetworkSample sample,NetworkTrafficStore.Point point){
         using var c=db.Open();using var t=c.BeginTransaction();var now=point.At;
-        Database.Execute(c,t,"INSERT OR IGNORE INTO analytics_network_points(id,at,payload) VALUES($id,$at,$p)",("$id",id),("$at",Database.Time(now)),("$p",Database.Json(point)));
+        if(Database.Execute(c,t,"INSERT OR IGNORE INTO analytics_network_points(id,at,payload) VALUES($id,$at,$p)",("$id",id),("$at",Database.Time(now)),("$p",Database.Json(point)))==0)return;
         if(sample.DownloadBytes is {} rx&&sample.UploadBytes is {} tx&&sample.IntervalSeconds is {} duration&&sample.DownloadMbps is {} prx&&sample.UploadMbps is {} ptx){
             Database.Execute(c,t,"""
             INSERT INTO analytics_traffic(day,id,rx,tx,peak_rx,peak_tx,seconds) VALUES($day,$id,$rx,$tx,$prx,$ptx,$s)
@@ -70,7 +71,8 @@ sealed class ClubAnalytics {
         UsageRank[] Top(bool game)=>ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.ActiveSeconds).Take(100).Concat(ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.RunningSeconds).Take(100)).Concat(ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.ObservedStarts).Take(100)).Distinct().ToArray();
         var traffic=new List<TrafficRank>();using(var cmd=Database.Command(c,null,"SELECT id,SUM(rx),SUM(tx),MAX(peak_rx),MAX(peak_tx),SUM(seconds) FROM analytics_traffic WHERE day>=$d GROUP BY id",("$d",Day(from))))using(var r=cmd.ExecuteReader())while(r.Read()){var id=r.GetString(0);if(ids.TryGetValue(id,out var name))traffic.Add(new(id,name,r.GetInt64(1),r.GetInt64(2),r.GetDouble(3),r.GetDouble(4),r.GetInt64(5)));}
         var activity=rows.GroupBy(x=>x.Id).Select(g=>new StationActivity(g.Key,ids[g.Key],g.Sum(x=>x.Active),g.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).Sum(x=>x.Active))).OrderByDescending(x=>x.ActiveSeconds).ToArray();
-        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ToArray(),activity,ids.Count);
+        var gameStations=rows.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).GroupBy(x=>x.App).SelectMany(g=>g.OrderByDescending(x=>x.Active).Take(100).Select(x=>new GameStation(x.App[5..],x.Id,ids[x.Id],x.Active,x.Running,x.Starts))).ToArray();
+        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ToArray(),activity,ids.Count,gameStations);
     }
     internal static void SelfTest(){
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
@@ -83,7 +85,7 @@ sealed class ClubAnalytics {
             a.Observe(id,new(run,4,["cs2"],"cs2",false),now.AddMinutes(2));
             a.Network(id,new([],8,4,[],"unavailable",DownloadBytes:10000000,UploadBytes:5000000,IntervalSeconds:10),new(now,8,4));
             a=new ClubAnalytics(new Database(dir));var result=a.Read([station],7,now.AddMinutes(3));var g=result.Games.Single();
-            if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
+            if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.GameStations.Single().ActiveSeconds!=10||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
             Console.WriteLine("PASS: analytics server persistence, interval accounting, gaps, duplicate and idle handling");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
     }
