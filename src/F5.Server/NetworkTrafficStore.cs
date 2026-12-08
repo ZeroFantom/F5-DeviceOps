@@ -38,6 +38,7 @@ sealed class NetworkTrafficStore {
             return new(a.Id,a.Name,e!=null&&now-e.At<=TimeSpan.FromSeconds(45),e,detailed&&history.TryGetValue(a.Id,out var q)?q.Where(p=>now-p.At<=TimeSpan.FromHours(4)).ToArray():[],g.Country,g.Region);
         }
     }
+    internal string? Target(string id,AgentView[] all){lock(gate){var now=DateTimeOffset.UtcNow;if(!latest.TryGetValue(id,out var e)||now-e.At>TimeSpan.FromSeconds(45)||!IPAddress.TryParse(e.ObservedIp,out var ip)||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork||!e.Sample.LocalIps.Contains(ip.ToString()))return null;var b=ip.GetAddressBytes();if(!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31))return null;if(all.Any(a=>a.Id!=id&&latest.TryGetValue(a.Id,out var other)&&now-other.At<=TimeSpan.FromSeconds(45)&&other.ObservedIp==e.ObservedIp))return null;return ip.ToString();}}
     public void Remove(string id){lock(gate){latest.Remove(id);history.Remove(id);}}
     internal static void SelfTest(){var s=new NetworkSample(["192.168.1.2"],125,25,[new("steam",100,5,false)],"estimated");if(!Valid(s)||Valid(s with{DownloadMbps=-1})||Valid(s with{LocalIps=["not-ip"]})||Valid(s with{PublicIp="192.168.1.1"}))throw new InvalidOperationException("Network contract");}
 }

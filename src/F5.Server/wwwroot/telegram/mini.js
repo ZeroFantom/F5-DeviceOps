@@ -61,5 +61,15 @@ function renderNetworkTraffic(d,row,root){
  const s=d.latest?.sample;row('Актуальность',d.fresh?'Свежие данные':'Нет свежих данных');row('Входящий',trafficMbps(d.fresh?s?.downloadMbps:null));row('Исходящий',trafficMbps(d.fresh?s?.uploadMbps:null));row('Локальные IP',(s?.localIps||[]).join(', ')||'—');row('Внешний IP',s?.publicIp||'—');row('Регион выхода',[d.country,d.region].filter(Boolean).join(' / ')||'Не определён');
  root.append(text('h3','Приложения (оценка)'));for(const a of (d.fresh?s?.applications||[]:[]).filter(a=>!a.routing))row(a.name,trafficMbps(a.downloadMbps)+' ↓ / '+trafficMbps(a.uploadMbps)+' ↑');
  root.append(text('h3','Средства маршрутизации'));for(const a of (d.fresh?s?.applications||[]:[]).filter(a=>a.routing))row(a.name,trafficMbps(a.downloadMbps)+' ↓ / '+trafficMbps(a.uploadMbps)+' ↑');
- if(s?.applicationState!=='estimated')row('Статистика приложений','Нет данных ETW');row('Примечание','Туннели могут скрывать исходное приложение. Суммы интерфейсов включают LAN.');
+ if(allowed.has('network-limit'))renderMiniLimit(root,d.id);if(s?.applicationState!=='estimated')row('Статистика приложений','Нет данных ETW');row('Примечание','Туннели могут скрывать исходное приложение. Суммы интерфейсов включают LAN.');
+}
+
+async function renderMiniLimit(root,id){
+ const epoch=detailEpoch,box=text('section','','panel'),status=text('p','Проверка маршрутизатора…'),input=document.createElement('input'),apply=text('button','Ограничить оба направления','primary'),remove=text('button','Снять ограничение');
+ input.type='number';input.min='1';input.max='10000';input.step='1';input.value='50';input.setAttribute('aria-label','Порог Мбит/с');apply.disabled=remove.disabled=true;
+ box.append(text('h3','Ограничение скорости'),text('p','Один порог, Мбит/с, в каждом направлении'),input,apply,remove,status);root.append(box);
+ const current=()=>detail===id&&epoch===detailEpoch&&box.isConnected&&allowed.has('network-limit');
+ async function load(){try{const x=await request('/pc/'+id+'/network-limit');if(!current())return;status.textContent=(x.mbps==null?'':x.mbps+' Мбит/с · ')+x.detail;if(x.mbps!=null)input.value=x.mbps;const ready=x.available&&x.state!=='error'&&x.state!=='conflict';apply.disabled=!ready;remove.disabled=!ready||x.state==='none';}catch(e){if(current())status.textContent=e.message;}}
+ async function set(clear){const rate=clear?0:Number(input.value);if(!current()||!Number.isInteger(rate)||rate<0||rate>10000||!clear&&rate===0)return;if(!confirm(clear?'Снять ограничение с этого ПК?':'Ограничить оба направления до '+rate+' Мбит/с?'))return;apply.disabled=remove.disabled=true;try{await request('/pc/'+id+'/network-limit','POST',{mbps:rate,confirm:true});await load();}catch(e){if(current()){status.textContent=e.message;apply.disabled=remove.disabled=false;}}}
+ apply.onclick=()=>set(false);remove.onclick=()=>set(true);await load();
 }

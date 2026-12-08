@@ -20,7 +20,11 @@ try{
  const fleet=await call('agents');
  const network=await call('network-traffic/'+pc.id);assert.equal(network.fresh,false);assert.equal(network.latest,null);
  const res=await fetch(base+'/api/v1/service/'+pc.id+'/network-traffic',{method:'POST',headers:{Authorization:'Bearer '+pc.serviceToken,'Content-Type':'application/json'},body:JSON.stringify({localIps:['192.168.1.4'],downloadMbps:100,uploadMbps:20,applications:[{name:'steam',downloadMbps:90,uploadMbps:2,routing:false}],applicationState:'estimated'})});assert.equal(res.status,204);
- const measured=await call('network-traffic/'+pc.id);assert.equal(measured.latest.sample.downloadMbps,100);assert.equal(measured.history.length,1);assert.equal(fleet.find(x=>x.id===pc.id).club,'LAB');
+ const measured=await call('network-traffic/'+pc.id);assert.equal(measured.latest.sample.downloadMbps,100);assert.equal(measured.history.length,1);
+ await call('network-traffic/'+pc.id+'/limit','POST',{mbps:-1,confirm:true},400);
+ await call('network-traffic/'+pc.id+'/limit','POST',{mbps:100,confirm:false},400);
+ const cap=await call('network-traffic/'+pc.id+'/limit');assert.equal(cap.available,false);
+ await call('network-traffic/'+pc.id+'/limit','POST',{mbps:100,confirm:true},409);assert.equal(fleet.find(x=>x.id===pc.id).club,'LAB');
  await call('station-groups','POST',{confirm:true,revision:0,groups:[{id:'a'.repeat(32),name:'Wrong',club:'OTHER',agentIds:[pc.id]}]},400);
 }finally{await call('agents/'+pc.id,'DELETE',undefined,204);}
 assert.equal((await call('server-club')).name,'LAB');
