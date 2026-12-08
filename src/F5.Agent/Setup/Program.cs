@@ -56,6 +56,8 @@ sealed partial class SetupForm : F5Dialog {
         Add("Создать ключ выпуска",CreateReleaseKey);
         Add("Опубликовать подписанный релиз",()=>PublishRelease(false));
         Add("Включить подписанные обновления",EnableUpdater);
+        Add("Обновить только Updater из комплекта",RepairUpdater);
+        Add("Восстановить прерванную замену Updater",RecoverUpdaterRepair);
         Add("Отключить управляемый OpenSSH",async()=>{RequireAdmin();if(await Confirm("Отключить только OpenSSH, установленный F5?")){await ManagedSsh.Run(Root,"disable",null,null,CancellationToken.None);Say("OpenSSH отключён.");}});
         
         Add("Удалить компоненты F5 с ПК",Remove);

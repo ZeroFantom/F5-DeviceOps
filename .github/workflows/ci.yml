@@ -155,6 +155,8 @@ jobs:
           } finally { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
       - name: SQLite migration and restart test
         run: node tests/database_migration.mjs out/server/F5.Server.exe
+      - name: Offline server data backup and registration recovery
+        run: node tests/server_backup.mjs out/server/F5.Server.exe
       - name: Real club groups, policy, traffic and analytics API
         run: node tests/club_features.mjs out/server/F5.Server.exe
       - name: Synthetic fleet API load test (100 PCs)

@@ -173,7 +173,7 @@ sealed class Updater {
         }finally{DeleteTree(root);}
     }
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
-        if(File.Exists(Path.Combine(Root,"migration.json")))return;
+        if(File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
         // Recovery is local and must not depend on network availability.
         if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);ValidateTransaction(t);if(!t.Restored&&!await PauseAgent()){ResumeAgent();return;}try{await ConfirmRollback(t,"Recovered previous binaries");}finally{ResumeAgent();}}
         else if(File.Exists(PausePath))ResumeAgent();
