@@ -15,6 +15,7 @@ internal sealed class TransferPanel(Window owner,Func<HttpMethod,string,object?,
     readonly TextBlock hint=new(){TextWrapping=Avalonia.Media.TextWrapping.Wrap},fileLabel=new(){Text="Файл не выбран",TextWrapping=Avalonia.Media.TextWrapping.Wrap};
     readonly Dictionary<string,string> sources=new(StringComparer.Ordinal),saved=new(StringComparer.Ordinal);
     string? path; TransferPeer[] peerRows=[]; TransferView[] rows=[];bool working;
+    internal bool Working=>working;
     string Session()=>session()??throw new InvalidOperationException("Введите PIN администратора снова.");
     string Id()=>identity()??throw new InvalidOperationException("ПК не зарегистрирован.");
     void Check(string token){if(session()!=token)throw new InvalidOperationException("Сеанс заблокирован. Введите PIN повторно.");}

@@ -141,7 +141,17 @@ internal sealed class LocalWindow : Window {
         try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture()),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){desktopPending=new(job.Id,false,e.Message.Length>1000?e.Message[..1000]:e.Message);}
         journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
     }
-    async Task Tick(){if(exiting||cfg==null||busy||localBusy){if(busy)wake=true;return;}busy=true;try{
+    bool TryPauseForUpdate(){
+        if(!EntryPoint.Managed||exiting||busy||localBusy||testing||Unlocked||active!=null||serviceJob!=null||pending!=null||work!=null||desktopPending!=null||guest.ActionRunning||transfers?.Working==true||scanWork is {IsCompleted:false})return false;
+        try{
+            var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent");
+            if(!Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar).Equals(installed,StringComparison.OrdinalIgnoreCase))return false;
+            var marker=Path.Combine(installed,UpdatePause.FileName);if(!File.Exists(marker)||new FileInfo(marker).Length>1024||(File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0)return false;
+            var request=System.Text.Json.JsonSerializer.Deserialize<UpdatePause>(File.ReadAllText(marker));if(request==null||!request.Valid(DateTimeOffset.UtcNow)||!DesktopShell.Idle())return false;
+            StopForShutdown();desktop.Shutdown();return true;
+        }catch{return false;}
+    }
+    async Task Tick(){if(TryPauseForUpdate())return;if(exiting||cfg==null||busy||localBusy){if(busy)wake=true;return;}busy=true;try{
         hintLoop??=ListenHints();
         if(work is {IsCompleted:true}){pending=await work;work=null;}
         if(active!=null&&work==null&&DateTimeOffset.UtcNow-active.Created>TimeSpan.FromMinutes(120)){active=null;pending=null;testing=false;detail.Text="Срок задания истёк";}
