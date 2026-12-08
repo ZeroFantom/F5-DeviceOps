@@ -6,6 +6,8 @@ jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -20,9 +22,13 @@ jobs:
       - name: Verify unified architecture
         run: |
           python tests/architecture_095.py
+          if ($LASTEXITCODE -ne 0) { throw 'architecture_095 failed' }
           python tests/architecture_096.py
+          if ($LASTEXITCODE -ne 0) { throw 'architecture_096 failed' }
           python tests/architecture_097.py
+          if ($LASTEXITCODE -ne 0) { throw 'architecture_097 failed' }
           python tests/release_099.py
+          if ($LASTEXITCODE -ne 0) { throw 'release_099 failed' }
       - name: Parse PowerShell scripts
         shell: pwsh
         run: |
