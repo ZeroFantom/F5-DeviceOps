@@ -5,7 +5,11 @@ function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } 
 function Call($Path, $Method = 'GET', $Token = $Key, $Body = $null) {
     $p = @{Uri = "$Url$Path"; Method = $Method; Headers = @{Authorization="Bearer $Token"}; ErrorAction='Stop'}
     if ($null -ne $Body) { $p.ContentType = 'application/json'; $p.Body = ConvertTo-Json -InputObject $Body -Depth 10 -Compress }
-    Invoke-RestMethod @p
+    # Invoke-RestMethod can emit a JSON array as a single pipeline object.
+    # Enumerate it explicitly so Where-Object filters records, not the array.
+    $response = Invoke-RestMethod @p
+    if ($response -is [array]) { foreach ($item in $response) { Write-Output $item } }
+    else { Write-Output $response }
 }
 Assert ((Call '/api/health').status -eq 'ok') 'Health check failed'
 try { Call '/api/v1/admin/lan' 'GET' 'invalid'; throw 'LAN view leaked' } catch { if ([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
@@ -51,7 +55,10 @@ try {
     Call "$ap/jobs/$($j.id)/result" 'POST' $a.token $result | Out-Null
     Call "$ap/jobs/$($j.id)/result" 'POST' $a.token $result | Out-Null
     $v = (Call '/api/v1/admin/agents' | Where-Object id -eq $a.id)
-    Assert ($v.online -and $v.snapshot.devices[0].name -eq 'Test mouse' -and $v.jobs[-1].state -eq 'completed') 'State not saved'
+    Assert ($null -ne $v -and $v.id -eq $a.id) 'Fleet record missing'
+    Assert ($v.online -eq $true) 'Agent heartbeat not saved'
+    Assert ($v.snapshot.devices[0].name -eq 'Test mouse') 'Snapshot not saved'
+    Assert ($v.jobs[-1].id -eq $j.id -and $v.jobs[-1].state -eq 'completed' -and $v.jobs[-1].result -eq $result.summary) 'Job result not saved'
     $batch = '/api/v1/admin/jobs/batch'
     foreach ($invalid in @(@{agentIds=@($a.id);kind='shell'},@{agentIds=@($a.id);kind='rgb-pc';color='bad'})) {
         try { Call $batch 'POST' $Key $invalid; throw 'Invalid batch accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }

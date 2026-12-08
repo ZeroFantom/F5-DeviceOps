@@ -1,0 +1,41 @@
+// Independent JSON contract check on isolated CI server. No real service execution.
+import assert from 'node:assert/strict';
+const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275';
+const key=process.env.F5_ADMIN_KEY;
+if(!key)throw Error('F5_ADMIN_KEY required');
+async function call(path,method='GET',token=key,body,expected=200){
+ const r=await fetch(base+'/api/v1/'+path,{method,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+ assert.equal(r.status,expected,path+' HTTP status');const t=await r.text();return t?JSON.parse(t):null;
+}
+const pc=await call('admin/agents','POST',key,{name:'FIXES-MOCK-'+Date.now(),club:'LAB'});
+const a='agent/'+pc.id,s='service/'+pc.id;
+const batch=(kind,extra={})=>({agentIds:[pc.id],kind,...extra});
+try{
+ const snapshot={machine:'FIXES-MOCK',os:'Windows fixture',devices:[{class:'Mouse',name:'Test mouse',status:'OK'}],agentVersion:'0.3.1',maintenanceAllowed:true,elevated:false};
+ await call(a+'/heartbeat','POST',pc.token,{snapshot});
+ const job=await call('admin/agents/'+pc.id+'/jobs/device-test','POST');
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job.id,job.id);
+ const result={state:'completed',summary:'Mock device result'};
+ await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
+ await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
+ let fleet=await call('admin/agents');assert(Array.isArray(fleet));let view=fleet.find(x=>x.id===pc.id);
+ assert(view?.online,'heartbeat');assert.equal(view.snapshot.devices[0].name,'Test mouse');assert.equal(view.jobs.at(-1).state,'completed');assert.equal(view.jobs.at(-1).result,result.summary);
+ console.log('PASS: independent JSON fleet snapshot and job persistence');
+ await call('admin/jobs/batch','POST',key,batch('fix-apex-network'),400);
+ const enqueue=async(kind,extra={})=>(await call('admin/jobs/batch','POST',key,batch(kind,extra)))[0];
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9'});
+ assert.equal((await enqueue('fix-apex-network',{confirmNetwork:true})).status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true});
+ assert.equal((await enqueue('fix-apex-network',{confirmNetwork:true})).status,'network-profile-not-ready');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,apexNetworkReady:true});
+ for(const kind of ['fix-apex-network','fix-apex-network-restart']){
+  const j=await enqueue(kind,{confirmNetwork:true});assert.equal(j.status,'queued');
+  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
+  const poll=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,apexNetworkReady:true});
+  assert.equal(poll.job.id,j.jobId);assert.equal(poll.job.kind,kind);
+  await call(s+'/jobs/'+j.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+  view=(await call('admin/agents')).find(x=>x.id===pc.id);assert.equal(view.jobs.at(-1).state,'completed');
+ }
+ console.log('PASS: Apex approvals, stale capability, role isolation and result persistence');
+}finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

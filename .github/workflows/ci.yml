@@ -91,6 +91,8 @@ jobs:
               try { if ((Invoke-RestMethod 'http://127.0.0.1:5275/api/health').status -eq 'ok') { $ready=$true; break } } catch { Start-Sleep -Seconds 1 }
             }
             if (-not $ready) { throw 'Server did not start' }
+            node tests/fixes_api.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Independent fixes API smoke failed' }
             ./scripts/Smoke.ps1
             node tests/realtime_server.mjs
             if ($LASTEXITCODE -ne 0) { throw "Realtime smoke failed" }
