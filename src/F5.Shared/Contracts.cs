@@ -35,10 +35,10 @@ public static class DeviceTests
 
 public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false, bool ConfirmNetwork = false, bool ConfirmServicing = false);
 public static class MaintenanceJobs {
-    public static bool SupportsFullscreen(string? v) => Version.TryParse(v,out var n) && n.Major==0 && n.Minor==9 && n.Build>=2;
-    public static bool SupportsSoftwareRefresh(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=9);
-    public static bool SupportsRestart(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=6);
-    public static bool SupportsSteamUpdate(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 && n.Build>=3);
+    public static bool SupportsFullscreen(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && n.Minor==9 && n.Build>=2;
+    public static bool SupportsSoftwareRefresh(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=9);
+    public static bool SupportsRestart(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=6);
+    public static bool SupportsSteamUpdate(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 && n.Build>=3);
     public static bool NeedsAutomation(string kind) => CentralAssets.KindValid(kind);
     public static bool Restart(string? kind)=>kind is "restart-pc" or "restart-firmware";
     public static bool ZapretNetworkFix(string? kind)=>kind is "fix-apex-network" or "fix-apex-network-restart";
@@ -66,12 +66,14 @@ public static class MaintenanceJobs {
 
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
-    // 0.5.x–0.9.x releases retain v1 protocol; for later minors upgrade server first.
-    public static bool ServiceCompatible(string? v)=>v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
+    // Only the explicitly reviewed stable release is added; future versions require review.
+    public static bool StableV1(string? v)=>v=="1.0.0";
+    public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
+    public static bool UpdateCompatible(string? v)=>StableV1(v)||v!=null&&System.Text.RegularExpressions.Regex.IsMatch(v,@"\A0\.9\.\d{1,5}\z")&&Version.TryParse(v,out var n)&&n>=new Version(0,9,5)&&n.ToString(3)==v;
 }
 
 public static class LauncherReview {
-    public static bool Supports(string? v)=>Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==9||n.Minor==8||n.Minor==7&&n.Build>=4);
+    public static bool Supports(string? v)=>ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==9||n.Minor==8||n.Minor==7&&n.Build>=4);
     public static bool SupportsKind(string kind,string? v)=>kind.StartsWith("software-review-",StringComparison.Ordinal)?MaintenanceJobs.SupportsSteamUpdate(v):Supports(v);
     public static string? Url(string kind)=>kind switch {
         "software-review-msi"=>"https://www.msi.com/support/technical_details/MB_SW_MSI_Center",
