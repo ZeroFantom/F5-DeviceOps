@@ -17,12 +17,17 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
     void RemoveHost(string host){rooms.Remove(host);foreach(var id in invites.Where(x=>x.Value.Host==host).Select(x=>x.Key).ToArray())invites.Remove(id);}
     internal IResult Open(string host,string? observed,GuestLanOpen req){
         var club=store.ClubOf(host);
-        if(!req.Confirmed||club==null||!GuestLanGames.Valid(req.Game,req.Port)||!GuestLanGames.PrivateIPv4(observed)||req.LocalAddresses==null||req.LocalAddresses.Length>16||!req.LocalAddresses.Contains(observed!,StringComparer.Ordinal)||!Ready(host,club))return Results.BadRequest(new{error="Требуется активный ПК в локальной сети и совпадение его адреса с прямым подключением к серверу."});
-        var name=req.Name??(req.Game=="cs2"?"Counter Strike 2":"Minecraft Java");var preset=req.Preset??GuestGamePresets.Default(req.Game);
+        if(!req.Confirmed||club==null||!GuestLanGames.ValidDuration(req.DurationMinutes)||!GuestLanGames.Valid(req.Game,req.Port)||!GuestLanGames.PrivateIPv4(observed)||req.LocalAddresses==null||req.LocalAddresses.Length>16||!req.LocalAddresses.Contains(observed!,StringComparer.Ordinal)||!Ready(host,club))return Results.BadRequest(new{error="Требуется активный ПК в локальной сети и совпадение его адреса с прямым подключением к серверу."});
+        var name=req.Name??(req.Game=="cs2"?"Counter Strike 2":GuestLanGames.Label(req.Game));var preset=req.Preset??GuestGamePresets.Default(req.Game);
         if(!GuestGamePresets.SafeName(name,48)||!GuestGamePresets.Valid(req.Game,preset)||!PasswordValid(req.Password))return Results.BadRequest(new{error="Проверьте название, параметры и пароль комнаты."});
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);if(rooms.Count>=1000&&!rooms.ContainsKey(host))return Results.StatusCode(429);
             var salt=req.Password==null?null:RandomNumberGenerator.GetBytes(32);var hash=salt==null?null:PasswordHash(req.Password!,salt);
-            RemoveHost(host);rooms[host]=new(host,club,req.Game,observed!,req.Port,now.AddMinutes(15),name,preset,salt,hash);return Results.NoContent();}
+            RemoveHost(host);rooms[host]=new(host,club,req.Game,observed!,req.Port,now.AddMinutes(req.DurationMinutes),name,preset,salt,hash);return Results.NoContent();}
+    }
+    IResult Extend(string host,string? observed,GuestLanExtend req){
+        if(!req.Confirmed||!GuestLanGames.ValidDuration(req.DurationMinutes))return Results.BadRequest();
+        lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);if(!rooms.TryGetValue(host,out var room)||!Eq(observed,room.Address))return Results.NotFound();
+            rooms[host]=room with{Expires=now.AddMinutes(req.DurationMinutes)};return Results.NoContent();}
     }
     internal GuestLanRoomView[] List(string? club){
         lock(gate){Prune(DateTimeOffset.UtcNow);var names=store.Views().ToDictionary(x=>x.Id,x=>x.Name);
@@ -71,6 +76,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         agent.MapGet("/game-rooms",(HttpContext c,string id)=>!Auth(c,id)||store.ClubOf(id) is not {} club?Results.Unauthorized():Results.Ok(List(club)));
         agent.MapPost("/game-rooms/join",(HttpContext c,string id,GuestLanJoinRequest req)=>!Auth(c,id)?Results.Unauthorized():Join(id,req));
         agent.MapPost("/game-rooms/open",(HttpContext c,string id,GuestLanOpen req)=>!Auth(c,id)?Results.Unauthorized():Open(id,c.Connection.RemoteIpAddress?.MapToIPv4().ToString(),req));
+        agent.MapPost("/game-rooms/extend",(HttpContext c,string id,GuestLanExtend req)=>!Auth(c,id)?Results.Unauthorized():Extend(id,c.Connection.RemoteIpAddress?.MapToIPv4().ToString(),req));
         agent.MapPost("/game-rooms/close",(HttpContext c,string id,GuestLanDecision req)=>{if(!Auth(c,id))return Results.Unauthorized();if(!req.Confirmed)return Results.BadRequest();lock(gate)RemoveHost(id);return Results.NoContent();});
         agent.MapPost("/game-rooms/invite",(HttpContext c,string id,GuestLanNames req)=>!Auth(c,id)?Results.Unauthorized():InviteNames(id,req));
         agent.MapGet("/game-rooms/invitations",(HttpContext c,string id)=>!Auth(c,id)?Results.Unauthorized():Results.Ok(Pending(id)));
