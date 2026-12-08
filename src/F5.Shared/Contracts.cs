@@ -1,6 +1,6 @@
 namespace F5.Shared;
 public record Device(string Class, string Name, string Status);
-public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null);
+public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false);
 public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null, bool PinProtection = false, bool StationTools = false);
 public record AdminPinSet(string[] AgentIds, string Pin);
 public record AdminPinAttempt(string Pin);
@@ -79,4 +79,16 @@ public static class LauncherReview {
         "launcher-review-tlauncher"=>"https://tlauncher.org/en/news_26/",
         _=>null};
     public static bool Valid(string kind)=>Url(kind)!=null;
+}
+
+public record GameRecoveryRequest(bool Confirm);
+public record GameRecoveryGuide(string Name,string Url,string Steps);
+public static class GameRecovery {
+    public static GameRecoveryGuide? Guide(string kind)=>kind switch {
+        "game-recovery-roblox"=>new("Roblox","https://en.help.roblox.com/hc/en-us/articles/203312870-General-Desktop-Roblox-Issues","Закройте Roblox штатно. Проверьте обновление клиента и запуск; переустановка только вручную после согласования."),
+        "game-recovery-pubg"=>new("PUBG","https://support.pubg.com/hc/en-us/articles/18408669229465-How-to-verify-the-integrity-of-game-files","Закройте игру. Steam → Библиотека → Свойства PUBG → Установленные файлы → Проверить целостность. После завершения проверьте запуск."),
+        "game-recovery-fortnite"=>new("Fortnite","https://www.epicgames.com/help/c-32735058/c-36403860/a17813569?lang=en-US","Закройте игру. Epic Games Launcher → Библиотека → Fortnite → Управление → Проверить. Дождитесь окончания и проверьте запуск."),
+        "game-recovery-phasmophobia"=>new("Phasmophobia","https://help.steampowered.com/en/faqs/view/0C48-FCBD-DA71-93EB","Закройте игру. Steam → Свойства Phasmophobia → Установленные файлы → Проверить целостность. Проверьте запуск и подключение."),
+        "game-recovery-warzone"=>new("Warzone","https://support.activision.com/content/atvi/support/web/en/warzone-2/articles/warzone-2-pc-troubleshooting.html","Закройте игру. Убедитесь, что установлен пакет Warzone; запустите штатную проверку Steam или Scan and Repair Battle.net. Не отключайте защиту."),
+        _=>null};
 }
