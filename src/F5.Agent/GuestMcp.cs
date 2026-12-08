@@ -29,6 +29,11 @@ internal sealed class GuestMcp {
         try{
             var s=text.Trim().ToLowerInvariant();
             if(Block.IsMatch(s))return (null,Denied);
+            if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
+            if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+                return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
+            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не запуска","не открыва","ошиб","вылет","античит","anti-cheat","eac","почин","фикс","не работает"}.Any(v=>Has(s,v)))
+                return (null,ApexHelp);
             if(!Verb.IsMatch(s))return (null,null);
             if(Regex.IsMatch(s,@"\b(?:не|нельзя)\s+(?:откро|запусти|включи|поменяй|измени|сделай|поставь)",RegexOptions.IgnoreCase))return (null,null);
             if(Regex.IsMatch(s,@"^\s*(?:как|почему|можно ли|зачем|что будет)",RegexOptions.IgnoreCase))return (null,null);
@@ -58,8 +63,9 @@ internal sealed class GuestMcp {
             return actions.Count==1?(actions[0],null):(null,null);
         }catch(RegexMatchTimeoutException){return (null,Denied);}
     }
+    internal const string ApexHelp="Пожалуйста, уточните код ошибки и лаунчер (Steam или EA app). В Steam откройте свойства Apex Legends → Установленные файлы → Проверить целостность файлов. В EA app: Библиотека → Apex Legends → Управление → Восстановить. Проверка может загрузить файлы; в клубе согласуйте её с администратором. Если ошибка античита сохраняется, обратитесь к администратору. Источник: https://help.ea.com/en/articles/apex-legends/error-codes/";
     static bool Allowed(GuestAction a,bool network)=>a.Name switch {
-        "open_browser"=>a.Value==null,
+        "open_browser" or "apex_launch"=>a.Value==null,
         "open_page"=>ValidUrl(a.Value),
         "rgb_pc" or "rgb_mouse"=>MaintenanceJobs.Valid(a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",a.Value),
         "warp_connect" or "fixnet_launch" or "zapret_start"=>network&&a.Value==null,
@@ -67,8 +73,8 @@ internal sealed class GuestMcp {
     };
     static object Tool(string name,string description,string? arg=null)=>new{name,description,inputSchema=new{type="object",properties=arg==null?new Dictionary<string,object>():new Dictionary<string,object>{{arg,new{type="string"}}},required=arg==null?Array.Empty<string>():new[]{arg},additionalProperties=false}};
     static object[] Tools(bool network)=>network?
-        [Tool("open_browser","Открыть браузер"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Включить Zapret")]:
-        [Tool("open_browser","Открыть браузер"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color")];
+        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Включить Zapret")]:
+        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color")];
     static JsonElement Envelope(JsonElement id,object result)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,result});
     static JsonElement Error(JsonElement id,int code,string message)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,error=new{code,message}});
     static JsonElement ToolResult(JsonElement id,GuestActionResult result)=>Envelope(id,new{content=new[]{new{type="text",text=result.Message}},isError=!result.Ok});
@@ -113,6 +119,16 @@ internal sealed class GuestMcp {
             ct.ThrowIfCancellationRequested();
             var pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             switch(a.Name){
+                case "apex_launch":
+                    // Guest session only, fixed app ID. No process termination, elevation, validation or repair.
+                    var running=Process.GetProcessesByName("r5apex");
+                    try{if(running.Length>0)return new(true,"Процесс Apex уже запущен. Если окно не появилось, обратитесь к администратору.");}finally{foreach(var p in running)p.Dispose();}
+                    var steam=Process.GetProcessesByName("steam");
+                    try{if(steam.Length==0)return new(false,"Сначала откройте Steam и войдите в свой аккаунт. "+ApexHelp);}finally{foreach(var p in steam)p.Dispose();}
+                    var roots=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam"),@"C:\SteamLibrary",@"D:\SteamLibrary",@"C:\Steam",@"D:\Steam",@"D:\Games\Steam",@"D:\Games"};
+                    if(!roots.Any(root=>File.Exists(Path.Combine(root,"steamapps","appmanifest_1172470.acf"))))return new(false,"Установка Apex не подтверждена в стандартных папках Steam. "+ApexHelp);
+                    Process.Start(new ProcessStartInfo("steam://run/1172470"){UseShellExecute=true})?.Dispose();
+                    return new(true,"Запрос на запуск Apex передан Steam. Если игра не открылась, сообщите код ошибки.");
                 case "open_browser":
                 case "open_page":
                     Process.Start(new ProcessStartInfo(a.Name=="open_browser"?"https://f5center.com/":a.Value!){UseShellExecute=true})?.Dispose();
@@ -154,6 +170,11 @@ internal sealed class GuestMcp {
     internal static async Task SelfTest(){
         void Assert(bool test){if(!test)throw new InvalidOperationException("Guest MCP policy test failed");}
         Assert(Interpret("Открой браузер").Action?.Name=="open_browser");
+        Assert(Interpret("Запусти Apex").Action?.Name=="apex_launch");
+        Assert(Interpret("Apex не запускается").Message==ApexHelp);
+        Assert(Interpret("Не запускай Apex").Action==null);
+        Assert(Interpret("Запусти Apex и перезагрузи ПК").Action==null);
+        Assert(!Allowed(new("apex_launch","arbitrary",""),true));
         Assert(Interpret("Открой сайт youtube.com").Action?.Value=="https://youtube.com");
         Assert(Interpret("Включи WARP").Action?.Name=="warp_connect");
         Assert(Interpret("Запусти Fixnet").Action?.Name=="fixnet_launch");
