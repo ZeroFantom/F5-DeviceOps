@@ -35,7 +35,7 @@ function Build-Fixture([string]$v){
         $dest=Join-Path $base $part
         if($v -eq $version){Copy-Part (Join-Path $root "out/$part") $dest}
         else{
-            & dotnet publish (Join-Path $root "src/F5.$part/F5.$part.csproj") -c Release -r win-x64 --self-contained true -o $dest "-p:Version=$v" | Out-Host
+            & dotnet publish (Join-Path $root "src/F5.$part/F5.$part.csproj") -c Release -r win-x64 --self-contained true --disable-build-servers -m:1 -o $dest "-p:Version=$v" "-p:UseSharedCompilation=false" "-p:ArtifactsPath=$base/build-$part" "-p:UseArtifactsOutput=true" | Out-Host
             if($LASTEXITCODE -ne 0){throw "Fixture publish failed: $part $v"}
         }
         $dll=Join-Path $dest 'F5.Shared.dll'
