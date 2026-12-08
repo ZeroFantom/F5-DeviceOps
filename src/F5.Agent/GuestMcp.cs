@@ -30,6 +30,7 @@ internal sealed class GuestMcp {
             var s=text.Trim().ToLowerInvariant();
             if(Block.IsMatch(s))return (null,Denied);
             if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
+            if(GuestFaceitRepair.MissingFiles(s))return (new(GuestFaceitRepair.ActionName,null,GuestFaceitRepair.Label),null);
             if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
                 return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
             if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:(?:включи(?:те)?|запусти(?:те)?)\s+)?(?:apex(?: legends)?|апекс(?: легендс)?)\s+через\s+(?:warp|варп|уорп)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
@@ -207,6 +208,13 @@ internal sealed class GuestMcp {
         Assert(Network("zapret_start")&&!Allowed(new("zapret_start",null,""),false)&&!Allowed(new("zapret_start","other-service",""),true));
         Assert(Interpret("Поменяй подсветку мыши на синий").Action?.Value=="#0000FF");
         Assert(Interpret("Перезагрузи ПК").Action==null&&Interpret("Перезагрузи ПК в BIOS").Message==Denied);
+        GuestFaceitRepair.SelfTest();
+        foreach(var text in new[]{"У меня не найдены файлы Faceit AC","FACEIT Anti-Cheat files not found","Файлы античита фейсит отсутствуют","Faceit AC не находит файлы"})
+            Assert(Interpret(text).Action?.Name==GuestFaceitRepair.ActionName);
+        foreach(var text in new[]{"FACEIT AC не запускается","Файлы Faceit AC найдены","Не найдены файлы Steam","Faceit AC files not found, reboot into BIOS","Почему не найдены файлы Faceit AC?","Не надо чинить Faceit AC, файлы не найдены"})
+            Assert(Interpret(text).Action?.Name!=GuestFaceitRepair.ActionName);
+        Assert(!Allowed(new(GuestFaceitRepair.ActionName,null,""),true));
+        Assert(!Tools(true).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains(GuestFaceitRepair.ActionName)));
         Assert(Interpret("Как открыть браузер?").Action==null&&Interpret("Не включи WARP").Action==null);
         Assert(!ValidUrl("file:///C:/Windows")&&!ValidUrl("https://127.0.0.1")&&!ValidUrl("https://x.local")&&!ValidUrl("https://a.com:8080")&&!ValidUrl("https://a@b.com"));
         Assert(!Allowed(new("restart-pc",null,""),true)&&!Allowed(new("restart-firmware",null,""),true)&&!Allowed(new("warp_connect",null,""),false));
