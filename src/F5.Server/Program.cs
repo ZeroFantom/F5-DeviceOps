@@ -39,7 +39,8 @@ var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
 builder.Services.AddHostedService<DatabaseMaintenance>();
 var store = new Store(database);
-var adminSessions=new AdminSessions(key!);
+var staffAccounts=new StaffAccounts(database);
+var adminSessions=new AdminSessions(key!,staffAccounts);
 var signals = new RealtimeSignals(store,key!,adminSessions);
 store.Changed=signals.Fleet;store.Queued=signals.Wake;
 builder.Services.AddSingleton(signals);
@@ -86,14 +87,27 @@ app.Use(async (ctx, next) => {
         ctx.Response.Headers["Content-Security-Policy"]="default-src 'self'; style-src 'self'; script-src 'self' https://telegram.org; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'none'";
     } else ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     if (ctx.Request.Path.StartsWithSegments("/api")) ctx.Response.Headers.CacheControl = "no-store";
-    if (ctx.Request.Path.StartsWithSegments("/api/v1/admin") && !(ctx.Request.Path=="/api/v1/admin/session"&&HttpMethods.IsGet(ctx.Request.Method)) && !adminSessions.Authorize(ctx,Bearer(ctx))) { ctx.Response.StatusCode = 401; return; }
+    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin")){
+        var path=ctx.Request.Path.Value??"";var method=ctx.Request.Method;
+        bool login=(path=="/api/v1/admin/session"&&method=="GET")||(path=="/api/v1/admin/session/staff"&&method=="POST");
+        if(!login){
+            var bearer=Bearer(ctx);
+            if(!adminSessions.Authorize(ctx,bearer)){ctx.Response.StatusCode=401;return;}
+            var session=bearer.StartsWith("f5-session:",StringComparison.Ordinal)?adminSessions.Find(ctx,bearer):null;
+            if(bearer.StartsWith("f5-session:",StringComparison.Ordinal)&&session==null){ctx.Response.StatusCode=401;return;}
+            if(session?.Staff is {} member){
+                if(!AdminSessions.StaffRoute(method,path,member.Role)){ctx.Response.StatusCode=403;return;}
+                ctx.Items["f5-staff"]=member;
+            }
+        }
+    }
     await next();
     if(ctx.Response.StatusCode is >=200 and <300 && ctx.Request.Method!="GET"){
         var path=ctx.Request.Path.Value??"";
         if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
         else if((path.StartsWith("/api/v1/service/",StringComparison.Ordinal)||path.StartsWith("/api/v1/agent/",StringComparison.Ordinal)) && (path.EndsWith("/events",StringComparison.Ordinal)||path.Contains("/component-events/",StringComparison.Ordinal)))signals.Events();
     }
-    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode);}catch{}}
+    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+(ctx.Items["f5-staff"] is StaffAccounts.Account member?" staff="+member.Id:""));}catch{}}
 });
 app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
@@ -102,6 +116,10 @@ var admin = app.MapGroup("/api/v1/admin");
 admin.MapGet("/session",(HttpContext ctx)=>adminSessions.Restore(ctx));
 admin.MapPost("/session",(HttpContext ctx)=>adminSessions.Login(ctx,Bearer(ctx)));
 admin.MapDelete("/session",(HttpContext ctx)=>adminSessions.Logout(ctx,Bearer(ctx)));
+admin.MapPost("/session/staff",(HttpContext ctx,StaffAccounts.LoginRequest req)=>adminSessions.LoginStaff(ctx,req)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
+admin.MapGet("/staff-accounts",()=>adminSessions.StaffList());
+admin.MapPost("/staff-accounts",(StaffAccounts.CreateRequest req)=>adminSessions.StaffCreate(req)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
+admin.MapPost("/staff-accounts/{id}",(string id,StaffAccounts.UpdateRequest req)=>adminSessions.StaffUpdate(id,req)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
 bootstrap.Map(app,admin);
 admin.MapGet("/network-setup",(HttpContext ctx,Microsoft.AspNetCore.Hosting.Server.IServer server)=>Results.Ok(SetupNetwork.Read(ctx,server,hosted?.Origin??Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN"))));
 var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());

@@ -34,6 +34,7 @@ body{background:radial-gradient(ellipse at 86% 0%,#241c34 0%,transparent 34%),va
 #fleet[data-page="assets"] > [data-page-section="assets"],
 #fleet[data-page="releases"] > [data-page-section="releases"],
 #fleet[data-page="operations"] > [data-page-section="operations"],
+#fleet[data-page="staff"] > [data-page-section="staff"],
 #fleet[data-page="tickets"] > [data-page-section="tickets"],
 #fleet[data-page="events"] > [data-page-section="events"],
 #fleet[data-page="telegram"] > [data-page-section="telegram"]{display:revert}
@@ -151,3 +152,5 @@ table.table-card-view td[colspan]::before{display:none}
 #operationRows td:last-child{overflow-wrap:anywhere;font-size:11px;color:var(--muted)}#operationRows progress{min-width:72px;margin:3px 0}#operationsPanel .op-status{font-weight:600}#operationsPanel .op-running{color:var(--accent)}#operationsPanel .op-completed{color:var(--green)}#operationsPanel .op-failed,#operationsPanel .op-unknown{color:var(--warn)}
 
 #ticketRows .ticket-status{font-weight:600}#ticketRows .ticket-new{color:var(--warn)}#ticketRows .ticket-accepted{color:var(--accent)}#ticketRows .ticket-closed{color:var(--green)}#ticketRows button{margin:3px;white-space:nowrap}
+
+.staff-account{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.staff-account input:not([type=checkbox]){min-width:120px;flex:1}.staff-account strong{min-width:100px}.staff-account label{display:flex;align-items:center;gap:6px}

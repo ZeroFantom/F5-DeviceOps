@@ -88,6 +88,6 @@ sealed class GuestTickets {
             using var c=database.Open();var row=Latest(c,null,id);return row==null?Results.NoContent():Results.Ok(row);
         });
         admin.MapGet("/guest-tickets",(string? status)=>List(store,status));
-        admin.MapPost("/guest-tickets/{id}/status",(string id,Change req)=>Update(id,req));
+        admin.MapPost("/guest-tickets/{id}/status",(HttpContext ctx,string id,Change req)=>Update(id,req,ctx.Items["f5-staff"] is StaffAccounts.Account staff?new Actor("web:"+staff.Id,staff.Name):null));
     }
 }

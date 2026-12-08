@@ -20,7 +20,7 @@ sealed class RealtimeSignals(Store store, string adminKey,AdminSessions? session
 sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
     public async Task<bool> SubscribeAdmin(string token){
         var session=signals.Session(Context.GetHttpContext(),token);
-        if(Context.Items.ContainsKey("role")||(!signals.Admin(token)&&session==null)){Context.Abort();return false;}
+        if(Context.Items.ContainsKey("role")||(!signals.Admin(token)&&(session==null||session.Staff!=null))){Context.Abort();return false;}
         if(session!=null){var context=Context;var reg=session.End.Token.Register(context.Abort);context.ConnectionAborted.Register(()=>reg.Dispose());}
         Context.Items["role"]="admin";
         await Groups.AddToGroupAsync(Context.ConnectionId,RealtimeSignals.AdminGroup,Context.ConnectionAborted);

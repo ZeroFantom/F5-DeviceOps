@@ -16,3 +16,16 @@ await req('/session','DELETE',{Cookie:jar,Authorization:'Bearer '+s.token},204);
 await req('/session','GET',{Cookie:jar,'X-F5-Session':'restore'},401);
 await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token},401);
 console.log('PASS: 30-minute cookie session, restore, CSRF header, logout and revocation');
+
+// Named staff are deliberately unable to access general owner API or use the master key as a password.
+const ownerHeaders={Authorization:'Bearer '+key,'Content-Type':'application/json'};
+const loginName='test-'+Date.now().toString(36),password='Test-password-12345!';
+let response=await fetch(base+'/staff-accounts',{method:'POST',headers:ownerHeaders,body:JSON.stringify({login:loginName,name:'Test operator',role:'operator',password,confirmed:true})});
+assert.equal(response.status,200);const account=await response.json();assert(!JSON.stringify(account).includes(password));assert(!('hash' in account));
+const staffLogin=await fetch(base+'/session/staff',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:loginName,password})});
+assert.equal(staffLogin.status,200);const staff=await staffLogin.json(),staffCookie=staffLogin.headers.get('set-cookie').split(';')[0],staffHeaders={Cookie:staffCookie,Authorization:'Bearer '+staff.token};
+assert.equal(staff.role,'operator');await req('/guest-tickets','GET',staffHeaders,200);await req('/agents','GET',staffHeaders,403);await req('/staff-accounts','GET',staffHeaders,403);await req('/guest-support/config','POST',staffHeaders,403);
+response=await fetch(base+'/staff-accounts/'+account.id,{method:'POST',headers:ownerHeaders,body:JSON.stringify({name:'Test viewer',role:'viewer',enabled:true,password:null,expectedRevision:account.revision,confirmed:true})});assert.equal(response.status,204);await req('/guest-tickets','GET',staffHeaders,401);
+const viewerLogin=await fetch(base+'/session/staff',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:loginName,password})});assert.equal(viewerLogin.status,200);const viewer=await viewerLogin.json(),vh={Cookie:viewerLogin.headers.get('set-cookie').split(';')[0],Authorization:'Bearer '+viewer.token};assert.equal(viewer.role,'viewer');await req('/guest-tickets','GET',vh,200);await req('/guest-tickets/'+'a'.repeat(32)+'/status','POST',vh,403);
+response=await fetch(base+'/staff-accounts/'+account.id,{method:'POST',headers:ownerHeaders,body:JSON.stringify({name:'Test viewer',role:'viewer',enabled:false,password:null,expectedRevision:account.revision+1,confirmed:true})});assert.equal(response.status,204);await req('/guest-tickets','GET',vh,401);
+console.log('PASS: named staff accounts, limited API, role changes and session revocation');
