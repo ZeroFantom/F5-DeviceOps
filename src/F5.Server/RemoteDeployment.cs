@@ -24,9 +24,10 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
     public static void Map(RouteGroupBuilder admin,RemoteDeployment self){
         admin.MapGet("/deployment/remote",()=>Results.Ok(new{ready=Ready(),version=ReleaseVersion.Current,channel="WinRM HTTPS"}));
         admin.MapPost("/lan/approvals/{id}/execute",(HttpContext ctx,string id,RemoteDeployRequest req)=>self.Execute(ctx,id,req));
-        admin.MapPost("/lan/approvals/{id}/reviewed",(string id)=>self.discovery.Acknowledge(id)?Results.NoContent():Results.Conflict());
+        admin.MapPost("/lan/approvals/{id}/reviewed",(string id)=>self.Acknowledge(id));
         admin.MapPost("/lan/approvals/{id}/agent-enrollment",(HttpContext ctx,string id)=>self.AgentEnrollment(ctx,id));
     }
+    IResult Acknowledge(string id)=>discovery.Acknowledge(id)?Results.NoContent():Results.Conflict();
     IResult AgentEnrollment(HttpContext ctx,string id){try{var a=discovery.Find(id);if(a is not {State:"completed" or "reviewed",AgentId:not null}||!store.PcServiceOnline(a.AgentId))return Results.Conflict(new{error="Сначала подтвердите связь службы на этом ПК."});var origin=Origin(ctx);var token=store.ReissueInitialAgentToken(a.AgentId);if(token==null)return Results.Conflict(new{error="Агент уже подключался; новый токен автоматически не выдаётся."});return Results.Ok(new{schema=1,role="agent",machine=a.Machine,server=origin,id=a.AgentId,token,allowInsecureLab=false});}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}}
     async Task<IResult> Execute(HttpContext ctx,string id,RemoteDeployRequest req){
         string origin;try{origin=Origin(ctx);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
