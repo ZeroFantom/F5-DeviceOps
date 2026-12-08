@@ -34,11 +34,11 @@ public static class F5Loyalty {
             if(q.PaidRubles is not {} rub||q.PaidBonuses is not {} bonus||rub<0||bonus<0||rub>10000000||bonus>10000000||rub+bonus<=0||q.HourlyRate is not {} rate||rate<=0||rate>100000||q.Minutes is not {} min||min<0||min>1440||tier==null)return No("Укажите статус, оплаченные рубли и бонусы, тариф за час и минуты.");
             var used=Math.Min(rub+bonus,rate*min/60m);var spentRub=Math.Min(rub,used);var spentBonus=used-spentRub;
             var refundRub=rub-spentRub;var refundBonus=bonus-spentBonus;var possible=Round(spentRub*tier.Percent/100m);
-            var cashback=bonus>0&&spentRub>0?(decimal?)null:bonus>0?0:possible;
+            var cashback=possible;
             var msg="Стоимость использованного времени: "+F(used)+"; потрачено рублей: "+F(spentRub)+"; возврат на баланс: около "+F(Round(refundRub))+" ₽ и "+F(Round(refundBonus))+" бонусов. ";
             if(bonus>(rub+bonus)*MaxBonusShare)msg+="Исходная оплата превышает лимит 50% бонусами; проверьте лог. ";
-            msg+=cashback==null?"Кэшбэк при смешанной оплате требует уточнения: 0 либо около "+F(possible)+" бонусов.":"Расчётный кэшбэк: "+F(cashback.Value)+" бонусов (при соблюдении условий начисления и минимальной длительности).";
-            return new(true,cashback,msg+" Округление до целых предварительное; сверить с логом LANGAME.",Round(refundRub),Round(refundBonus),cashback==null);
+            msg+="Расчётный кэшбэк за потраченные рубли: "+F(cashback)+" бонусов (при соблюдении условий начисления и минимальной длительности).";
+            return new(true,cashback,msg+" Округление до целых предварительное; сверить с логом LANGAME.",Round(refundRub),Round(refundBonus),false);
         }
         if(q.Kind=="compensation"){
             if(q.FullRegistration!=true)return No("Обычная компенсация требует полной регистрации. Массовое ЧП рассматривает администрация отдельно.");
@@ -46,9 +46,9 @@ public static class F5Loyalty {
         }
         if(q.Kind is "session" or "period"){
             if(tier==null)return No("Укажите один из пяти статусов.");
-            if(q.Amount is not {} amount||amount<0||amount>10000000||q.PaidBonuses!=0||q.Minutes is not {} m||m<=0||m>525600)return No("Укажите фактически потраченные рубли, 0 использованных бонусов и длительность. Смешанная оплата требует отдельной проверки.");
+            if(q.Amount is not {} amount||amount<0||amount>10000000||q.PaidBonuses is <0 or >10000000||q.Minutes is not {} m||m<=0||m>525600)return No("Укажите фактически потраченные рубли и длительность. Оплаченные бонусами суммы не включайте в базу кэшбэка.");
             var value=Round(amount*tier.Percent/100m);
-            return new(true,value,"Предварительный кэшбэк: "+F(amount)+" × "+tier.Percent+"% ≈ "+F(value)+" бонусов. Только за фактическое время при денежной оплате; минимальный интервал начисления и округление нужно сверить с LANGAME.");
+            return new(true,value,"Предварительный кэшбэк: "+F(amount)+" × "+tier.Percent+"% ≈ "+F(value)+" бонусов. Только с фактически потраченных рублей, в том числе при смешанной оплате; минимальный интервал начисления и округление нужно сверить с LANGAME.");
         }
         return No("Нет подтверждённого правила для этого начисления.");
     }
@@ -63,13 +63,15 @@ public static class F5Loyalty {
         Assert(Quarter("Золото",20,true)?.Name=="Серебро"&&Quarter("Золото",20,false)?.Name=="Золото"&&Quarter("Бронза",400,false)?.Name=="Платина");
         Assert(NextQuarter(new DateOnly(2026,12,8))==new DateOnly(2027,1,1));
         var x=Calculate(new("Золото","refund",HourlyRate:100,Minutes:58,PaidRubles:150,PaidBonuses:120));
-        Assert(x.RefundRubles==53&&x.RefundBonuses==120&&x.Bonuses==null&&x.NeedsReview);
+        Assert(x.RefundRubles==53&&x.RefundBonuses==120&&x.Bonuses==8&&!x.NeedsReview);
         var y=Calculate(new("Золото","refund",HourlyRate:100,Minutes:120,PaidRubles:275,PaidBonuses:275));
         Assert(y.RefundRubles==75&&y.RefundBonuses==275);
         var z=Calculate(new("Золото","refund",HourlyRate:100,Minutes:360,PaidRubles:275,PaidBonuses:275));
         Assert(z.RefundRubles==0&&z.RefundBonuses==0);
         Assert(Calculate(new("Золото","session",Amount:100,Minutes:60,PaidBonuses:0)).Bonuses==8);
+        Assert(Calculate(new("Золото","session",Amount:100,Minutes:60,PaidBonuses:100)).Bonuses==8);
+        Assert(Calculate(new("Золото","refund",HourlyRate:100,Minutes:120,PaidRubles:150,PaidBonuses:120)).Bonuses==12);
         Assert(Calculate(new("Золото","birthday")).Bonuses==500&&!Calculate(new("Золото","compensation",FullRegistration:false)).Available);
-        Console.WriteLine("PASS: F5 loyalty thresholds, quarter transition, refund split, mixed payment ambiguity and registration");
+        Console.WriteLine("PASS: F5 loyalty thresholds, quarter transition, refund split, mixed payment cashback and registration");
     }
 }
