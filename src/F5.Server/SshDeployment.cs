@@ -31,6 +31,7 @@ sealed class SshDeployment {
         return result.Distinct(StringComparer.Ordinal).ToArray();
     }
     internal static bool Trusted(string ip){try{return Pins(ip,File.ReadLines(Settings().KnownHosts)).Length==1;}catch{return false;}}
+    internal static string[] TrustedHosts(string[] candidates){try{var lines=File.ReadAllLines(Settings().KnownHosts);return candidates.Where(ip=>Pins(ip,lines).Length==1).ToArray();}catch{return [];}}
     static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user){
         if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,19}\z")||!SshManagement.PrivateIp(ip))throw new InvalidDataException("Некорректный SSH адрес или пользователь.");
         var p=new ProcessStartInfo(cfg.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false)};
@@ -70,6 +71,7 @@ sealed class SshDeployment {
         var key="ssh-ed25519 "+Convert.ToBase64String(b);var ip="192.168.10.21";
         var lines=new[]{ip+" "+key,"* "+key,"192.168.10.22 "+key,"@cert-authority "+ip+" "+key,ip+" ssh-ed25519 AAAA",ip+" "+key+" comment"};
         if(Pins(ip,lines).Single()!=ip+" "+key||Pins("192.168.10.23",lines).Length!=0)throw new Exception("SSH host trust validation failed");
+        RandomNumberGenerator.Fill(b.AsSpan(19));if(Pins(ip,lines.Append(ip+" ssh-ed25519 "+Convert.ToBase64String(b))).Length!=2)throw new Exception("Conflicting host keys not detected");
         var p=Start(new("ssh.exe","identity","known"),"C:/F5/known hosts",ip,"Admin");if(!p.ArgumentList.Contains("StrictHostKeyChecking=yes")||!p.ArgumentList.Contains("BatchMode=yes")||!p.ArgumentList.Contains("IdentityAgent=none")||p.ArgumentList.Contains("StrictHostKeyChecking=no"))throw new Exception("Unsafe SSH invocation");
         Console.WriteLine("PASS: SSH exact host key pinning, noninteractive fixed deployment command");
     }

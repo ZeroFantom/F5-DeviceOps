@@ -37,6 +37,9 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ("PowerShell parse failed: " + $_.Name + " " + ($errors -join '; ')) }
           }
+      - name: Validate fixed SSH deployment bridge
+        shell: pwsh
+        run: ./scripts/Test-SshDeploymentBridge.ps1
       - name: Validate Zapret strategy report ranking
         shell: pwsh
         run: ./scripts/Test-ZapretTestReport.ps1

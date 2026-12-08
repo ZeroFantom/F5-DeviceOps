@@ -17,4 +17,6 @@ const code=randomBytes(16).toString('hex'),id=createHash('sha256').update(Buffer
 await req('/api/bootstrap/hello','POST',{id,machine:'PC-BOOT',version:'0.9.9'},'',403);
 await req('/api/v1/admin/bootstrap/approve','POST',{id,code},key,409);
 await req('/api/v1/admin/bootstrap/approve','POST',{id,code},'bad',401);
-console.log('PASS: bootstrap settings admin authorization, HTTP denial and no grant without pending request');
+const remote=await req('/api/v1/admin/deployment/remote');assert.equal(remote.sshReady,false);assert.deepEqual(remote.sshTrusted,[]);
+await req('/api/v1/admin/deployment/remote','GET',undefined,'bad',401);
+console.log('PASS: bootstrap settings admin authorization, HTTP denial, no grant without pending request and SSH readiness fail-closed');
