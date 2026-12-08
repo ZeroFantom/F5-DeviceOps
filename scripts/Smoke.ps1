@@ -7,7 +7,13 @@ function Call($Path, $Method = 'GET', $Token = $Key, $Body = $null) {
     if ($null -ne $Body) { $p.ContentType = 'application/json'; $p.Body = ConvertTo-Json -InputObject $Body -Depth 10 -Compress }
     # Invoke-RestMethod can emit a JSON array as a single pipeline object.
     # Enumerate it explicitly so Where-Object filters records, not the array.
-    $response = Invoke-RestMethod @p
+    # Keep route/method in CI logs, without tokens or request bodies.
+    Write-Host "[SMOKE] $Method $Path"
+    try { $response = Invoke-RestMethod @p }
+    catch {
+        if ($_.Exception.Response) { Write-Host "[SMOKE] HTTP $([int]$_.Exception.Response.StatusCode) $Method $Path" }
+        throw
+    }
     if ($response -is [array]) { foreach ($item in $response) { Write-Output $item } }
     else { Write-Output $response }
 }

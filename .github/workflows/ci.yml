@@ -37,6 +37,9 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ("PowerShell parse failed: " + $_.Name + " " + ($errors -join '; ')) }
           }
+      - name: Validate Zapret strategy report ranking
+        shell: pwsh
+        run: ./scripts/Test-ZapretTestReport.ps1
       - name: Publish four applications
         shell: pwsh
         run: ./scripts/Build.ps1 -SelfContained
