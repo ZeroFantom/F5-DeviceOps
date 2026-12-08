@@ -76,7 +76,7 @@ internal sealed partial class LocalWindow {
         body.Children.Add(Label("Подтвердите, что ПК выделен для обслуживания и игра закрыта. Действия выполняет техник вручную. Не отключайте защиту и не вводите данные клиентов.",14,Muted));
         body.Children.Add(Label(guide.Steps,15,Ink));
         var consent=new CheckBox{Content="ПК свободен, согласен выполнить проверку",Foreground=Ink};body.Children.Add(consent);
-        bool began=false;
+        bool began=false;Task<GuestActionResult>? verification=null;
         var open=new Button{Content="Открыть официальную инструкцию",IsEnabled=false};
         var ok=new Button{Content="Проверено техником: запуск успешен",IsEnabled=false};
         var fail=new Button{Content="Проверено техником: проблема осталась",IsEnabled=false};
@@ -104,9 +104,15 @@ internal sealed partial class LocalWindow {
                 deadline.CancelAfter(remaining<TimeSpan.FromSeconds(15)?remaining:TimeSpan.FromSeconds(15));
                 var token=deadline.Token;
                 try{
-                    var outcome=await Task.Run(()=>steam?SteamGameVerification.TryInvoke(job.Kind,token):LauncherGameVerification.TryInvoke(job.Kind,token)).WaitAsync(token);
+                    bool Allowed(){
+                        var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        Dispatcher.UIThread.Post(()=>check.TrySetResult(!token.IsCancellationRequested&&Unlocked&&lockEpoch==epoch&&consent.IsChecked==true&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id));
+                        try{return check.Task.WaitAsync(TimeSpan.FromSeconds(1),token).GetAwaiter().GetResult();}catch{return false;}
+                    }
+                    verification=Task.Run(()=>GuestUiaIsolation.VerifyGame(job.Kind,Allowed,token),token);
+                    var outcome=await verification;
                     automationStatus.Text=outcome.Message;
-                    if(outcome.Invoked&&Unlocked&&lockEpoch==epoch){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
+                    if(outcome.Ok&&Unlocked&&lockEpoch==epoch){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
                 }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте лаунчер вручную: нажатие могло уже произойти. Повтор не выполняется.";}
                 catch(Exception){automationStatus.Text="FlaUI: результат не подтверждён. Продолжите вручную.";}
                 finally{deadline.Cancel();}
@@ -118,6 +124,6 @@ internal sealed partial class LocalWindow {
         try{return await dialog.ShowDialog<JobResult?>(this).WaitAsync(TimeSpan.FromMinutes(10),lifetime.Token)??new("declined","Окно закрыто без результата.");}
         catch(TimeoutException){dialog.Close();return new("declined","Время ручной проверки истекло; результат не подтверждён.");}
         catch(OperationCanceledException){dialog.Close();return new("declined","Проверка отменена.");}
-        finally{autoCancel.Cancel();recoveryAutomation=null;recoveryDialog=null;}
+        finally{autoCancel.Cancel();if(verification!=null){try{await verification;}catch(Exception e){WriteLog("Recovery worker: "+e.GetType().Name);}}recoveryAutomation=null;recoveryDialog=null;}
     }
 }

@@ -19,13 +19,13 @@ internal static class GuestUiaIsolation
         SnapshotWire? Snapshot = null, GuestWindowExplorer.Candidate? Candidate = null);
     private sealed record Message(string Kind, SnapshotWire? Snapshot = null, GuestActionResult? Result = null);
     private sealed record Permit(bool Allowed);
-    private enum Mode { Guest, Recorder }
+    internal enum Mode { Guest, Recorder, Recovery }
 
     // Separate launch modes; Recorder never accepts the guest Select operation.
     private static bool ModeAllowed(Mode mode, bool guestDesktop, bool recorderDesktop) =>
-        mode == Mode.Guest ? guestDesktop : recorderDesktop;
+        mode == Mode.Recorder ? recorderDesktop : guestDesktop;
     private static bool OperationAllowed(Mode mode, string operation) =>
-        operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
+        mode == Mode.Recovery ? operation == "verify-game" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message) : IOException(message);
 
     /// <summary>Сканирует окно в отдельном процессе. При неопределённом результате прерывает весь сценарий.</summary>
@@ -86,6 +86,19 @@ internal static class GuestUiaIsolation
         catch (UncertainException e) { return new(false, e.Message); }
     }
 
+    /// <summary>Один подтверждённый вызов проверки файлов игры в стандартном сеансе Windows.</summary>
+    internal static async Task<GuestActionResult> VerifyGame(string kind,Func<bool> allowed,CancellationToken ct)
+    {
+        if(!SteamGameVerification.Supports(kind)&&!LauncherGameVerification.Supports(kind))
+            return new(false,"Игра не поддерживается.");
+        try
+        {
+            var result=await Exchange(new("verify-game",0,0,kind),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
+            return result.Result??new(false,"FlaUI: результат неизвестен; проверьте лаунчер вручную.");
+        }
+        catch(UncertainException e){return new(false,e.Message);}
+    }
+
     private static void Kill(Process process)
     {
         try { if (!process.HasExited) process.Kill(); } catch { }
@@ -101,7 +114,7 @@ internal static class GuestUiaIsolation
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true
         };
-        info.ArgumentList.Add(mode == Mode.Recorder ? "--recorder-uia-worker" : "--guest-uia-worker");
+        info.ArgumentList.Add(mode switch {Mode.Recorder=>"--recorder-uia-worker",Mode.Recovery=>"--recovery-uia-worker",_=>"--guest-uia-worker"});
         using var owner = Process.GetCurrentProcess();
         info.ArgumentList.Add(owner.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
         info.ArgumentList.Add(owner.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -153,7 +166,7 @@ internal static class GuestUiaIsolation
     }
 
     /// <summary>Вход дочернего процесса. Только закрытый протокол родителя, одна операция за запуск.</summary>
-    internal static int Worker(string ownerId, string ownerStarted, string budget, bool recorder = false)
+    internal static int Worker(string ownerId, string ownerStarted, string budget, bool recorder = false, bool recovery = false)
     {
         if (!int.TryParse(ownerId, out var parentId) || !long.TryParse(ownerStarted, out var parentTicks) ||
             !int.TryParse(budget, out var ms) || ms is <1 or >12000) return 2;
@@ -189,9 +202,19 @@ internal static class GuestUiaIsolation
                 LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
                 return 0;
             }
-            var mode = recorder ? Mode.Recorder : Mode.Guest;
+            var mode = recovery ? Mode.Recovery : recorder ? Mode.Recorder : Mode.Guest;
             if (!OperationAllowed(mode, request.Operation) ||
                 !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
+            if(mode==Mode.Recovery)
+            {
+                if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||
+                    (!SteamGameVerification.Supports(request.Kind)&&!LauncherGameVerification.Supports(request.Kind)))return 4;
+                var outcome=SteamGameVerification.Supports(request.Kind)
+                    ?SteamGameVerification.TryInvoke(request.Kind,ct,Guard)
+                    :LauncherGameVerification.TryInvoke(request.Kind,ct,Guard);
+                LocalTransport.Write(output,new Message("result",Result:new(outcome.Invoked,outcome.Message)),ct).GetAwaiter().GetResult();
+                return 0;
+            }
             using var target = Process.GetProcessById(request.Pid);
             if (target.StartTime.ToUniversalTime().Ticks != request.Started || target.SessionId != self.SessionId) return 4;
             Message result;
@@ -222,6 +245,17 @@ internal static class GuestUiaIsolation
             !OperationAllowed(Mode.Recorder,"inspect") || !OperationAllowed(Mode.Recorder,"invoke") ||
             OperationAllowed(Mode.Recorder,"select") || OperationAllowed(Mode.Guest,"execute"))
             throw new InvalidOperationException("UIA mode isolation failed");
+        if(!OperationAllowed(Mode.Recovery,"verify-game")||OperationAllowed(Mode.Recovery,"inspect")||
+            OperationAllowed(Mode.Guest,"verify-game")||OperationAllowed(Mode.Recorder,"verify-game")||
+            ModeAllowed(Mode.Recovery,false,true))throw new InvalidOperationException("Recovery mode isolation failed");
+        var recoveryOk=await Exchange(new("test-result",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(8),Mode.Recovery);
+        if(recoveryOk.Result?.Ok!=true)throw new InvalidOperationException("Recovery worker IPC failed");
+        try{await Exchange(new("test-hang",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(2),Mode.Recovery);throw new InvalidOperationException("Hanging recovery accepted");}
+        catch(UncertainException){}
+        int recoveryGuards=0;
+        try{await Exchange(new("test-deny",0,0,""),()=>{recoveryGuards++;return false;},CancellationToken.None,TimeSpan.FromSeconds(8),Mode.Recovery);throw new InvalidOperationException("Recovery consent bypass");}
+        catch(UncertainException){}
+        if(recoveryGuards!=1)throw new InvalidOperationException("Recovery repeated guard");
         var recorderOk = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8), Mode.Recorder);
         if (recorderOk.Result?.Ok != true) throw new InvalidOperationException("Recorder worker IPC failed");
         try { await Exchange(new("test-hang", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(2), Mode.Recorder); throw new InvalidOperationException("Hanging recorder accepted"); }
