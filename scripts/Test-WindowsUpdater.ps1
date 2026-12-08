@@ -35,13 +35,16 @@ function Build-Fixture([string]$v){
     $null=New-Item -ItemType Directory -Path $base
     foreach($part in @('agent','service')){
         $dest=Join-Path $base $part
+        $component=if($part -eq 'agent'){'F5.Agent'}else{'F5.Service'}
         if($v -eq $version){Copy-Part (Join-Path $root "out/$part") $dest}
         else{
-            & dotnet publish (Join-Path $root "src/F5.$part/F5.$part.csproj") -c Release -r win-x64 --self-contained true --disable-build-servers -m:1 -o $dest "-p:Version=$v" "-p:UseSharedCompilation=false" "-p:ArtifactsPath=$work/build-$v-$part" "-p:UseArtifactsOutput=true" | Out-Host
+            & dotnet publish (Join-Path $root "src/$component/$component.csproj") -c Release -r win-x64 --self-contained true --disable-build-servers -m:1 -o $dest "-p:Version=$v" "-p:UseSharedCompilation=false" "-p:ArtifactsPath=$work/build-$v-$part" "-p:UseArtifactsOutput=true" | Out-Host
             if($LASTEXITCODE -ne 0){throw "Fixture publish failed: $part $v"}
         }
-        $dll=Join-Path $dest 'F5.Shared.dll'
-        Require ([Reflection.AssemblyName]::GetAssemblyName($dll).Version.ToString(3) -eq $v) "Wrong fixture version $part"
+        foreach($assembly in @($component,'F5.Shared')){
+            $metadata=[Reflection.AssemblyName]::GetAssemblyName((Join-Path $dest "$assembly.dll"))
+            Require ($metadata.Name -ceq $assembly -and $metadata.Version.ToString(3) -eq $v) "Wrong fixture identity: expected $assembly $v; got $($metadata.Name) $($metadata.Version)"
+        }
     }
     return $base
 }
