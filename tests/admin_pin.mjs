@@ -8,7 +8,7 @@ async function call(path,method='GET',token=key,body,expected=200){
 }
 const a=await call('admin/agents','POST',key,{name:'PIN-A',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'PIN-B',club:'LAB'});const pin='017392',next='839205';
 const route=pc=>'agent/'+pc.id+'/admin-pin/verify',set=(pin,ids=[a.id,b.id])=>({agentIds:ids,pin});
-const heartbeat=(pc,session=null,snapshot=null)=>call('agent/'+pc.id+'/heartbeat','POST',pc.token,{snapshot,adminSession:session});
+const heartbeat=(pc,session=null,snapshot=null)=>call('agent/'+pc.id+'/heartbeat','POST',pc.token,{snapshot,adminSession:session,pinProtection:true});
 const verify=(pc,code,expected=200)=>call(route(pc),'POST',pc.token,{pin:code},expected);
 try{
  assert.deepEqual((await heartbeat(a)).adminPin,{configured:false,sessionValid:false});
@@ -18,7 +18,7 @@ try{
  await call('admin/agents/admin-pin','POST',key,set(pin,[a.id,'0'.repeat(32)]),404);
  assert.equal((await heartbeat(a)).adminPin.configured,false);
  await call('admin/agents/admin-pin','POST',key,set(pin),204);
- const views=await call('admin/agents');for(const pc of [a,b]){let v=views.find(x=>x.id===pc.id);assert.equal(v.adminPinConfigured,true);assert(!('adminPin' in v));assert(!JSON.stringify(v).includes(pin));}
+ const views=await call('admin/agents');for(const pc of [a,b]){let v=views.find(x=>x.id===pc.id);assert.equal(v.adminPinConfigured,true);if(pc===a)assert.equal(v.adminPinReady,true);else assert.equal(v.adminPinReady,false);assert(!('adminPin' in v));assert(!JSON.stringify(v).includes(pin));}
  await call(route(a),'POST',a.serviceToken,{pin},401);
  await call(route(a),'POST',b.token,{pin},401);
  const grant=await verify(a,pin);assert.match(grant.session,/^[A-F0-9]{64}$/);assert(Date.parse(grant.expiresAt)>Date.now());
