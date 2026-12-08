@@ -186,6 +186,7 @@ admin.MapPost("/releases/assign", (ReleaseAssignment req) => {
 admin.MapDelete("/releases/targets/{id}", (string id)=>releases.Cancel(id)?Results.NoContent():Results.Conflict());
 admin.MapGet("/assets", () => assets.Stats());
 admin.MapGet("/scenarios", () => assets.List());
+admin.MapGet("/guest-scenarios",()=>Results.Ok(new{revision=GuestScenarioCatalog.Revision,maxSteps=GuestScenarioCatalog.MaxSteps,maxNodes=GuestScenarioCatalog.MaxNodes,maxDepth=GuestScenarioCatalog.MaxDepth,maxCandidates=GuestScenarioCatalog.MaxCandidates,guestConfirmationRequired=true,source="built-in",dialogs=GuestScenarioCatalog.List()}));
 admin.MapPost("/scenarios", (RecordedScenario req) => {try{assets.Publish(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/scenarios/{kind}/{sha}", (string kind,string sha) => {try{return assets.Delete(kind,sha)?Results.NoContent():Results.NotFound();}catch(InvalidDataException){return Results.BadRequest();}});
 var stationGroups=new StationGroups(database);

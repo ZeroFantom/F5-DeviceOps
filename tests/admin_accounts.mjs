@@ -24,6 +24,9 @@ try{
  assert.equal(s.accountId,id);assert.equal(s.role,'admin');
  await req('/admin/agents','GET',200,auth);
  await req('/admin/guest-tickets','GET',200,auth);
+ await req('/admin/guest-scenarios','GET',401);
+ const catalog=await (await req('/admin/guest-scenarios','GET',200,auth)).json();assert.equal(catalog.source,'built-in');assert.equal(catalog.guestConfirmationRequired,true);assert.equal(catalog.maxSteps,4);assert.deepEqual(catalog.dialogs.map(d=>d.id),['sound','mouse']);
+ await req('/admin/guest-scenarios','POST',405,auth,{id:'arbitrary'});
  const list=await (await req('/admin/accounts','GET',200,auth)).json();
  const row=list.find(x=>x.id===id);
  assert.equal(row.role,'admin');assert.equal(row.enabled,true);

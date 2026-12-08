@@ -1,3 +1,4 @@
+using F5.Shared;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,11 +28,9 @@ internal static class GuestWindowExplorer {
         }catch(RegexMatchTimeoutException){return null;}
     }
     internal static GuestAction? Offer(string q)=>Parse(q) is {} req?new(ActionName,q,"Открыть и исследовать окно "+(req.Kind=="sound"?"звука":"мыши")+"; любое нажатие требует отдельного подтверждения"):null;
-    static string[] Tabs(string kind)=>kind=="sound"?["Playback","Воспроизведение","Recording","Запись","Sounds","Звуки","Communications","Связь"]:kind=="mouse"?["Buttons","Кнопки мыши","Кнопки","Pointers","Указатели","Pointer Options","Параметры указателя","Wheel","Колесико","Колёсико","Колесо","Hardware","Оборудование"]:[];
-    static string[] Buttons(string kind)=>kind=="sound"?["Properties","Свойства"]:[];
-    internal static bool Permitted(string kind,string type,string name)=>(type=="tab"?Tabs(kind):type=="button"?Buttons(kind):[]).Contains(name,StringComparer.OrdinalIgnoreCase);
-    static string? Canonical(string kind,string type,string name)=>(type=="tab"?Tabs(kind):type=="button"?Buttons(kind):[]).FirstOrDefault(n=>n.Equals(name,StringComparison.OrdinalIgnoreCase));
-    static bool Title(string kind,string title)=>kind=="sound"?title is "Sound" or "Звук":kind=="mouse"?title is "Mouse Properties" or "Свойства: Мышь" or "Свойства мыши" or "Мышь":false;
+    internal static bool Permitted(string kind,string type,string name)=>GuestScenarioCatalog.Canonical(kind,type,name)!=null;
+    static string? Canonical(string kind,string type,string name)=>GuestScenarioCatalog.Canonical(kind,type,name);
+    static bool Title(string kind,string title)=>GuestScenarioCatalog.Title(kind,title);
     static string HostPath=>Path.Combine(Environment.SystemDirectory,"rundll32.exe");
     [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr handle,out uint pid);
@@ -62,22 +61,22 @@ internal static class GuestWindowExplorer {
         var entries=new List<Candidate>();var elements=new Dictionary<int,AutomationElement>();int visited=0;bool complete=true;var watch=Stopwatch.StartNew();
         while(queue.Count>0){
             ct.ThrowIfCancellationRequested();
-            if(visited>=160||watch.Elapsed>TimeSpan.FromSeconds(4)){complete=false;break;}
+            if(visited>=GuestScenarioCatalog.MaxNodes||watch.Elapsed>TimeSpan.FromSeconds(4)){complete=false;break;}
             if(visited%16==0&&(!Guard(process,allowed,ct)||GetForegroundWindow()!=handle))return null;
             var node=queue.Dequeue();visited++;var e=node.Element;
             if(e.Properties.ProcessId.ValueOrDefault!=process.Id||e.IsOffscreen)continue;
             var type=e.ControlType;
             var key=type==ControlType.TabItem?"tab":type==ControlType.Button?"button":null;
             if(key!=null&&Canonical(kind,key,e.Name) is {} caption&&e.IsEnabled&&(key=="tab"?e.Patterns.SelectionItem.IsSupported:e.Patterns.Invoke.IsSupported)){
-                if(entries.Count>=24){complete=false;break;}
+                if(entries.Count>=GuestScenarioCatalog.MaxCandidates){complete=false;break;}
                 var id=e.AutomationId??"";if(id.Length>256){complete=false;break;}
                 int n=entries.Count+1;entries.Add(new(n,caption,key,node.Path,id,key=="tab"&&e.Patterns.SelectionItem.Pattern.IsSelected.Value));elements.Add(n,e);
             }
             // Never descend into editable fields, document/web content, lists of user data or trees.
             if(type is ControlType.Edit or ControlType.Document or ControlType.List or ControlType.ListItem or ControlType.Tree or ControlType.TreeItem or ControlType.DataGrid or ControlType.DataItem or ControlType.Text)continue;
-            if(node.Depth>=8){complete=false;continue;}
+            if(node.Depth>=GuestScenarioCatalog.MaxDepth){complete=false;continue;}
             var children=e.FindAllChildren();
-            if(children.Length>80||queue.Count+children.Length+visited>160){complete=false;break;}
+            if(children.Length>80||queue.Count+children.Length+visited>GuestScenarioCatalog.MaxNodes){complete=false;break;}
             for(int i=0;i<children.Length;i++)queue.Enqueue(new(children[i],node.Path+"/"+i,node.Depth+1));
         }
         if(!Guard(process,allowed,ct)||GetForegroundWindow()!=handle)return null;
@@ -102,7 +101,7 @@ internal static class GuestWindowExplorer {
         }catch(JsonException){return null;}
     }
     internal static string ModelData(Snapshot snap)=>JsonSerializer.Serialize(snap.Items.Select(x=>new{id=x.Id,kind=x.Kind,name=x.Name,selected=x.Selected}));
-    internal const int MaxSteps=4;
+    internal const int MaxSteps=GuestScenarioCatalog.MaxSteps;
     internal static string Key(Candidate c)=>c.Kind+":"+c.Name;
     internal static Snapshot Available(Snapshot snap,IReadOnlySet<string> completed)=>snap with{Items=snap.Items.Where(x=>!x.Selected&&!completed.Contains(Key(x))).ToArray()};
     internal static string Describe(Snapshot snap)=>"Исследовано элементов: "+snap.Visited+". Доступная навигация: "+(snap.Items.Length==0?"нет":string.Join("; ",snap.Items.Select(x=>x.Name+" ("+(x.Kind=="tab"?(x.Selected?"выбрана":"вкладка"):"кнопка")+")")))+(snap.Complete?".":"; дерево неполное, автоматическое нажатие недоступно.");
@@ -138,6 +137,7 @@ internal static class GuestWindowExplorer {
         return new(false,"Поддерживаемый паттерн элемента больше недоступен.");
     }
     internal static void SelfTest(){
+        GuestScenarioCatalog.SelfTest();
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest window explorer contract failed");}
         Assert(Parse("Исследуй окно звука") is {Kind:"sound",Goal:""});
         Assert(Parse("В окне мыши открой параметры указателя") is {Kind:"mouse"});
