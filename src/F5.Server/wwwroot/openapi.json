@@ -406,7 +406,8 @@
                       "fix-windows-dism-restore",
                       "fix-windows-sfc-repair",
                       "fix-storage-health",
-                      "fix-windows-chkdsk-read"
+                      "fix-windows-chkdsk-read",
+                      "fix-boot-diagnose"
                     ]
                   },
                   "color": {

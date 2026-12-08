@@ -85,5 +85,14 @@ try{
   await call(s+'/jobs/'+j.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
  }
  console.log('PASS: storage capability, read-only CHKDSK confirmation and service isolation');
+ assert.equal((await enqueue('fix-boot-diagnose')).status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,bootHealthReady:true});
+ const boot=await enqueue('fix-boot-diagnose');assert.equal(boot.status,'queued');
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
+ const bp=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,bootHealthReady:true});assert.equal(bp.job.id,boot.jobId);
+ await call(s+'/jobs/'+boot.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture boot only',findings:[{key:'boot-bcd',state:'ok'},{key:'boot-efi',state:'unknown'},{key:'boot-winre',state:'attention'}]});
+ assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).bootHealthReady,true);
+ console.log('PASS: Boot diagnostic capability and typed findings');
  console.log('PASS: Apex, WARP and package approvals, stale capability, role isolation and result persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

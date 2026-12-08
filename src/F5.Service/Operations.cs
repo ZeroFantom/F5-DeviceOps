@@ -15,7 +15,7 @@ static class Operations {
         // Durable marker before side effects: never replay an interrupted installation.
         using(var stream=new FileStream(f,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,new JobResult("failed","Предыдущее выполнение прервано. Проверьте компьютер вручную."));stream.Flush(true);}
         JobResult result;
-        try { if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
+        try { if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
