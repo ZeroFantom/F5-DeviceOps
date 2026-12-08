@@ -130,11 +130,15 @@ internal static class GuestWindowExplorer {
         if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=snap.Handle||!element.IsEnabled||element.IsOffscreen||element.Properties.ProcessId.ValueOrDefault!=process.Id)return new(false,GuestMcp.Denied);
         ct.ThrowIfCancellationRequested();
         if(selected.Kind=="tab"&&element.Patterns.SelectionItem.IsSupported){
-            var pattern=element.Patterns.SelectionItem.Pattern;if(!pattern.IsSelected.Value)pattern.Select();
+            var pattern=element.Patterns.SelectionItem.Pattern;var selectedNow=pattern.IsSelected.Value;
+            if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=snap.Handle)return new(false,GuestMcp.Denied);
+            if(!selectedNow)pattern.Select();
             return GetForegroundWindow()==snap.Handle&&pattern.IsSelected.Value?new(true,"Вкладка «"+selected.Name+"» выбрана."):new(false,"Выбор вкладки не подтверждён.");
         }
         if(selected.Kind=="button"&&element.Patterns.Invoke.IsSupported){
-            element.Patterns.Invoke.Pattern.Invoke();
+            var pattern=element.Patterns.Invoke.Pattern;
+            if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=snap.Handle)return new(false,GuestMcp.Denied);
+            pattern.Invoke();
             var verify=Stopwatch.StartNew();
             while(verify.Elapsed<TimeSpan.FromSeconds(3)){
                 ct.ThrowIfCancellationRequested();var h=GetForegroundWindow();

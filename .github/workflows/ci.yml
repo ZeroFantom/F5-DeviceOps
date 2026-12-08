@@ -121,6 +121,11 @@ jobs:
           $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --guest-profile-self-test -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
           Get-Content $stdout,$stderr
           if ($test.ExitCode -ne 0) { throw "Guest AI profile test failed: $($test.ExitCode)" }
+      - name: Verify isolated guest UIA watchdog
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --guest-uia-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Guest UIA watchdog self-test failed: $($test.ExitCode)" }
       - name: Validate scenario restrictions
         shell: pwsh
         run: |

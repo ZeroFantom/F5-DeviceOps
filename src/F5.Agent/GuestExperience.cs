@@ -330,7 +330,7 @@ internal sealed class GuestExperience {
                 var watch=Stopwatch.StartNew();
                 bool InspectAllowed()=>watch.Elapsed<budget&&Allowed();
                 activityStage="Проверяем узел "+(i+1);SyncActivityNotice();
-                var snap=await Task.Run(()=>GuestWindowExplorer.Inspect(target,graph.Dialog,InspectAllowed,ct),ct);
+                var snap=await Task.Run(()=>GuestUiaIsolation.Inspect(target,graph.Dialog,InspectAllowed,ct,budget-watch.Elapsed),ct);
                 watch.Stop();
                 if(!OnUi())return Stop("Граф остановлен: потеряно безопасное окно.");
                 string? outcome=null;
@@ -357,7 +357,7 @@ internal sealed class GuestExperience {
                     var authorization=Stopwatch.StartNew();watch.Start();
                     bool Authorized()=>watch.Elapsed<budget&&authorization.Elapsed<TimeSpan.FromSeconds(12)&&Allowed();
                     activityStage="Выполняем узел "+(i+1);SyncActivityNotice();
-                    var result=await Task.Run(()=>GuestWindowExplorer.Invoke(target,snap!,candidate,Authorized,ct),ct);
+                    var result=await Task.Run(()=>GuestUiaIsolation.Invoke(target,snap!,candidate,Authorized,ct,budget-watch.Elapsed),ct);
                     watch.Stop();
                     if(history!=null)history.Text+="\n\n"+result.Message;
                     // Invoke can fail after a real click or a blocked UIA provider. Never fall through to another action in that case.
@@ -368,7 +368,8 @@ internal sealed class GuestExperience {
                 if(history!=null)history.Text+="\n\nПереход: "+node.Id+" → "+outcome+".";
             }
             return Stop("Превышено допустимое число узлов.");
-        }catch(OperationCanceledException){return new(false,"Граф отменён. Подтверждено действий: "+completed+".");}
+        }catch(GuestUiaIsolation.UncertainException e){return new(false,e.Message+" Подтверждено действий: "+completed+".");}
+        catch(OperationCanceledException){return new(false,"Граф отменён. Подтверждено действий: "+completed+".");}
         catch{return new(false,"Граф остановлен: окно, связь или подпись не подтверждены. Подтверждено действий: "+completed+". Повтора не было.");}
         finally{explorationConsent=null;uiTargetPid=0;explorationRunning=false;window.Topmost=oldTop;UpdateButtons();}
     }
@@ -412,7 +413,7 @@ internal sealed class GuestExperience {
                 ct.ThrowIfCancellationRequested();
                 if(!UiHandoffAllowed(pid)||overall.Elapsed>=TimeSpan.FromMinutes(3))return new(false,"Сценарий остановлен. Шагов подтверждено: "+completed+".");
                 activityStage="Проверяем шаг "+(completed+1);SyncActivityNotice();
-                var snap=await Task.Run(()=>GuestWindowExplorer.Inspect(target,scenario.Dialog,Allowed,ct),ct);
+                var snap=await Task.Run(()=>GuestUiaIsolation.Inspect(target,scenario.Dialog,Allowed,ct),ct);
                 var candidate=snap==null?null:GuestWindowExplorer.SignedChoice(step,snap);
                 if(candidate==null)return new(false,"Элемент «"+step.Name+"» не найден однозначно. Шагов подтверждено: "+completed+".");
                 if(history!=null)history.Text+="\n\nШаг "+(completed+1)+"/"+scenario.Steps.Length+": "+(candidate.Selected?"Проверить уже выбранную вкладку":"Разрешить действие")+" «"+candidate.Name+"». После подтверждения вернитесь к системному окну.";
@@ -423,13 +424,14 @@ internal sealed class GuestExperience {
                 var authorization=Stopwatch.StartNew();
                 bool Authorized()=>authorization.Elapsed<TimeSpan.FromSeconds(12)&&Allowed();
                 activityStage="Выполняем шаг "+(completed+1);SyncActivityNotice();
-                var result=await Task.Run(()=>GuestWindowExplorer.Invoke(target,snap!,candidate,Authorized,ct),ct);
+                var result=await Task.Run(()=>GuestUiaIsolation.Invoke(target,snap!,candidate,Authorized,ct),ct);
                 if(history!=null)history.Text+="\n\n"+result.Message;
                 if(!result.Ok)return new(false,"Сценарий остановлен после "+completed+" подтверждённых шагов. "+result.Message);
                 completed++;
             }
             return new(true,"Все "+completed+" шага сценария подтверждены. Проверьте итог в системном окне.");
-        }catch(OperationCanceledException){return new(false,"Сценарий отменён. Подтверждено шагов: "+completed+".");}
+        }catch(GuestUiaIsolation.UncertainException e){return new(false,e.Message+" Подтверждено шагов: "+completed+".");}
+        catch(OperationCanceledException){return new(false,"Сценарий отменён. Подтверждено шагов: "+completed+".");}
         catch{return new(false,"Сценарий остановлен: окно, связь или подпись не подтверждены. Шагов: "+completed+". Повтора не было.");}
         finally{explorationConsent=null;uiTargetPid=0;explorationRunning=false;window.Topmost=oldTop;UpdateButtons();}
     }
@@ -445,7 +447,7 @@ internal sealed class GuestExperience {
     async Task<GuestActionResult> RunUi(GuestAction action,CancellationToken ct){
         await model.Pause(Set);ct.ThrowIfCancellationRequested();if(!CanPlan())return new(false,GuestMcp.Denied);
         using var target=GuestUiAutomation.Start();uiTargetPid=target.Id;var pid=uiTargetPid;
-        try{return await Task.Run(()=>GuestUiAutomation.Select(target,action.Name,()=>CheckUiOnDispatcher(pid,ct),ct),ct);}
+        try{return await Task.Run(()=>GuestUiaIsolation.Select(target,action.Name,()=>CheckUiOnDispatcher(pid,ct),ct),ct);}
         finally{uiTargetPid=0;}
     }
     bool CheckAudioOnDispatcher(CancellationToken ct){
@@ -471,7 +473,7 @@ internal sealed class GuestExperience {
             for(int step=0;step<GuestWindowExplorer.MaxSteps&&overall.Elapsed<TimeSpan.FromMinutes(3);step++){
                 ct.ThrowIfCancellationRequested();
                 activityStage="Исследуем окно · "+(step+1)+"/"+GuestWindowExplorer.MaxSteps;SyncActivityNotice();
-                var snap=await Task.Run(()=>GuestWindowExplorer.Inspect(target,request.Kind,Allowed,ct),ct);
+                var snap=await Task.Run(()=>GuestUiaIsolation.Inspect(target,request.Kind,Allowed,ct),ct);
                 if(snap==null)return new(false,completed.Count==0?"Окно не удалось безопасно исследовать.":"Выполнено шагов: "+completed.Count+". Следующее окно не поддерживается или недоступно; цепочка остановлена.");
                 var summary=GuestWindowExplorer.Describe(snap);if(history!=null)history.Text+="\n\n"+summary;
                 if(string.IsNullOrWhiteSpace(request.Goal))return new(snap.Complete,summary);
@@ -487,7 +489,7 @@ internal sealed class GuestExperience {
                 try{UpdateButtons();approved=await explorationConsent.Task.WaitAsync(TimeSpan.FromSeconds(30),ct);}catch(TimeoutException){}finally{explorationConsent=null;UpdateButtons();}
                 if(!approved||!UiHandoffAllowed(pid))return new(false,"Цепочка остановлена. Подтверждённых шагов: "+completed.Count+".");
                 activityStage="Выполняем шаг "+(step+1);SyncActivityNotice();
-                var result=await Task.Run(()=>GuestWindowExplorer.Invoke(target,snap,proposed,Allowed,ct),ct);
+                var result=await Task.Run(()=>GuestUiaIsolation.Invoke(target,snap,proposed,Allowed,ct),ct);
                 if(history!=null)history.Text+="\n\n"+result.Message;
                 if(!result.Ok)return new(false,"Действие не подтверждено; цепочка остановлена. "+result.Message);
                 used.Add(GuestWindowExplorer.Key(proposed));completed.Add(proposed.Name);

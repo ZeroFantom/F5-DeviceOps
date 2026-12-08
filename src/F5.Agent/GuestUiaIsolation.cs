@@ -1,0 +1,202 @@
+using System.Diagnostics;
+using F5.Shared;
+
+namespace F5.AgentInternal;
+
+/// <summary>Одноразовый неповышенный исполнитель гостевых UIA-вызовов с внешним дедлайном.</summary>
+/// <remarks>Не принимает команды, пути к программам или произвольные селекторы. Родитель проверяет
+/// действующее согласие и политику при каждом запросе guard. Не повторяет вызов после отказа.</remarks>
+internal static class GuestUiaIsolation
+{
+    private sealed record SnapshotWire(long Handle, int Pid, string Kind,
+        GuestWindowExplorer.Candidate[] Items, int Visited, bool Complete)
+    {
+        internal static SnapshotWire From(GuestWindowExplorer.Snapshot s) =>
+            new(s.Handle.ToInt64(), s.Pid, s.Kind, s.Items, s.Visited, s.Complete);
+        internal GuestWindowExplorer.Snapshot ToSnapshot() => new(new IntPtr(Handle), Pid, Kind, Items, Visited, Complete);
+    }
+    private sealed record Request(string Operation, int Pid, long Started, string Kind,
+        SnapshotWire? Snapshot = null, GuestWindowExplorer.Candidate? Candidate = null);
+    private sealed record Message(string Kind, SnapshotWire? Snapshot = null, GuestActionResult? Result = null);
+    private sealed record Permit(bool Allowed);
+    internal sealed class UncertainException(string message) : IOException(message);
+
+    /// <summary>Сканирует окно в отдельном процессе. При неопределённом результате прерывает весь сценарий.</summary>
+    internal static async Task<GuestWindowExplorer.Snapshot?> Inspect(Process target, string kind,
+        Func<bool> allowed, CancellationToken ct, TimeSpan? budget = null)
+    {
+        var result = await Exchange(new("inspect", target.Id, target.StartTime.ToUniversalTime().Ticks, kind),
+            allowed, ct, budget ?? TimeSpan.FromSeconds(12));
+        return result.Snapshot?.ToSnapshot();
+    }
+
+    /// <summary>Выполняет только ранее подтверждённый элемент; неизвестный результат не повторяется.</summary>
+    internal static async Task<GuestActionResult> Invoke(Process target, GuestWindowExplorer.Snapshot snapshot,
+        GuestWindowExplorer.Candidate candidate, Func<bool> allowed, CancellationToken ct, TimeSpan? budget = null)
+    {
+        try
+        {
+            var result = await Exchange(new("invoke", target.Id, target.StartTime.ToUniversalTime().Ticks,
+                snapshot.Kind, SnapshotWire.From(snapshot), candidate), allowed, ct, budget ?? TimeSpan.FromSeconds(12));
+            return result.Result ?? new(false, "UIA: результат действия неизвестен. Повторного нажатия не было.");
+        }
+        catch (UncertainException e) { return new(false, e.Message); }
+    }
+
+    /// <summary>Изолирует выбор одной разрешённой вкладки звука.</summary>
+    internal static async Task<GuestActionResult> Select(Process target, string action, Func<bool> allowed, CancellationToken ct)
+    {
+        try
+        {
+            var result = await Exchange(new("select", target.Id, target.StartTime.ToUniversalTime().Ticks, action),
+                allowed, ct, TimeSpan.FromSeconds(12));
+            return result.Result ?? new(false, "UIA: выбор вкладки не подтверждён.");
+        }
+        catch (UncertainException e) { return new(false, e.Message); }
+    }
+
+    private static void Kill(Process process)
+    {
+        try { if (!process.HasExited) process.Kill(); } catch { }
+    }
+
+    private static async Task<Message> Exchange(Request request, Func<bool> allowed, CancellationToken ct, TimeSpan budget)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (budget <= TimeSpan.Zero) throw new UncertainException("UIA: бюджет времени исчерпан; сценарий остановлен.");
+        var exe = Environment.ProcessPath ?? throw new IOException("Agent executable unavailable");
+        var info = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true
+        };
+        info.ArgumentList.Add("--guest-uia-worker");
+        using var owner = Process.GetCurrentProcess();
+        info.ArgumentList.Add(owner.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        info.ArgumentList.Add(owner.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Independent child deadline also protects against a parent that freezes or dies.
+        var milliseconds = (int)Math.Clamp(budget.TotalMilliseconds, 1, 12000);
+        info.ArgumentList.Add(milliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(milliseconds);
+        using var process = Process.Start(info) ?? throw new IOException("UIA worker unavailable");
+        using var kill = deadline.Token.Register(() => Kill(process));
+        try
+        {
+            var input = process.StandardInput.BaseStream;
+            var output = process.StandardOutput.BaseStream;
+            await LocalTransport.Write(input, request, deadline.Token).ConfigureAwait(false);
+            while (true)
+            {
+                var message = await LocalTransport.Read<Message>(output, deadline.Token).ConfigureAwait(false);
+                if (message.Kind == "guard")
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    var permit = allowed();
+                    deadline.Token.ThrowIfCancellationRequested();
+                    await LocalTransport.Write(input, new Permit(permit), deadline.Token).ConfigureAwait(false);
+                    if (!permit) throw new UncertainException("UIA: разрешение отозвано; результат действия может быть неизвестен. Повтора не было.");
+                    continue;
+                }
+                if (message.Kind != "result") throw new InvalidDataException("Unexpected UIA worker reply");
+                await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+                deadline.Token.ThrowIfCancellationRequested();
+                if (process.ExitCode != 0) throw new IOException("UIA worker failed");
+                return message;
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+        {
+            if (ct.IsCancellationRequested)
+                throw new UncertainException("UIA: отменено; результат начатого действия может быть неизвестен. Повтора не было.");
+            throw new UncertainException("UIA: исполнитель завершён или не ответил в пределах таймаута. Результат действия неизвестен; проверьте окно вручную. Повтора не было.");
+        }
+        finally
+        {
+            Kill(process);
+            // Do not continue another action unless termination is confirmed. Never kill the target process.
+            if (!process.WaitForExit(2000))
+                throw new UncertainException("UIA: завершение исполнителя не подтверждено. Сценарий остановлен; обратитесь к администратору.");
+        }
+    }
+
+    /// <summary>Вход дочернего процесса. Только закрытый протокол родителя, одна операция за запуск.</summary>
+    internal static int Worker(string ownerId, string ownerStarted, string budget)
+    {
+        if (!int.TryParse(ownerId, out var parentId) || !long.TryParse(ownerStarted, out var parentTicks) ||
+            !int.TryParse(budget, out var ms) || ms is <1 or >12000) return 2;
+        try
+        {
+            using var parent = Process.GetProcessById(parentId);
+            using var self = Process.GetCurrentProcess();
+            if (parent.StartTime.ToUniversalTime().Ticks != parentTicks || parent.SessionId != self.SessionId ||
+                !string.Equals(parent.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return 3;
+            using var limit = new CancellationTokenSource(ms);
+            using var timer = new Timer(_ => Environment.Exit(124), null, ms, Timeout.Infinite);
+            _ = Task.Run(() => { try { parent.WaitForExit(); Environment.Exit(125); } catch { Environment.Exit(125); } });
+            using var input = Console.OpenStandardInput();
+            using var output = Console.OpenStandardOutput();
+            var ct = limit.Token;
+            var request = LocalTransport.Read<Request>(input, ct).GetAwaiter().GetResult();
+            bool Guard()
+            {
+                ct.ThrowIfCancellationRequested();
+                LocalTransport.Write(output, new Message("guard"), ct).GetAwaiter().GetResult();
+                return LocalTransport.Read<Permit>(input, ct).GetAwaiter().GetResult().Allowed;
+            }
+            // Synthetic self-tests never touch UIA or any target. They still use the real process/IPC/watchdog.
+            if (request.Operation == "test-hang") { Thread.Sleep(Timeout.Infinite); return 9; }
+            if (request.Operation == "test-deny")
+            {
+                if (!Guard()) return 4;
+                return 9;
+            }
+            if (request.Operation == "test-result")
+            {
+                if (!Guard()) return 4;
+                LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (!GuestUiAutomation.GuestDesktop() || !Guard()) return 4;
+            using var target = Process.GetProcessById(request.Pid);
+            if (target.StartTime.ToUniversalTime().Ticks != request.Started || target.SessionId != self.SessionId) return 4;
+            Message result;
+            if (request.Operation == "inspect" && request.Kind is "sound" or "mouse" && request.Snapshot == null && request.Candidate == null)
+            {
+                var snapshot = GuestWindowExplorer.Inspect(target, request.Kind, Guard, ct);
+                result = new("result", snapshot == null ? null : SnapshotWire.From(snapshot));
+            }
+            else if (request.Operation == "invoke" && request.Kind is "sound" or "mouse" &&
+                request.Snapshot is {} wire && request.Candidate is {} candidate && wire.Kind == request.Kind &&
+                wire.Pid == target.Id && wire.Items is {Length: <= 80})
+                result = new("result", Result: GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct));
+            else if (request.Operation == "select" && request.Kind is GuestPlanner.Recording or GuestPlanner.Playback &&
+                request.Snapshot == null && request.Candidate == null)
+                result = new("result", Result: GuestUiAutomation.Select(target, request.Kind, Guard, ct));
+            else return 4;
+            LocalTransport.Write(output, result, ct).GetAwaiter().GetResult();
+            return 0;
+        }
+        catch { return 5; }
+    }
+
+    /// <summary>Проверяет реальный IPC, жёсткий таймаут зависшего процесса, отказ и отмену без UIA.</summary>
+    internal static async Task SelfTestAsync()
+    {
+        var ok = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8));
+        if (ok.Result?.Ok != true) throw new InvalidOperationException("UIA worker IPC failed");
+        var watch = Stopwatch.StartNew();
+        try { await Exchange(new("test-hang", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(2)); throw new InvalidOperationException("Hanging worker accepted"); }
+        catch (UncertainException) { }
+        if (watch.Elapsed > TimeSpan.FromSeconds(8)) throw new InvalidOperationException("UIA deadline failed");
+        int calls = 0;
+        try { await Exchange(new("test-deny", 0, 0, ""), () => { calls++; return false; }, CancellationToken.None, TimeSpan.FromSeconds(8)); throw new InvalidOperationException("Worker executed without permission"); }
+        catch (UncertainException) { }
+        if (calls != 1) throw new InvalidOperationException("Unexpected permission retries");
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        try { await Exchange(new("test-hang", 0, 0, ""), () => true, cancel.Token, TimeSpan.FromSeconds(8)); throw new InvalidOperationException("Cancelled worker accepted"); }
+        catch (UncertainException) { }
+        var recovered = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8));
+        if (recovered.Result?.Ok != true) throw new InvalidOperationException("UIA worker recovery failed");
+    }
+}

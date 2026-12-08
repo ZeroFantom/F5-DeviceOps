@@ -50,7 +50,10 @@ internal static class GuestUiAutomation {
                 if(!allowed()||!GuestDesktop()||GuestResources.GameRunning()||!Trusted(process)||GetForegroundWindow()!=h)break;
                 ct.ThrowIfCancellationRequested();
                 var selection=items[0].Patterns.SelectionItem.Pattern;
-                if(!selection.IsSelected.Value)selection.Select();
+                var selectedNow=selection.IsSelected.Value;
+                if(!allowed()||!GuestDesktop()||GuestResources.GameRunning()||!Trusted(process)||GetForegroundWindow()!=h)break;
+                ct.ThrowIfCancellationRequested();
+                if(!selectedNow)selection.Select();
                 if(GetForegroundWindow()==h&&selection.IsSelected.Value)return new(true,action==GuestPlanner.Recording?"Открыта вкладка записи. Здесь можно проверить микрофон. Настройки не изменены.":"Открыта вкладка воспроизведения. Здесь можно проверить устройство вывода. Настройки не изменены.");
                 break;
             }
