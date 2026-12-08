@@ -60,6 +60,16 @@ try:
         assert page.locator('#storageDialog').is_hidden()
         assert page.locator('#hardwarePanel').is_hidden()
         assert page.locator('#logout').is_visible()
+        page.locator('#add').click()
+        choices=page.locator('#newClubChoice')
+        assert choices.locator('optgroup[label="Официальный каталог F5"] option').count()==9
+        choices.select_option('F5 Медведково')
+        assert page.locator('#newClub').input_value()=='F5 Медведково'
+        choices.select_option(label='Другой клуб…')
+        page.locator('#newClub').fill('Новый клуб')
+        assert page.locator('#newClub').input_value()=='Новый клуб'
+        page.locator('#enroll').evaluate('(d)=>d.close()')
+
         screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
@@ -78,8 +88,14 @@ try:
         page.locator('#navFleet').click()
         page.locator('#refresh').click()
         page.wait_for_function("document.getElementById('total').textContent==='3'")
+        page.locator('#add').click()
+        assert page.locator('#newClubChoice optgroup[label="Зарегистрированные клубы"] option').count()==2
+        page.locator('#newClubChoice').select_option('Test')
+        assert page.locator('#newClub').input_value()=='Test'
+        page.locator('#enroll').evaluate('(d)=>d.close()')
         page.locator('#groupCreate').click()
-        page.locator('#groupName').fill('VIP')
+        page.locator('#groupNameChoice').select_option('VIP')
+        assert page.locator('#groupName').input_value()=='VIP'
         page.locator('#groupClub').select_option('Test')
         page.locator('#groupMemberAll').click()
         assert page.locator('#groupMemberCount').inner_text()=='Выбрано: 2 / 100'
