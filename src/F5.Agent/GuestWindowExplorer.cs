@@ -43,18 +43,20 @@ internal static class GuestWindowExplorer {
     static bool Trusted(Process process){
         try{using var self=Process.GetCurrentProcess();return !process.HasExited&&process.SessionId==self.SessionId&&string.Equals(process.MainModule?.FileName,HostPath,StringComparison.OrdinalIgnoreCase);}catch{return false;}
     }
-    internal static Process Start(string kind){
-        if(!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning()||kind is not ("sound" or "mouse"))throw new InvalidOperationException("Недоступен гостевой рабочий стол.");
+    internal static bool RecorderDesktop(){try{using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)&&Automation.Program.DesktopReady();}catch{return false;}}
+    static bool Desktop(bool recorder)=>recorder?RecorderDesktop():GuestUiAutomation.GuestDesktop();
+    internal static Process Start(string kind,bool recorder=false){
+        if(!Desktop(recorder)||GuestResources.GameRunning()||kind is not ("sound" or "mouse"))throw new InvalidOperationException("Недоступен гостевой рабочий стол.");
         var start=new ProcessStartInfo(HostPath){UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory};
         start.ArgumentList.Add("shell32.dll,Control_RunDLL");start.ArgumentList.Add(Path.Combine(Environment.SystemDirectory,kind=="sound"?"mmsys.cpl":"main.cpl"));
         return Process.Start(start)??throw new IOException("Окно не запущено.");
     }
-    static bool Guard(Process process,Func<bool> allowed,CancellationToken ct){
-        ct.ThrowIfCancellationRequested();return allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning()&&Trusted(process);
+    static bool Guard(Process process,Func<bool> allowed,CancellationToken ct,bool recorder){
+        ct.ThrowIfCancellationRequested();return allowed()&&Desktop(recorder)&&!GuestResources.GameRunning()&&Trusted(process);
     }
     sealed record Node(AutomationElement Element,string Path,int Depth);
-    static (Snapshot Snapshot,Dictionary<int,AutomationElement> Elements)? Scan(UIA3Automation automation,Process process,string kind,IntPtr handle,Func<bool> allowed,CancellationToken ct){
-        if(!Guard(process,allowed,ct)||GetForegroundWindow()!=handle||!Dialog(handle,process.Id))return null;
+    static (Snapshot Snapshot,Dictionary<int,AutomationElement> Elements)? Scan(UIA3Automation automation,Process process,string kind,IntPtr handle,Func<bool> allowed,CancellationToken ct,bool recorder=false){
+        if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=handle||!Dialog(handle,process.Id))return null;
         var root=automation.FromHandle(handle);
         if(root.Properties.ProcessId.ValueOrDefault!=process.Id||!Title(kind,root.Name))return null;
         var queue=new Queue<Node>();queue.Enqueue(new(root,"r",0));
@@ -62,7 +64,7 @@ internal static class GuestWindowExplorer {
         while(queue.Count>0){
             ct.ThrowIfCancellationRequested();
             if(visited>=GuestScenarioCatalog.MaxNodes||watch.Elapsed>TimeSpan.FromSeconds(4)){complete=false;break;}
-            if(visited%16==0&&(!Guard(process,allowed,ct)||GetForegroundWindow()!=handle))return null;
+            if(visited%16==0&&(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=handle))return null;
             var node=queue.Dequeue();visited++;var e=node.Element;
             if(e.Properties.ProcessId.ValueOrDefault!=process.Id||e.IsOffscreen)continue;
             var type=e.ControlType;
@@ -79,14 +81,14 @@ internal static class GuestWindowExplorer {
             if(children.Length>80||queue.Count+children.Length+visited>GuestScenarioCatalog.MaxNodes){complete=false;break;}
             for(int i=0;i<children.Length;i++)queue.Enqueue(new(children[i],node.Path+"/"+i,node.Depth+1));
         }
-        if(!Guard(process,allowed,ct)||GetForegroundWindow()!=handle)return null;
+        if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=handle)return null;
         return (new(handle,process.Id,kind,entries.ToArray(),visited,complete),elements);
     }
-    internal static Snapshot? Inspect(Process process,string kind,Func<bool> allowed,CancellationToken ct){
+    internal static Snapshot? Inspect(Process process,string kind,Func<bool> allowed,CancellationToken ct,bool recorder=false){
         using var automation=new UIA3Automation();var watch=Stopwatch.StartNew();
-        while(watch.Elapsed<TimeSpan.FromSeconds(8)&&Guard(process,allowed,ct)){
+        while(watch.Elapsed<TimeSpan.FromSeconds(8)&&Guard(process,allowed,ct,recorder)){
             var h=GetForegroundWindow();if(Dialog(h,process.Id)){
-                var result=Scan(automation,process,kind,h,allowed,ct);
+                var result=Scan(automation,process,kind,h,allowed,ct,recorder);
                 if(result!=null)return result.Value.Snapshot;
                 return null;
             }
@@ -107,19 +109,19 @@ internal static class GuestWindowExplorer {
     internal static Snapshot Available(Snapshot snap,IReadOnlySet<string> completed)=>snap with{Items=snap.Items.Where(x=>!x.Selected&&!completed.Contains(Key(x))).ToArray()};
     internal static string Describe(Snapshot snap)=>"Исследовано элементов: "+snap.Visited+". Доступная навигация: "+(snap.Items.Length==0?"нет":string.Join("; ",snap.Items.Select(x=>x.Name+" ("+(x.Kind=="tab"?(x.Selected?"выбрана":"вкладка"):"кнопка")+")")))+(snap.Complete?".":"; дерево неполное, автоматическое нажатие недоступно.");
     internal static bool Same(Candidate a,Candidate b)=>a.Name==b.Name&&a.Kind==b.Kind&&a.Path==b.Path&&a.AutomationId==b.AutomationId;
-    internal static GuestActionResult Invoke(Process process,Snapshot snap,Candidate selected,Func<bool> allowed,CancellationToken ct){
+    internal static GuestActionResult Invoke(Process process,Snapshot snap,Candidate selected,Func<bool> allowed,CancellationToken ct,bool recorder=false){
         if(!snap.Complete||snap.Pid!=process.Id||!Permitted(snap.Kind,selected.Kind,selected.Name)||!snap.Items.Any(x=>x==selected))return new(false,GuestMcp.Denied);
         // User explicitly returns focus to the inspected dialog after confirming in the chat.
         var wait=Stopwatch.StartNew();
-        while(wait.Elapsed<TimeSpan.FromSeconds(8)&&GetForegroundWindow()!=snap.Handle){if(!Guard(process,allowed,ct))return new(false,GuestMcp.Denied);Thread.Sleep(120);}
+        while(wait.Elapsed<TimeSpan.FromSeconds(8)&&GetForegroundWindow()!=snap.Handle){if(!Guard(process,allowed,ct,recorder))return new(false,GuestMcp.Denied);Thread.Sleep(120);}
         using var automation=new UIA3Automation();
-        var result=Scan(automation,process,snap.Kind,snap.Handle,allowed,ct);
+        var result=Scan(automation,process,snap.Kind,snap.Handle,allowed,ct,recorder);
         if(result is not {} fresh||!fresh.Snapshot.Complete)return new(false,"Дерево окна изменилось или недоступно. Нажатия не было.");
         var matches=fresh.Snapshot.Items.Where(x=>Same(x,selected)).ToArray();
         // Name/automation ID must also identify a unique visible control; position alone is not sufficient.
         if(matches.Length!=1||fresh.Snapshot.Items.Count(x=>x.Name==selected.Name&&x.Kind==selected.Kind&&x.AutomationId==selected.AutomationId)!=1)return new(false,"Элемент больше не определяется однозначно. Нажатия не было.");
         var element=fresh.Elements[matches[0].Id];
-        if(!Guard(process,allowed,ct)||GetForegroundWindow()!=snap.Handle||!element.IsEnabled||element.IsOffscreen||element.Properties.ProcessId.ValueOrDefault!=process.Id)return new(false,GuestMcp.Denied);
+        if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=snap.Handle||!element.IsEnabled||element.IsOffscreen||element.Properties.ProcessId.ValueOrDefault!=process.Id)return new(false,GuestMcp.Denied);
         ct.ThrowIfCancellationRequested();
         if(selected.Kind=="tab"&&element.Patterns.SelectionItem.IsSupported){
             var pattern=element.Patterns.SelectionItem.Pattern;if(!pattern.IsSelected.Value)pattern.Select();
@@ -131,7 +133,7 @@ internal static class GuestWindowExplorer {
             while(verify.Elapsed<TimeSpan.FromSeconds(3)){
                 ct.ThrowIfCancellationRequested();var h=GetForegroundWindow();
                 if(h!=snap.Handle&&Dialog(h,process.Id)&&GetWindow(h,4)==snap.Handle)return new(true,"Кнопка «"+selected.Name+"» открыла дочернее окно.");
-                if(!Guard(process,allowed,ct))break;Thread.Sleep(100);
+                if(!Guard(process,allowed,ct,recorder))break;Thread.Sleep(100);
             }
             return new(false,"Вызов кнопки выполнен, но изменение окна не подтверждено. Повторного нажатия не было.");
         }

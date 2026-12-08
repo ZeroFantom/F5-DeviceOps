@@ -202,10 +202,10 @@ try:
         page.wait_for_function("document.getElementById('total').textContent==='3'")
         data['guest-scenario-library']={'keyId':'a'*64,'scenarios':[],'limit':100}
         page.locator('#rows tr').first.locator('button').first.click()
-        page.locator('#guestScenarioPanel summary').click()
+        page.locator('#guestScenarioPanel > summary').click()
         page.locator('#guestScenarioRefresh').click()
         page.locator('#guestScenarioRows').get_by_text('Библиотека пока пуста.').wait_for()
-        page.locator('#guestDraftPanel summary').click()
+        page.locator('#guestDraftPanel > summary').click()
         page.locator('#guestDraftLoad').click()
         page.locator('#guestDraftDialog').locator('option').first.wait_for(state='attached')
         page.locator('#guestDraftId').fill('sound-draft')
@@ -222,7 +222,7 @@ try:
         assert page.locator('#guestDraftDownload').is_enabled()
         page.locator('#guestDraftName').fill('Другое название')
         assert page.locator('#guestDraftDownload').is_disabled()
-        page.locator('#guestDraftPanel summary').click()
+        page.locator('#guestDraftPanel > summary').click()
         envelope={'scenario':{'id':'test-sound','name':'Звук тест','dialog':'sound','expiresAt':now,'steps':[{'kind':'tab','name':'Запись'}]},'keyId':'a'*64,'signature':'fixture'}
         page.locator('#guestScenarioFile').set_input_files({'name':'test.json','mimeType':'application/json','buffer':json.dumps(envelope).encode()})
         page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioPublish').click()
@@ -232,7 +232,7 @@ try:
         assert len(data['guest-scenario-library']['scenarios'][0]['agentIds'])==1
         page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioRows').get_by_role('button',name='Отозвать навсегда').click()
         page.locator('#guestScenarioRows').get_by_text('Отозван',exact=False).wait_for()
-        page.locator('#guestScenarioPanel summary').click()
+        page.locator('#guestScenarioPanel > summary').click()
         page.locator('#groupCreate').click()
         page.locator('#groupNameChoice').select_option('VIP')
         assert page.locator('#groupName').input_value()=='VIP'
