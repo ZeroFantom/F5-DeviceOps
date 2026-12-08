@@ -186,10 +186,12 @@ try:
         page.locator('#groupMemberAll').click()
         page.locator('#groupMembers label').filter(has_text='PC-03').locator('input').uncheck()
         assert page.locator('#groupMemberCount').inner_text()=='Выбрано: 2 / 100'
+        page.locator('#groupTariffZone').select_option('elite')
         page.locator('#groupSave').click()
         page.locator('#groupDialog').wait_for(state='hidden')
         page.locator('#groupList').get_by_text('VIP',exact=True).wait_for()
         assert len(data['station-groups']['groups'][0]['agentIds'])==2
+        assert data['station-groups']['groups'][0]['tariffZone']=='elite'
         page.locator('#navWebRules').click();page.locator('#webRulesList').get_by_text('Казино',exact=True).wait_for()
         page.locator('#webRulesNew').click();page.locator('#webRulesName').fill('Учебный список');page.locator('#webRulesDomains').fill('example.org\nexample.net');page.locator('#webRulesEnabled').check()
         page.locator('#webRulesGroup').select_option(label='VIP');page.locator('#webRulesAddGroup').click()
@@ -223,6 +225,7 @@ try:
         page.locator('#fleetTopology').get_by_role('button',name='Выбрать группу',exact=True).click()
         assert page.locator('#picked').inner_text()=='2 ПК'
         page.locator('#groupList').get_by_role('button',name='Изменить',exact=True).click()
+        assert page.locator('#groupTariffZone').input_value()=='elite'
         page.locator('#groupName').fill('VIP 2')
         page.locator('#groupSave').click()
         page.locator('#groupDialog').wait_for(state='hidden')

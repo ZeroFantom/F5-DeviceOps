@@ -1,7 +1,7 @@
 namespace F5.Shared;
 
 public sealed record GuestNotice(string Id,string Kind,string Text,DateTimeOffset Expires);
-public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false);
+public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false,GuestStationTariff? Tariff=null);
 public sealed record GuestNoticeAck(string Id);
 public sealed record GuestTicketRequest(string Category,bool Confirmed);
 public sealed record GuestTicketState(string Id,string Category,string Status,DateTimeOffset Created,DateTimeOffset Updated);
@@ -67,4 +67,14 @@ public static class AiModelFiles {
         new("qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf","dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db"),
         new("qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf","539cf93f78e887edea1c04e2d7d8cdaca9d01dae9c9025bcb8accbe29df3d72a")
     ];
+}
+
+public sealed record GuestStationTariff(string Club,string? Group,string? Zone,long Revision);
+public static class GuestTariffZones {
+    public static bool Valid(string? z)=>z is "standard" or "premium" or "vip" or "elite";
+    public static string Label(string? z)=>z switch{"standard"=>"Standard","premium"=>"Premium","vip"=>"VIP","elite"=>"Elite",_=>"Не назначен"};
+    // Moscow clubs use UTC+03 year-round. Published tariff periods are Mon 09:00 to Fri 21:00.
+    public static string Period(DateTimeOffset utc){var t=utc.ToOffset(TimeSpan.FromHours(3));return t.DayOfWeek switch{DayOfWeek.Saturday or DayOfWeek.Sunday=>"weekend",DayOfWeek.Monday when t.TimeOfDay<TimeSpan.FromHours(9)=>"weekend",DayOfWeek.Friday when t.TimeOfDay>=TimeSpan.FromHours(21)=>"weekend",_=>"weekday"};}
+    public static decimal HourlyCost(DateTimeOffset start,int minutes,decimal weekday,decimal weekend){if(minutes is <1 or >1440||weekday<0||weekend<0)throw new ArgumentOutOfRangeException();decimal total=0;for(int i=0;i<minutes;i++)total+=Period(start.AddMinutes(i))=="weekday"?weekday:weekend;return decimal.Round(total/60m,2,MidpointRounding.AwayFromZero);}
+    public static void SelfTest(){var friday=new DateTimeOffset(2026,12,11,20,30,0,TimeSpan.FromHours(3));if(Period(friday)!="weekday"||Period(friday.AddMinutes(30))!="weekend"||HourlyCost(friday,60,160,200)!=180||Period(new DateTimeOffset(2026,12,14,9,0,0,TimeSpan.FromHours(3)))!="weekday")throw new InvalidOperationException("Tariff period contract failed");}
 }

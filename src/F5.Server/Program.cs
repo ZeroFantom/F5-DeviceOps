@@ -203,7 +203,7 @@ admin.MapGet("/station-groups",()=>Results.Ok(stationGroups.Read(GroupClubs())))
 admin.MapPost("/station-groups",(StationGroupUpdate req)=>{
     try{store.RequireClub();}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
     var clubs=GroupClubs();
-    if(!req.Confirm||req.Revision<0||!StationGroups.Valid(req.Groups,clubs))return Results.BadRequest(new{error="Проверьте название, клуб и уникальный состав групп (1–100 ПК)."});
+    if(!req.Confirm||req.Revision<0||!StationGroups.Valid(req.Groups,clubs))return Results.BadRequest(new{error="Проверьте название, клуб, тарифную зону и уникальный состав групп (1–100 ПК)."});
     var next=stationGroups.Replace(req.Revision,req.Groups,clubs);if(next==null)return Results.Conflict(new{error="Группы изменены другим администратором. Обновите список."});
     events.Audit("station groups changed");return Results.Ok(next);
 });
@@ -325,7 +325,7 @@ var modelCacheJobs=new ModelCacheJobs(database,clubStorage,app.Lifetime.Applicat
 guestSupport.Map(admin,agent,store,signals,Bearer);
 var guestScenarioLibrary=new GuestScenarioLibrary(dataDir);
 guestScenarioLibrary.Map(admin,agent,store,guestSupport,Bearer);
-new GuestFeedback(database,dataDir).Map(admin,agent,store,guestSupport,Bearer);
+new GuestFeedback(database,dataDir).Map(admin,agent,store,guestSupport,stationGroups,Bearer);
 guestTickets.Map(admin,agent,store,guestSupport,Bearer);
 agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim req)=>{
     if(req.Profile!="enhanced")return Results.BadRequest();
@@ -394,7 +394,7 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
         if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
         if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException){/* Optional analytics must not block heartbeat. */}}
     }))return Results.Unauthorized();
-    return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),aiTuning.Policy(id,guestSupport.State(id)),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id)));
+    return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(aiTuning.Policy(id,guestSupport.State(id)) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id)));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));

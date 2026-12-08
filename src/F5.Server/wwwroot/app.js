@@ -239,6 +239,7 @@ function selectGroup(id,operation){
  $('batchResult').textContent='Группа «'+g.name+'»: '+members.length+' ПК. Проверьте команду и подтвердите выполнение.';
  $('batchPanel').scrollIntoView({block:'start'});
 }
+function tariffLabel(z){return ({standard:"Standard",premium:"Premium",vip:"VIP",elite:"Elite"})[z]||"Не назначен";}
 function renderGroups(){
  const root=$('groupList');$('groupCreate').disabled=!groupReady||!agents.length||groupWriting||!serverClub.name||serverClub.conflict;
  const rows=groupState.groups.filter(g=>!$('club').value||g.club===$('club').value);
@@ -249,7 +250,7 @@ function renderGroups(){
  for(const g of rows){
  const members=liveMembers(g),online=members.filter(a=>a.online||a.serviceOnline).length,card=el('article',null,'group-card'),head=el('div',null,'toolbar');
  head.append(el('strong',g.name),el('span',online+' / '+members.length+' на связи','group-status'));
- card.append(head,el('small',g.club),el('p',members.map(a=>a.name).join(', ')||'Нет зарегистрированных ПК'));
+ card.append(head,el('small',g.club+' · Тариф: '+tariffLabel(g.tariffZone)),el('p',members.map(a=>a.name).join(', ')||'Нет зарегистрированных ПК'));
  const actions=el('div',null,'inline');for(const [title,fn] of [['Выбрать группу',()=>selectGroup(g.id)],['Цвет ПК',()=>selectGroup(g.id,'rgb-pc')],['Цвет мыши',()=>selectGroup(g.id,'rgb-mouse')],['Изменить',()=>openGroup(g.id)],['Удалить',()=>deleteGroup(g.id)]]){const b=groupButton(title,fn);b.disabled=groupWriting;actions.append(b);}card.append(actions);root.append(card);
  }
 }
@@ -259,7 +260,7 @@ function openGroup(id){
  if(!clubs.length)return;
  const club=serverClub.name;if(!club||serverClub.conflict)return;
  groupDraft={id:g?.id||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''),revision:groupState.revision,club,ids:new Set(g?.agentIds||selectedRows.filter(a=>a.club===club).map(a=>a.id))};
- $('groupDialogTitle').textContent=g?'Изменить группу':'Создать группу';$('groupName').value=g?.name||'';$('groupClub').replaceChildren(...clubs.map(x=>new Option(x,x)));$('groupClub').value=club;$('groupClub').disabled=true;$('groupMemberSearch').value='';$('groupError').textContent='';renderGroupMembers();$('groupDialog').showModal();$('groupName').focus();
+ $('groupDialogTitle').textContent=g?'Изменить группу':'Создать группу';$('groupName').value=g?.name||'';$('groupTariffZone').value=g?.tariffZone||'';$('groupClub').replaceChildren(...clubs.map(x=>new Option(x,x)));$('groupClub').value=club;$('groupClub').disabled=true;$('groupMemberSearch').value='';$('groupError').textContent='';renderGroupMembers();$('groupDialog').showModal();$('groupName').focus();
 }
 function foundGroupMembers(){const q=$('groupMemberSearch').value.trim().toLowerCase();return agents.filter(a=>a.club===groupDraft?.club&&(!q||[a.name,a.snapshot?.machine||''].join(' ').toLowerCase().includes(q))).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));}
 function renderGroupMembers(){
@@ -286,10 +287,10 @@ $('groupSave').onclick=async()=>{
  const moved=groupState.groups.filter(g=>g.id!==d.id&&g.agentIds.some(id=>d.ids.has(id)));
  if(moved.length&&!confirm('Перенести выбранные ПК из групп: '+moved.map(g=>g.name).join(', ')+'? Пустые группы будут удалены.'))return;
  const next=groupState.groups.filter(g=>g.id!==d.id).map(g=>({...g,agentIds:g.agentIds.filter(id=>!d.ids.has(id))})).filter(g=>g.agentIds.length);
- next.push({id:d.id,name,club:d.club,agentIds:[...d.ids]});if(await writeGroups(next,d.revision))$('groupDialog').close();
+ next.push({id:d.id,name,club:d.club,agentIds:[...d.ids],tariffZone:$('groupTariffZone').value||null});if(await writeGroups(next,d.revision))$('groupDialog').close();
 };
 function pcTile(a){
- const btn=el('button',null,'pc-tile');btn.type='button';btn.dataset.pc=a.id;btn.classList.add(!a.online&&!a.serviceOnline?'offline':issues(a)?'attention':'online');btn.classList.toggle('picked',picked.has(a.id));const top=el('span',null,'pc-tile-top');top.append(el('span','▰','pc-glyph'),el('span',active(a)?'Задание':a.online?'Агент онлайн':a.serviceOnline?'Служба онлайн':'Нет связи','pc-state'));btn.append(top,el('strong',a.name),el('small',a.club));btn.title='Открыть '+a.name;btn.onclick=()=>{navigatePage('stations');selected=a.id;detail();$('detail').scrollIntoView({block:'start'});};return btn;
+ const btn=el('button',null,'pc-tile');btn.type='button';btn.dataset.pc=a.id;btn.classList.add(!a.online&&!a.serviceOnline?'offline':issues(a)?'attention':'online');btn.classList.toggle('picked',picked.has(a.id));const top=el('span',null,'pc-tile-top');top.append(el('span','▰','pc-glyph'),el('span',active(a)?'Задание':a.online?'Агент онлайн':a.serviceOnline?'Служба онлайн':'Нет связи','pc-state'));btn.append(top,el('strong',a.name),el('small',a.club+' · '+tariffLabel(stationGroup(a.id)?.tariffZone)));btn.title='Открыть '+a.name;btn.onclick=()=>{navigatePage('stations');selected=a.id;detail();$('detail').scrollIntoView({block:'start'});};return btn;
 }
 function renderMap(rows){
  const root=$('pcMap');const signature=JSON.stringify([rows.map(a=>[a.id,a.name,a.club,a.online,a.serviceOnline,issues(a),active(a)]),groupState.groups,groupReady]);

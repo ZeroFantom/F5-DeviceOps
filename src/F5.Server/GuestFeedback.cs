@@ -25,16 +25,16 @@ sealed class GuestFeedback {
             var rows=JsonSerializer.Deserialize<ClubRules[]>(s,new JsonSerializerOptions(JsonSerializerDefaults.Web));if(rows==null||rows.Length>100||rows.Any(x=>x==null||string.IsNullOrWhiteSpace(x.Club)||x.Rules==null||x.Rules.Length>100||x.Rules.Any(r=>!GuestBonusCalculator.Valid(r))))return [];
             var match=rows.Where(x=>string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)).ToArray();return match.Length==1?match[0].Rules:[];}catch{return [];}
     }
-    internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
+    internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,StationGroups groups,Func<HttpContext,string> bearer){
         admin.MapGet("/guest-ideas",()=>Results.Ok(List(DateTimeOffset.UtcNow)));
         admin.MapPost("/guest-ideas/{id}",(HttpContext ctx,string id,Decision req)=>!AdminSessions.SameOrigin(ctx)?Results.Unauthorized():Update(id,req)?Results.NoContent():Results.BadRequest());
         agent.MapPost("/guest-ideas",(HttpContext ctx,string id,GuestIdeaRequest req)=>{
             if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Add(id,club,req,DateTimeOffset.UtcNow);});
         agent.MapPost("/guest-bonus-estimate",async Task<IResult>(HttpContext ctx,string id,GuestBonusRequest req)=>{
-            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);if(club==null)return Results.NotFound();return Results.Ok(req.Kind=="tariff"?await tariffs.Estimate(req,ctx.RequestAborted):F5Loyalty.Calculate(req));});
+            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);if(club==null)return Results.NotFound();if(req.Kind is "tariff" or "hourly-quote"){if(req.Club==null&&req.Zone==null){var context=groups.Context(id,club);if(context.Zone==null)return Results.Ok(new GuestBonusResult(false,null,"Для этого ПК тарифная зона не назначена. Обратитесь к администратору или укажите клуб и зал явно."));req=req with{Club=context.Club,Zone=context.Zone};}return Results.Ok(await tariffs.Estimate(req with{DayType=req.DayType??"now"},ctx.RequestAborted));}return Results.Ok(F5Loyalty.Calculate(req));});
     }
     internal static void SelfTest(){
-        GuestBonusCalculator.SelfTest();F5Loyalty.SelfTest();F5Tariffs.SelfTest();var root=Path.Combine(Path.GetTempPath(),"f5-ideas-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        GuestBonusCalculator.SelfTest();F5Loyalty.SelfTest();F5Tariffs.SelfTest();GuestTariffZones.SelfTest();var root=Path.Combine(Path.GetTempPath(),"f5-ideas-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{var db=new Database(root);var s=new GuestFeedback(db,root);var now=DateTimeOffset.UtcNow;
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest idea contract failed");}
             Assert(s.Add("pc","club",new("Add a game",false),now) is IStatusCodeHttpResult{StatusCode:400});

@@ -69,7 +69,7 @@ internal sealed class F5Tariffs {
     }
     internal async Task<GuestBonusResult> Estimate(GuestBonusRequest q,CancellationToken ct){
         GuestBonusResult No(string message)=>new(false,null,message);
-        var club=q.Club?.Trim().Replace('ё','е').Replace('Ё','Е');var zone=Zone(q.Zone);var day=Day(q.DayType);
+        var club=q.Club?.Trim().Replace('ё','е').Replace('Ё','Е');var zone=Zone(q.Zone);var day=q.DayType=="now"?GuestTariffZones.Period(DateTimeOffset.UtcNow):Day(q.DayType);
         if(club==null||!Clubs.TryGetValue(club,out var slug)||zone==null||day==null)return No("Укажите клуб, зал и будни/выходные. Официальный список: https://f5center.com/price");
         var url="https://f5center.com/all-center/"+slug;
         if(!await gate.WaitAsync(TimeSpan.FromSeconds(10),ct))return No("Тарифы обновляются; попробуйте позже. "+url);
@@ -87,7 +87,8 @@ internal sealed class F5Tariffs {
                 }catch(Exception) when(!ct.IsCancellationRequested){failed[slug]=now;return No("Не удалось однозначно прочитать свежие тарифы. Проверьте официальный сайт: "+url);}
             }
             if(!current.Rows.TryGetValue(zone+":"+day,out var price))return No("Цена для выбранного зала не подтверждена. "+url);
-            return new(true,null,$"{club}, {zone}, {q.DayType}: {price.Hour} ₽/час; 3 часа — {price.Three} ₽; 5 часов — {price.Five} ₽; ночь — {price.Night} ₽; сутки — {price.Day} ₽. Будни: понедельник 09:00 — пятница 21:00, московское время. Проверено {current.At:dd.MM.yyyy HH:mm} UTC. Источник: {url}. Для возврата используйте тариф действовавший при сессии, не текущую цену. Мобильное бронирование: условия на https://f5center.com/appF5.");
+            if(q.Kind=="hourly-quote"){if(q.Minutes is not {} duration||duration<1||duration>1440||!current.Rows.TryGetValue(zone+":weekday",out var wd)||!current.Rows.TryGetValue(zone+":weekend",out var we))return No("Укажите 1–1440 минут. Обе цены должны быть подтверждены.");var cost=GuestTariffZones.HourlyCost(DateTimeOffset.UtcNow,duration,wd.Hour,we.Hour);return new(true,null,$"{club}, {GuestTariffZones.Label(zone)}: {duration} мин с текущего момента ≈ {cost:0.00} ₽ по почасовому тарифу. Будни {wd.Hour}, выходные {we.Hour} ₽/час. Без пакетов, скидок и акций; не использовать для исторического возврата. Источник: {url}.");}
+            return new(true,null,$"{club}, {zone}, {(day=="weekday"?"будни":"выходные")}: {price.Hour} ₽/час; 3 часа — {price.Three} ₽; 5 часов — {price.Five} ₽; ночь — {price.Night} ₽; сутки — {price.Day} ₽. Будни: понедельник 09:00 — пятница 21:00, московское время. Проверено {current.At:dd.MM.yyyy HH:mm} UTC. Источник: {url}. Для возврата используйте тариф действовавший при сессии, не текущую цену. Мобильное бронирование: условия на https://f5center.com/appF5.");
         }finally{gate.Release();}
     }
     internal static void SelfTest(){
