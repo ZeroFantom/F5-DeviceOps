@@ -107,7 +107,7 @@ internal sealed class GuestModel {
         }catch{return false;}
     }
     void Preparation(GuestProfile p,string state){lock(metricsGate)preparationReport=new(DateTimeOffset.UtcNow,ProfileKey(p),state);}
-    internal async Task<bool> PrepareExtra(GuestProfile p,Func<string,Task<AiDownloadGrant?>> claim,Func<string,Task> finish,CancellationToken ct){
+    internal async Task<bool> PrepareExtra(GuestProfile p,Func<string,Task<AiDownloadGrant?>> claim,Func<string,Task> finish,Func<string,int,string,CancellationToken,Task> receive,CancellationToken ct){
         var download=DownloadFor(p);if(download==null)return false;
         Preparation(p,"checking");
         await gate.WaitAsync(ct);
@@ -121,15 +121,24 @@ internal sealed class GuestModel {
             if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){Preparation(p,"blocked");return false;}
             // Recheck local conditions after the network round trip. A failed or cancelled CLI keeps the reservation until expiration.
             ct.ThrowIfCancellationRequested();if(GuestResources.GameRunning()||!DiskReserve(p)||GuestResources.FreeRamMiB()<p.MinimumRamMiB){await finish(grant.Id);Preparation(p,"blocked");return false;}
-            Preparation(p,"downloading");
-            await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+            if(grant.UseCache==null){Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
+            if(grant.UseCache==true){
+                Preparation(p,"cache-transfer");
+                try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(40));await ModelCacheReceiver.Install(grant.Id,receive,timeout.Token);}
+                catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+                catch{Preparation(p,"cache-failed");return false;}
+            }else{
+                Preparation(p,"downloading");
+                await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+            }
             var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
-            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":"failed");if(ready)await finish(grant.Id);return ready;
+            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");if(ready)await finish(grant.Id);return ready;
         }catch(OperationCanceledException){Preparation(p,"cancelled");throw;}
         catch{Preparation(p,"failed");return false;}
         finally{gate.Release();}
     }
     internal static void AdaptiveSelfTest(){
+        ModelCacheReceiver.SelfTest().GetAwaiter().GetResult();
         using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
         if(FindModelKey(balanced.RootElement,AiResourceProfiles.Balanced.Model)!="qwen2.5-3b-instruct"||FindEnhancedKey(balanced.RootElement)!=null||DownloadFor(GuestProfile.Game)!=null)throw new Exception("Balanced model catalog failed");
         using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");

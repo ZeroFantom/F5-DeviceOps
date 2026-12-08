@@ -212,7 +212,7 @@ agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim re
         var pc=store.Views().FirstOrDefault(a=>a.Id==id);var policy=aiTuning.Policy(id,guestSupport.State(id));
         if(pc==null||!pc.Online||!pc.ServiceOnline||!policy.Enabled||!policy.AiAutoDownload||policy.AiProfile?.Key!=req.Profile||pc.Jobs.Any(j=>j.State is "queued" or "delivered")){result=Results.StatusCode(403);return;}
         var grant=aiDownloads.Claim(id,pc.Club,req.Profile,DateTimeOffset.UtcNow);
-        result=grant==null?Results.Conflict(new{error="Все слоты заняты"}):Results.Ok(grant);
+        result=grant==null?Results.Conflict(new{error="Все слоты заняты"}):Results.Ok(grant with{UseCache=clubStorage.Revision(pc.Club)!=null});
     }))return Results.Unauthorized();
     return result;
 });

@@ -17,6 +17,7 @@ namespace F5.AgentInternal;
 internal sealed class GuestExperience {
     readonly Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send;
     readonly GuestModel model=new();
+    readonly Func<string,int,string,CancellationToken,Task> receiveModelPart;
     readonly GuestMcp mcp=new(); readonly Func<bool> canAct;
     GuestAction? pendingAction; Button? confirmAction,cancelAction;
     bool networkTools; DateTimeOffset policyAt;
@@ -40,7 +41,8 @@ internal sealed class GuestExperience {
     DateTimeOffset lastGameSeen=DateTimeOffset.UtcNow;
     bool enabled,expanded,manualPaused,working,preparing,attempted,unloading,stopping;
     DateTimeOffset checkedKnowledge;
-    public GuestExperience(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,string folder,Func<bool> canAct){
+    public GuestExperience(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,string folder,Func<bool> canAct,Func<string,int,string,CancellationToken,Task> receiveModelPart){
+        this.receiveModelPart=receiveModelPart;
         this.canAct=canAct;
         this.send=send;cache=Path.Combine(folder,"guest-knowledge.json");desktopTimer.Tick+=(_,_)=>DesktopTick();
         try{if(File.Exists(cache))knowledge=JsonSerializer.Deserialize<GuestKnowledge>(File.ReadAllText(cache),new JsonSerializerOptions(JsonSerializerDefaults.Web))??new([]);}catch{}
@@ -96,7 +98,7 @@ internal sealed class GuestExperience {
     static bool IdleForDownload(){var data=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};return GetLastInputInfo(ref data)&&unchecked((uint)Environment.TickCount-data.Tick)>=300000;}
     async Task PrepareExtra(){
         if(extraPreparing)return;extraPreparing=true;preparing=true;extraCancel=new();UpdateButtons();
-        try{if(!await model.PrepareExtra(profile,ClaimDownload,FinishDownload,extraCancel.Token))nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}catch(OperationCanceledException){nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}finally{extraCancel.Dispose();extraCancel=null;extraPreparing=false;preparing=false;UpdateButtons();}
+        try{if(!await model.PrepareExtra(profile,ClaimDownload,FinishDownload,receiveModelPart,extraCancel.Token))nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}catch(OperationCanceledException){nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}finally{extraCancel.Dispose();extraCancel=null;extraPreparing=false;preparing=false;UpdateButtons();}
     }
     async Task<AiDownloadGrant?> ClaimDownload(string key){try{using var r=await send(HttpMethod.Post,"ai-download/claim",new AiDownloadClaim(key));return r.IsSuccessStatusCode?await r.Content.ReadFromJsonAsync<AiDownloadGrant>():null;}catch{return null;}}
     async Task FinishDownload(string id){try{using var r=await send(HttpMethod.Post,"ai-download/finish",new AiDownloadFinish(id));}catch{/* Reservation expires if acknowledgement is lost. */}}
