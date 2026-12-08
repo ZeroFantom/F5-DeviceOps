@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-0.9.9%20RC-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.0.0%20RC-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -28,7 +28,7 @@
 Проект имеет собственную идентичность F5: графитовая палитра, фиолетовые акценты, фирменный коралловый цвет, плавные переходы и понятная обратная связь. Это независимый проект, не часть MysticEgo.
 
 > [!IMPORTANT]
-> **0.9.9 — кандидат в релиз.** Репозиторий содержит исходный код. Успешная сборка установщика, реальная приёмка на Windows и проверка физического оборудования необходимы до эксплуатации на рабочем парке.
+> **1.0.0 — кандидат на стабильный релиз.** Репозиторий содержит исходный код. Успешная сборка установщика, реальная приёмка на Windows и проверка физического оборудования необходимы до эксплуатации на рабочем парке.
 
 ## Возможности
 
@@ -106,10 +106,10 @@ flowchart TD
 Ожидаемый состав артефакта:
 
 ```text
-F5-DeviceOps-0.9.9-win-x64-Server.exe
-F5-DeviceOps-0.9.9-win-x64-Updater.exe
-F5-DeviceOps-0.9.9-win-x64-Setup.exe
-F5-DeviceOps-0.9.9-win-x64-portable.zip
+F5-DeviceOps-1.0.0-win-x64-Server.exe
+F5-DeviceOps-1.0.0-win-x64-Updater.exe
+F5-DeviceOps-1.0.0-win-x64-Setup.exe
+F5-DeviceOps-1.0.0-win-x64-portable.zip
 SHA256SUMS.txt
 ```
 
@@ -200,6 +200,6 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-Приватный проект · Windows x64 · 0.9.9 Release Candidate
+Приватный проект · Windows x64 · 1.0.0 Release Candidate
 
 </div>
