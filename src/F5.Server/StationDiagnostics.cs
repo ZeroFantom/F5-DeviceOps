@@ -30,7 +30,21 @@ internal sealed class StationDiagnostics(Database database)
         ["ipc-truncated-frame"] = new("warning", "Проверьте разрыв IPC-соединения и версии компонентов."),
         ["ipc-upstream-failed"] = new("warning", "Проверьте HTTPS и связь службы с сервером."),
         ["ipc-io-failed"] = new("warning", "Проверьте службу и состояние канала IPC."),
-        ["ipc-unexpected-failure"] = new("error", "Проверьте журнал службы и состояние IPC; не повторяйте изменяющую операцию без сверки.")
+        ["ipc-unexpected-failure"] = new("error", "Проверьте журнал службы и состояние IPC; не повторяйте изменяющую операцию без сверки."),
+        ["journal-invalid-records"] = new("warning", "Часть локальных событий повреждена или недопустима. Проверьте журнал и состояние диска."),
+        ["journal-read-failed"] = new("warning", "Локальный журнал не прочитан; проверьте доступность и целостность файла."),
+        ["journal-write-failed"] = new("error", "Локальная история может быть неполной. Проверьте права и свободное место."),
+        ["journal-delivery-rejected"] = new("warning", "Сервер отклонил пакет событий; проверьте версии компонентов, время и авторизацию."),
+        ["journal-delivery-failed"] = new("warning", "Доставка событий не подтверждена. Проверьте сеть и HTTPS."),
+        ["component-spool-invalid"] = new("warning", "Повреждённые события Worker/Updater отброшены. Сверьте локальные журналы обслуживания."),
+        ["component-spool-read-failed"] = new("warning", "Очередь Worker/Updater частично недоступна. Проверьте права и диск."),
+        ["component-spool-delivery-rejected"] = new("warning", "Сервер не принял события Worker/Updater. Проверьте совместимость и регистрацию."),
+        ["component-spool-delivery-failed"] = new("warning", "Не подтверждена доставка событий Worker/Updater. Проверьте связь и очередь."),
+        ["component-spool-cleanup-failed"] = new("warning", "Не удалось удалить локальную запись после обработки. Проверьте права и свободное место."),
+        ["network-monitor-failed"] = new("warning", "Проверьте сетевой мониторинг Service; отсутствие измерения не подтверждает обрыв."),
+        ["result-delivery-failed"] = new("warning", "Результат задания не принят; сверяйте его состояние, не выдавайте повторное задание."),
+        ["desktop-operation-failed"] = new("error", "Проверьте рабочий стол вручную; результат операции не подтверждён."),
+        ["updater-agent-resume-failed"] = new("warning", "Проверьте восстановление Agent после обновления и задачу планировщика вручную.")
     };
 
     /// <summary>Возвращает события существующих станций за семь дней по времени поступления.</summary>

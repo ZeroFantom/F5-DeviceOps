@@ -4,7 +4,7 @@ namespace F5.Shared;
 public record ClientEvent(string Id,DateTimeOffset At,string Code,string? JobId=null);
 public record EventBatch(ClientEvent[] Events);
 public static class EventCodes {
-    public static bool Valid(string? code)=>code is "started" or "connected" or "disconnected" or "job-started" or "job-completed" or "job-failed" or "job-declined" or "inventory-failed" or "inventory-completed" or "hardware-failed" or "software-failed" or "software-completed" or "device-tests-opened" or "device-tests-error" or "process-close-request" or "events-dropped" or "device-tests-defect" or "device-tests-passed" or "local-source-opened" or "local-rgb-applied" or "local-rgb-failed" or "ipc-timeout" or "ipc-invalid-frame" or "ipc-truncated-frame" or "ipc-upstream-failed" or "ipc-io-failed" or "ipc-unexpected-failure";
+    public static bool Valid(string? code)=>code is "started" or "connected" or "disconnected" or "job-started" or "job-completed" or "job-failed" or "job-declined" or "inventory-failed" or "inventory-completed" or "hardware-failed" or "software-failed" or "software-completed" or "device-tests-opened" or "device-tests-error" or "process-close-request" or "events-dropped" or "device-tests-defect" or "device-tests-passed" or "local-source-opened" or "local-rgb-applied" or "local-rgb-failed" or "ipc-timeout" or "ipc-invalid-frame" or "ipc-truncated-frame" or "ipc-upstream-failed" or "ipc-io-failed" or "ipc-unexpected-failure" or "journal-invalid-records" or "journal-read-failed" or "journal-write-failed" or "journal-delivery-rejected" or "journal-delivery-failed" or "component-spool-invalid" or "component-spool-read-failed" or "component-spool-delivery-rejected" or "component-spool-delivery-failed" or "component-spool-cleanup-failed" or "network-monitor-failed" or "result-delivery-failed" or "desktop-operation-failed";
 }
 /// <summary>Ограниченная персистентная очередь событий; хранит только разрешённые коды и идентификаторы.</summary>
 /// <remarks>Не повторяет задания. Повторяется только доставка событий с неизменными ID.</remarks>
@@ -13,20 +13,33 @@ public sealed class EventJournal(string folder,Action<string>? diagnostic=null) 
     readonly Dictionary<string,DateTimeOffset> lastDiagnostic=new();
     string? identity; string? path; List<ClientEvent> queue=[]; DateTimeOffset next;
 
-    // Fixed codes only; callback errors cannot interrupt the application.
-    void Report(string code){if(diagnostic==null)return;lock(gate){var now=DateTimeOffset.UtcNow;if(lastDiagnostic.TryGetValue(code,out var at)&&now-at<TimeSpan.FromMinutes(1))return;lastDiagnostic[code]=now;}try{diagnostic(code);}catch{}}
+    // Journal failures enqueue a diagnostic in memory only. Never call Save from this path.
+    void Report(string code){
+        var eventCode=code.ToLowerInvariant().Replace('_','-');
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            if(lastDiagnostic.TryGetValue(code,out var at)&&now-at<TimeSpan.FromMinutes(1))return;
+            lastDiagnostic[code]=now;
+            if(path!=null&&EventCodes.Valid(eventCode))Enqueue(eventCode,null,now);
+        }
+        try{diagnostic?.Invoke(code);}catch{/* Optional external logger. */}
+    }
+    void Enqueue(string code,string? job,DateTimeOffset now){
+        if(queue.Count>=512){queue.RemoveRange(0,2);queue.Add(new(Guid.NewGuid().ToString("N"),now,"events-dropped"));}
+        queue.Add(new(Guid.NewGuid().ToString("N"),now,code,job));
+    }
     static bool Valid(ClientEvent? e,DateTimeOffset now)=>e!=null&&Guid.TryParseExact(e.Id,"N",out _)&&EventCodes.Valid(e.Code)&&(e.JobId==null||Guid.TryParseExact(e.JobId,"N",out _))&&e.At<=now.AddMinutes(10);
 
     /// <summary>Привязывает журнал к станции, проверяя сохранённые события до отправки.</summary>
     public void Bind(string id){
         lock(gate){
             if(identity==id||!Guid.TryParseExact(id,"N",out _))return;
-            identity=id;path=Path.Combine(folder,"events-"+id+".json");queue=[];last.Clear();next=default;
+            identity=id;path=Path.Combine(folder,"events-"+id+".json");queue=[];last.Clear();lastDiagnostic.Clear();next=default;
             try{
                 if(File.Exists(path)){
                     // Bound input even if a local file has been damaged or replaced.
                     if(new FileInfo(path).Length>2*1024*1024)throw new InvalidDataException("Event journal exceeds limit");
-                    var restored=JsonSerializer.Deserialize<List<ClientEvent?>>(File.ReadAllText(path))??[];
+                    var restored=JsonSerializer.Deserialize<List<ClientEvent?>>(File.ReadAllText(path))??throw new InvalidDataException("Null event journal");
                     var now=DateTimeOffset.UtcNow;
                     queue=restored.Where(e=>Valid(e,now)).Select(e=>e!).DistinctBy(e=>e.Id).TakeLast(512).ToList();
                     if(queue.Count!=restored.Count)Report("JOURNAL_INVALID_RECORDS");
@@ -36,8 +49,17 @@ public sealed class EventJournal(string folder,Action<string>? diagnostic=null) 
         }
     }
 
-    void Save(){if(path==null)return;try{Directory.CreateDirectory(folder);File.WriteAllText(path+".tmp",JsonSerializer.Serialize(queue));File.Move(path+".tmp",path,true);}catch{Report("JOURNAL_WRITE_FAILED");}}
-    void AddLocked(string code,string? job){if(path==null||!EventCodes.Valid(code)||(job!=null&&!Guid.TryParseExact(job,"N",out _)))return;var now=DateTimeOffset.UtcNow;var k=code+":"+job;if(last.TryGetValue(k,out var at)&&now-at<(code=="inventory-completed"?TimeSpan.FromMinutes(30):TimeSpan.FromSeconds(30)))return;if(last.Count>=1024)last.Clear();last[k]=now;if(queue.Count>=512){queue.RemoveRange(0,2);queue.Add(new(Guid.NewGuid().ToString("N"),now,"events-dropped"));}queue.Add(new(Guid.NewGuid().ToString("N"),now,code,job));Save();}
+    void Save(){
+        if(path==null)return;
+        var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            Directory.CreateDirectory(folder);
+            using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(f,queue);f.Flush(true);}
+            File.Move(temp,path,true);
+        }catch{Report("JOURNAL_WRITE_FAILED");}
+        finally{try{File.Delete(temp);}catch{/* A failed cleanup must not replace the original diagnostic. */}}
+    }
+    void AddLocked(string code,string? job){if(path==null||!EventCodes.Valid(code)||(job!=null&&!Guid.TryParseExact(job,"N",out _)))return;var now=DateTimeOffset.UtcNow;var k=code+":"+job;if(last.TryGetValue(k,out var at)&&now-at<(code=="inventory-completed"?TimeSpan.FromMinutes(30):TimeSpan.FromSeconds(30)))return;if(last.Count>=1024)last.Clear();last[k]=now;Enqueue(code,job,now);Save();}
 
     /// <summary>Добавляет разрешённое событие, ограничивая очередь и частоту одинаковых записей.</summary>
     public void Add(string code,string? job=null){lock(gate)AddLocked(code,job);}
@@ -66,11 +88,14 @@ public sealed class EventJournal(string folder,Action<string>? diagnostic=null) 
             var diagnostics=new List<string>();var journal=new EventJournal(root,diagnostics.Add);journal.Bind(id);journal.Add("job-failed","invalid");
             ClientEvent[]? first=null;
             await journal.Flush(batch=>{first=batch.Events;return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));});
-            if(first==null||first.Length!=2||first.Count(x=>x.Id==e.Id)!=1||!diagnostics.Contains("JOURNAL_INVALID_RECORDS")||!diagnostics.Contains("JOURNAL_DELIVERY_REJECTED"))throw new InvalidOperationException("Journal recovery failed");
-            journal.next=default;await journal.Flush(batch=>{if(!batch.Events.SequenceEqual(first))throw new InvalidOperationException("Journal event IDs changed");return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));});
+            if(first==null||first.Length!=3||first.Count(x=>x.Id==e.Id)!=1||!diagnostics.Contains("JOURNAL_INVALID_RECORDS")||!diagnostics.Contains("JOURNAL_DELIVERY_REJECTED"))throw new InvalidOperationException("Journal recovery failed");
+            journal.next=default;await journal.Flush(batch=>{if(!batch.Events.Take(first.Length).SequenceEqual(first)||!batch.Events.Any(x=>x.Code=="journal-delivery-rejected"))throw new InvalidOperationException("Journal event IDs or failure diagnostic missing");return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));});
             if(journal.queue.Count!=0)throw new InvalidOperationException("Confirmed journal events not removed");
             var corrupt=Guid.NewGuid().ToString("N");File.WriteAllText(Path.Combine(root,"events-"+corrupt+".json"),"{");journal.Bind(corrupt);
-            if(journal.queue.Count!=1||!diagnostics.Contains("JOURNAL_READ_FAILED"))throw new InvalidOperationException("Invalid JSON recovery failed");
+            if(journal.queue.Count!=2||!journal.queue.Any(x=>x.Code=="journal-read-failed")||!diagnostics.Contains("JOURNAL_READ_FAILED"))throw new InvalidOperationException("Invalid JSON recovery failed");
+            var blocked=Path.Combine(root,"blocked");File.WriteAllText(blocked,"file");
+            var unavailable=new EventJournal(blocked);unavailable.Bind(id);
+            if(unavailable.queue.Count!=2||!unavailable.queue.Any(x=>x.Code=="journal-write-failed"))throw new InvalidOperationException("Journal failure recursed or was hidden");
         }finally{Directory.Delete(root,true);}
     }
 }

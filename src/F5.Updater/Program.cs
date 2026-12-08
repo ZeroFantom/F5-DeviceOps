@@ -77,7 +77,7 @@ sealed class Updater {
     static bool Busy()=>Running("F5.Agent")||AutomationBusy();
     static string PausePath=>Path.Combine(Agent,UpdatePause.FileName);
     static dynamic? AgentTask(){try{var cls=Type.GetTypeFromProgID("Schedule.Service");if(cls==null)return null;dynamic svc=Activator.CreateInstance(cls)!;svc.Connect();dynamic task=svc.GetFolder("\\").GetTask("F5DeviceOpsAgent");dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=3||(int)def.Principal.RunLevel!=0)return null;dynamic action=def.Actions.Item(1);return ((string)action.Path).Equals(Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)&&(string)action.Arguments=="--tray --managed"?task:null;}catch{return null;}}
-    static void ResumeAgent(){if(File.Exists(PausePath))File.Delete(PausePath);if(!File.Exists(Tx)&&!Busy()){try{dynamic? task=AgentTask();if(task!=null)task.Run(null);}catch{}}}
+    static void ResumeAgent(){if(File.Exists(PausePath))File.Delete(PausePath);if(!File.Exists(Tx)&&!Busy()){try{dynamic? task=AgentTask();if(task!=null)task.Run(null);}catch(Exception e){ComponentEventSpool.Add(Root,"updater","updater-agent-resume-failed");Console.Error.WriteLine("Agent resume not confirmed: "+e.GetType().Name);}}}
     static async Task<bool> PauseAgent(){if(!Busy())return true;if(AutomationBusy()||AgentTask()==null)return false;
         var marker=new UpdatePause(Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddMinutes(2));Atomic(PausePath,JsonSerializer.Serialize(marker));
         for(int i=0;i<30;i++){await Task.Delay(2000);if(!Busy())return true;if(AutomationBusy())return false;}
