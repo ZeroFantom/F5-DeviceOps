@@ -71,11 +71,11 @@ main>header h1{font-size:clamp(26px,3vw,38px)}
 .list-view-tools button[aria-pressed=true]{border-color:#ff8574;background:#302a3b;color:var(--fg)}
 table.table-card-view{display:block;white-space:normal}
 table.table-card-view thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-table.table-card-view tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
-table.table-card-view tr{display:grid;grid-template-columns:1fr;border:1px solid var(--line);border-radius:14px;padding:12px;background:#151b23;align-content:start}
-table.table-card-view td{display:grid;grid-template-columns:minmax(86px,38%) minmax(0,1fr);align-items:start;gap:4px 8px;padding:6px 0;border-bottom:1px solid #29313e;overflow-wrap:anywhere}
-table.table-card-view td::before{content:attr(data-label);font-size:10px;color:var(--muted);grid-row:1 / span 20}
-table.table-card-view td>*{grid-column:2;min-width:0}
+table.table-card-view tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;align-items:start}
+table.table-card-view tr{display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:14px;padding:12px;background:#171623;align-content:start;min-width:0}
+table.table-card-view td{display:grid;grid-template-columns:minmax(78px,36%) minmax(0,1fr);align-items:start;align-content:start;gap:3px 8px;padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;min-width:0}
+table.table-card-view td::before{content:attr(data-label);font-size:11px;color:var(--muted);grid-row:1;grid-column:1;overflow-wrap:anywhere}
+table.table-card-view td>*{grid-column:2;min-width:0;max-width:100%}table.table-card-view td small{margin:0;line-height:1.35}table.table-card-view td button{white-space:normal}table.table-card-view td input[type=checkbox]{justify-self:start;margin:0}table.table-card-view td[colspan]>*{grid-column:1}
 table.table-card-view td:last-child{border-bottom:0}
 table.table-card-view td[colspan]{grid-template-columns:1fr}
 table.table-card-view td[colspan]::before{display:none}

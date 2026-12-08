@@ -24,7 +24,10 @@ try:
             if screenshot_dir:
                 target=Path(screenshot_dir)
                 target.mkdir(parents=True,exist_ok=True)
+                old_scroll=page.evaluate('window.scrollY')
+                page.evaluate('window.scrollTo(0,0)')
                 page.screenshot(path=str(target/(name+'.png')),full_page=True,animations='disabled')
+                page.evaluate('(y)=>window.scrollTo(0,y)',old_scroll)
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.route('**/realtime.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         page.route('**/guest-support.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
@@ -162,6 +165,8 @@ try:
         page.locator('#selectVisible').click()
         assert page.locator('#picked').inner_text()=='32 ПК'
         page.locator('#clearSelection').click()
+        # Cards previously created 20 implicit rows per cell (CSS row span), making the page 12k+ pixels tall.
+        assert page.locator('#rows tr:not(.page-off)').first.bounding_box()['height'] < 500
         capture('stations-desktop')
         data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
         page.locator('#navFleet').click()
