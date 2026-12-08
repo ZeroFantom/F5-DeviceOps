@@ -15,6 +15,15 @@ internal static class HealthAlerts {
         if(!Due(policy,last.TryGetValue(recipient,out var previous)?previous:null,now))return false;
         last[recipient]=now;Database.Put(c,t,"settings",key,Database.Json(new HealthAlertAttempts(botId,last)));t.Commit();return true;
     }
+    internal static void PersistenceTest(){
+        var dir=Path.Combine(Path.GetTempPath(),"f5-health-alert-test-"+Guid.NewGuid().ToString("N"));
+        try{
+            var now=DateTimeOffset.UtcNow;var p=new HealthAlertPolicy(true,60,60,360,[123,456]);
+            var db=new Database(dir);
+            if(!Reserve(db,"club-a",1,123,p.Recipients!,p,now)||Reserve(new Database(dir),"club-a",1,123,p.Recipients!,p,now.AddMinutes(1))||!Reserve(db,"club-a",1,456,p.Recipients!,p,now)||!Reserve(db,"club-b",1,123,p.Recipients!,p,now)||!Reserve(db,"club-a",1,123,p.Recipients!,p,now.AddHours(6)))throw new Exception("Health notification cooldown failed");
+            Console.WriteLine("PASS: persisted health alert cooldown, restart, recipient and club isolation");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
+    }
     internal static bool SelfTest(){
         var now=DateTimeOffset.UtcNow;var p=new HealthAlertPolicy(true,60,60,360,[123]);
         var h=new HealthSummary(39,70,"poor",now);

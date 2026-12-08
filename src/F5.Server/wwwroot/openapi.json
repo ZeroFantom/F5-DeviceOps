@@ -2727,6 +2727,87 @@
           }
         }
       }
+    },
+    "/api/v1/admin/telegram/{id}/health-alerts": {
+      "post": {
+        "summary": "Настроить уведомления о здоровье ПК для бота клуба",
+        "description": "Только администратор. Рассылка отключена по умолчанию. Получатели — сотрудники с правом hardware. Интервал между попытками сохраняется в SQLite.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "threshold",
+                  "minimumCoverage",
+                  "cooldownMinutes",
+                  "recipients"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "threshold": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 85
+                  },
+                  "minimumCoverage": {
+                    "type": "integer",
+                    "minimum": 40,
+                    "maximum": 100
+                  },
+                  "cooldownMinutes": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 1440
+                  },
+                  "recipients": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Политика сохранена"
+          },
+          "400": {
+            "description": "Некорректная политика или получатели"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "Бот не найден"
+          }
+        }
+      }
     }
   },
   "components": {
