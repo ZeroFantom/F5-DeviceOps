@@ -49,7 +49,7 @@ internal static partial class Program {
         }return result;
     }
     static (RecordedStep Selector,AutomationElement Button)[] Match(List<(RecordedStep Selector,AutomationElement Button)> candidates,RecordedStep x)=>candidates.Where(b=>b.Selector.Window.Equals(x.Window,StringComparison.OrdinalIgnoreCase)&&b.Selector.Name.Equals(x.Name,StringComparison.OrdinalIgnoreCase)&&(x.AutomationId.Length==0||b.Selector.AutomationId==x.AutomationId)).ToArray();
-    static async Task<RecordedScenario?> Record(Window owner,string kind,string source){
+    static async Task<RecordedScenario?> Record(Avalonia.Controls.Window owner,string kind,string source){
         if(!DesktopReady()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||File.Exists(Path.Combine(Queue,"studio.claim")))throw new InvalidOperationException("Finish existing maintenance and resolve claims first.");
         if(!Path.GetExtension(source).Equals(".exe",StringComparison.OrdinalIgnoreCase)||new FileInfo(source).Length is <=0 or >2147483648L)throw new InvalidDataException("Invalid installer file");
         var id=Guid.NewGuid().ToString("N");var dir=Path.Combine(Root,"packages",id);Directory.CreateDirectory(dir);var file=Path.Combine(dir,"installer.exe");File.Copy(source,file);
