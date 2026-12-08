@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using F5.Shared;
 
-// Isolated offline authoring transport. Does not construct the web host, database or credentials.
+/// <summary>Изолированный MCP JSON-RPC транспорт создания неподписанных черновиков; не подключает сервер, БД или учётные данные.</summary>
 internal sealed class ScenarioMcp {
     const string Protocol="2025-11-25";
     const int MaxLine=32768;
@@ -59,6 +59,7 @@ internal sealed class ScenarioMcp {
         if(!root.TryGetProperty("params",out var args)||args.ValueKind!=JsonValueKind.Object||args.EnumerateObject().GroupBy(x=>x.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1))return Error(id,-32602,"Invalid params");
         return Call(id,args);
     }
+    /// <summary>Читает ограниченные JSON-RPC сообщения по строкам и возвращает только ответы протокола.</summary>
     internal static async Task Run(TextReader input,TextWriter output){
         var server=new ScenarioMcp();var line=new StringBuilder();bool overflow=false;var chunk=new char[4096];int read;
         while((read=await input.ReadAsync(chunk.AsMemory()))>0){

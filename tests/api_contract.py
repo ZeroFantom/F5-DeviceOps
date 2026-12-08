@@ -8,7 +8,7 @@ SERVER = ROOT / "src/F5.Server"
 METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 spec = json.loads((SERVER / "wwwroot/openapi.json").read_text(encoding="utf-8-sig"))
 assert spec["openapi"].startswith("3.")
-assert spec["info"]["version"] == "1.1.0" or spec["info"]["version"], "Missing API version"
+assert spec["info"]["version"] == "1.1.0", "Unexpected API version"
 
 def normalize(path):
     return re.sub(r"\{([^}:]+):[^}]+\}", r"{\1}", path)
@@ -69,3 +69,14 @@ for method, path in sorted(documented.keys() - registered.keys()):
 print("\nUnresolved route groups:")
 for entry in unresolved:
     print("  " + " ".join(entry))
+
+# Strict gate for literal REST declarations. Dynamic routes and response semantics
+# still require runtime tests; this is not a complete OpenAPI validator.
+missing = registered.keys() - documented.keys()
+assert not missing, "Undocumented literal REST operations: " + repr(sorted(missing))
+assert not unresolved, "Unresolved route groups: " + repr(unresolved)
+for key in registered.keys():
+    op = documented[key]
+    assert "500" in op["responses"], (key, "missing 500 contract")
+    if key[1].startswith("/api/v1/admin/"):
+        assert op.get("security"), (key, "missing administrative security description")

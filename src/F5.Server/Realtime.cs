@@ -3,9 +3,10 @@ using Microsoft.AspNetCore.SignalR;
 
 // Notifications carry no jobs, credentials or inventory. REST remains authoritative.
 sealed class RealtimeSignals(Store store, string adminKey,AdminSessions? sessions=null) {
-    internal AdminSessions.Entry? Session(HttpContext? ctx,string token)=>ctx!=null&&token.StartsWith("f5-session:",StringComparison.Ordinal)?sessions?.Find(ctx,token):null;
+    /// <summary>Проверяет браузерную административную сессию без передачи ключа в уведомлении.</summary>
+    internal AdminSessions.Entry? Session(HttpContext? ctx,string? token)=>ctx!=null&&token!=null&&token.StartsWith("f5-session:",StringComparison.Ordinal)?sessions?.Find(ctx,token):null;
     public Store Store { get; } = store;
-    public bool Admin(string token) => token.Length is >=32 and <=512 && Secrets.Match(token,Secrets.Hash(adminKey));
+    public bool Admin(string? token) => token is {Length:>=32 and <=512} && Secrets.Match(token,Secrets.Hash(adminKey));
     public const string AdminGroup="f5-admin";
     public static string PcGroup(string id,bool service)=>$"f5-pc:{id}:{(service?"service":"agent")}";
     readonly ConcurrentDictionary<string,byte> wakes=new();
@@ -18,7 +19,8 @@ sealed class RealtimeSignals(Store store, string adminKey,AdminSessions? session
     public string[] TakeWakes()=>wakes.Keys.Where(k=>wakes.TryRemove(k,out _)).ToArray();
 }
 sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
-    public async Task<bool> SubscribeAdmin(string token){
+    /// <summary>Подписывает административное соединение после проверки ключа или сессии.</summary>
+    public async Task<bool> SubscribeAdmin(string? token){
         var session=signals.Session(Context.GetHttpContext(),token);
         if(Context.Items.ContainsKey("role")||(!signals.Admin(token)&&session==null)){Context.Abort();return false;}
         if(session!=null){var context=Context;var reg=session.End.Token.Register(context.Abort);context.ConnectionAborted.Register(()=>reg.Dispose());}
@@ -26,6 +28,7 @@ sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
         await Groups.AddToGroupAsync(Context.ConnectionId,RealtimeSignals.AdminGroup,Context.ConnectionAborted);
         return true;
     }
+    /// <summary>Подписывает доверенную службу на сигналы Agent и Service своей станции.</summary>
     public async Task<bool> SubscribeRelay(string id,string token){
         if(Context.Items.ContainsKey("role")||!Guid.TryParseExact(id,"N",out _)||token is not {Length:64}||!signals.Store.Auth(id,token,true)){Context.Abort();return false;}
         Context.Items["role"]="relay";
@@ -33,6 +36,7 @@ sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
         await Groups.AddToGroupAsync(Context.ConnectionId,RealtimeSignals.PcGroup(id,false),Context.ConnectionAborted);
         return true;
     }
+    /// <summary>Подписывает станцию только на сигналы её роли и идентификатора.</summary>
     public async Task<bool> SubscribePc(string id,string token,bool service){
         if(Context.Items.ContainsKey("role")||!Guid.TryParseExact(id,"N",out _)||token is not {Length:64}||!signals.Store.Auth(id,token,service)){Context.Abort();return false;}
         Context.Items["role"]="pc";

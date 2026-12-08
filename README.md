@@ -303,3 +303,5 @@ F5 DeviceOps · Windows x64 · 1.1.0 RC1 candidate · [MIT](LICENSE)
 - [API, ошибки и логирование](docs/API-DIAGNOSTICS.md)
 - [Рефакторинг, XML summary и рекомендации](docs/ENGINEERING-QUALITY.md)
 - [Локальный IPC и журнал событий](docs/IPC-AND-JOURNAL.md)
+
+[Контракты REST, MCP, SignalR и IPC](docs/INTERFACE-CONTRACTS.md).
