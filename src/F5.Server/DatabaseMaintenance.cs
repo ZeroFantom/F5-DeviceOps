@@ -4,6 +4,7 @@ sealed class DatabaseMaintenance(Database database,ILogger<DatabaseMaintenance> 
         while(await timer.WaitForNextTickAsync(stoppingToken)){
             try{using var c=database.Open();using(var t=c.BeginTransaction()){
                 var now=DateTimeOffset.UtcNow;
+                OperationTracker.Prune(c,t,now);
                 Database.Execute(c,t,"DELETE FROM hardware_points WHERE at<$cut",("$cut",Database.Time(now.AddHours(-24))));
                 Database.Execute(c,t,"DELETE FROM events WHERE received<$cut",("$cut",Database.Time(now.AddDays(-7))));
                 Database.Execute(c,t,"DELETE FROM analytics_network_points WHERE at<$cut",("$cut",Database.Time(now.AddHours(-4))));

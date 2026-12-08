@@ -31,6 +31,10 @@ try{
     const a=await call('admin/agents','POST',key,{name:'LAB-01',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'LAB-02',club:'LAB'});
     const agent=(pc,body,token=pc.token,code=200)=>call('agent/'+pc.id+'/heartbeat','POST',token,body,code);
     const service=(pc,body={version:'1.0.0'},token=pc.serviceToken,code=200)=>call('service/'+pc.id+'/heartbeat','POST',token,body,code);
+    assert.deepEqual(await call('admin/operations'),[]);
+    await call('admin/operations','GET',a.token,undefined,401);
+    await call('admin/operations?status=invalid','GET',key,undefined,400);
+    await call('admin/operations/'+uuid(),'GET',key,undefined,404);
     const uiPolicy={agentIds:[a.id],enabled:true,confirmed:true};
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);

@@ -1698,7 +1698,12 @@
             "in": "query",
             "required": false,
             "description": "Число последних сохранённых событий. По умолчанию 200; допустимый диапазон 1–2000.",
-            "schema": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200}
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2000,
+              "default": 200
+            }
           }
         ],
         "responses": {
@@ -1723,7 +1728,12 @@
             "in": "query",
             "required": false,
             "description": "Число последних сохранённых событий. По умолчанию 200; допустимый диапазон 1–2000.",
-            "schema": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200}
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2000,
+              "default": 200
+            }
           }
         ],
         "responses": {
@@ -3363,6 +3373,50 @@
           },
           "404": {
             "description": "Станция не найдена"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/operations": {
+      "get": {
+        "summary": "История серверных операций",
+        "description": "До 500 последних записей. Незавершённые операции после перезапуска имеют статус unknown; автоматический повтор отсутствует.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "completed",
+                "failed",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Список операций"
+          },
+          "400": {
+            "description": "Неизвестный статус"
+          },
+          "401": {
+            "description": "Требуется авторизация"
           }
         }
       }
