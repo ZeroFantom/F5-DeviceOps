@@ -20,6 +20,7 @@ static class Operations {
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
+            "fix-game-network-diagnose"=>await GameNetworkDiagnostic.Run(progress),
             "fix-storage-health"=>await StorageHealth.Run(progress),
             "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
             "fix-apex-warp"=>await F5.Network.WarpFallback.Run(CancellationToken.None),

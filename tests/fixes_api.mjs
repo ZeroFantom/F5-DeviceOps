@@ -94,5 +94,14 @@ try{
  await call(s+'/jobs/'+boot.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture boot only',findings:[{key:'boot-bcd',state:'ok'},{key:'boot-efi',state:'unknown'},{key:'boot-winre',state:'attention'}]});
  assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).bootHealthReady,true);
  console.log('PASS: Boot diagnostic capability and typed findings');
+ assert.equal((await enqueue('fix-game-network-diagnose')).status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,gameNetworkReady:true});
+ const net=await enqueue('fix-game-network-diagnose');assert.equal(net.status,'queued');
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
+ const np=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,gameNetworkReady:true});assert.equal(np.job.kind,'fix-game-network-diagnose');
+ await call(s+'/jobs/'+net.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture network only'});
+ assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).gameNetworkReady,true);
+ await call(s+'/local-job','POST',pc.serviceToken,{kind:'fix-game-network-diagnose'},400);
  console.log('PASS: Apex, WARP and package approvals, stale capability, role isolation and result persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}
