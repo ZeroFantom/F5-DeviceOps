@@ -11,7 +11,7 @@ const peers=[];
 async function create(name,club){
  const p=await call('admin/agents','POST',key,{name,club});peers.push(p);
  await call('admin/agents/admin-pin','POST',key,{agentIds:[p.id],pin:'654321'},204);
- await call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:null,pinProtection:true});
+ await call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:null,pinProtection:true,stationTools:true});
  p.session=(await call('agent/'+p.id+'/admin-pin/verify','POST',p.token,{pin:'654321'})).session;
  return p;
 }
@@ -21,6 +21,9 @@ const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfe
 try{
  const a=await create('Layout-A','LAB-STATION'),b=await create('Layout-B','LAB-STATION'),c=await create('Layout-C','LAB-STATION'),d=await create('Layout-D','OTHER-STATION');
  const grid={width:1920,height:1040,stepX:80,stepY:80,icons:[{key:'Steam.lnk',x:0,y:0},{key:'Apex.lnk',x:1760,y:880}]};
+ await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true});
+ await call('admin/desktop/capture','POST',key,{sourceId:d.id},409);
+ await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},204);
  await work(b,204);

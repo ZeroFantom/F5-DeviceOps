@@ -17,12 +17,12 @@ sealed class StationTransfers(Store store,RealtimeSignals signals) {
     void Notify(TransferView v){signals.Wake(v.SourceId,false);signals.Wake(v.TargetId,false);}
     void Finish(Entry e,string state){Clear(e);e.View=e.View with{State=state,ExpiresAt=DateTimeOffset.UtcNow.AddMinutes(2)};Notify(e.View);}
     IResult List(string id){
-        lock(gate){Prune();var club=store.ClubOf(id);var peers=store.Views().Where(x=>x.Id!=id&&x.Club==club&&x.Online&&x.AdminPinReady&&x.AdminPinConfigured).Select(x=>new TransferPeer(x.Id,x.Name)).ToArray();
+        lock(gate){Prune();var club=store.ClubOf(id);var peers=store.Views().Where(x=>x.Id!=id&&x.Club==club&&x.Online&&x.AdminPinReady&&x.AdminPinConfigured&&x.StationToolsReady).Select(x=>new TransferPeer(x.Id,x.Name)).ToArray();
         return Results.Ok(new TransferList(peers,entries.Values.Where(e=>Member(e,id)&&Current(e)).Select(e=>e.View).ToArray()));}
     }
     IResult Offer(string id,TransferOfferRequest req){
         if(!TransferPolicy.Id(req.TargetId)||req.TargetId==id||!TransferPolicy.Name(req.Name)||req.Size<1||req.Size>TransferPolicy.MaxBytes||!TransferPolicy.Hash(req.Sha256))return Results.BadRequest();
-        lock(gate){Prune();var views=store.Views();var a=views.FirstOrDefault(x=>x.Id==id);var b=views.FirstOrDefault(x=>x.Id==req.TargetId);if(a==null||b==null||!SameClub(id,b.Id)||!b.Online||!b.AdminPinReady||!b.AdminPinConfigured)return Results.Conflict();
+        lock(gate){Prune();var views=store.Views();var a=views.FirstOrDefault(x=>x.Id==id);var b=views.FirstOrDefault(x=>x.Id==req.TargetId);if(a==null||b==null||!SameClub(id,b.Id)||!b.Online||!a.StationToolsReady||!b.StationToolsReady||!b.AdminPinReady||!b.AdminPinConfigured)return Results.Conflict();
             if(entries.Count>=MaxOffers||entries.Values.Count(e=>Member(e,id)&&Pending(e.View.State))>=4||entries.Values.Count(e=>Member(e,b.Id)&&Pending(e.View.State))>=4)return Results.StatusCode(429);
             var view=new TransferView(Guid.NewGuid().ToString("N"),id,a.Name,b.Id,b.Name,req.Name,req.Size,req.Sha256.ToUpperInvariant(),"offered",0,DateTimeOffset.UtcNow.AddMinutes(10));entries.Add(view.Id,new(view));Notify(view);return Results.Ok(view);}
     }
