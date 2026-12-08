@@ -21,6 +21,7 @@ static class Operations {
             "fix-browser-privacy"=>Browser(2,true,j.Id),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
             "fix-windows-diagnose"=>await WindowsHealth.Run(progress),
+            "fix-storage-health"=>await StorageHealth.Run(progress),
             _ when MaintenanceJobs.Servicing(j.Kind)=>await WindowsServicing.Run(j,progress),
             "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
             "fix-apex-warp"=>await F5.Network.WarpFallback.Run(CancellationToken.None),

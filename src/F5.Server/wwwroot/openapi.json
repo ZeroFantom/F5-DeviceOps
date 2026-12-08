@@ -404,7 +404,9 @@
                       "fix-windows-dism-check",
                       "fix-windows-dism-scan",
                       "fix-windows-dism-restore",
-                      "fix-windows-sfc-repair"
+                      "fix-windows-sfc-repair",
+                      "fix-storage-health",
+                      "fix-windows-chkdsk-read"
                     ]
                   },
                   "color": {

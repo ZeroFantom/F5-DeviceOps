@@ -11,8 +11,8 @@ public record Job(string Id, string Kind, DateTimeOffset Created, string State =
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false);
 public record JobResult(string State, string Summary);
 public record RegisterAgent(string Name, string Club);
-public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false);
-public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false);
+public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false);
+public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false);
 public static class DeviceTests
 {
     public const string AutoLaunchAgentVersion = "0.3.1";
@@ -33,13 +33,14 @@ public static class MaintenanceJobs {
     public static bool WarpFix(string? kind)=>kind=="fix-apex-warp";
     public static bool NetworkFix(string? kind)=>ZapretNetworkFix(kind)||WarpFix(kind);
     public static bool PackageStage(string? kind)=>kind=="fix-network-stage-zapret";
-    public static bool Servicing(string? kind)=>kind is "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair";
+    public static bool StorageHealth(string? kind)=>kind is "fix-storage-health" or "fix-windows-chkdsk-read";
+    public static bool Servicing(string? kind)=>kind is "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair";
     public static bool WindowsHealth(string? kind)=>kind=="fix-windows-diagnose";
-    public static bool Fix(string? kind)=>Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
+    public static bool Fix(string? kind)=>StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
     public static bool Privileged(string kind) => Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public static bool Valid(string? kind, string? color) => kind switch {
         "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),
-        "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair" or "fix-windows-diagnose" or "fix-apex-warp" or "fix-network-stage-zapret" or "fix-apex-network" or "fix-apex-network-restart" or "fix-browser-privacy" or "fix-apex-diagnose" or "inventory" or "device-test" or "agent-fullscreen" or "restart-pc" or "restart-firmware" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
+        "fix-storage-health" or "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair" or "fix-windows-diagnose" or "fix-apex-warp" or "fix-network-stage-zapret" or "fix-apex-network" or "fix-apex-network-restart" or "fix-browser-privacy" or "fix-apex-diagnose" or "inventory" or "device-test" or "agent-fullscreen" or "restart-pc" or "restart-firmware" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
         _ => false
     };
 }

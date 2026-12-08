@@ -7,6 +7,7 @@ using F5.Shared;
 internal static class WindowsServicing {
     internal record Command(string Exe,string[] Args,bool Repair);
     internal static Command Plan(string kind)=>kind switch{
+        "fix-windows-chkdsk-read"=>new("chkdsk.exe",[],false),
         "fix-windows-sfc-verify"=>new("sfc.exe",["/verifyonly"],false),
         "fix-windows-dism-check"=>new("dism.exe",["/Online","/Cleanup-Image","/CheckHealth","/English","/NoRestart"],false),
         "fix-windows-dism-scan"=>new("dism.exe",["/Online","/Cleanup-Image","/ScanHealth","/English","/NoRestart"],false),
@@ -32,7 +33,7 @@ internal static class WindowsServicing {
         }finally{Free(list);}
     }
     static bool OtherServicing(){
-        foreach(var name in new[]{"sfc","dism","DismHost","TiWorker","setuphost","MoUsoCoreWorker"}){
+        foreach(var name in new[]{"chkdsk","sfc","dism","DismHost","TiWorker","setuphost","MoUsoCoreWorker"}){
             var processes=Process.GetProcessesByName(name);try{if(processes.Length!=0)return true;}finally{foreach(var p in processes)p.Dispose();}
         }
         return false;
@@ -45,6 +46,7 @@ internal static class WindowsServicing {
     }
     internal static async Task<string> Run(Job j,Action<string> progress){
         var cmd=Plan(j.Kind);
+        if(cmd.Exe=="chkdsk.exe"){var drive=Path.GetPathRoot(Environment.SystemDirectory);if(drive==null||drive.Length!=3||!char.IsAsciiLetter(drive[0])||drive[1]!=':'||new DriveInfo(drive).DriveType!=DriveType.Fixed)throw new IOException("Системный локальный том не определён.");cmd=cmd with{Args=[drive[..2]]};}
         if(DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(2))throw new IOException("Окно запуска обслуживания истекло.");
         if(!NoUsers())throw new IOException("Обслуживание не начато: есть пользовательский сеанс либо его отсутствие не подтверждено.");
         if(OtherServicing())throw new IOException("Обслуживание не начато: Windows уже выполняет системную операцию.");
@@ -52,11 +54,12 @@ internal static class WindowsServicing {
         var path=Path.Combine(Operations.Root,"journal",j.Id+".servicing.txt");
         using var log=new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read),new UTF8Encoding(false)){AutoFlush=true};
         await log.WriteLineAsync(DateTimeOffset.UtcNow.ToString("O")+" "+cmd.Exe+" "+string.Join(" ",cmd.Args));
-        var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,cmd.Exe)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,cmd.Exe)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if(cmd.Exe=="sfc.exe")p.StandardOutputEncoding=Encoding.Unicode;
         foreach(var a in cmd.Args)p.ArgumentList.Add(a);
         if(!NoUsers()||OtherServicing()||cmd.Repair&&PendingRestart())throw new IOException("Условия обслуживания изменились до запуска.");
         using var proc=Process.Start(p)??throw new IOException("Системная утилита не запущена.");
+        proc.StandardInput.Close();
         var output=new StringBuilder();var errors=new StringBuilder();
         static async Task Drain(StreamReader reader,StringBuilder dest){
             var buf=new char[4096];int n;while((n=await reader.ReadAsync(buf))>0){var keep=Math.Min(n,128*1024-dest.Length);if(keep>0)dest.Append(buf,0,keep);}
@@ -68,6 +71,7 @@ internal static class WindowsServicing {
         }
         await exit;await Task.WhenAll(a1,a2);await log.WriteLineAsync(output.ToString());await log.WriteLineAsync(errors.ToString());
         int code=proc.ExitCode;await log.WriteLineAsync("ExitCode="+code);
+        if(cmd.Exe=="chkdsk.exe")return $"CHKDSK только чтение: код {code}. "+(code==0?"Ошибок по коду завершения не обнаружено; проверьте журнал.":"Обнаружены проблемы либо проверка не завершена; требуется проверка журнала.")+" Локальный журнал "+j.Id+".servicing.txt. Том не отключался, исправление и перезагрузка не запрашивались.";
         if(code!=0&&!(cmd.Exe=="dism.exe"&&code==3010))throw new IOException($"{cmd.Exe}: код {code}; результат не подтверждён. Журнал {j.Id}.servicing.txt");
         var status=cmd.Exe=="dism.exe"&&output.ToString().Contains("No component store corruption detected.",StringComparison.OrdinalIgnoreCase)?" Повреждения хранилища не обнаружены по выводу DISM.": " Состояние целостности необходимо сверить по журналу.";
         if(code==3010)status=" Windows сообщает о необходимости перезагрузки; автоматически не выполняется.";
@@ -77,6 +81,7 @@ internal static class WindowsServicing {
         foreach(var kind in new[]{"fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair"}){
             var c=Plan(kind);if(!MaintenanceJobs.Servicing(kind)||!MaintenanceJobs.Valid(kind,null)||!MaintenanceJobs.Privileged(kind)||c.Repair!=(kind.EndsWith("restore")||kind.EndsWith("repair"))||c.Exe=="dism.exe"&&!c.Args.Contains("/NoRestart"))throw new Exception("Invalid servicing plan");
         }
+        if(Plan("fix-windows-chkdsk-read") is not {Exe:"chkdsk.exe",Repair:false,Args.Length:0})throw new Exception("CHKDSK plan must be read only");
         bool reject=false;try{Plan("cmd.exe");}catch(InvalidDataException){reject=true;}if(!reject)throw new Exception("Arbitrary command accepted");
         Console.WriteLine("PASS: fixed Windows servicing commands, repair distinction and no automatic restart");
     }

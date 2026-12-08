@@ -73,5 +73,17 @@ try{
   await call(s+'/jobs/'+j.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
  }
  console.log('PASS: explicit Windows servicing confirmation, capability and role isolation');
+ assert.equal((await enqueue('fix-storage-health')).status,'old-service');
+ assert.equal((await enqueue('fix-windows-chkdsk-read',{confirmServicing:true})).status,'old-service');
+ await call('admin/jobs/batch','POST',key,batch('fix-windows-chkdsk-read'),400);
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsServicingReady:true,storageHealthReady:true});
+ for(const kind of ['fix-storage-health','fix-windows-chkdsk-read']){
+  const j=await enqueue(kind,{confirmServicing:true});assert.equal(j.status,'queued');
+  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsServicingReady:true})).job,null);
+  const p=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsServicingReady:true,storageHealthReady:true});assert.equal(p.job.kind,kind);
+  await call(s+'/jobs/'+j.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+ }
+ console.log('PASS: storage capability, read-only CHKDSK confirmation and service isolation');
  console.log('PASS: Apex, WARP and package approvals, stale capability, role isolation and result persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}
