@@ -20,6 +20,11 @@ const result=(p,body,code=204)=>call('agent/'+p.id+'/desktop/result','POST',p.to
 const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfer/'+op,'POST',p.token,{session,...body},code);
 try{
  const a=await create('Layout-A','LAB-STATION'),b=await create('Layout-B','LAB-STATION'),c=await create('Layout-C','LAB-STATION'),d=await create('Layout-D','OTHER-STATION');
+ const palette=p=>'admin/agents/'+p.id+'/rgb-profiles';const initial=await call(palette(a));assert.deepEqual(initial.profiles,[]);
+ await call(palette(a),'GET',a.token,undefined,401);await call(palette(a),'POST',key,{confirm:false,revision:0,profiles:[]},400);
+ await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'Invalid',color:'red'}]},400);
+ const saved=await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'F5',color:'#f54927'}]});assert.equal(saved.profiles[0].color,'#F54927');assert.deepEqual((await call(palette(b))).profiles,saved.profiles);assert.deepEqual((await call(palette(d))).profiles,[]);
+ await call(palette(b),'POST',key,{confirm:true,revision:initial.revision,profiles:[]},409);await call(palette(a),'POST',key,{confirm:true,revision:saved.revision,profiles:[]});
  // Software report compatibility: six legacy required keys, three optional keys, no arbitrary names.
  const component=k=>({key:k,state:'installed',version:'1.2.3',available:null,activity:null,evidence:'Synthetic registry fixture'});
  const oldKeys=['nvidia','ghub','msi','zapret','warp','fixnet'];

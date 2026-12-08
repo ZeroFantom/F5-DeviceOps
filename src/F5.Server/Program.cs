@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
-if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();return;}
+if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();return;}
 if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -34,6 +34,7 @@ if (string.IsNullOrWhiteSpace(key)) {
 }
 if(key.Length<32) throw new InvalidOperationException("Некорректный ключ администратора (минимум 32 символа).");
 var database = new Database(dataDir);
+var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
 builder.Services.AddHostedService<DatabaseMaintenance>();
 var store = new Store(database);
@@ -156,6 +157,15 @@ admin.MapPost("/deployment/enroll", (EnrollmentRow[] rows) => {
 admin.MapPost("/agents/{id}/jobs/{kind}", (string id, string kind) => {
     if (kind is not ("inventory" or "device-test" or "agent-fullscreen")) return Results.BadRequest(new { error = "Неизвестный тип задачи" });
     return store.Queue(id, kind) switch { null => Results.NotFound(), { State: "busy" } => Results.Conflict(new { error = "У агента уже есть активная задача" }), { State: "offline" } => Results.Conflict(new { error = "Агент не в сети: запустите приложение в пользовательском сеансе." }), { State: "old-agent" } => Results.Conflict(new { error = "Требуется совместимая версия агента (полноэкранный режим: 0.9.2+)." }), var j => Results.Ok(j) };
+});
+admin.MapGet("/agents/{id}/rgb-profiles",(string id)=>{
+    var club=store.ClubOf(id);return club==null?Results.NotFound():Results.Ok(rgbProfiles.Read(club));
+});
+admin.MapPost("/agents/{id}/rgb-profiles",(string id,ClubRgbProfileUpdate req)=>{
+    if(!req.Confirm||!ClubRgbProfiles.Valid(req.Profiles)||req.Revision<0)return Results.BadRequest();
+    var club=store.ClubOf(id);if(club==null)return Results.NotFound();
+    var updated=rgbProfiles.Replace(club,req.Revision,req.Profiles);
+    return updated==null?Results.Conflict(new{error="Профили изменены другим администратором; обновите список"}):Results.Ok(updated);
 });
 admin.MapPost("/agents/{id}/open-rgb",(string id,OpenRgbRequest req)=>{
     if(!req.Confirm||!OpenRgbCommand.ValidTarget(req.Target)||!OpenRgbCommand.ValidColor(req.Color))return Results.BadRequest();
