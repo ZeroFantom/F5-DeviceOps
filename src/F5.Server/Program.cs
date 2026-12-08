@@ -62,6 +62,8 @@ if(hosted is {} settings){
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 512 * 1024);
 var discovery = new LanDiscovery(dataDir, !string.Equals(Environment.GetEnvironmentVariable("F5_LAN_DISCOVERY"), "false", StringComparison.OrdinalIgnoreCase));
 builder.Services.AddSingleton(discovery);
+var bootstrap=new BootstrapEnrollment(store,database,hosted?.Origin??Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN"));
+builder.Services.AddHostedService<BootstrapEnrollment>(_=>bootstrap);
 builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
@@ -89,6 +91,7 @@ app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
+bootstrap.Map(app,admin);
 var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
 assets.Nas=clubStorage;assets.Audit=events.Audit;
 ClubStorage.Map(admin,clubStorage,operations);

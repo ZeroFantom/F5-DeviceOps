@@ -13,11 +13,11 @@ using F5.Shared;
 
 internal static class Program {
     static async Task<int> Main(string[] args) {
-        if(args.SequenceEqual(new[]{"--self-test"})) { Package.SelfTest(); ReleaseTrust.SelfTest(); Console.WriteLine("Updater self-test OK"); return 0; }
+        if(args.SequenceEqual(new[]{"--self-test"})) { Package.SelfTest(); ReleaseTrust.SelfTest(); BootstrapPairing.SelfTest(); Console.WriteLine("Updater self-test OK"); return 0; }
         if(args.Length!=0)return 2;
         using var id=WindowsIdentity.GetCurrent();
         if(!new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator))return 3;
-        try { await new Updater().Run(); return 0; }
+        try { if(!Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service")))return await FirstRun.Run(); await new Updater().Run(); return 0; }
         catch(Exception e) { ComponentEventSpool.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),"updater","updater-failed");Console.Error.WriteLine(e.GetType().Name+": "+e.Message); return 1; }
     }
 }
