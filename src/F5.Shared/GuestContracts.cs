@@ -32,7 +32,7 @@ public static class AiRuntimePolicy {
         if(r==null)return true;
         if(r.At==default||r.At>now.AddMinutes(2)||r.State is not ("disabled" or "unloaded" or "loaded" or "busy" or "unknown"))return false;
         if(r.State=="loaded"?!Profile(r.Profile):r.Profile!=null)return false;
-        if(r.Preparation is {} p&&(p.At==default||p.At>r.At||p.Profile is not ("balanced" or "enhanced")||p.State is not ("checking" or "ready" or "downloading" or "blocked" or "failed" or "cancelled")))return false;
+        if(r.Preparation is {} p&&(p.At==default||p.At>r.At||p.Profile is not ("balanced" or "enhanced")||p.State is not ("checking" or "ready" or "downloading" or "waiting-slot" or "blocked" or "failed" or "cancelled")))return false;
         return (r.Last==null||ValidInference(r.Last,r.At))&&(r.Recent==null||r.Recent.Length<=16&&r.Recent.All(x=>x!=null&&ValidInference(x,r.At))&&r.Recent.Select(x=>x.At).Distinct().Count()==r.Recent.Length);
     }
     static bool ValidInference(AiInference x,DateTimeOffset at)=>x.At!=default&&x.At<=at&&Profile(x.Profile)&&x.DurationMs is >=1 and <=180000
@@ -44,3 +44,7 @@ public static class AiRuntimePolicy {
     public static double Rate(AiInference x)=>1000.0*(x.CompletionTokens??0)/x.DurationMs;
     public static AiRuntime WithoutBatch(AiRuntime r)=>r with{Recent=null};
 }
+
+public sealed record AiDownloadClaim(string Profile);
+public sealed record AiDownloadGrant(string Id,DateTimeOffset Expires);
+public sealed record AiDownloadFinish(string Id);

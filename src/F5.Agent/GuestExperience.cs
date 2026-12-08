@@ -96,8 +96,10 @@ internal sealed class GuestExperience {
     static bool IdleForDownload(){var data=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};return GetLastInputInfo(ref data)&&unchecked((uint)Environment.TickCount-data.Tick)>=300000;}
     async Task PrepareExtra(){
         if(extraPreparing)return;extraPreparing=true;preparing=true;extraCancel=new();UpdateButtons();
-        try{await model.PrepareExtra(profile,extraCancel.Token);}catch(OperationCanceledException){nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}finally{extraCancel.Dispose();extraCancel=null;extraPreparing=false;preparing=false;UpdateButtons();}
+        try{if(!await model.PrepareExtra(profile,ClaimDownload,FinishDownload,extraCancel.Token))nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}catch(OperationCanceledException){nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}finally{extraCancel.Dispose();extraCancel=null;extraPreparing=false;preparing=false;UpdateButtons();}
     }
+    async Task<AiDownloadGrant?> ClaimDownload(string key){try{using var r=await send(HttpMethod.Post,"ai-download/claim",new AiDownloadClaim(key));return r.IsSuccessStatusCode?await r.Content.ReadFromJsonAsync<AiDownloadGrant>():null;}catch{return null;}}
+    async Task FinishDownload(string id){try{using var r=await send(HttpMethod.Post,"ai-download/finish",new AiDownloadFinish(id));}catch{/* Reservation expires if acknowledgement is lost. */}}
     async Task Prepare(){preparing=true;preparation=new();UpdateButtons();try{Set("Подготовка локальной поддержки…");await model.Prepare(Set,preparation.Token);await RefreshKnowledge();}catch(OperationCanceledException){attempted=false;Set("Подготовка приостановлена");}catch(Exception){Set("Подготовка не завершена · повторите в чате или обратитесь к администратору");}finally{preparing=false;preparation.Dispose();preparation=null;UpdateButtons();}}
     void Render(bool open){
         if(widget==null)return;if(!open)ClearAction();expanded=open;widget.Width=open?380:64;widget.Height=open?510:64;

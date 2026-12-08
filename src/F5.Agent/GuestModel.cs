@@ -107,7 +107,7 @@ internal sealed class GuestModel {
         }catch{return false;}
     }
     void Preparation(GuestProfile p,string state){lock(metricsGate)preparationReport=new(DateTimeOffset.UtcNow,ProfileKey(p),state);}
-    internal async Task<bool> PrepareExtra(GuestProfile p,CancellationToken ct){
+    internal async Task<bool> PrepareExtra(GuestProfile p,Func<string,Task<AiDownloadGrant?>> claim,Func<string,Task> finish,CancellationToken ct){
         var download=DownloadFor(p);if(download==null)return false;
         Preparation(p,"checking");
         await gate.WaitAsync(ct);
@@ -115,10 +115,16 @@ internal sealed class GuestModel {
             if(Cli()==null||!prepared||mayBeLoaded||GuestResources.GameRunning()||GuestResources.FreeRamMiB()<p.MinimumRamMiB){Preparation(p,"blocked");return false;}
             var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using(var json=JsonDocument.Parse(list))if(FindModelKey(json.RootElement,p.Model)!=null){Preparation(p,"ready");return true;}
             if(!DiskReserve(p)||await GuestResources.FreeVramMiB(ct)<RequiredVram(p)||GuestResources.GameRunning()||await Loaded(ct)){Preparation(p,"blocked");return false;}
-            ct.ThrowIfCancellationRequested();Preparation(p,"downloading");
+            ct.ThrowIfCancellationRequested();
+            var grant=await claim(ProfileKey(p));
+            if(grant==null){Preparation(p,"waiting-slot");return false;}
+            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){Preparation(p,"blocked");return false;}
+            // Recheck local conditions after the network round trip. A failed or cancelled CLI keeps the reservation until expiration.
+            ct.ThrowIfCancellationRequested();if(GuestResources.GameRunning()||!DiskReserve(p)||GuestResources.FreeRamMiB()<p.MinimumRamMiB){await finish(grant.Id);Preparation(p,"blocked");return false;}
+            Preparation(p,"downloading");
             await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
             var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
-            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":"failed");return ready;
+            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":"failed");if(ready)await finish(grant.Id);return ready;
         }catch(OperationCanceledException){Preparation(p,"cancelled");throw;}
         catch{Preparation(p,"failed");return false;}
         finally{gate.Release();}

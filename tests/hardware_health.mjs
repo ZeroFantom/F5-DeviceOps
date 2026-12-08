@@ -73,6 +73,14 @@ try{
  await call(ai,'POST',key,{confirm:false,autoDownload:true},400);
  assert.equal((await call(ai,'POST',key,{confirm:true,autoDownload:true})).state.autoDownload,true);
  assert.equal((await call(ai)).state.autoDownload,true);
+ const claim=a+'/ai-download/claim',finish=a+'/ai-download/finish',slots='admin/guest-support/'+pc.id+'/ai-downloads';
+ await call(claim,'POST',key,{profile:'enhanced'},401);
+ await call(claim,'POST',pc.token,{profile:'arbitrary'},400);
+ await call(claim,'POST',pc.token,{profile:'enhanced'},403);
+ await call(finish,'POST',pc.token,{id:'invalid'},400);
+ await call(finish,'POST',pc.token,{id:'00000000000000000000000000000000'},404);
+ await call(slots,'GET',pc.token,undefined,401);
+ const limits=await call(slots);assert.equal(limits.clubLimit,1);assert.equal(limits.globalLimit,2);
  const runtime={at:new Date().toISOString(),state:'loaded',profile:'standard',last:{at:new Date(Date.now()-1000).toISOString(),profile:'standard',promptTokens:120,completionTokens:50,durationMs:2500}};
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,profile:'arbitrary'}}},400);
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,last:{...runtime.last,completionTokens:-1}}}},400);

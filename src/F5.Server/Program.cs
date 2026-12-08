@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
-if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();return;}
+if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();return;}
 if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -201,7 +201,27 @@ var desktopLayouts=new DesktopLayouts(store,signals,database);desktopLayouts.Map
 agent.MapPost("/admin-pin/verify",(HttpContext ctx,string id,AdminPinAttempt req)=>store.Auth(id,Bearer(ctx))?store.VerifyPin(id,req.Pin):Results.Unauthorized());
 var guestSupport=new GuestSupport(dataDir);
 var aiTuning=new AiTuning(database,hardware);
+var aiDownloads=new AiDownloadSlots(database);
 guestSupport.Map(admin,agent,store,signals,Bearer);
+agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim req)=>{
+    if(req.Profile is not ("balanced" or "enhanced"))return Results.BadRequest();
+    IResult result=Results.Conflict();
+    if(!store.AgentWrite(id,Bearer(ctx),()=>{
+        var pc=store.Views().FirstOrDefault(a=>a.Id==id);var policy=aiTuning.Policy(id,guestSupport.State(id));
+        if(pc==null||!pc.Online||!pc.ServiceOnline||!policy.Enabled||!policy.AiAutoDownload||policy.AiProfile?.Key!=req.Profile||pc.Jobs.Any(j=>j.State is "queued" or "delivered")){result=Results.StatusCode(403);return;}
+        var grant=aiDownloads.Claim(id,pc.Club,req.Profile,DateTimeOffset.UtcNow);
+        result=grant==null?Results.Conflict(new{error="Все слоты заняты"}):Results.Ok(grant);
+    }))return Results.Unauthorized();
+    return result;
+});
+agent.MapPost("/ai-download/finish",(HttpContext ctx,string id,AiDownloadFinish req)=>{
+    if(!Guid.TryParseExact(req.Id,"N",out _))return Results.BadRequest();
+    bool removed=false;if(!store.AgentWrite(id,Bearer(ctx),()=>removed=aiDownloads.Finish(id,req.Id,DateTimeOffset.UtcNow)))return Results.Unauthorized();
+    return removed?Results.NoContent():Results.NotFound();
+});
+admin.MapGet("/guest-support/{id}/ai-downloads",(string id)=>{
+    var pc=store.Views().FirstOrDefault(a=>a.Id==id);return pc==null?Results.NotFound():Results.Ok(aiDownloads.View(pc.Club,DateTimeOffset.UtcNow));
+});
 admin.MapGet("/guest-support/{id}/ai-profile",(string id)=>{var pc=store.Views().FirstOrDefault(a=>a.Id==id);return pc==null?Results.NotFound():Results.Ok(aiTuning.View(pc));});
 admin.MapPost("/guest-support/{id}/ai-profile",(string id,AiTuningRequest req)=>{
     var pc=store.Views().FirstOrDefault(a=>a.Id==id);if(pc==null)return Results.NotFound();if(!req.Confirm)return Results.BadRequest();

@@ -10,7 +10,7 @@ public static class LocalTransport {
     public static bool Valid(LocalAgentRequest r)=>Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&(r.Method switch {
         "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work")&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
-        "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "admin-pin/verify" or "admin-pin/software" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)),
+        "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "ai-download/claim" or "ai-download/finish" or "admin-pin/verify" or "admin-pin/software" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)),
         _=>false});
     static bool ResultPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="jobs"&&Guid.TryParseExact(parts[1],"N",out _)&&parts[2]=="result";}
     public static async Task Write<T>(Stream stream,T value,CancellationToken ct){var bytes=JsonSerializer.SerializeToUtf8Bytes(value);if(bytes.Length>MaxFrame)throw new InvalidDataException("Local IPC frame too large");var size=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);await stream.WriteAsync(size,ct);await stream.WriteAsync(bytes,ct);await stream.FlushAsync(ct);}
