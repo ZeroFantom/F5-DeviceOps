@@ -21,6 +21,7 @@ static class Operations {
             "fix-browser-privacy"=>Browser(2,true,j.Id),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
             "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
+            "fix-apex-warp"=>await F5.Network.WarpFallback.Run(CancellationToken.None),
             "fix-apex-network"=>F5.Network.ApexNetwork.Run(false,CancellationToken.None),
             "fix-apex-network-restart"=>F5.Network.ApexNetwork.Run(true,CancellationToken.None),
             "browser-normal"=>Browser(0),"browser-private"=>Browser(2),"browser-no-private"=>Browser(1),

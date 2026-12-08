@@ -44,5 +44,12 @@ try{
  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
  const staged=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,zapretStageReady:true});assert.equal(staged.job.kind,'fix-network-stage-zapret');
  await call(s+'/jobs/'+stage.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
- console.log('PASS: Apex and package approvals, stale capability, role isolation and result persistence');
+ await call('admin/jobs/batch','POST',key,batch('fix-apex-warp'),400);
+ assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});
+ const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});assert.equal(warp.status,'queued');
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
+ const wp=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});assert.equal(wp.job.kind,'fix-apex-warp');
+ await call(s+'/jobs/'+warp.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+ console.log('PASS: Apex, WARP and package approvals, stale capability, role isolation and result persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}
