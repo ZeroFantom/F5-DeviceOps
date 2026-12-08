@@ -1,4 +1,4 @@
-sealed class DatabaseMaintenance(Database database,ILogger<DatabaseMaintenance> log):BackgroundService {
+sealed class DatabaseMaintenance(Database database,DependencyDiagnostics diagnostics):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
         using var timer=new PeriodicTimer(TimeSpan.FromMinutes(15));
         while(await timer.WaitForNextTickAsync(stoppingToken)){
@@ -10,7 +10,7 @@ sealed class DatabaseMaintenance(Database database,ILogger<DatabaseMaintenance> 
                 Database.Execute(c,t,"DELETE FROM analytics_network_points WHERE at<$cut",("$cut",Database.Time(now.AddHours(-4))));
                 var day=now.ToUnixTimeSeconds()/86400-89;Database.Execute(c,t,"DELETE FROM analytics_usage WHERE day<$d",("$d",day));Database.Execute(c,t,"DELETE FROM analytics_traffic WHERE day<$d",("$d",day));t.Commit();}
                 using var cmd=Database.Command(c,null,"PRAGMA wal_checkpoint(PASSIVE)");using var r=cmd.ExecuteReader();while(r.Read()){};
-            }catch(Exception e){log.LogWarning("Database maintenance failed: {Type}",e.GetType().Name);}
+            }catch(Exception e){diagnostics.Report(DependencyDiagnostics.Failure.DatabaseMaintenance,e);}
         }
     }
 }

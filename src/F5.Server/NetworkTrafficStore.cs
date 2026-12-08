@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using F5.Shared;
 sealed class NetworkTrafficStore(ClubAnalytics analytics) {
+    internal DependencyDiagnostics? Diagnostics {get;set;}
     readonly object gate=new();
     readonly Dictionary<string,Entry> latest=new(StringComparer.Ordinal);
     readonly Dictionary<string,(DateTimeOffset At,string? Country,string? Region)> geo=new(StringComparer.Ordinal);
@@ -28,8 +29,8 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
     }
     async Task Resolve(string ip){
         string? country=null,region=null;
-        try{using var resp=await client.GetAsync("https://ipapi.co/"+Uri.EscapeDataString(ip)+"/json/");if(resp.IsSuccessStatusCode){using var json=JsonDocument.Parse(await resp.Content.ReadAsStringAsync());var x=json.RootElement;country=x.TryGetProperty("country_name",out var c)?c.GetString():null;region=x.TryGetProperty("region",out var g)?g.GetString():null;if(!Label(country))country=null;if(!Label(region))region=null;}}
-        catch{}finally{lock(gate){if(geo.Count>=1024)geo.Remove(geo.OrderBy(x=>x.Value.At).First().Key);geo[ip]=(DateTimeOffset.UtcNow,country,region);resolving.Remove(ip);}}
+        try{using var resp=await client.GetAsync("https://ipapi.co/"+Uri.EscapeDataString(ip)+"/json/");if(resp.IsSuccessStatusCode){using var json=JsonDocument.Parse(await resp.Content.ReadAsStringAsync());var x=json.RootElement;country=x.TryGetProperty("country_name",out var c)?c.GetString():null;region=x.TryGetProperty("region",out var g)?g.GetString():null;if(!Label(country))country=null;if(!Label(region))region=null;}else Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup);}
+        catch(Exception e){Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup,e);}finally{lock(gate){if(geo.Count>=1024)geo.Remove(geo.OrderBy(x=>x.Value.At).First().Key);geo[ip]=(DateTimeOffset.UtcNow,country,region);resolving.Remove(ip);}}
     }
     public Station Read(AgentView a,bool detailed){
         lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;var g=e?.Sample.PublicIp is {} ip&&geo.TryGetValue(ip,out var v)?v:default;

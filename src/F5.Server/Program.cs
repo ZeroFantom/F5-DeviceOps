@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
-if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();return;}
+if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
 if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
 if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync();return;}
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
@@ -44,6 +44,7 @@ var database = new Database(dataDir);
 var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
 builder.Services.AddSingleton<DiagnosticStore>();
+builder.Services.AddSingleton<DependencyDiagnostics>(sp=>new DependencyDiagnostics(sp.GetRequiredService<ILogger<DependencyDiagnostics>>(),(code,component,context)=>sp.GetRequiredService<DiagnosticStore>().Record(code,component,context)));
 builder.Services.AddHostedService<DiagnosticStore>(sp=>sp.GetRequiredService<DiagnosticStore>());
 builder.Services.AddHostedService<DatabaseMaintenance>();
 var store = new Store(database);
@@ -88,6 +89,8 @@ if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplica
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 var app = builder.Build();
 var diagnosticStore = app.Services.GetRequiredService<DiagnosticStore>();
+var dependencyDiagnostics=app.Services.GetRequiredService<DependencyDiagnostics>();
+traffic.Diagnostics=dependencyDiagnostics;
 var workerDiagnostics = new WorkerDiagnostics(app.Logger, events.Audit, diagnosticStore);
 app.Use((HttpContext ctx, RequestDelegate next) => ApiDiagnostics.InvokeAsync(ctx, next, app.Logger, diagnosticStore));
 app.Use(async (ctx, next) => {
@@ -386,7 +389,8 @@ admin.MapPost("/guest-support/{id}/model-cache/verify",async (HttpContext ctx,st
     var club=store.ClubOf(id);if(club==null)return Results.NotFound();try{
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);limit.CancelAfter(TimeSpan.FromMinutes(10));
         var report=await clubStorage.VerifyModels(club,limit.Token);modelCacheReports[club.Trim().ToUpperInvariant()]=report;return Results.Ok(report);
-    }catch{return Results.Json(new{error="NAS недоступен или проверка не завершена"},statusCode:502);}
+    }catch(OperationCanceledException) when(ctx.RequestAborted.IsCancellationRequested){throw;}
+    catch(Exception e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.NasVerify,e);return Results.Json(new{error="NAS недоступен или проверка не завершена"},statusCode:502);}
 });
 admin.MapPost("/guest-support/{id}/model-cache/fill",(string id,ModelCacheFillRequest req)=>{
     if(!req.Confirm)return Results.BadRequest();
@@ -407,7 +411,8 @@ agent.MapGet("/ai-model/{lease}/{part:int}",async (HttpContext ctx,string id,str
     if(!modelCacheTransfers.TryAdd(lease,0)){ctx.Response.StatusCode=409;return;}
     try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromMinutes(40));
         if(!await clubStorage.SendModel(club,part,ctx,Authorized,timeout.Token))ctx.Response.StatusCode=404;
-    }catch{if(ctx.Response.HasStarted)ctx.Abort();else ctx.Response.StatusCode=502;}
+    }catch(OperationCanceledException) when(ctx.RequestAborted.IsCancellationRequested){throw;}
+    catch(Exception e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.NasStream,e);if(ctx.Response.HasStarted)ctx.Abort();else ctx.Response.StatusCode=502;}
     finally{modelCacheTransfers.TryRemove(lease,out _);}
 });
 admin.MapGet("/guest-support/{id}/ai-downloads",(string id)=>{
@@ -440,7 +445,7 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if(!store.AgentWrite(id,Bearer(ctx),()=>{
         job=store.Poll(id,req.Snapshot,false,pause:pause,adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools);
         if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
-        if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException){/* Optional analytics must not block heartbeat. */}}
+        if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.Analytics,e);/* Optional analytics must not block heartbeat. */}}
     }))return Results.Unauthorized();
     return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(aiTuning.Policy(id,guestSupport.State(id)) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id)));
 });

@@ -44,7 +44,7 @@ sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
         return true;
     }
 }
-sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub> hub,ILogger<RealtimeDispatch> log):BackgroundService {
+sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub> hub,DependencyDiagnostics diagnostics):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
         using var tick=new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         var online="";var nextCheck=DateTimeOffset.MinValue;
@@ -55,7 +55,7 @@ sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub>
                 if(signals.TakeFleet())await hub.Clients.Group(RealtimeSignals.AdminGroup).SendAsync("FleetChanged",stoppingToken);
                 if(signals.TakeEvents())await hub.Clients.Group(RealtimeSignals.AdminGroup).SendAsync("EventsChanged",stoppingToken);
             }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
-            catch(Exception e){log.LogWarning("Realtime notification failed: {Type}",e.GetType().Name);}
+            catch(Exception e){diagnostics.Report(DependencyDiagnostics.Failure.Realtime,e);}
         }
     }
 }
