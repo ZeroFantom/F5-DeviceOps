@@ -97,10 +97,7 @@ sealed class HardwareStore(Database database) {
         var baseline=EquipmentHistory.Read<ComponentBaseline>(c,t,ComponentKey(id));
         if(baseline!=null){
             var cmp=ComponentInventory.Compare(baseline,new(now,s),true,now);
-            foreach(var category in cmp.Categories){
-                var details=category.Expected.Select(v=>"− "+v).Concat(category.Current.Select(v=>"+ "+v)).ToArray();
-                EquipmentHistory.Observe(c,t,id,"components:"+category.Key,category.State,details,now,now);
-            }
+            EquipmentHistory.ObserveBatch(c,t,id,cmp.Categories.Select(category=>("components:"+category.Key,category.State,category.Expected.Select(v=>"− "+v).Concat(category.Current.Select(v=>"+ "+v)).ToArray())),now,now);
         }
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }

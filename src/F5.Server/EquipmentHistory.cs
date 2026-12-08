@@ -21,15 +21,20 @@ internal static class EquipmentHistory {
         else state.Last[scope]=new(observed,"match","");
         Save(c,t,id,Event(state,now,scope,"baseline-set",[]));
     }
-    internal static void Observe(SqliteConnection c,SqliteTransaction t,string id,string scope,string status,string[] details,DateTimeOffset observed,DateTimeOffset now){
-        if(status is not ("changed" or "match"))return;
-        var state=Load(c,t,id);state.Last.TryGetValue(scope,out var previous);
-        if(previous!=null&&observed<=previous.At)return;
-        var fingerprint=status=="changed"?Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Database.Json(details.Select(s=>s.ToUpperInvariant()).OrderBy(s=>s,StringComparer.Ordinal).ToArray())))):"";
-        if(status=="changed"&&(previous?.State!="changed"||previous.Fingerprint!=fingerprint))state=Event(state,now,scope,"changed",details);
-        if(status=="match"&&previous?.State=="changed")state=Event(state,now,scope,"restored",[]);
-        state.Last[scope]=new(observed,status,fingerprint);
-        Save(c,t,id,state);
+    internal static void Observe(SqliteConnection c,SqliteTransaction t,string id,string scope,string status,string[] details,DateTimeOffset observed,DateTimeOffset now)=>
+        ObserveBatch(c,t,id,[(scope,status,details)],observed,now);
+    internal static void ObserveBatch(SqliteConnection c,SqliteTransaction t,string id,IEnumerable<(string Scope,string Status,string[] Details)> observations,DateTimeOffset observed,DateTimeOffset now){
+        var state=Load(c,t,id);bool dirty=false;
+        foreach(var (scope,status,details) in observations){
+            if(status is not ("changed" or "match"))continue;
+            state.Last.TryGetValue(scope,out var previous);
+            if(previous!=null&&observed<=previous.At)continue;
+            var fingerprint=status=="changed"?Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Database.Json(details.Select(s=>s.ToUpperInvariant()).OrderBy(s=>s,StringComparer.Ordinal).ToArray())))):"";
+            if(status=="changed"&&(previous?.State!="changed"||previous.Fingerprint!=fingerprint))state=Event(state,now,scope,"changed",details);
+            if(status=="match"&&previous?.State=="changed")state=Event(state,now,scope,"restored",[]);
+            state.Last[scope]=new(observed,status,fingerprint);dirty=true;
+        }
+        if(dirty)Save(c,t,id,state);
     }
     internal static void PersistenceTest(){
         var dir=Path.Combine(Path.GetTempPath(),"f5-equipment-history-"+Guid.NewGuid().ToString("N"));
