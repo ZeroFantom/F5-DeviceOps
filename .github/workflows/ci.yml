@@ -58,6 +58,11 @@ jobs:
         run: |
           & ./out/server/F5.Server.exe --software-status-self-test
           if ($LASTEXITCODE -ne 0) { throw "Software assessment failed" }
+      - name: Validate desktop grid geometry
+        shell: pwsh
+        run: |
+          & ./out/agent/F5.Agent.exe --desktop-layout-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop layout geometry failed' }
       - name: Validate guest AI resource profiles
         shell: pwsh
         run: |
