@@ -71,7 +71,7 @@ sealed class ClubAnalytics {
         UsageRank[] Top(bool game)=>ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.ActiveSeconds).Take(100).Concat(ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.RunningSeconds).Take(100)).Concat(ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.ObservedStarts).Take(100)).Distinct().ToArray();
         var traffic=new List<TrafficRank>();using(var cmd=Database.Command(c,null,"SELECT id,SUM(rx),SUM(tx),MAX(peak_rx),MAX(peak_tx),SUM(seconds) FROM analytics_traffic WHERE day>=$d GROUP BY id",("$d",Day(from))))using(var r=cmd.ExecuteReader())while(r.Read()){var id=r.GetString(0);if(ids.TryGetValue(id,out var name))traffic.Add(new(id,name,r.GetInt64(1),r.GetInt64(2),r.GetDouble(3),r.GetDouble(4),r.GetInt64(5)));}
         var activity=rows.GroupBy(x=>x.Id).Select(g=>new StationActivity(g.Key,ids[g.Key],g.Sum(x=>x.Active),g.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).Sum(x=>x.Active))).OrderByDescending(x=>x.ActiveSeconds).ToArray();
-        var gameStations=rows.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).GroupBy(x=>x.App).SelectMany(g=>g.OrderByDescending(x=>x.Active).Take(100).Select(x=>new GameStation(x.App[5..],x.Id,ids[x.Id],x.Active,x.Running,x.Starts))).ToArray();
+        var gameStations=rows.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).GroupBy(x=>x.App).SelectMany(g=>g.OrderByDescending(x=>x.Active).ThenBy(x=>ids[x.Id],StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new GameStation(x.App[5..],x.Id,ids[x.Id],x.Active,x.Running,x.Starts))).ToArray();
         return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ToArray(),activity,ids.Count,gameStations);
     }
     internal static void SelfTest(){
@@ -86,7 +86,11 @@ sealed class ClubAnalytics {
             a.Network(id,new([],8,4,[],"unavailable",DownloadBytes:10000000,UploadBytes:5000000,IntervalSeconds:10),new(now,8,4));
             a=new ClubAnalytics(new Database(dir));var result=a.Read([station],7,now.AddMinutes(3));var g=result.Games.Single();
             if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.GameStations.Single().ActiveSeconds!=10||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
-            Console.WriteLine("PASS: analytics server persistence, interval accounting, gaps, duplicate and idle handling");
+            // The ranking for a selected game must cover the entire registered park, not only the first 100 PCs.
+            var extra=Enumerable.Range(1,105).Select(i=>new AgentView(Guid.NewGuid().ToString("N"),$"PC-{i+1:000}","LAB",null,null,[],false)).ToArray();
+            using(var conn=db.Open())using(var tx=conn.BeginTransaction()){foreach(var pc in extra)WriteUsage(conn,tx,Day(now),pc.Id,"game:Counter-Strike 2",20,10,1);tx.Commit();}
+            if(a.Read([station,..extra],7,now.AddMinutes(3)).GameStations.Length!=106)throw new Exception("Game station ranking was truncated");
+            Console.WriteLine("PASS: analytics server persistence, interval accounting, gaps, duplicate and idle handling, complete game station ranking");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
     }
 }

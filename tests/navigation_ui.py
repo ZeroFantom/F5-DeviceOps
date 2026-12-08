@@ -103,7 +103,23 @@ try:
             assert page.locator('#'+nav).get_attribute('aria-current')=='page'
         page.locator('#navAnalytics').click();page.locator('#analyticsPanel').wait_for()
         page.locator('#analyticsGames').get_by_text('Нет измерений',exact=True).wait_for()
+        data['analytics']['games']=[{'name':f'Game {i:02}','activeSeconds':i*60,'runningSeconds':i*120,'observedStarts':i,'stations':1} for i in range(1,33)]
         page.locator('#analyticsDays').select_option('30')
+        page.wait_for_function("document.querySelectorAll('#analyticsGames .analytics-rank').length===32")
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==10
+        rank_tools=page.locator('#analyticsGames').locator('xpath=following-sibling::div[contains(@class,"list-tools")][1]')
+        rank_tools.get_by_role('button',name='Далее').click()
+        assert 'Game 22' in page.locator('#analyticsGames .analytics-rank:not(.page-off)').first.inner_text()
+        page.locator('#analyticsGames-sort').select_option('metric:1')
+        assert 'Game 01' in page.locator('#analyticsGames .analytics-rank:not(.page-off)').first.inner_text()
+        page.locator('#analyticsGames-filter').fill('Game 32')
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==1
+        assert 'Game 32' in page.locator('#analyticsGames .analytics-rank:not(.page-off)').first.inner_text()
+        page.locator('#analyticsGames-filter').fill('no match')
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==0
+        assert 'Нет совпадений' in rank_tools.inner_text()
+        page.locator('[data-list="analyticsGames"]').get_by_role('button',name='Сбросить').click()
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==10
         page.locator('#navTraffic').click();page.locator('#trafficPanel').wait_for()
         page.wait_for_function("document.getElementById('trafficCount').textContent==='0 / 0'")
         page.locator('#navWebRules').click()
