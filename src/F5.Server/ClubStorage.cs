@@ -48,7 +48,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
             var path=Resolve(cfg,"");using(var e=Directory.EnumerateFileSystemEntries(path).GetEnumerator())e.MoveNext();
             // Club namespace is deterministic and collision-resistant, even if several clubs share one NAS.
             var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(club.ToUpperInvariant())))[..16];
-            var dirs=new[]{"F5-DeviceOps","F5-DeviceOps/clubs","F5-DeviceOps/clubs/"+slug,"F5-DeviceOps/clubs/"+slug+"/packages","F5-DeviceOps/clubs/"+slug+"/scenarios","F5-DeviceOps/clubs/"+slug+"/deployment","F5-DeviceOps/clubs/"+slug+"/shared","F5-DeviceOps/clubs/"+slug+"/exports"};
+            var dirs=new[]{"F5-DeviceOps","F5-DeviceOps/clubs","F5-DeviceOps/clubs/"+slug,"F5-DeviceOps/clubs/"+slug+"/packages","F5-DeviceOps/clubs/"+slug+"/models","F5-DeviceOps/clubs/"+slug+"/scenarios","F5-DeviceOps/clubs/"+slug+"/deployment","F5-DeviceOps/clubs/"+slug+"/shared","F5-DeviceOps/clubs/"+slug+"/exports"};
             for(int i=0;i<dirs.Length;i++){ct.ThrowIfCancellationRequested();var d=dirs[i];var parts=d.Split('/');var parent=Resolve(cfg,string.Join('/',parts[..^1]));var target=Path.Combine(parent,parts[^1]);if(Directory.Exists(target))CheckNotLink(target);else{Directory.CreateDirectory(target);CheckNotLink(target);}progress("Каталог: "+d,20+(i+1)*65/dirs.Length);}
             // Confirm write access with a unique, temporary probe; never overwrite existing files.
             var probe=Path.Combine(Resolve(cfg,dirs[^1]),".f5-upload-"+Guid.NewGuid().ToString("N")+".part");
@@ -78,6 +78,34 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         foreach(var f in new DirectoryInfo(folder).EnumerateFiles()){ct.ThrowIfCancellationRequested();if((f.Attributes&FileAttributes.ReparsePoint)!=0)continue;total+=f.Length;if(total>quota-size)throw new IOException("NAS package quota");}
         var tmp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");
         try{await using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,true)){await Copy(local,f,size,(_,_)=>{},ct);await f.FlushAsync(ct);}File.Move(tmp,p,false);return true;}finally{try{File.Delete(tmp);}catch{}}
+    },ct);
+    // Dedicated immutable model directory; existing SMB configurations acquire it on first explicit verification.
+    string ModelFolder(Saved cfg,bool create){
+        var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cfg.Club.ToUpperInvariant())))[..16];
+        var parent=Resolve(cfg,"F5-DeviceOps/clubs/"+slug);var folder=Path.Combine(parent,"models");
+        if(create&&!Directory.Exists(folder))Directory.CreateDirectory(folder);
+        CheckNotLink(folder);return folder;
+    }
+    internal Task<ModelCacheReport> VerifyModels(string club,CancellationToken ct)=>With(club,async cfg=>{
+        var folder=ModelFolder(cfg,true);var result=new List<ModelCacheFile>();
+        foreach(var part in ModelCacheCatalog.Parts){
+            ct.ThrowIfCancellationRequested();var p=Path.Combine(folder,part.Name);
+            if(!File.Exists(p)){result.Add(new(part.Name,part.Sha256,null,"missing"));continue;}
+            CheckNotLink(p);await using var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);
+            var valid=await ModelCacheCatalog.Verify(f,part,ct);result.Add(new(part.Name,part.Sha256,f.Length,valid?"verified":"invalid"));
+        }
+        return new ModelCacheReport(club,DateTimeOffset.UtcNow,result.ToArray());
+    },ct);
+    internal Task<bool> SendModel(string club,int index,HttpContext ctx,Func<bool> authorized,CancellationToken ct)=>With(club,async cfg=>{
+        var part=ModelCacheCatalog.Parts[index];var p=Path.Combine(ModelFolder(cfg,false),part.Name);
+        if(!File.Exists(p))return false;
+        CheckNotLink(p);await using var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);
+        if(!await ModelCacheCatalog.Verify(f,part,ct)||!authorized())return false;
+        f.Position=0;ctx.Response.ContentType="application/octet-stream";ctx.Response.ContentLength=f.Length;ctx.Response.Headers["X-F5-SHA256"]=part.Sha256;
+        var buffer=new byte[128*1024];long left=f.Length;var nextCheck=DateTimeOffset.UtcNow;
+        while(left>0){ct.ThrowIfCancellationRequested();if(DateTimeOffset.UtcNow>=nextCheck){if(!authorized())throw new OperationCanceledException("Authorization revoked");nextCheck=DateTimeOffset.UtcNow.AddSeconds(5);}
+            var n=await f.ReadAsync(buffer.AsMemory(0,(int)Math.Min(left,buffer.Length)),ct);if(n==0)throw new IOException("Incomplete GGUF");await ctx.Response.Body.WriteAsync(buffer.AsMemory(0,n),ct);left-=n;}
+        return true;
     },ct);
     public void Forget(string club){lock(gate){File.Delete(ConfigPath(club));}}
     public Task<Folder> Browse(string club,string? relative,CancellationToken ct)=>With(club,cfg=>{var p=Resolve(cfg,relative);var rows=new List<Entry>();bool truncated=false;foreach(var entry in new DirectoryInfo(p).EnumerateFileSystemInfos()){ct.ThrowIfCancellationRequested();if((entry.Attributes&FileAttributes.ReparsePoint)!=0||entry.Name.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase))continue;if(rows.Count==MaxEntries){truncated=true;break;}rows.Add(new(entry.Name,entry is DirectoryInfo,entry is FileInfo f?f.Length:null,entry.LastWriteTimeUtc));}return Task.FromResult(new Folder(relative??"",rows.OrderByDescending(x=>x.Directory).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray(),truncated));},ct);

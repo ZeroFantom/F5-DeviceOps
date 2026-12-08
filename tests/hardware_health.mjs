@@ -76,6 +76,8 @@ try{
  const claim=a+'/ai-download/claim',finish=a+'/ai-download/finish',slots='admin/guest-support/'+pc.id+'/ai-downloads';
  await call(claim,'POST',key,{profile:'enhanced'},401);
  await call(claim,'POST',pc.token,{profile:'arbitrary'},400);
+ await call(claim,'POST',pc.token,{profile:'balanced'},400);
+ const cache='admin/guest-support/'+pc.id+'/model-cache';await call(cache,'GET',pc.token,undefined,401);const catalog=await call(cache);assert.equal(catalog.parts.length,2);assert.equal(catalog.parts[0].sha256.length,64);await call(a+'/ai-model/00000000000000000000000000000000/0','GET',pc.token,undefined,403);
  await call(claim,'POST',pc.token,{profile:'enhanced'},403);
  await call(finish,'POST',pc.token,{id:'invalid'},400);
  await call(finish,'POST',pc.token,{id:'00000000000000000000000000000000'},404);

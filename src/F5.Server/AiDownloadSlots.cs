@@ -16,6 +16,7 @@ internal sealed class AiDownloadSlots(Database db){
         Database.Put(c,t,"settings",Key,Database.Json(new AiDownloadSlotState([..leases,lease])));t.Commit();
         return new(lease.Id,lease.Expires);
     }
+    internal bool Owns(string station,string club,string id,DateTimeOffset now){using var c=db.Open();return Active(EquipmentHistory.Read<AiDownloadSlotState>(c,null,Key),now).Any(x=>x.Station==station&&x.Id==id&&x.Profile=="enhanced"&&SameClub(x.Club,club));}
     internal bool Finish(string station,string id,DateTimeOffset now){
         using var c=db.Open();using var t=c.BeginTransaction();
         var leases=Active(EquipmentHistory.Read<AiDownloadSlotState>(c,t,Key),now);
@@ -32,7 +33,7 @@ internal sealed class AiDownloadSlots(Database db){
             var now=DateTimeOffset.UtcNow;var s=new AiDownloadSlots(new Database(dir));var a=s.Claim("a","Club A","balanced",now)??throw new Exception("Expected slot");
             if(s.Claim("a","Club B","enhanced",now)!=null||s.Claim("b","club a","enhanced",now)!=null||s.Claim("b","Club B","enhanced",now)==null||s.Claim("c","Club C","enhanced",now)!=null)throw new Exception("AI download concurrency failed");
             s=new AiDownloadSlots(new Database(dir));
-            if(s.View("CLUB A",now).ClubActive!=1||s.View("Club C",now).GlobalActive!=2||s.Finish("b",a.Id,now)||!s.Finish("a",a.Id,now)||s.Finish("a",a.Id,now)||s.Claim("c","Club C","balanced",now)==null||s.View("Club B",now.AddHours(1)).GlobalActive!=0)throw new Exception("AI download reservation persistence failed");
+            if(s.Owns("b","Club A",a.Id,now)||s.Owns("a","Club A",a.Id,now)||s.View("CLUB A",now).ClubActive!=1||s.View("Club C",now).GlobalActive!=2||s.Finish("b",a.Id,now)||!s.Finish("a",a.Id,now)||s.Finish("a",a.Id,now)||s.Claim("c","Club C","balanced",now)==null||s.View("Club B",now.AddHours(1)).GlobalActive!=0)throw new Exception("AI download reservation persistence failed");
             if(s.Claim("b","Club B","enhanced",now.AddHours(1))==null)throw new Exception("Expired download slot unavailable");
             Console.WriteLine("PASS: persisted AI download slots, club limits, global limit and owner isolation");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
