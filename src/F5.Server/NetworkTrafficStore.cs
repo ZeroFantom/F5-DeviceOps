@@ -21,7 +21,7 @@ sealed class NetworkTrafficStore {
         lock(gate){
             if(latest.TryGetValue(id,out var before)&&now-before.At<TimeSpan.FromSeconds(5))return false;
             if(!history.TryGetValue(id,out var q))history[id]=q=new();
-            latest[id]=new(now,source?.MapToIPv4().ToString(),sample);
+            latest[id]=new(now,source is {IsIPv4MappedToIPv6:true}?source.MapToIPv4().ToString():source?.ToString(),sample with{Applications=sample.Applications.Select(a=>a with{Routing=NetworkRouting.IsTool(a.Name)}).ToArray()});
             q.Enqueue(new(now,sample.DownloadMbps,sample.UploadMbps));while(q.Count>1440||q.TryPeek(out var p)&&now-p.At>TimeSpan.FromHours(4))q.Dequeue();
             if(sample.PublicIp is {} ip&&!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_GEO"),"false",StringComparison.OrdinalIgnoreCase)&&(!geo.TryGetValue(ip,out var g)||now-g.At>TimeSpan.FromHours(12))&&resolving.Count<8&&resolving.Add(ip))_ = Resolve(ip);
             return true;

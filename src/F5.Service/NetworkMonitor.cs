@@ -15,7 +15,7 @@ sealed class NetworkMonitor {
     volatile bool traceReady;
     string? publicIp;
     DateTimeOffset nextPublic=DateTimeOffset.MinValue;
-    public static bool Routing(string name)=>new[]{"zapret","winws","winws2","warp","warp-svc","warp-cli","warp-service","cloudflare-warp","fixnet","fixnet-service","goodbyedpi","nfqws"}.Contains(name.ToLowerInvariant());
+    public static bool Routing(string name)=>NetworkRouting.IsTool(name);
     static double Rate(long bytes,double seconds)=>Math.Round(Math.Max(0,bytes)*8d/Math.Max(.001,seconds)/1_000_000,3);
     void Count(int pid,int size,bool rx){
         if(size<=0)return;
@@ -67,5 +67,5 @@ sealed class NetworkMonitor {
         return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,traceReady?"estimated":"unavailable",publicIp);
     }
     sealed record PublicResult(string ip);
-    internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||Routing("steam"))throw new InvalidOperationException("Network rates");}
+    internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||!Routing("Fixnet.Client.exe")||!Routing("Cloudflare WARP")||Routing("steam"))throw new InvalidOperationException("Network rates");}
 }

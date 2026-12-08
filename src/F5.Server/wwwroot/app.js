@@ -636,11 +636,11 @@ $('trafficRefresh').onclick=refreshTraffic;$('trafficPc').onchange=refreshTraffi
 document.addEventListener('f5-admin-session-ended',()=>{trafficEpoch++;trafficDetailEpoch++;for(const x of ['trafficRanking','trafficInfo','trafficHistory','trafficApps','trafficRouting','trafficPc'])$(x).replaceChildren();for(const x of ['trafficRx','trafficTx','trafficCount'])$(x).textContent='—';$('trafficStatus').textContent='';});
 setInterval(()=>{if(key&&!document.hidden&&$('fleet').dataset.page==='traffic')refreshTraffic();},10000);
 
-let trafficLimitId='',trafficLimitEpoch=0,trafficLimitBusy=false,trafficLimitAvailable=false;
+let trafficLimitId='',trafficLimitEpoch=0,trafficLimitBusy=false,trafficLimitAvailable=false,trafficLimitHasQueue=false;
 async function refreshTrafficLimit(){
- const id=$('trafficPc').value,session=key,epoch=++trafficLimitEpoch;trafficLimitId=id;trafficLimitAvailable=false;$('trafficLimitApply').disabled=true;$('trafficLimitRemove').disabled=true;
+ const id=$('trafficPc').value,session=key,epoch=++trafficLimitEpoch;trafficLimitId=id;trafficLimitAvailable=false;trafficLimitHasQueue=false;$('trafficLimitApply').disabled=true;$('trafficLimitRemove').disabled=true;
  if(!session||!id){$('trafficLimitStatus').textContent='Выберите ПК.';return;}
- try{const x=await api('/network-traffic/'+encodeURIComponent(id)+'/limit');if(session!==key||epoch!==trafficLimitEpoch)return;trafficLimitAvailable=x.available&&x.state!=='error'&&x.state!=='conflict';$('trafficLimitStatus').textContent=(x.mbps==null?'':x.mbps+' Мбит/с в каждом направлении · ')+x.detail;if(x.mbps!=null)$('trafficLimitMbps').value=x.mbps;$('trafficLimitApply').disabled=!trafficLimitAvailable||trafficLimitBusy;$('trafficLimitRemove').disabled=!trafficLimitAvailable||trafficLimitBusy||x.state==='none';}catch(e){if(session===key&&epoch===trafficLimitEpoch)$('trafficLimitStatus').textContent=e.message;}
+ try{const x=await api('/network-traffic/'+encodeURIComponent(id)+'/limit');if(session!==key||epoch!==trafficLimitEpoch)return;trafficLimitAvailable=x.available&&x.state!=='error'&&x.state!=='conflict';trafficLimitHasQueue=x.state!=='none';$('trafficLimitStatus').textContent=(x.mbps==null?'':x.mbps+' Мбит/с в каждом направлении · ')+x.detail;if(x.mbps!=null)$('trafficLimitMbps').value=x.mbps;$('trafficLimitApply').disabled=!trafficLimitAvailable||trafficLimitBusy;$('trafficLimitRemove').disabled=!trafficLimitAvailable||trafficLimitBusy||!trafficLimitHasQueue;}catch(e){if(session===key&&epoch===trafficLimitEpoch)$('trafficLimitStatus').textContent=e.message;}
 }
 async function changeTrafficLimit(remove){
  const id=$('trafficPc').value,session=key,rate=remove?0:Number($('trafficLimitMbps').value);
@@ -648,8 +648,8 @@ async function changeTrafficLimit(remove){
  const pc=agents.find(a=>a.id===id)?.name||id;
  if(!confirm((remove?'Снять ограничение скорости с ':'Ограничить входящую и исходящую скорость до '+rate+' Мбит/с для ')+pc+'?'))return;
  trafficLimitBusy=true;$('trafficLimitApply').disabled=$('trafficLimitRemove').disabled=true;
- try{await api('/network-traffic/'+encodeURIComponent(id)+'/limit','POST',{mbps:rate,confirm:true});if(session===key&&$('trafficPc').value===id)await refreshTrafficLimit();}catch(e){if(session===key&&$('trafficPc').value===id)$('trafficLimitStatus').textContent=e.message;}finally{trafficLimitBusy=false;if(session===key&&$('trafficPc').value===id){$('trafficLimitApply').disabled=!trafficLimitAvailable;$('trafficLimitRemove').disabled=!trafficLimitAvailable;}}
+ try{await api('/network-traffic/'+encodeURIComponent(id)+'/limit','POST',{mbps:rate,confirm:true});if(session===key&&$('trafficPc').value===id)await refreshTrafficLimit();}catch(e){if(session===key&&$('trafficPc').value===id)$('trafficLimitStatus').textContent=e.message;}finally{trafficLimitBusy=false;if(session===key){$('trafficLimitApply').disabled=!trafficLimitAvailable;$('trafficLimitRemove').disabled=!trafficLimitAvailable||!trafficLimitHasQueue;}}
 }
 $('trafficLimitApply').onclick=()=>changeTrafficLimit(false);$('trafficLimitRemove').onclick=()=>changeTrafficLimit(true);
 $('trafficRefresh').addEventListener('click',()=>refreshTrafficLimit());
-document.addEventListener('f5-admin-session-ended',()=>{trafficLimitEpoch++;trafficLimitId='';trafficLimitAvailable=false;$('trafficLimitStatus').textContent='Выберите ПК.';$('trafficLimitApply').disabled=$('trafficLimitRemove').disabled=true;});
+document.addEventListener('f5-admin-session-ended',()=>{trafficLimitEpoch++;trafficLimitId='';trafficLimitAvailable=false;trafficLimitHasQueue=false;$('trafficLimitStatus').textContent='Выберите ПК.';$('trafficLimitApply').disabled=$('trafficLimitRemove').disabled=true;});
