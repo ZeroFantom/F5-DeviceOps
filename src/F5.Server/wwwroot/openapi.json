@@ -2,7 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.0.0"
+    "version": "1.0.0",
+    "description": "REST API: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Версия сборки 1.0.0, интеграционная разработка 1.1.0."
   },
   "paths": {
     "/api/health": {
@@ -1340,7 +1341,8 @@
     },
     "/api/v1/admin/lan": {
       "get": {
-        "summary": "Состояние локального обнаружения и одобренные планы",
+        "summary": "Локальное обнаружение ПК, принтеров и контроллеров шкафчиков",
+        "description": "hosts: deviceType, deviceModel, typeSource, reachable, checkedAt, ports. GT1001 определяется как cabinet-relay-candidate; printer-candidate — предположение. Не является доказательством физической работоспособности.",
         "security": [
           {
             "bearerAuth": []
@@ -1348,7 +1350,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Наблюдения"
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
           }
         }
       }
@@ -3510,17 +3515,15 @@
     },
     "/api/v1/auth/session": {
       "post": {
-        "summary": "Вход администратора по логину и паролю",
+        "summary": "Вход по именованной административной учётной записи",
+        "description": "Все именованные учётные записи имеют роль admin. Не передавайте пароль в журналы.",
+        "security": [],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "login",
-                  "password"
-                ],
                 "properties": {
                   "login": {
                     "type": "string"
@@ -3528,39 +3531,94 @@
                   "password": {
                     "type": "string",
                     "format": "password"
+                  },
+                  "name": {
+                    "type": "string"
                   }
-                }
+                },
+                "required": [
+                  "login",
+                  "password"
+                ]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Личная сессия"
+            "description": "Успешно"
           },
           "401": {
-            "description": "Отказ"
+            "description": "Требуется подходящая авторизация"
           },
           "429": {
-            "description": "Слишком много попыток"
+            "description": "Ограничение частоты или ёмкости"
           }
         }
       }
     },
     "/api/v1/admin/accounts": {
       "get": {
-        "summary": "Список администраторов без секретов",
+        "summary": "Список административных учётных записей",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Аккаунты"
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
           }
         }
       },
       "post": {
-        "summary": "Создать администратора",
+        "summary": "Создать административную учётную запись",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "login",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Аккаунт создан"
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "429": {
+            "description": "Ограничение частоты или ёмкости"
           }
         }
       }
@@ -3574,6 +3632,2085 @@
           },
           "401": {
             "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lan/scan": {
+      "post": {
+        "summary": "Запросить новый цикл обнаружения",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Запрошен цикл"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-catalog": {
+      "get": {
+        "summary": "Разрешённые действия FlaUI и доступность локальной AI-модели",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-draft": {
+      "post": {
+        "summary": "Проверить неподписанный линейный черновик",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "dialog": {
+                    "type": "string",
+                    "enum": [
+                      "sound",
+                      "mouse"
+                    ]
+                  },
+                  "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90
+                  },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "tab",
+                            "button"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "maxLength": 80
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ]
+                    },
+                    "maxItems": 4
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "dialog",
+                  "days",
+                  "steps"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-suggest": {
+      "post": {
+        "summary": "Предложение черновика локальной моделью",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dialog": {
+                    "type": "string",
+                    "enum": [
+                      "sound",
+                      "mouse"
+                    ]
+                  },
+                  "goal": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 400
+                  }
+                },
+                "required": [
+                  "dialog",
+                  "goal"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "422": {
+            "description": "Ответ модели не прошёл проверку"
+          },
+          "429": {
+            "description": "Ограничение частоты или ёмкости"
+          },
+          "502": {
+            "description": "Некорректный ответ модели"
+          },
+          "503": {
+            "description": "Недоступна локальная зависимость или запись"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-graph/validate": {
+      "post": {
+        "summary": "Проверить граф v2",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "const": 2
+                  },
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "dialog": {
+                    "type": "string",
+                    "enum": [
+                      "sound",
+                      "mouse"
+                    ]
+                  },
+                  "entry": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                  },
+                  "nodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "action",
+                            "condition",
+                            "end"
+                          ]
+                        },
+                        "element": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tab",
+                                    "button"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "maxLength": 80
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "name"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "timeoutMs": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1000,
+                              "maximum": 15000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "next": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "onFailure": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "onTimeout": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "whenTrue": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "whenFalse": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "result": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "success",
+                                "failure"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind"
+                      ]
+                    },
+                    "maxItems": 12
+                  }
+                },
+                "required": [
+                  "schema",
+                  "id",
+                  "name",
+                  "dialog",
+                  "entry",
+                  "nodes"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-graph/simulate": {
+      "post": {
+        "summary": "Симуляция графа по переданным наблюдениям",
+        "description": "Не выполняет UI-действий.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "graph": {
+                    "type": "object",
+                    "properties": {
+                      "schema": {
+                        "const": 2
+                      },
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "dialog": {
+                        "type": "string",
+                        "enum": [
+                          "sound",
+                          "mouse"
+                        ]
+                      },
+                      "entry": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                      },
+                      "nodes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "action",
+                                "condition",
+                                "end"
+                              ]
+                            },
+                            "element": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tab",
+                                        "button"
+                                      ]
+                                    },
+                                    "name": {
+                                      "type": "string",
+                                      "maxLength": 80
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "name"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "timeoutMs": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 1000,
+                                  "maximum": 15000
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "next": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "onFailure": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "onTimeout": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "whenTrue": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "whenFalse": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "result": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "success",
+                                    "failure"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "kind"
+                          ]
+                        },
+                        "maxItems": 12
+                      }
+                    },
+                    "required": [
+                      "schema",
+                      "id",
+                      "name",
+                      "dialog",
+                      "entry",
+                      "nodes"
+                    ]
+                  },
+                  "observations": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "nodeId": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "true",
+                            "false",
+                            "success",
+                            "failure",
+                            "timeout"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "nodeId",
+                        "outcome"
+                      ]
+                    },
+                    "maxItems": 12
+                  }
+                },
+                "required": [
+                  "graph",
+                  "observations"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-drafts": {
+      "get": {
+        "summary": "Список общих редактируемых черновиков",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить черновик с контролем ревизии",
+        "description": "Пустые метаданные генерируются автоматически. Не публикует и не запускает сценарий.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "dialog": {
+                    "type": "string",
+                    "enum": [
+                      "sound",
+                      "mouse"
+                    ]
+                  },
+                  "scenarioId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90
+                  },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "tab",
+                            "button"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "maxLength": 80
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ]
+                    },
+                    "maxItems": 4
+                  }
+                },
+                "required": [
+                  "key",
+                  "revision",
+                  "dialog",
+                  "days",
+                  "steps"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          },
+          "413": {
+            "description": "Превышен размер запроса"
+          },
+          "429": {
+            "description": "Ограничение частоты или ёмкости"
+          },
+          "503": {
+            "description": "Недоступна локальная зависимость или запись"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-graph-drafts": {
+      "get": {
+        "summary": "Список общих редактируемых черновиков",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить черновик с контролем ревизии",
+        "description": "Пустые метаданные генерируются автоматически. Не публикует и не запускает сценарий.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "dialog": {
+                    "type": "string",
+                    "enum": [
+                      "sound",
+                      "mouse"
+                    ]
+                  },
+                  "entry": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "nodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "action",
+                            "condition",
+                            "end"
+                          ]
+                        },
+                        "element": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tab",
+                                    "button"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "maxLength": 80
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "name"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "timeoutMs": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 1000,
+                              "maximum": 15000
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "next": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "onFailure": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "onTimeout": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "whenTrue": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "whenFalse": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "result": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "success",
+                                "failure"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind"
+                      ]
+                    },
+                    "maxItems": 12
+                  },
+                  "positions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "nodeId": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                        },
+                        "x": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1380
+                        },
+                        "y": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 930
+                        }
+                      },
+                      "required": [
+                        "nodeId",
+                        "x",
+                        "y"
+                      ]
+                    },
+                    "maxItems": 12
+                  }
+                },
+                "required": [
+                  "key",
+                  "revision",
+                  "dialog",
+                  "nodes",
+                  "positions"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          },
+          "413": {
+            "description": "Превышен размер запроса"
+          },
+          "429": {
+            "description": "Ограничение частоты или ёмкости"
+          },
+          "503": {
+            "description": "Недоступна локальная зависимость или запись"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-library": {
+      "get": {
+        "summary": "Библиотека подписанных сценариев v1",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      },
+      "post": {
+        "summary": "Опубликовать подписанный JSON",
+        "description": "Закрытый ключ не передаётся серверу.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scenario": {
+                    "type": "object",
+                    "properties": {
+                      "schema": {
+                        "const": 1
+                      },
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      "dialog": {
+                        "type": "string",
+                        "enum": [
+                          "sound",
+                          "mouse"
+                        ]
+                      },
+                      "issuedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "expiresAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "steps": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "tab",
+                                "button"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "maxLength": 80
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name"
+                          ]
+                        },
+                        "maxItems": 4
+                      }
+                    },
+                    "required": [
+                      "schema",
+                      "id",
+                      "name",
+                      "dialog",
+                      "issuedAt",
+                      "expiresAt",
+                      "steps"
+                    ]
+                  },
+                  "keyId": {
+                    "type": "string",
+                    "pattern": "^[A-F0-9]{64}$"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "description": "Base64 RSA-PSS/SHA-256"
+                  }
+                },
+                "required": [
+                  "scenario",
+                  "keyId",
+                  "signature"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          },
+          "413": {
+            "description": "Превышен размер запроса"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-library/{id}/assign": {
+      "post": {
+        "summary": "Заменить назначения сценария",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "maxItems": 100
+                  },
+                  "confirmed": {
+                    "const": true
+                  },
+                  "expected": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "agentIds",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-scenario-library/{id}/revoke": {
+      "post": {
+        "summary": "Отозвать сценарий навсегда",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmed": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "404": {
+            "description": "Не найдено"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/guest-scenario-library": {
+      "get": {
+        "summary": "Получить назначенные действительные подписанные сценарии",
+        "description": "Токен конкретной станции; требуется политика исследования окон. Клиент проверяет подпись независимо.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "403": {
+            "description": "Политика запрещает операцию"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-graph-library": {
+      "get": {
+        "summary": "Библиотека подписанных сценариев v2",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      },
+      "post": {
+        "summary": "Опубликовать подписанный JSON",
+        "description": "Закрытый ключ не передаётся серверу.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "graph": {
+                    "type": "object",
+                    "properties": {
+                      "schema": {
+                        "const": 2
+                      },
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "dialog": {
+                        "type": "string",
+                        "enum": [
+                          "sound",
+                          "mouse"
+                        ]
+                      },
+                      "entry": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                      },
+                      "nodes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "action",
+                                "condition",
+                                "end"
+                              ]
+                            },
+                            "element": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "tab",
+                                        "button"
+                                      ]
+                                    },
+                                    "name": {
+                                      "type": "string",
+                                      "maxLength": 80
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "name"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "timeoutMs": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 1000,
+                                  "maximum": 15000
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "next": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "onFailure": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "onTimeout": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "whenTrue": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "whenFalse": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9-]{2,47}$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "result": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "success",
+                                    "failure"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "kind"
+                          ]
+                        },
+                        "maxItems": 12
+                      }
+                    },
+                    "required": [
+                      "schema",
+                      "id",
+                      "name",
+                      "dialog",
+                      "entry",
+                      "nodes"
+                    ]
+                  },
+                  "issuedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "keyId": {
+                    "type": "string",
+                    "pattern": "^[A-F0-9]{64}$"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "description": "Base64 RSA-PSS/SHA-256"
+                  }
+                },
+                "required": [
+                  "graph",
+                  "issuedAt",
+                  "expiresAt",
+                  "keyId",
+                  "signature"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          },
+          "413": {
+            "description": "Превышен размер запроса"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-graph-library/{id}/assign": {
+      "post": {
+        "summary": "Заменить назначения сценария",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "maxItems": 100
+                  },
+                  "confirmed": {
+                    "const": true
+                  },
+                  "expected": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "agentIds",
+                  "confirmed",
+                  "expected"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "409": {
+            "description": "Конфликт / устаревшая ревизия"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-graph-library/{id}/revoke": {
+      "post": {
+        "summary": "Отозвать сценарий навсегда",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmed": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "404": {
+            "description": "Не найдено"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/guest-graph-library": {
+      "get": {
+        "summary": "Получить назначенные действительные подписанные сценарии",
+        "description": "Токен конкретной станции; требуется политика исследования окон. Клиент проверяет подпись независимо.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "403": {
+            "description": "Политика запрещает операцию"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/me": {
+      "get": {
+        "summary": "Профиль текущей сессии",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/me/events": {
+      "get": {
+        "summary": "Журнал текущей именованной учётной записи",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/me/password": {
+      "post": {
+        "summary": "Сменить собственный пароль и отозвать сессии",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "currentPassword": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 12,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "currentPassword",
+                  "newPassword"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "429": {
+            "description": "Ограничение частоты или ёмкости"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/{id}/reset-password": {
+      "post": {
+        "summary": "Сбросить пароль и отозвать сессии",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "newPassword": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 12,
+                    "maxLength": 128
+                  },
+                  "confirm": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "newPassword",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "429": {
+            "description": "Ограничение частоты или ёмкости"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/{id}": {
+      "delete": {
+        "summary": "Отключить учётную запись",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "404": {
+            "description": "Не найдено"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/{id}/enable": {
+      "post": {
+        "summary": "Включить учётную запись",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "404": {
+            "description": "Не найдено"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-ideas": {
+      "get": {
+        "summary": "Последние предложения гостей",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-ideas/{id}": {
+      "post": {
+        "summary": "Обновить статус предложения",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "reviewed",
+                      "planned",
+                      "done",
+                      "declined"
+                    ]
+                  },
+                  "confirmed": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "state",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Успешно, без тела"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/guest-ideas": {
+      "post": {
+        "summary": "Отправить подтверждённое предложение",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 1000
+                  },
+                  "confirmed": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "text",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Требуется подходящая авторизация"
+          },
+          "403": {
+            "description": "Политика запрещает операцию"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "429": {
+            "description": "Ограничение частоты или ёмкости"
           }
         }
       }

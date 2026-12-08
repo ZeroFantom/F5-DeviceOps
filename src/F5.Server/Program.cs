@@ -140,8 +140,9 @@ admin.MapPost("/accounts/{id}/reset-password",(HttpContext ctx,string id,AdminAc
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
     if(!accounts.ResetPassword(id,req))return Results.BadRequest(new{error="Проверьте аккаунт, подтверждение и новый пароль (12–128 символов)."});
+    var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
     adminSessions.RevokeAccount(id);
-    events.Audit("admin password reset target="+id+" actor="+(adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
+    events.Audit("admin password reset target="+id+" actor="+actor);
     return Results.NoContent();
 });
 admin.MapDelete("/accounts/{id}",(HttpContext ctx,string id)=>{
@@ -329,7 +330,7 @@ guestScenarioLibrary.Map(admin,agent,store,guestSupport,Bearer);
 new GuestGraphLibrary(dataDir).Map(admin,agent,store,guestSupport,Bearer);
 new GuestScenarioDraftStore(dataDir).Map(admin);
 new GuestGraphDraftStore(dataDir).Map(admin);
-new GuestFeedback(database,dataDir).Map(admin,agent,store,guestSupport,stationGroups,Bearer);
+new GuestFeedback(database).Map(admin,agent,store,guestSupport,stationGroups,Bearer);
 guestTickets.Map(admin,agent,store,guestSupport,Bearer);
 agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim req)=>{
     if(req.Profile!="enhanced")return Results.BadRequest();
