@@ -62,26 +62,57 @@ internal static class DisplayInventory {
         var change=ChangeFields(target);var restore=ChangeFields(old);
         if(Change(screen.Name,ref restore,IntPtr.Zero,2,IntPtr.Zero)!=0||Change(screen.Name,ref change,IntPtr.Zero,2,IntPtr.Zero)!=0)return "unsupported";
         if(!allowed()||Single()!=identity||Current(screen.Name) is not {} before||!Same(before,old))return "cancelled";
+        return PreviewTransaction(
+            ()=>Change(screen.Name,ref change,IntPtr.Zero,0,IntPtr.Zero)==0,
+            ()=>Single()==identity&&Current(screen.Name) is {} after&&Same(after,target),
+            ()=>Single()==identity&&Current(screen.Name) is {} after&&Same(after,old),
+            ()=>Change(screen.Name,ref restore,IntPtr.Zero,0,IntPtr.Zero)==0,
+            allowed,confirm,ready);
+    }
+    // Shared transaction for the real driver and fault-injection tests. A callback may throw.
+    // The rollback path deliberately ignores permission revocation so it can undo its own action.
+    internal static string PreviewTransaction(Func<bool> apply,Func<bool> target,Func<bool> original,Func<bool> restore,Func<bool> allowed,Func<bool> confirm,Action ready){
         bool kept=false;string result="failed";
         try{
-            if(Change(screen.Name,ref change,IntPtr.Zero,0,IntPtr.Zero)==0&&Current(screen.Name) is {} after&&Same(after,target)){
+            if(!allowed())return "cancelled";
+            if(apply()&&target()){
                 ready();
-                if(confirm()&&allowed()&&Single()==identity&&Current(screen.Name) is {} final&&Same(final,target)){kept=true;result="kept";}
+                if(confirm()&&allowed()&&target()){kept=true;result="kept";}
             }
         }catch{/* fall through to rollback */}
         finally{
             if(!kept){
                 try{
-                    // If the hardware changed or a third party already changed the mode, never overwrite it.
-                    if(Single()==identity&&Current(screen.Name) is {} now){
-                        if(Same(now,old))result="restored";
-                        else if(Same(now,target)&&Change(screen.Name,ref restore,IntPtr.Zero,0,IntPtr.Zero)==0&&Current(screen.Name) is {} restored&&Same(restored,old))result="restored";
-                    }
+                    if(original())result="restored";
+                    else if(target()&&restore()&&original())result="restored";
+                    // A missing screen, different topology or externally changed mode is not safe to overwrite.
                 }catch{/* no unverified rollback claim */}
             }
         }
         return result;
     }
+    internal static void PreviewSelfTest(){
+        void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest display rollback contract failed");}
+        int mode=60,restores=0,applies=0;
+        bool Apply(){applies++;mode=144;return true;}
+        bool Restore(){restores++;mode=60;return true;}
+        bool Target()=>mode==144;bool Original()=>mode==60;
+        string Run(Func<bool> confirm,Func<bool>? allowed=null,Action? ready=null)=>PreviewTransaction(Apply,Target,Original,Restore,allowed??(()=>true),confirm,ready??(()=>{}));
+        Assert(Run(()=>false)=="restored"&&mode==60&&restores==1);
+        Assert(Run(()=>throw new IOException("broken confirmation pipe"))=="restored"&&mode==60&&restores==2);
+        Assert(Run(()=>true,ready:()=>throw new IOException("lost parent"))=="restored"&&mode==60&&restores==3);
+        bool permit=true;
+        Assert(Run(()=>{permit=false;return true;},()=>permit)=="restored"&&mode==60&&restores==4);
+        Assert(Run(()=>true)=="kept"&&mode==144&&restores==4);
+        mode=60;
+        Assert(Run(()=>true,()=>false)=="cancelled"&&mode==60&&applies==5);
+        Assert(Run(()=>{mode=120;return false;})=="failed"&&mode==120&&restores==4);
+        mode=60;
+        Assert(PreviewTransaction(()=>{mode=144;return false;},Target,Original,Restore,()=>true,()=>false,()=>{})=="restored"&&mode==60&&restores==5);
+        Assert(PreviewTransaction(Apply,Target,Original,()=>false,()=>true,()=>false,()=>{})=="failed"&&mode==144);
+        Console.WriteLine("PASS: display rollback on timeout, revoked permission, broken pipe, failed apply, and external mode change");
+    }
+
     internal static DisplayMode[] Read(){
         var result=new List<DisplayMode>();
         if(Marshal.SizeOf<Mode>()!=220)return [];

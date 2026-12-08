@@ -64,6 +64,7 @@ internal static class GuestDisplayPreview {
     }
     internal static void SelfTest(){
         if(Parse("0,0,240")!=new Mode(0,0,240)||Parse("1920,1080,0")!=new Mode(1920,1080,0)||Parse("0,0,0")!=null||Parse("0,1080,60")!=null||Parse("1920,1080,999")!=null||Parse("800,600,0")!=null||Parse("1920,1080,60,1")!=null)throw new InvalidOperationException("Guest display preview validation failed");
+        global::DisplayInventory.PreviewSelfTest();
         Console.WriteLine("PASS: bounded guest display preview dimensions and refresh");
     }
 }
