@@ -17,7 +17,10 @@ await call('agents','POST',{name:'WRONG-CLUB',club:'OTHER'},409);
 await call('deployment/enroll','POST',[{machine:'WRONG-PC',name:'WRONG-PC',club:'OTHER'}],409);
 const pc=await call('agents','POST',{name:'INHERITED-CLUB'});
 try{
- const fleet=await call('agents');assert.equal(fleet.find(x=>x.id===pc.id).club,'LAB');
+ const fleet=await call('agents');
+ const network=await call('network-traffic/'+pc.id);assert.equal(network.fresh,false);assert.equal(network.latest,null);
+ const res=await fetch(base+'/api/v1/service/'+pc.id+'/network-traffic',{method:'POST',headers:{Authorization:'Bearer '+pc.serviceToken,'Content-Type':'application/json'},body:JSON.stringify({localIps:['192.168.1.4'],downloadMbps:100,uploadMbps:20,applications:[{name:'steam',downloadMbps:90,uploadMbps:2,routing:false}],applicationState:'estimated'})});assert.equal(res.status,204);
+ const measured=await call('network-traffic/'+pc.id);assert.equal(measured.latest.sample.downloadMbps,100);assert.equal(measured.history.length,1);assert.equal(fleet.find(x=>x.id===pc.id).club,'LAB');
  await call('station-groups','POST',{confirm:true,revision:0,groups:[{id:'a'.repeat(32),name:'Wrong',club:'OTHER',agentIds:[pc.id]}]},400);
 }finally{await call('agents/'+pc.id,'DELETE',undefined,204);}
 assert.equal((await call('server-club')).name,'LAB');

@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-if(args is ["--network-package-self-test"]){F5.Network.ZapretPackageStage.SelfTest();SshManagement.SelfTest();WindowsHealth.SelfTest();WindowsServicing.SelfTest();StorageHealth.SelfTest();BootHealth.SelfTest();GameNetworkDiagnostic.SelfTest();BrowserPolicyRollback.SelfTest();return;}
+if(args is ["--network-package-self-test"]){F5.Network.ZapretPackageStage.SelfTest();SshManagement.SelfTest();WindowsHealth.SelfTest();WindowsServicing.SelfTest();StorageHealth.SelfTest();BootHealth.SelfTest();GameNetworkDiagnostic.SelfTest();BrowserPolicyRollback.SelfTest();NetworkMonitor.SelfTest();return;}
 var builder=Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o=>o.ServiceName="F5DeviceOpsService");
 builder.Services.AddHostedService<Worker>();
@@ -30,6 +30,11 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         // Independent monitoring loop; slow WMI does not block the heartbeat or maintenance.
         async Task Monitor(){try{await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(5,31)),stoppingToken);}catch(OperationCanceledException){return;}while(!stoppingToken.IsCancellationRequested){try{if(Volatile.Read(ref connected)){var sample=await hardwareCollector.Collect(stoppingToken,false);using var result=await Post("hardware",sample);if(result.StatusCode!=HttpStatusCode.TooManyRequests)result.EnsureSuccessStatusCode();}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception e){journal.Add("hardware-failed");log.LogWarning("Hardware monitoring: {Message}",e.Message);}try{await Task.Delay(TimeSpan.FromSeconds(60),stoppingToken);}catch(OperationCanceledException){break;}}}
         var monitoring=Monitor();
+        var network=new NetworkMonitor();
+        using var publicHttp=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(4)};
+        var trace=network.Trace(stoppingToken);
+        async Task MonitorNetwork(){while(!stoppingToken.IsCancellationRequested){try{await Task.Delay(TimeSpan.FromSeconds(10),stoppingToken);if(Volatile.Read(ref connected)){var sample=await network.Collect(publicHttp,stoppingToken);using var result=await Post("network-traffic",sample);if(result.StatusCode!=HttpStatusCode.NotFound&&result.StatusCode!=HttpStatusCode.TooManyRequests)result.EnsureSuccessStatusCode();}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception e){log.LogWarning("Network monitoring: {Message}",e.Message);}}}
+        var networkMonitoring=MonitorNetwork();
         var softwareGate=new SemaphoreSlim(1,1);
         async Task<string> RefreshSoftware(){await softwareGate.WaitAsync(stoppingToken);try{var sample=await SoftwareInventory.Collect();using var response=await Post("software",sample);response.EnsureSuccessStatusCode();journal.Add("software-completed");return "Инвентаризация ПО, лаунчеров и игр отправлена на сервер.";}finally{softwareGate.Release();}}
         async Task SoftwareMonitor(){try{await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(5,60)),stoppingToken);}catch(OperationCanceledException){return;}while(!stoppingToken.IsCancellationRequested){try{if(Volatile.Read(ref connected))await RefreshSoftware();}catch(Exception e) when(!stoppingToken.IsCancellationRequested){journal.Add("software-failed");log.LogWarning("Software inventory: {Message}",e.Message);}catch(OperationCanceledException){return;}try{await Task.Delay(TimeSpan.FromMinutes(Volatile.Read(ref connected)?30:1),stoppingToken);}catch(OperationCanceledException){return;}}}
@@ -70,6 +75,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         operationGate?.Dispose();
         await localBridge;
         await monitoring;
+        await networkMonitoring;
+        await trace;
         await softwareMonitoring;
         await componentLogging;
         await sshRefresh;

@@ -1,0 +1,71 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using Microsoft.Diagnostics.Tracing.Parsers;
+using Microsoft.Diagnostics.Tracing.Session;
+using F5.Shared;
+
+sealed class NetworkMonitor {
+    readonly object gate=new();
+    Dictionary<int,(long Rx,long Tx)> appBytes=new();
+    Dictionary<string,(long Rx,long Tx)> previous=new();
+    long last=Stopwatch.GetTimestamp(),appLast=Stopwatch.GetTimestamp();
+    volatile bool traceReady;
+    string? publicIp;
+    DateTimeOffset nextPublic=DateTimeOffset.MinValue;
+    public static bool Routing(string name)=>new[]{"zapret","winws","winws2","warp","warp-svc","warp-cli","warp-service","cloudflare-warp","fixnet","fixnet-service","goodbyedpi","nfqws"}.Contains(name.ToLowerInvariant());
+    static double Rate(long bytes,double seconds)=>Math.Round(Math.Max(0,bytes)*8d/Math.Max(.001,seconds)/1_000_000,3);
+    void Count(int pid,int size,bool rx){
+        if(size<=0)return;
+        lock(gate){if(!appBytes.ContainsKey(pid)&&appBytes.Count>=4096)pid=-1;var a=appBytes.GetValueOrDefault(pid);appBytes[pid]=rx?(a.Rx+size,a.Tx):(a.Rx,a.Tx+size);}
+    }
+    public Task Trace(CancellationToken ct)=>Task.Run(()=>{
+        if(!OperatingSystem.IsWindows()||ct.IsCancellationRequested)return;
+        try{
+            using var session=new TraceEventSession("F5-DeviceOps-Network-"+Environment.ProcessId);
+            session.StopOnDispose=true;
+            var k=session.Source.Kernel;
+            k.TcpIpSend+=e=>Count(e.ProcessID,e.size,false);k.TcpIpRecv+=e=>Count(e.ProcessID,e.size,true);
+            k.UdpIpSend+=e=>Count(e.ProcessID,e.size,false);k.UdpIpRecv+=e=>Count(e.ProcessID,e.size,true);
+            k.TcpIpSendIPV6+=e=>Count(e.ProcessID,e.size,false);k.TcpIpRecvIPV6+=e=>Count(e.ProcessID,e.size,true);
+            k.UdpIpSendIPV6+=e=>Count(e.ProcessID,e.size,false);k.UdpIpRecvIPV6+=e=>Count(e.ProcessID,e.size,true);
+            using var stop=ct.Register(()=>{try{session.Stop();}catch{}});
+            session.EnableKernelProvider(KernelTraceEventParser.Keywords.NetworkTCPIP);
+            traceReady=true;session.Source.Process();
+        }catch(Exception){}
+        finally{traceReady=false;}
+    },CancellationToken.None);
+    static bool Physical(NetworkInterface n){
+        if(n.OperationalStatus!=OperationalStatus.Up||n.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.Wireless80211))return false;
+        var name=(n.Name+" "+n.Description).ToLowerInvariant();
+        return !new[]{"virtual","hyper-v","vpn","warp","wintun","wireguard","tap-","tunnel","loopback","vmware","virtualbox","vethernet"}.Any(name.Contains);
+    }
+    static string AppName(int pid){if(pid<=0)return "Не определено";try{using var p=Process.GetProcessById(pid);var n=p.ProcessName;return n.Length>80?n[..80]:n;}catch{return "Не определено";}}
+    public async Task<NetworkSample> Collect(HttpClient publicHttp,CancellationToken ct){
+        var now=Stopwatch.GetTimestamp();var seconds=Stopwatch.GetElapsedTime(last,now).TotalSeconds;last=now;
+        var next=new Dictionary<string,(long Rx,long Tx)>();var ips=new HashSet<string>();long rx=0,tx=0;int matched=0;
+        foreach(var n in NetworkInterface.GetAllNetworkInterfaces().Where(Physical)){
+            try{
+                foreach(var a in n.GetIPProperties().UnicastAddresses){if(a.Address.AddressFamily==AddressFamily.InterNetwork&&!IPAddress.IsLoopback(a.Address))ips.Add(a.Address.ToString());}
+                var s=n.GetIPStatistics();next[n.Id]=(s.BytesReceived,s.BytesSent);
+                if(previous.TryGetValue(n.Id,out var old)&&s.BytesReceived>=old.Rx&&s.BytesSent>=old.Tx){rx+=s.BytesReceived-old.Rx;tx+=s.BytesSent-old.Tx;matched++;}
+            }catch(NetworkInformationException){}
+        }
+        var valid=matched>0&&matched==next.Count&&matched==previous.Count&&seconds>=1&&seconds<=120;previous=next;
+        Dictionary<int,(long Rx,long Tx)> counts;double elapsed;
+        lock(gate){counts=appBytes;appBytes=new();elapsed=Stopwatch.GetElapsedTime(appLast,now).TotalSeconds;appLast=now;}
+        var apps=traceReady&&elapsed>=1&&elapsed<=120?counts.GroupBy(x=>AppName(x.Key),StringComparer.OrdinalIgnoreCase).Select(g=>new NetworkApplication(g.Key,Rate(g.Sum(x=>x.Value.Rx),elapsed),Rate(g.Sum(x=>x.Value.Tx),elapsed),Routing(g.Key))).OrderByDescending(a=>a.DownloadMbps+a.UploadMbps).Take(30).ToArray():[];
+        if(DateTimeOffset.UtcNow>=nextPublic){
+            nextPublic=DateTimeOffset.UtcNow.AddMinutes(15);
+            publicIp=null;
+            if(!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_PUBLIC_IP"),"false",StringComparison.OrdinalIgnoreCase)){
+                try{using var response=await publicHttp.GetAsync("https://api64.ipify.org?format=json",ct);if(response.IsSuccessStatusCode){var value=await response.Content.ReadFromJsonAsync<PublicResult>(cancellationToken:ct);if(IPAddress.TryParse(value?.ip,out var ip)&&!IPAddress.IsLoopback(ip))publicIp=ip.ToString();}}catch(Exception) when(!ct.IsCancellationRequested){}
+            }
+        }
+        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,traceReady?"estimated":"unavailable",publicIp);
+    }
+    sealed record PublicResult(string ip);
+    internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||Routing("steam"))throw new InvalidOperationException("Network rates");}
+}

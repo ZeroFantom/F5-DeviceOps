@@ -1,0 +1,43 @@
+using System.Net;
+using System.Text.Json;
+using F5.Shared;
+sealed class NetworkTrafficStore {
+    readonly object gate=new();
+    readonly Dictionary<string,Entry> latest=new(StringComparer.Ordinal);
+    readonly Dictionary<string,Queue<Point>> history=new(StringComparer.Ordinal);
+    readonly Dictionary<string,(DateTimeOffset At,string? Country,string? Region)> geo=new(StringComparer.Ordinal);
+    readonly HashSet<string> resolving=new(StringComparer.Ordinal);
+    readonly HttpClient client=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(5)};
+    public record Point(DateTimeOffset At,double? DownloadMbps,double? UploadMbps);
+    public record Entry(DateTimeOffset At,string? ObservedIp,NetworkSample Sample);
+    public record Station(string Id,string Name,bool Fresh,Entry? Latest,Point[] History,string? Country,string? Region);
+    static bool Speed(double? n)=>n==null||double.IsFinite(n.Value)&&n>=0&&n<=1_000_000;
+    static bool Ip(string? s)=>s!=null&&s.Length<=64&&IPAddress.TryParse(s,out _);
+    static bool Public(string? s){if(!IPAddress.TryParse(s,out var a)||IPAddress.IsLoopback(a))return false;var b=a.GetAddressBytes();return a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork?b[0]!=0&&b[0]!=10&&b[0]!=127&&b[0]<224&&!(b[0]==169&&b[1]==254)&&!(b[0]==172&&b[1]>=16&&b[1]<=31)&&!(b[0]==192&&b[1]==168)&&!(b[0]==100&&b[1]>=64&&b[1]<=127):!a.IsIPv6LinkLocal&&!a.IsIPv6SiteLocal&&!a.IsIPv6Multicast&&!a.IsIPv4MappedToIPv6&&(b[0]&0xe0)==0x20;}
+    static bool Label(string? s)=>s==null||s.Length<=100&&!s.Any(char.IsControl);
+    public static bool Valid(NetworkSample s)=>s.LocalIps is {Length:<=16}&&s.LocalIps.All(Ip)&&s.Applications is {Length:<=30}&&s.Applications.All(a=>a!=null&&a.Name is {Length:>0 and <=80}&&!a.Name.Any(char.IsControl)&&Speed(a.DownloadMbps)&&Speed(a.UploadMbps))&&Speed(s.DownloadMbps)&&Speed(s.UploadMbps)&&s.ApplicationState is "estimated" or "unavailable"&&(s.PublicIp==null||Public(s.PublicIp));
+    public bool Append(string id,IPAddress? source,NetworkSample sample){
+        var now=DateTimeOffset.UtcNow;
+        lock(gate){
+            if(latest.TryGetValue(id,out var before)&&now-before.At<TimeSpan.FromSeconds(5))return false;
+            if(!history.TryGetValue(id,out var q))history[id]=q=new();
+            latest[id]=new(now,source?.MapToIPv4().ToString(),sample);
+            q.Enqueue(new(now,sample.DownloadMbps,sample.UploadMbps));while(q.Count>1440||q.TryPeek(out var p)&&now-p.At>TimeSpan.FromHours(4))q.Dequeue();
+            if(sample.PublicIp is {} ip&&!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_GEO"),"false",StringComparison.OrdinalIgnoreCase)&&(!geo.TryGetValue(ip,out var g)||now-g.At>TimeSpan.FromHours(12))&&resolving.Count<8&&resolving.Add(ip))_ = Resolve(ip);
+            return true;
+        }
+    }
+    async Task Resolve(string ip){
+        string? country=null,region=null;
+        try{using var resp=await client.GetAsync("https://ipapi.co/"+Uri.EscapeDataString(ip)+"/json/");if(resp.IsSuccessStatusCode){using var json=JsonDocument.Parse(await resp.Content.ReadAsStringAsync());var x=json.RootElement;country=x.TryGetProperty("country_name",out var c)?c.GetString():null;region=x.TryGetProperty("region",out var g)?g.GetString():null;if(!Label(country))country=null;if(!Label(region))region=null;}}
+        catch{}finally{lock(gate){if(geo.Count>=1024)geo.Remove(geo.OrderBy(x=>x.Value.At).First().Key);geo[ip]=(DateTimeOffset.UtcNow,country,region);resolving.Remove(ip);}}
+    }
+    public Station Read(AgentView a,bool detailed){
+        lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;var g=e?.Sample.PublicIp is {} ip&&geo.TryGetValue(ip,out var v)?v:default;
+            if(!detailed&&e!=null)e=e with{Sample=e.Sample with{Applications=[]}};
+            return new(a.Id,a.Name,e!=null&&now-e.At<=TimeSpan.FromSeconds(45),e,detailed&&history.TryGetValue(a.Id,out var q)?q.Where(p=>now-p.At<=TimeSpan.FromHours(4)).ToArray():[],g.Country,g.Region);
+        }
+    }
+    public void Remove(string id){lock(gate){latest.Remove(id);history.Remove(id);}}
+    internal static void SelfTest(){var s=new NetworkSample(["192.168.1.2"],125,25,[new("steam",100,5,false)],"estimated");if(!Valid(s)||Valid(s with{DownloadMbps=-1})||Valid(s with{LocalIps=["not-ip"]})||Valid(s with{PublicIp="192.168.1.1"}))throw new InvalidOperationException("Network contract");}
+}
