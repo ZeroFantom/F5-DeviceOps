@@ -12,8 +12,11 @@ internal sealed class GuestModel {
     bool prepared,mayBeLoaded;
     GuestProfile? loadedProfile;
     AiInference? lastInference;
+    AiPreparation? preparationReport;
+    static long RequiredVram(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?6144:10240;
+    static string? DownloadFor(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?"Qwen/Qwen2.5-3B-Instruct-GGUF@q4_k_m":p.Model==AiResourceProfiles.Enhanced.Model?"Qwen/Qwen2.5-7B-Instruct-GGUF@q4_k_m":null;
     readonly object metricsGate=new();readonly Queue<AiInference> recent=new();
-    static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
+    static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model==AiResourceProfiles.Balanced.Model?"balanced":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
     internal bool Prepared=>prepared;
     internal bool MayBeLoaded=>mayBeLoaded;
     static string? Cli(){var p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".lmstudio","bin","lms.exe");return File.Exists(p)?p:null;}
@@ -49,7 +52,7 @@ internal sealed class GuestModel {
         JsonValueKind.Object=>element.EnumerateObject().Any(x=>HasIdentifier(x.Value)),
         _=>false};
     internal async Task<AiRuntime> Observe(bool enabled,bool busy,CancellationToken ct){
-        AiRuntime Report(string state,string? profile=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray());}
+        AiRuntime Report(string state,string? profile=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray(),preparationReport);}
         if(busy||!await gate.WaitAsync(0,ct))return Report("busy");
         try{
             if(!enabled&&!mayBeLoaded)return Report("disabled");
@@ -72,20 +75,22 @@ internal sealed class GuestModel {
         if(GuestResources.GameRunning())return GuestProfile.Game;
         // Do not count this model’s own VRAM allocation as a new allocation on every question.
         if(loadedProfile is {} existing&&existing.Model==profile.Model&&existing.Context==profile.Context&&!profile.MustStop(GuestResources.FreeRamMiB())&&await Loaded(ct))return existing;
-        if(GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<10240||Cli()==null){status("Повышенный профиль недоступен · стандартный");return GuestProfile.Desktop;}
-        try{var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using var json=JsonDocument.Parse(list);var key=FindEnhancedKey(json.RootElement);if(key!=null)return profile with{LoadKey=key};}
+        if(GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<RequiredVram(profile)||Cli()==null){status("Повышенный профиль недоступен · стандартный");return GuestProfile.Desktop;}
+        try{var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using var json=JsonDocument.Parse(list);var key=FindModelKey(json.RootElement,profile.Model);if(key!=null)return profile with{LoadKey=key};}
         catch(OperationCanceledException){throw;}catch{}
         status("Повышенная модель не подготовлена · стандартный профиль");return GuestProfile.Desktop;
     }
     // Select only the exact quantized model from lms ls, never a partial name or arbitrary path.
-    internal static string? FindEnhancedKey(JsonElement root){
+    internal static string? FindEnhancedKey(JsonElement root)=>FindModelKey(root,AiResourceProfiles.Enhanced.Model);
+    internal static string? FindModelKey(JsonElement root,string model){
+        if(model!=AiResourceProfiles.Balanced.Model&&model!=AiResourceProfiles.Enhanced.Model)return null;
         if(root.ValueKind!=JsonValueKind.Array)return null;
         var keys=new List<string>();
         foreach(var e in root.EnumerateArray()){
             if(e.ValueKind!=JsonValueKind.Object||!e.TryGetProperty("modelKey",out var key)||key.ValueKind!=JsonValueKind.String||!e.TryGetProperty("path",out var path)||path.ValueKind!=JsonValueKind.String)continue;
             var k=key.GetString();var p=path.GetString()??"";
-            if(k is null||!(k.Equals("qwen2.5-7b-instruct@q4_k_m",StringComparison.OrdinalIgnoreCase)||k.Equals("qwen2.5-7b-instruct",StringComparison.OrdinalIgnoreCase)))continue;
-            if(!Regex.IsMatch(p,@"(?:^|[/\\])Qwen2\.5-7B-Instruct-Q4_K_M(?:-00001-of-0000[2-9])?\.gguf$",RegexOptions.IgnoreCase))continue;
+            if(k is null||!(k.Equals(model+"@q4_k_m",StringComparison.OrdinalIgnoreCase)||k.Equals(model,StringComparison.OrdinalIgnoreCase)))continue;
+            if(!Regex.IsMatch(p,@"(?:^|[/\\])"+Regex.Escape(model)+@"-Q4_K_M(?:-00001-of-0000[2-9])?\.gguf$",RegexOptions.IgnoreCase))continue;
             keys.Add(k);
         }
         // A base key with any other quantization is ambiguous; reject it instead of letting CLI prompt.
@@ -93,7 +98,34 @@ internal sealed class GuestModel {
         if(root.EnumerateArray().Count(e=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty("modelKey",out var key)&&key.ValueKind==JsonValueKind.String&&string.Equals(key.GetString(),keys[0],StringComparison.OrdinalIgnoreCase))!=1)return null;
         return keys[0];
     }
+    // The configured LM Studio directory may be customized. Require reserve on every local fixed volume,
+    // fail closed if a volume cannot be inspected; this is a conservative proxy, not a proof for network stores.
+    static bool DiskReserve(GuestProfile p){
+        try{var drives=DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed).ToArray();
+            long reserve=(p.Model==AiResourceProfiles.Enhanced.Model?12L:8L)*1073741824;
+            return drives.Length>0&&drives.All(d=>d.IsReady&&d.AvailableFreeSpace>=reserve);
+        }catch{return false;}
+    }
+    void Preparation(GuestProfile p,string state){lock(metricsGate)preparationReport=new(DateTimeOffset.UtcNow,ProfileKey(p),state);}
+    internal async Task<bool> PrepareExtra(GuestProfile p,CancellationToken ct){
+        var download=DownloadFor(p);if(download==null)return false;
+        Preparation(p,"checking");
+        await gate.WaitAsync(ct);
+        try{
+            if(Cli()==null||!prepared||mayBeLoaded||GuestResources.GameRunning()||GuestResources.FreeRamMiB()<p.MinimumRamMiB){Preparation(p,"blocked");return false;}
+            var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using(var json=JsonDocument.Parse(list))if(FindModelKey(json.RootElement,p.Model)!=null){Preparation(p,"ready");return true;}
+            if(!DiskReserve(p)||await GuestResources.FreeVramMiB(ct)<RequiredVram(p)||GuestResources.GameRunning()||await Loaded(ct)){Preparation(p,"blocked");return false;}
+            ct.ThrowIfCancellationRequested();Preparation(p,"downloading");
+            await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+            var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
+            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":"failed");return ready;
+        }catch(OperationCanceledException){Preparation(p,"cancelled");throw;}
+        catch{Preparation(p,"failed");return false;}
+        finally{gate.Release();}
+    }
     internal static void AdaptiveSelfTest(){
+        using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
+        if(FindModelKey(balanced.RootElement,AiResourceProfiles.Balanced.Model)!="qwen2.5-3b-instruct"||FindEnhancedKey(balanced.RootElement)!=null||DownloadFor(GuestProfile.Game)!=null)throw new Exception("Balanced model catalog failed");
         using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
         using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
         using var ambiguous=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q4_k_m.gguf"},{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q8_0.gguf"}]""");
@@ -114,7 +146,7 @@ internal sealed class GuestModel {
             if(!already){
                 if(!profile.CanLoad(GuestResources.FreeRamMiB()))throw new IOException("Недостаточно свободной оперативной памяти.");
                 var freeVram=profile.Gaming?0:await GuestResources.FreeVramMiB(ct);
-                if(profile.Model!=Name&&(GuestResources.GameRunning()||freeVram<10240))throw new IOException("Повышенный профиль больше не безопасен; повторите запрос.");
+                if(profile.Model!=Name&&(GuestResources.GameRunning()||freeVram<RequiredVram(profile)))throw new IOException("Повышенный профиль больше не безопасен; повторите запрос.");
                 var gpu=profile.Gaming?"off":profile.Gpu(freeVram);
                 ct.ThrowIfCancellationRequested();mayBeLoaded=true;
                 await Lms(["load",profile.Model==Name?Name:profile.LoadKey??throw new InvalidOperationException("Не подтверждён локальный ключ модели"),"--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);

@@ -13,6 +13,7 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
         if(!AiResourceProfiles.Valid(policy))return Desktop;
         return policy!.Key switch{
             "economy"=>new("Economy",policy.Context,policy.Output,2,30,5120,3584,240,false,policy.Model,policy.Input),
+            "balanced"=>new("Balanced",policy.Context,policy.Output,9,60,8192,5120,650,false,policy.Model,policy.Input),
             "enhanced"=>new("Enhanced",policy.Context,policy.Output,12,60,12288,8192,800,false,policy.Model,policy.Input),
             _=>Desktop with{Input=policy.Input}
         };
@@ -38,6 +39,7 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
         Assert(Desktop.Fit("sys","question",Enumerable.Repeat("фрагмент",10)).Length==6);
         Assert(Game.Fit("sys","question",[new string('я',3000)]).Length==0);
         Assert(Select(false,AiResourceProfiles.Enhanced).Model==AiResourceProfiles.Enhanced.Model&&Select(false,AiResourceProfiles.Enhanced).Context==8192&&Select(true,AiResourceProfiles.Enhanced)==Game);
+        Assert(Select(false,AiResourceProfiles.Balanced).Context==6144&&Select(false,AiResourceProfiles.Balanced).Model==AiResourceProfiles.Balanced.Model);
         Assert(Select(false,AiResourceProfiles.Economy).Output==128&&Select(false,AiResourceProfiles.Economy with{Context=99999})==Desktop);
         GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");

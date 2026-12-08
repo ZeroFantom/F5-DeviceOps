@@ -68,6 +68,11 @@ try{
  await call(ai,'POST',key,{confirm:true,expected:'enhanced'},409);
  const changed=await call(ai,'POST',key,{confirm:true,automatic:false});assert.equal(changed.state.automatic,false);
  assert.equal((await call(ai)).state.automatic,false);
+ assert.equal((await call(ai)).state.autoDownload,false);
+ await call(ai,'POST',pc.token,{confirm:true,autoDownload:true},401);
+ await call(ai,'POST',key,{confirm:false,autoDownload:true},400);
+ assert.equal((await call(ai,'POST',key,{confirm:true,autoDownload:true})).state.autoDownload,true);
+ assert.equal((await call(ai)).state.autoDownload,true);
  const runtime={at:new Date().toISOString(),state:'loaded',profile:'standard',last:{at:new Date(Date.now()-1000).toISOString(),profile:'standard',promptTokens:120,completionTokens:50,durationMs:2500}};
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,profile:'arbitrary'}}},400);
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,last:{...runtime.last,completionTokens:-1}}}},400);
@@ -82,5 +87,8 @@ try{
  assert.equal((await call(ai)).runtime.state,'unloaded');
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{at:new Date(Date.now()-180000).toISOString(),state:'unloaded'}}});
  assert.equal((await call(ai)).runtime,null);
+ const prep={at:new Date().toISOString(),state:'unloaded',preparation:{at:new Date().toISOString(),profile:'balanced',state:'ready'}};prep.preparation.at=prep.at;
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:prep}});assert.equal((await call(ai)).runtime.preparation.profile,'balanced');
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...prep,preparation:{...prep.preparation,state:'arbitrary'}}}},400);
  console.log('PASS: adaptive AI policy authorization, persistence, runtime and aggregate inference telemetry');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

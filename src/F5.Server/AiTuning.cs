@@ -1,5 +1,5 @@
 using F5.Shared;
-internal sealed record AiTuningState(AiResourceProfile Profile,bool Automatic=true,DateTimeOffset? ReviewedAt=null);
+internal sealed record AiTuningState(AiResourceProfile Profile,bool Automatic=true,DateTimeOffset? ReviewedAt=null,bool AutoDownload=false);
 internal sealed record AiRecommendation(AiResourceProfile? Profile,string Reason,int Samples);
 internal sealed record AiTuningView(AiTuningState State,AiRecommendation Recommendation,AiRuntime? Runtime=null,AiPerformanceSummary[]? Performance=null,AiInference[]? History=null);
 internal sealed class AiTuning(Database database,HardwareStore hardware){
@@ -9,18 +9,19 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
     static AiTuningState Default()=>new(AiResourceProfiles.Standard);
     AiTuningState Read(string id){using var c=database.Open();return EquipmentHistory.Read<AiTuningState>(c,null,Key(id))??Default();}
     internal AiResourceProfile Current(string id)=>Read(id).Profile;
+    internal GuestState Policy(string id,GuestState guest){var state=Read(id);return guest with{AiProfile=state.Profile,AiAutoDownload=guest.Enabled&&state.AutoDownload};}
         static AiRuntime? Runtime(AgentView pc,DateTimeOffset now)=>pc.Online&&pc.Snapshot?.Ai is {} r&&r.At<=now.AddMinutes(1)&&now-r.At<=TimeSpan.FromSeconds(90)&&AiRuntimePolicy.Valid(r,now)?r:null;
     internal AiTuningView View(AgentView pc){
         var now=DateTimeOffset.UtcNow;var history=performance.Read(pc.Id,now);
         return new(Read(pc.Id),Adjust(Recommend(hardware.Read(pc.Id),pc.ServiceOnline,now),history,now),Runtime(pc,now),AiPerformance.Summarize(history),history.TakeLast(30).Reverse().ToArray());
     }
     internal static AiRecommendation Adjust(AiRecommendation recommendation,AiInference[] history,DateTimeOffset now){
-        if(recommendation.Profile?.Key!="enhanced")return recommendation;
+        if(recommendation.Profile?.Key is not ("balanced" or "enhanced"))return recommendation;
         // Only compare actual 7B responses with enough tokens, excluding gaming and tiny replies.
-        var observed=history.Where(x=>x.Profile=="enhanced"&&x.At>=now.AddHours(-72)&&x.At<=now&&AiRuntimePolicy.Comparable(x)).TakeLast(30).ToArray();
+        var observed=history.Where(x=>x.Profile==recommendation.Profile.Key&&x.At>=now.AddHours(-72)&&x.At<=now&&AiRuntimePolicy.Comparable(x)).TakeLast(30).ToArray();
         if(observed.Length<5)return recommendation;
         var slow=observed.Count(x=>AiRuntimePolicy.Rate(x)<8&&x.DurationMs>=8000);
-        if(slow>=Math.Ceiling(observed.Length*.6))return new(AiResourceProfiles.Standard,"Повышенный профиль: "+slow+" из "+observed.Length+" ответов медленнее 8 токен/с и не быстрее 8 с; рекомендуется стандартный",recommendation.Samples);
+        if(slow>=Math.Ceiling(observed.Length*.6))return new(AiResourceProfiles.Standard,"Профиль "+recommendation.Profile.Key+": "+slow+" из "+observed.Length+" ответов медленнее 8 токен/с и не быстрее 8 с; рекомендуется стандартный",recommendation.Samples);
         return recommendation;
     }
     static double Percentile(IEnumerable<double> values){var sorted=values.Order().ToArray();return sorted[(int)Math.Ceiling(sorted.Length*.9)-1];}
@@ -36,6 +37,7 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         if(cpu>=80||gpu>=85||memory>=80)return new(AiResourceProfiles.Economy,"P90 нагрузки за сутки высок",points.Length);
         var g=s.Gpus[0];var free=g.TotalMiB-g.UsedMiB;
         if(s.RamTotal>=32L*1024*1024*1024&&ram>=12288&&free>=10240&&cpu<=45&&gpu<=45&&memory<=55&&s.CpuLoad<=45&&g.Load<=45)return new(AiResourceProfiles.Enhanced,"Есть запас RAM/VRAM, P90 нагрузки низок; 7B требуется установить заранее",points.Length);
+        if(s.RamTotal>=16L*1073741824&&ram>=8192&&free>=6144&&cpu<=60&&gpu<=60&&memory<=65&&s.CpuLoad<=60&&g.Load<=60)return new(AiResourceProfiles.Balanced,"Достаточный запас для Qwen 3B Q4_K_M",points.Length);
         return new(AiResourceProfiles.Standard,"Умеренная нагрузка; стандартный профиль",points.Length);
     }
     internal AiTuningView Change(AgentView pc,AiTuningRequest req){
@@ -43,9 +45,9 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         using var c=database.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",pc.Id)))if(check.ExecuteScalar()==null)throw new InvalidDataException("ПК удалён");
         var old=EquipmentHistory.Read<AiTuningState>(c,t,Key(pc.Id))??Default();
-        if(req.Automatic==null&&req.Expected==null)throw new InvalidDataException("Нет изменения");
+        if(req.Automatic==null&&req.Expected==null&&req.AutoDownload==null)throw new InvalidDataException("Нет изменения");
         if(req.Expected!=null&&(rec.Profile==null||rec.Profile.Key!=req.Expected))throw new InvalidDataException("Рекомендация изменилась или данные устарели");
-        var next=old with{Automatic=req.Automatic??old.Automatic,Profile=req.Expected!=null?rec.Profile!:old.Profile,ReviewedAt=req.Expected!=null?DateTimeOffset.UtcNow:old.ReviewedAt};
+        var next=old with{Automatic=req.Automatic??old.Automatic,AutoDownload=req.AutoDownload??old.AutoDownload,Profile=req.Expected!=null?rec.Profile!:old.Profile,ReviewedAt=req.Expected!=null?DateTimeOffset.UtcNow:old.ReviewedAt};
         Database.Put(c,t,"settings",Key(pc.Id),Database.Json(next));t.Commit();return View(pc);
     }
     internal static bool Due(AiTuningState state,DateTimeOffset now)=>state.Automatic&&(state.ReviewedAt==null||now-state.ReviewedAt>=TimeSpan.FromHours(72));
@@ -64,6 +66,7 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         var points=Enumerable.Range(0,480).Select(i=>new HardwarePoint(now.AddMinutes(-i),10,null,30,10,50)).ToArray();
         var view=new HardwareView(new(now,sample),points);
         var state=new AiTuningState(AiResourceProfiles.Standard,true,now);
+        if(Recommend(view with{Latest=new(now,sample with{RamTotal=16L*1073741824,RamFree=10L*1073741824})},true,now).Profile!=AiResourceProfiles.Balanced)throw new Exception("Balanced profile recommendation failed");
         var inference=new AiInference(now,"standard",120,50,2500);
         var slow=Enumerable.Range(1,5).Select(i=>new AiInference(now.AddMinutes(-i),"enhanced",500,64,10000)).ToArray();var candidate=Recommend(view,true,now);
         if(Adjust(candidate,slow,now).Profile!=AiResourceProfiles.Standard||Adjust(candidate,slow.Take(4).ToArray(),now).Profile!=AiResourceProfiles.Enhanced||Adjust(candidate,slow.Select(x=>x with{Profile="gaming"}).ToArray(),now).Profile!=AiResourceProfiles.Enhanced)throw new Exception("AI performance guard failed");var runtime=new AiRuntime(now,"loaded","standard",inference);

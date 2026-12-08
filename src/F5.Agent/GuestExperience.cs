@@ -34,6 +34,7 @@ internal sealed class GuestExperience {
     CancellationTokenSource? active,preparation;
     GuestProfile profile=GuestProfile.Game;
     AiResourceProfile? resourcePolicy;
+    bool autoDownload,extraPreparing;DateTimeOffset nextExtraCheck;CancellationTokenSource? extraCancel;
     DateTimeOffset nextProfileCheck,nextMemoryCheck,nextUnloadRetry;
     Task<bool>? profileProbe;
     DateTimeOffset lastGameSeen=DateTimeOffset.UtcNow;
@@ -61,9 +62,11 @@ internal sealed class GuestExperience {
     static bool DesktopForeground(){if(!OperatingSystem.IsWindows())return false;var h=GetForegroundWindow();if(h==IntPtr.Zero)return false;var b=new StringBuilder(128);GetClassName(h,b,b.Capacity);return b.ToString() is "Progman" or "WorkerW";}
     public async Task Apply(GuestState? state){
         if(stopping||state==null)return;
-        resourcePolicy=AiResourceProfiles.Valid(state.AiProfile)?state.AiProfile:null;
+        var nextPolicy=AiResourceProfiles.Valid(state.AiProfile)?state.AiProfile:null;
+        if(resourcePolicy!=nextPolicy||autoDownload!=state.AiAutoDownload){extraCancel?.Cancel();nextExtraCheck=DateTimeOffset.MinValue;}
+        resourcePolicy=nextPolicy;autoDownload=state.Enabled&&state.AiAutoDownload;
         policyAt=DateTimeOffset.UtcNow;networkTools=state.Enabled&&state.NetworkTools;if(pendingAction is {} a&&GuestMcp.Network(a.Name)&&!networkTools)ClearAction();
-        if(enabled!=state.Enabled){enabled=state.Enabled;if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
+        if(enabled!=state.Enabled){enabled=state.Enabled;if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         foreach(var n in state.Notices??[]){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){if(notice!=null)continue;if(n.Kind is not ("center" or "toast"))continue;ShowNotice(n);shown.Add(n.Id);if(shown.Count>500)shown.Clear();}
             try{using var r=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(n.Id));}catch{}
         }
@@ -71,10 +74,11 @@ internal sealed class GuestExperience {
     void DesktopTick(){
         if(!enabled||stopping)return;
         var onDesktop=DesktopForeground()||widget?.IsActive==true;
-        if(!onDesktop){ClearAction();preparation?.Cancel();if(widget?.IsVisible==true){widget.Hide();expanded=false;_ = Suspend();}else if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}return;}
+        if(!onDesktop){extraCancel?.Cancel();ClearAction();preparation?.Cancel();if(widget?.IsVisible==true){widget.Hide();expanded=false;_ = Suspend();}else if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}return;}
         var now=DateTimeOffset.UtcNow;
+        if(extraPreparing&&(!autoDownload||!canAct()||expanded||!IdleForDownload()||now-policyAt>TimeSpan.FromSeconds(30)))extraCancel?.Cancel();
         if(profileProbe is {IsCompletedSuccessfully:true}){
-            bool game=profileProbe.Result;profileProbe=null;if(game)lastGameSeen=now;
+            bool game=profileProbe.Result;profileProbe=null;if(game){lastGameSeen=now;extraCancel?.Cancel();}
             // Keep the cheaper profile for 10 seconds after the last known game exits.
             var next=GuestProfile.Select(game||now-lastGameSeen<TimeSpan.FromSeconds(10),resourcePolicy);
             if(!next.Gaming&&(working||preparing||unloading))next=profile;
@@ -85,6 +89,14 @@ internal sealed class GuestExperience {
         if(widget==null)widget=WindowBase(64,64);
         if(!widget.IsVisible){Render(false);widget.Show();Place(widget);}
         if(!profile.Gaming&&!attempted&&!preparing){attempted=true;_ = Prepare();}
+        if(autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
+    }
+    [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Tick;}
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] static extern bool GetLastInputInfo(ref LastInput data);
+    static bool IdleForDownload(){var data=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};return GetLastInputInfo(ref data)&&unchecked((uint)Environment.TickCount-data.Tick)>=300000;}
+    async Task PrepareExtra(){
+        if(extraPreparing)return;extraPreparing=true;preparing=true;extraCancel=new();UpdateButtons();
+        try{await model.PrepareExtra(profile,extraCancel.Token);}catch(OperationCanceledException){nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}finally{extraCancel.Dispose();extraCancel=null;extraPreparing=false;preparing=false;UpdateButtons();}
     }
     async Task Prepare(){preparing=true;preparation=new();UpdateButtons();try{Set("Подготовка локальной поддержки…");await model.Prepare(Set,preparation.Token);await RefreshKnowledge();}catch(OperationCanceledException){attempted=false;Set("Подготовка приостановлена");}catch(Exception){Set("Подготовка не завершена · повторите в чате или обратитесь к администратору");}finally{preparing=false;preparation.Dispose();preparation=null;UpdateButtons();}}
     void Render(bool open){
@@ -137,5 +149,5 @@ internal sealed class GuestExperience {
         deadline.Start();
         async Task Release(){await Task.Delay(5000);if(!ReferenceEquals(notice,w))return;released=true;close.IsEnabled=true;hint.Text="Щёлкните вне окна, чтобы закрыть";w.Content=null;overlay.Children.Clear();w.Content=card;w.WindowState=WindowState.Normal;w.Width=540;w.Height=300;Place(w,center:true);}
     }
-    public async Task Stop(){stopping=true;desktopTimer.Stop();preparation?.Cancel();widget?.Close();notice?.Close();await Suspend();}
+    public async Task Stop(){stopping=true;desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();notice?.Close();await Suspend();}
 }
