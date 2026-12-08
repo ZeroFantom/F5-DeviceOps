@@ -7,7 +7,7 @@ async function req(path,method='GET',body,token=key,status=200){
 }
 const {publicKey}=generateKeyPairSync('rsa',{modulusLength:3072});const jwk=publicKey.export({format:'jwk'});const b64=x=>Buffer.from(x,'base64url').toString('base64');
 const blob=Buffer.alloc(51);blob.writeUInt32BE(11,0);blob.write('ssh-ed25519',4);blob.writeUInt32BE(32,15);randomBytes(32).copy(blob,19);
-const d={club:'LAB-BOOTSTRAP',agentUser:'gamer',releasePublicKey:'<RSAKeyValue><Modulus>'+b64(jwk.n)+'</Modulus><Exponent>'+b64(jwk.e)+'</Exponent></RSAKeyValue>',ssh:{adminUser:'admin',publicKey:'ssh-ed25519 '+blob.toString('base64'),allowPreviewMsi:true}};
+const d={club:'LAB',agentUser:'gamer',releasePublicKey:'<RSAKeyValue><Modulus>'+b64(jwk.n)+'</Modulus><Exponent>'+b64(jwk.e)+'</Exponent></RSAKeyValue>',ssh:{adminUser:'admin',publicKey:'ssh-ed25519 '+blob.toString('base64'),allowPreviewMsi:true}};
 await req('/api/v1/admin/bootstrap','GET',undefined,'bad',401);
 await req('/api/v1/admin/bootstrap/defaults','POST',d,'bad',401);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,agentUser:'admin'},key,400);

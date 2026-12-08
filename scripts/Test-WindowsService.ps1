@@ -58,8 +58,9 @@ try {
         if ($server.HasExited) { throw 'Server exited before health check' }
     }
     Require $ready 'Server did not start'
+    $null=Admin 'server-club' 'POST' @{name='CI';confirm=$true}
     $a=Admin 'agents' 'POST' @{name='CI-LOCAL';club='CI'}
-    $b=Admin 'agents' 'POST' @{name='CI-OTHER';club='CI-OTHER'}
+    $b=Admin 'agents' 'POST' @{name='CI-OTHER';club='CI'}
     $null=New-Item -ItemType Directory -Path $serviceRoot; $ownedRoot=$true
     # No real registration or credentials: both test PCs and tokens are created on this loopback server.
     @{Server=$url;Id=$a.id;Token=$a.serviceToken;AllowInsecureLab=$true;IncludeProcessNames=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $serviceRoot 'settings.json') -Encoding utf8

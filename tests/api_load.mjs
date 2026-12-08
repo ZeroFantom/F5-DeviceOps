@@ -21,6 +21,7 @@ const child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_D
 let launchError;child.on('error',e=>launchError=e);
 try{
  let ready=false;for(let i=0;i<80;i++){if(launchError)throw launchError;if(child.exitCode!==null)throw Error('server exited');try{ready=(await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok';if(ready)break;}catch{}await sleep(250);}assert(ready,'startup timeout');
+ await call('admin/server-club','POST',key,{name:'SYNTHETIC',confirm:true});
  const count=100;const pcs=await call('admin/deployment/enroll','POST',key,Array.from({length:count},(_,i)=>({machine:`LAB-${i}`,name:`LAB-${i}`,club:'SYNTHETIC'})));assert.equal(pcs.length,count);
  const start=performance.now();
  for(let round=0;round<4;round++){

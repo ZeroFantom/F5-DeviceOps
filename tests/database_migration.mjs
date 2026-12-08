@@ -29,6 +29,7 @@ try{
  const original=await readFile(join(root,'agents.json'),'utf8');
  await start();
  assert.equal((await call('admin/agents'))[0].id,id);
+ assert.equal((await call('admin/server-club')).name,'LAB');
  assert.equal((await call(`admin/agents/${id}/hardware`)).history[0].cpuLoad,10);
  assert.equal((await call(`admin/agents/${id}/events`))[0].id,eventId);
  assert.equal((await call(`admin/agents/${id}/software`)).sample.games[0].name,'Fixture Game');

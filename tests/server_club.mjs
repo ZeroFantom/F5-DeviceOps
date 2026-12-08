@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275',key=process.env.F5_ADMIN_KEY;
+if(!key)throw Error('Missing CI administrator key');
+async function call(path,method='GET',body,status=200,token=key){
+ const r=await fetch(base+'/api/v1/admin/'+path,{method,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+ assert.equal(r.status,status,path);const t=await r.text();return t?JSON.parse(t):null;
+}
+assert.equal((await call('server-club')).name,null);
+await call('server-club','POST',{name:'LAB',confirm:true},401,'invalid');
+await call('agents','POST',{name:'BEFORE-SETUP'},409);
+await call('server-club','POST',{name:'LAB',confirm:false},400);
+assert.equal((await call('server-club','POST',{name:'LAB',confirm:true})).name,'LAB');
+await call('server-club','POST',{name:'OTHER',confirm:true},409);
+await call('agents','POST',{name:'WRONG-CLUB',club:'OTHER'},409);
+await call('deployment/enroll','POST',[{machine:'WRONG-PC',name:'WRONG-PC',club:'OTHER'}],409);
+const pc=await call('agents','POST',{name:'INHERITED-CLUB'});
+try{
+ const fleet=await call('agents');assert.equal(fleet.find(x=>x.id===pc.id).club,'LAB');
+ await call('station-groups','POST',{confirm:true,revision:0,groups:[{id:'a'.repeat(32),name:'Wrong',club:'OTHER',agentIds:[pc.id]}]},400);
+}finally{await call('agents/'+pc.id,'DELETE',undefined,204);}
+assert.equal((await call('server-club')).name,'LAB');
+console.log('PASS: setup required, immutable single club, inherited enrollment, foreign club rejected');

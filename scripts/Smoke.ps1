@@ -31,6 +31,7 @@ if ($env:F5_LAN_DISCOVERY -eq 'false') {
 }
 
 try { Call '/api/v1/admin/agents' 'GET' 'invalid'; throw 'Invalid key accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
+$null = Call '/api/v1/admin/server-club' 'POST' $Key @{name='LAB';confirm=$true}
 $a = Call '/api/v1/admin/agents' 'POST' $Key @{name='SMOKE-PC';club='LAB'}
 try {
     $ap = "/api/v1/agent/$($a.id)"
@@ -160,7 +161,7 @@ try {
 } finally { Call "/api/v1/admin/agents/$($a.id)" 'DELETE' | Out-Null }
 
 # 0.7.1: batch enrollment refuses duplicate rows and keeps separate credentials.
-$batchRows=@(@{machine='F5-SMOKE-01';name='SMOKE-01';club='SMOKE-BATCH'},@{machine='F5-SMOKE-02';name='SMOKE-02';club='SMOKE-BATCH'})
+$batchRows=@(@{machine='F5-SMOKE-01';name='SMOKE-01';club='LAB'},@{machine='F5-SMOKE-02';name='SMOKE-02';club='LAB'})
 try { Call '/api/v1/admin/deployment/enroll' 'POST' 'invalid' $batchRows; throw 'Unauthorized enrollment accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
 $batchResult=@(Call '/api/v1/admin/deployment/enroll' 'POST' $Key $batchRows)
 try {
@@ -169,7 +170,7 @@ try {
 } finally { foreach($row in $batchResult){Call "/api/v1/admin/agents/$($row.id)" 'DELETE' | Out-Null} }
 
 # 0.7.2: process snapshots are accepted only in an explicit active lease.
-$pc=Call '/api/v1/admin/agents' 'POST' $Key @{name='Inspection smoke';club='SMOKE'}
+$pc=Call '/api/v1/admin/agents' 'POST' $Key @{name='Inspection smoke';club='LAB'}
 try {
  $ap="/api/v1/agent/$($pc.id)"; $sp="/api/v1/service/$($pc.id)"; $view="/api/v1/admin/agents/$($pc.id)/process-view"
  $lease=[guid]::NewGuid().ToString('N'); $ticks='638999999999999999'

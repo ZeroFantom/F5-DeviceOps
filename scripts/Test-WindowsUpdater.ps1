@@ -120,6 +120,7 @@ try{
     $ready=$false
     for($i=0;$i -lt 30;$i++){try{if((Invoke-RestMethod "$url/api/health" -TimeoutSec 2).status -eq 'ok'){$ready=$true;break}}catch{};if($server.HasExited){throw 'Server exited'};Start-Sleep -Seconds 1}
     Require $ready 'Local server not ready'
+    $null=Admin 'server-club' 'POST' @{name='CI-UPDATER';confirm=$true}
     $a=Admin 'agents' 'POST' @{name='CI-UPDATER';club='CI-UPDATER'}
     $null=New-Item -ItemType Directory -Path $serviceRoot;$ownedService=$true
     $up=Join-Path $serviceRoot 'updater'
