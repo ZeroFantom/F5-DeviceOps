@@ -197,3 +197,5 @@ jobs:
         run: python tests/navigation_ui.py
       - name: Verify Telegram employee editing
         run: python tests/telegram_staff_ui.py
+      - name: Verify 24-hour smooth chart rendering
+        run: python tests/chart_load.py

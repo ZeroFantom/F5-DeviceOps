@@ -38,8 +38,8 @@
   state.refresh=()=>{
    const all=[...root.children],items=all.filter(n=>!n.hidden&&!(n.tagName==='P'&&!n.classList.contains('item'))&&!(n.tagName==='TR'&&n.querySelector('td[colspan]')));
    const count=items.length,pages=Math.max(1,Math.ceil(count/state.size));state.page=Math.max(0,Math.min(state.page,pages-1));
-   const first=state.page*state.size,last=Math.min(count,first+state.size),shown=new Set(items.slice(first,last));
-   for(const node of all){const eligible=items.includes(node);node.classList.toggle('page-off',eligible&&!shown.has(node));if(table&&eligible)for(const [i,cell] of [...node.cells].entries())cell.dataset.label=headers[i]||'Действие';}
+   const first=state.page*state.size,last=Math.min(count,first+state.size),shown=new Set(items.slice(first,last)),eligibleItems=new Set(items);
+   for(const node of all){const eligible=eligibleItems.has(node);node.classList.toggle('page-off',eligible&&!shown.has(node));if(table&&eligible)for(const [i,cell] of [...node.cells].entries())cell.dataset.label=headers[i]||'Действие';}
    info.textContent=count?(first+1)+'–'+last+' из '+count:'0 записей';pageText.textContent=(state.page+1)+' / '+pages;prev.disabled=state.page===0;next.disabled=state.page>=pages-1;bar.hidden=count===0;
   };
   function schedule(){if(queued)return;queued=true;queueMicrotask(()=>{queued=false;state.refresh();});}
