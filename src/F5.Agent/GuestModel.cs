@@ -180,6 +180,19 @@ internal sealed class GuestModel {
             status("Пауза · модель не загружена");
         }finally{gate.Release();}
     }
+    internal async Task<GuestAction?> Plan(string question,string topic,GuestProfile profile,Action<string> status,CancellationToken ct){
+        if(profile.Gaming||GuestPlanner.Topic(question)!=topic||!GuestPlanner.IsUi(topic)||!prepared)return null;
+        profile=await Resolve(profile,status,ct);
+        if(question.Length>profile.QuestionChars||System.Text.Encoding.UTF8.GetByteCount(GuestPlanner.System+question)>profile.Context-256)return null;
+        await ResumeCore(profile,status,ct);await gate.WaitAsync(ct);
+        try{
+            status("Подбираем действие…");using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(TimeSpan.FromSeconds(25));
+            using var response=await Http.PostAsJsonAsync("v1/chat/completions",new{model=Identifier,temperature=0,max_tokens=64,stream=false,messages=new[]{new{role="system",content=GuestPlanner.System},new{role="user",content=question}}},limit.Token);
+            if(!response.IsSuccessStatusCode)return null;
+            var raw=await response.Content.ReadAsStringAsync(limit.Token);if(raw.Length>32768)return null;
+            using var doc=JsonDocument.Parse(raw);return GuestPlanner.Parse(doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString(),topic);
+        }finally{gate.Release();}
+    }
     public async Task<string> Ask(string question,GuestKnowledge knowledge,GuestProfile profile,Action<string> status,CancellationToken ct){
         if(GuestPrompt.IsInternal(question))return GuestPrompt.PrivateReply;
         if(GuestPrompt.IsGreeting(question))return GuestPrompt.Greeting;
