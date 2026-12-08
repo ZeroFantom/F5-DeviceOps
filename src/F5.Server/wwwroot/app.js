@@ -205,7 +205,31 @@ Object.assign(eventNames,{'worker-started':'FlaUI Worker запущен','worker
 const eventSources={agent:'Агент',service:'Служба',worker:'FlaUI Worker',updater:'Updater',server:'Сервер'};
 let eventRequest=0;
 async function showEvents(){if(!key)return;const id=$('eventPc').value,auth=key,epoch=++eventRequest;try{const rows=await api((id?'/agents/'+id+'/events':'/events')+'?limit=2000');if(key!==auth||$('eventPc').value!==id||epoch!==eventRequest)return;$('eventRows').replaceChildren();for(const e of rows){const tr=el('tr');for(const v of [format(e.at),eventSources[e.source]||e.source,eventNames[e.code]||e.code,e.jobId||'—'])tr.append(el('td',v));tr.cells[0].dataset.sort=Number.isFinite(Date.parse(e.at))?String(Date.parse(e.at)):'';$('eventRows').append(tr);}$('eventNotice').textContent='Сохранено событий за последние 7 дней: '+rows.length+' (не более 2000 на источник).';const counts=new Map();for(const e of rows)counts.set(e.source,(counts.get(e.source)||0)+1);const colors=['#68d4ad','#65bce8','#eab66e','#c3a2f2','#e17e91','#7d8aa2'];F5Visuals.donut('eventSourceChart','Источники событий',[...counts].sort((a,b)=>String(a[0]).localeCompare(String(b[0]))).map(([source,value],i)=>({label:eventSources[source]||source,value,color:colors[i%colors.length]})));}catch(e){if(key===auth&&$('eventPc').value===id&&epoch===eventRequest){$('eventRows').replaceChildren();$('eventSourceChart').replaceChildren();delete $('eventSourceChart').dataset.signature;$('eventNotice').textContent=e.message;}}}
-$('eventRefresh').onclick=showEvents;$('eventPc').onchange=showEvents;setInterval(()=>{if(key&&!document.hidden&&$('eventsPanel').getBoundingClientRect().top<innerHeight&&$('eventsPanel').getBoundingClientRect().bottom>0)showEvents();},10000);
+let diagnosticEpoch=0;
+async function refreshDiagnostics(){
+  if(!key)return;
+  const auth=key,epoch=++diagnosticEpoch,params=new URLSearchParams({limit:'100'});
+  const severity=$('diagnosticSeverity').value,id=$('diagnosticErrorId').value.trim();
+  if(severity)params.set('severity',severity);
+  if(id&&!/^[a-fA-F0-9]{32}$/.test(id)){$('diagnosticRows').replaceChildren();$('diagnosticNotice').textContent='Введите 32 шестнадцатеричных символа errorId.';return;}
+  if(id)params.set('errorId',id);
+  $('diagnosticNotice').textContent='Загрузка…';
+  try{
+    const data=await api('/diagnostics/errors?'+params);
+    if(key!==auth||epoch!==diagnosticEpoch)return;
+    $('diagnosticRows').replaceChildren();
+    for(const entry of data.entries||[]){
+      const row=el('tr');
+      for(const value of [format(entry.at),entry.severity==='error'?'Ошибка':'Предупреждение',entry.code,entry.component+' · '+entry.context,entry.errorId||'—',entry.recommendation])row.append(el('td',value));
+      $('diagnosticRows').append(row);
+    }
+    $('diagnosticNotice').textContent='Найдено: '+(data.entries||[]).length+' · хранение до '+data.retentionDays+' дней, максимум '+data.maxEntries+' · потеряно с запуска: '+data.droppedSinceStart;
+  }catch(e){if(key===auth&&epoch===diagnosticEpoch){$('diagnosticRows').replaceChildren();$('diagnosticNotice').textContent='Диагностика недоступна: '+e.message;}}
+}
+$('diagnosticRefresh').onclick=refreshDiagnostics;
+$('diagnosticSeverity').onchange=refreshDiagnostics;
+document.addEventListener('f5-admin-session-ended',()=>{diagnosticEpoch++;$('diagnosticRows').replaceChildren();$('diagnosticErrorId').value='';$('diagnosticSeverity').value='';$('diagnosticNotice').textContent='Ожидание данных';});
+$('eventRefresh').onclick=()=>{showEvents();refreshDiagnostics();};$('eventPc').onchange=showEvents;setInterval(()=>{if(key&&!document.hidden&&$('eventsPanel').getBoundingClientRect().top<innerHeight&&$('eventsPanel').getBoundingClientRect().bottom>0)showEvents();},10000);
 
 const launcherSources={steam:['Steam','https://store.steampowered.com/about/'],epic:['Epic Games Launcher','https://www.epicgames.com/help/c-32735058/c-36403860/epic-games-launcher-a12304262'],riot:['Riot Client','https://support.riotgames.com/en-us/riot/client/riot-client-faq'],battlenet:['Battle.net','https://download.battle.net/en-us/desktop'],tlauncher:['TLauncher','https://tlauncher.org/en/news_26/']};
 function renderLaunchers(sample,catalog,assessments=[]){$('launcherRows').replaceChildren();const fresh=sample&&Date.now()-Date.parse(sample.at)<=3600000;for(const [k,[name,url]] of Object.entries(launcherSources)){const item=sample?.launchers?.find(x=>x.key===k),vendor=catalog.find(x=>x.key===k);let compare=null;if(fresh&&item?.state==='installed'&&vendor?.version){if(k==='steam'&&item.evidence==='Steam client manifest'&&/^\d{10}$/.test(item.version||'')&&/^\d{10}$/.test(vendor.version))compare=Math.sign(Number(item.version)-Number(vendor.version));if(k==='epic'&&item.evidence==='Epic Preview registry'&&/^0\.\d+\.\d+$/.test(item.version||''))compare=versionCompare(item.version,vendor.version);}

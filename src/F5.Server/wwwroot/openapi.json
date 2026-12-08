@@ -7285,6 +7285,122 @@
           }
         }
       }
+    },
+    "/api/v1/admin/diagnostics/errors": {
+      "get": {
+        "summary": "История диагностических ошибок сервера",
+        "description": "Семь дней, максимум 5000 записей; очередь ограничена и может терять события. Фильтры уровня и errorId, выдача до 200 записей. Рекомендации не выполняют операции.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "severity",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "error",
+                "warning"
+              ]
+            }
+          },
+          {
+            "name": "errorId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические записи",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "severity": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string"
+                          },
+                          "component": {
+                            "type": "string"
+                          },
+                          "context": {
+                            "type": "string"
+                          },
+                          "errorId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "recommendation": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "droppedSinceStart": {
+                      "type": "integer"
+                    },
+                    "retentionDays": {
+                      "type": "integer"
+                    },
+                    "maxEntries": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный фильтр"
+          },
+          "401": {
+            "description": "Нет административной авторизации"
+          },
+          "500": {
+            "description": "Ошибка чтения журнала"
+          }
+        }
+      }
     }
   },
   "components": {

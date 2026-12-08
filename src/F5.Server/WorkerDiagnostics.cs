@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 /// Отслеживает жизненный цикл зарегистрированных фоновых задач сервера.
 /// Состояние ограничено набором задач, а не количеством запросов или ошибок.
 /// </summary>
-internal sealed class WorkerDiagnostics(ILogger logger, Action<string> audit)
+internal sealed class WorkerDiagnostics(ILogger logger, Action<string> audit, DiagnosticStore? diagnostics = null)
 {
     internal sealed record WorkerState(string Name, string State, DateTimeOffset ChangedAt,
         long FailureCount, DateTimeOffset? LastFailureAt, string? LastCode, string? Recommendation);
@@ -68,6 +68,7 @@ internal sealed class WorkerDiagnostics(ILogger logger, Action<string> audit)
             if (shouldLog) lastWarning[name] = now;
         }
         if (!shouldLog) return;
+        diagnostics?.Record(code, "worker", name);
         // Only fixed worker names, codes and exception types, never messages or raw exception objects.
         logger.Log(terminal ? LogLevel.Error : LogLevel.Warning,
             "Background worker issue: {Worker} {Code} {ExceptionType}", name, code, exception?.GetType().Name ?? "none");

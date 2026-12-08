@@ -7,6 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
+if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();return;}
 if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
 if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync();return;}
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
@@ -41,6 +42,8 @@ if(key.Length<32) throw new InvalidOperationException("Некорректный 
 var database = new Database(dataDir);
 var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
+builder.Services.AddSingleton<DiagnosticStore>();
+builder.Services.AddHostedService<DiagnosticStore>(sp=>sp.GetRequiredService<DiagnosticStore>());
 builder.Services.AddHostedService<DatabaseMaintenance>();
 var store = new Store(database);
 var accounts=new AdminAccounts(dataDir,database);
@@ -83,8 +86,9 @@ builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanD
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 var app = builder.Build();
-var workerDiagnostics = new WorkerDiagnostics(app.Logger, events.Audit);
-app.Use((HttpContext ctx, RequestDelegate next) => ApiDiagnostics.InvokeAsync(ctx, next, app.Logger));
+var diagnosticStore = app.Services.GetRequiredService<DiagnosticStore>();
+var workerDiagnostics = new WorkerDiagnostics(app.Logger, events.Audit, diagnosticStore);
+app.Use((HttpContext ctx, RequestDelegate next) => ApiDiagnostics.InvokeAsync(ctx, next, app.Logger, diagnosticStore));
 app.Use(async (ctx, next) => {
     if (!ctx.Request.IsHttps && (ctx.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip))) { ctx.Response.StatusCode = 403; await ctx.Response.WriteAsync("HTTPS required"); return; }
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -104,13 +108,22 @@ app.Use(async (ctx, next) => {
         if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
         else if((path.StartsWith("/api/v1/service/",StringComparison.Ordinal)||path.StartsWith("/api/v1/agent/",StringComparison.Ordinal)) && (path.EndsWith("/events",StringComparison.Ordinal)||path.Contains("/component-events/",StringComparison.Ordinal)))signals.Events();
     }
-    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e);}}
+    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e,diagnosticStore);}}
 });
 app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
 admin.MapGet("/diagnostics/workers", () => Results.Ok(workerDiagnostics.Snapshot()));
+admin.MapGet("/diagnostics/errors", (string? severity, string? errorId, int? limit) =>
+{
+    try
+    {
+        var view = diagnosticStore.Read(severity, errorId, limit ?? 100);
+        return Results.Ok(new { entries = view.Entries.Select(e => new { e.Id, e.At, e.Severity, e.Code, e.Component, e.Context, e.ErrorId, e.Status, recommendation = DiagnosticStore.Recommendation(e.Code) }), view.DroppedSinceStart, view.RetentionDays, view.MaxEntries });
+    }
+    catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message }); }
+});
 admin.MapGet("/session",(HttpContext ctx)=>adminSessions.Restore(ctx));
 admin.MapPost("/session",(HttpContext ctx)=>adminSessions.Login(ctx,Bearer(ctx)));
 admin.MapDelete("/session",(HttpContext ctx)=>adminSessions.Logout(ctx,Bearer(ctx)));

@@ -73,6 +73,11 @@ jobs:
         run: |
           & ./out/server/F5.Server.exe --worker-diagnostics-self-test
           if ($LASTEXITCODE -ne 0) { throw 'Worker diagnostics self-test failed' }
+      - name: Verify persistent diagnostic journal
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --diagnostic-store-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic store self-test failed' }
       - name: Validate network package preparation
         shell: pwsh
         run: |

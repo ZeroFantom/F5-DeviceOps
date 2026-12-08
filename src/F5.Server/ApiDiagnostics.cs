@@ -11,7 +11,7 @@ internal static class ApiDiagnostics
     /// Не меняет штатные ответы маршрутов и не повторяет операции после ошибки.
     /// Не перехватывает ошибку протокола или отмену со стороны клиента.
     /// </remarks>
-    internal static async Task InvokeAsync(HttpContext context, RequestDelegate next, ILogger logger)
+    internal static async Task InvokeAsync(HttpContext context, RequestDelegate next, ILogger logger, DiagnosticStore? diagnostics = null)
     {
         if (!context.Request.Path.StartsWithSegments("/api"))
         {
@@ -23,8 +23,11 @@ internal static class ApiDiagnostics
         {
             await next(context);
             if (context.Response.StatusCode >= 500)
+            {
                 logger.LogWarning("API response failure: {Method} {Route} {StatusCode}",
                     Method(context), Route(context), context.Response.StatusCode);
+                diagnostics?.Record("API_RESPONSE_FAILURE", "server", Method(context) + " " + Route(context), status: context.Response.StatusCode);
+            }
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -41,6 +44,8 @@ internal static class ApiDiagnostics
             // Do not pass the exception object: messages and stack traces can contain secrets.
             logger.LogError("Unhandled API failure: {ErrorId} {Method} {Route} {ExceptionType} {ResponseStarted}",
                 errorId, Method(context), Route(context), exception.GetType().Name, context.Response.HasStarted);
+
+            diagnostics?.Record("API_UNHANDLED", "server", Method(context) + " " + Route(context), errorId, 500);
 
             if (context.Response.HasStarted)
             {
@@ -62,9 +67,12 @@ internal static class ApiDiagnostics
     /// <summary>
     /// Регистрирует недоступность журнала аудита отдельно от результата уже выполненной операции.
     /// </summary>
-    internal static void AuditFailure(HttpContext context, ILogger logger, Exception exception) =>
+    internal static void AuditFailure(HttpContext context, ILogger logger, Exception exception, DiagnosticStore? diagnostics = null)
+    {
         logger.LogError("Audit persistence failure: {Method} {Route} {StatusCode} {ExceptionType}",
             Method(context), Route(context), context.Response.StatusCode, exception.GetType().Name);
+        diagnostics?.Record("AUDIT_WRITE_FAILED", "server", Method(context) + " " + Route(context), status: context.Response.StatusCode);
+    }
 
     // Only the registered route template, never a concrete path or query string.
     private static string Route(HttpContext context) =>
