@@ -96,6 +96,12 @@ internal static class GuestWindowExplorer {
         }
         return null;
     }
+    // A missing allowed control is a meaningful observation only in a complete trusted snapshot.
+    internal static string? GraphPresence(SignedGuestScenarios.Step step,Snapshot? snap){
+        if(snap==null||!snap.Complete||!Permitted(snap.Kind,step.Kind,step.Name))return null;
+        int count=snap.Items.Count(x=>x.Kind==step.Kind&&x.Name==step.Name);
+        return count==0?"false":count==1?"true":null;
+    }
     internal static Candidate? SignedChoice(SignedGuestScenarios.Step step,Snapshot snap){if(!snap.Complete||!Permitted(snap.Kind,step.Kind,step.Name))return null;var matches=snap.Items.Where(x=>x.Kind==step.Kind&&x.Name==step.Name).ToArray();return matches.Length==1?matches[0]:null;}
     internal static Candidate? Choice(string? raw,Snapshot snap){
         if(!snap.Complete||raw==null||raw.Length>128)return null;
@@ -150,6 +156,7 @@ internal static class GuestWindowExplorer {
         Assert(Choice("{\"id\":2}",snap)==b&&Choice("{\"id\":1}",snap)==a);
         foreach(var raw in new[]{"{\"id\":0}","{\"id\":3}","{\"id\":1,\"id\":2}","{\"id\":2,\"selector\":\"x\"}","{\"id\":\"2\"}","[]","not JSON"})Assert(Choice(raw,snap)==null);
         Assert(Choice("{\"id\":1}",snap with{Complete=false})==null);
+        Assert(GraphPresence(new("tab","Запись"),snap)=="true"&&GraphPresence(new("tab","Воспроизведение"),snap)=="false"&&GraphPresence(new("tab","Запись"),snap with{Complete=false})==null&&GraphPresence(new("tab","Запись"),snap with{Items=[a,a with{Id=3}]})==null&&GraphPresence(new("button","Применить"),snap)==null&&GraphPresence(new("tab","Запись"),null)==null);
         Assert(SignedChoice(new("tab","Запись"),snap)==a&&SignedChoice(new("tab","Запись"),snap with{Items=[a,a with{Id=3,Path="r/2"}]})==null&&SignedChoice(new("button","Применить"),snap)==null&&SignedChoice(new("tab","Запись"),snap with{Complete=false})==null);
         Assert(Choice("{\"id\":1}",snap with{Items=[a with{Name="Удалить"}]})==null);
         Assert(!Permitted("sound","button","Применить")&&!Permitted("mouse","button","OK")&&!Permitted("mouse","tab","Запись")&&Permitted("mouse","tab","Параметры указателя"));

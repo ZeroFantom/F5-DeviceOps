@@ -82,7 +82,7 @@ internal sealed class GuestExperience {
         if(!peripheralChanges&&peripheralRunning)active?.Cancel();
         if(!displayChanges&&displayRunning){displayConsent?.TrySetResult(false);active?.Cancel();}
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
-        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||(a.Name==GuestWindowExplorer.ActionName||a.Name==GuestScenarioClient.PlaybackAction)&&!windowExploration))ClearAction();
+        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||(a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
         if(!state.Enabled){lastUiResult=null;lastUiResultAt=default;guestTimer.Stop();}
         if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         foreach(var n in (state.Notices??[]).OrderByDescending(n=>n.Kind=="center")){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){
@@ -248,6 +248,7 @@ internal sealed class GuestExperience {
         question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}
         if(q.TrimEnd('?','!','.').Equals("Графы помощи",StringComparison.OrdinalIgnoreCase)){await ListSignedGraphs();return;}
         if(q.TrimEnd('?','!','.').Equals("Сценарии помощи",StringComparison.OrdinalIgnoreCase)){await ListSignedScenarios();return;}
+        if(q.StartsWith("Граф:",StringComparison.OrdinalIgnoreCase)){var id=GuestScenarioClient.ParseGraphId(q);if(id==null){history.Text+="\n\nУкажите ID из списка «Графы помощи».";return;}await PrepareSignedGraph(id);return;}
         if(q.StartsWith("Сценарий:",StringComparison.OrdinalIgnoreCase)){var id=GuestScenarioClient.ParseId(q);if(id==null){history.Text+="\n\nУкажите ID из списка «Сценарии помощи».";return;}await PrepareSignedScenario(id);return;}
         if(GuestBonusCalculator.IsQuestion(q)&&!GuestPrompt.IsInternal(q)){var request=GuestBonusCalculator.Parse(q);if(request==null){history.Text+="\n\n"+GuestBonusCalculator.Help;return;}working=true;UpdateButtons();try{using var response=await send(HttpMethod.Post,"guest-bonus-estimate",request);var result=response.IsSuccessStatusCode?await response.Content.ReadFromJsonAsync<GuestBonusResult>():null;if(history!=null)history.Text+="\n\nF5 · "+(result?.Message??"Не удалось подтвердить расчёт. Обратитесь к администратору.");}catch{if(history!=null)history.Text+="\n\nРасчёт недоступен.";}finally{working=false;UpdateButtons();}return;}
         if(q.StartsWith("Игра:",StringComparison.OrdinalIgnoreCase)){var parts=q[5..].Split(';',StringSplitOptions.TrimEntries);var game=parts.Length==2?parts[0].ToLowerInvariant() switch{"cs2" or "кс2"=>"cs2","dota2" or "dota 2" or "дота 2" or "дота"=>"dota2","minecraft" or "майнкрафт"=>"minecraft",_=>""}:"";if(parts.Length!=2||!int.TryParse(parts[1],out var port)||!GuestLanGames.Valid(game,port)){history.Text+="\n\n"+GameHelp;return;}Offer(new("lan_open",game+";"+port,"Открыть приглашения в локальную игровую комнату этого ПК"));return;}
@@ -276,16 +277,105 @@ internal sealed class GuestExperience {
                 history.Text+="\n\nF5 · Проверенные графы v2 для этого ПК: "+entries.Length;
                 foreach(var e in entries.Take(20))history.Text+="\n• "+e.Graph.Name+" ("+e.Graph.Id+") · "+e.Graph.Nodes.Length+" узлов";
                 if(entries.Length>20)history.Text+="\nПоказаны первые 20.";
-                history.Text+="\nГрафы пока доступны только для просмотра. Выполнение v2 не включено.";
+                history.Text+="\nДля запуска введите «Граф: ID». Открытие окна и каждое действие требуют подтверждения.";
                 if(history.Text.Length>8000)history.Text=history.Text[^8000..];
             }
         }catch(OperationCanceledException){}catch{if(history!=null&&expanded)history.Text+="\n\nНе удалось подтвердить графовый каталог.";}
         finally{working=false;active.Dispose();active=null;UpdateButtons();}
     }
+    async Task PrepareSignedGraph(string id){
+        if(!windowExploration||!CanPlan())return;
+        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Text+="\n\nДоверенный ключ графов отсутствует.";return;}
+        working=true;active=new();UpdateButtons();
+        try{
+            var entries=await GuestScenarioClient.FetchGraphs(send,trusted,active.Token);
+            var entry=GuestScenarioClient.MatchGraph(entries,id);
+            if(!windowExploration||!CanPlan()||trusted!=GuestScenarioClient.ReadTrust())return;
+            if(entry==null){if(history!=null)history.Text+="\n\nГраф не назначен или отозван.";return;}
+            var g=entry.Graph;
+            Offer(new(GuestScenarioClient.GraphPlaybackAction,g.Id+":"+entry.Signature,"Открыть разрешённое окно для графа «"+g.Name+"» ("+g.Nodes.Length+" узлов). Каждое нажатие требует отдельного подтверждения"));
+        }catch(OperationCanceledException){}catch{if(history!=null&&expanded)history.Text+="\n\nНе удалось подтвердить граф.";}
+        finally{working=false;active.Dispose();active=null;UpdateButtons();}
+    }
+    async Task<GuestActionResult> RunSignedGraph(GuestAction action,CancellationToken ct){
+        if(!windowExploration||!CanPlan()||widget==null||action.Value==null)return new(false,GuestMcp.Denied);
+        var pieces=action.Value.Split(':',2);if(pieces.Length!=2||GuestScenarioClient.ParseGraphId("Граф: "+pieces[0])!=pieces[0])return new(false,GuestMcp.Denied);
+        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null)return new(false,"Доверенный ключ отсутствует.");
+        async Task<SignedGuestScenarioGraphs.Envelope?> Fresh(){
+            ct.ThrowIfCancellationRequested();if(trusted!=GuestScenarioClient.ReadTrust())return null;
+            var rows=await GuestScenarioClient.FetchGraphs(send,trusted,ct);
+            return trusted==GuestScenarioClient.ReadTrust()?GuestScenarioClient.MatchGraph(rows,pieces[0],pieces[1]):null;
+        }
+        int completed=0;var window=widget;var oldTop=window.Topmost;
+        try{
+            var approved=await Fresh();if(approved==null||!windowExploration||!CanPlan())return new(false,"Граф недоступен или отозван.");
+            await model.Pause(Set);ct.ThrowIfCancellationRequested();
+            approved=await Fresh();if(approved==null||!windowExploration||!CanPlan())return new(false,"Граф недоступен или отозван.");
+            var graph=approved.Graph;var expiry=approved.ExpiresAt;
+            if(!GuestScenarioGraph.Validate(graph).Valid)return new(false,"Граф не прошёл проверку.");
+            explorationRunning=true;window.Topmost=true;
+            using var target=GuestWindowExplorer.Start(graph.Dialog);uiTargetPid=target.Id;var pid=uiTargetPid;
+            var overall=Stopwatch.StartNew();var observations=new List<GuestScenarioGraph.Observation>();
+            bool OnUi()=>!ct.IsCancellationRequested&&UiHandoffAllowed(pid)&&trusted==GuestScenarioClient.ReadTrust()&&expiry>DateTimeOffset.UtcNow&&overall.Elapsed<TimeSpan.FromMinutes(3);
+            bool Allowed()=>CheckUiOnDispatcher(pid,ct)&&trusted==GuestScenarioClient.ReadTrust()&&expiry>DateTimeOffset.UtcNow&&overall.Elapsed<TimeSpan.FromMinutes(3);
+            GuestActionResult Stop(string reason)=>new(false,reason+" Подтверждено действий: "+completed+". Повторных нажатий не было.");
+            if(history!=null)history.Text+="\n\nЕсли системное окно не активно, щёлкните по нему. Граф проверяет только разрешённую навигацию.";
+            for(int i=0;i<GuestScenarioGraph.MaxNodes;i++){
+                ct.ThrowIfCancellationRequested();
+                if(!OnUi()||await Fresh()==null||!OnUi())return Stop("Граф остановлен: окно, политика или назначение недоступны.");
+                var route=GuestScenarioGraph.Simulate(graph,observations.ToArray());
+                if(route.WaitingFor==null)return new(route.State=="success","Граф завершён: "+(route.State=="success"?"успех":"ошибка")+". Подтверждено действий: "+completed+". Проверьте системное окно.");
+                var node=graph.Nodes.Single(n=>n.Id==route.WaitingFor);
+                var budget=TimeSpan.FromMilliseconds(node.TimeoutMs??8000);
+                var watch=Stopwatch.StartNew();
+                bool InspectAllowed()=>watch.Elapsed<budget&&Allowed();
+                activityStage="Проверяем узел "+(i+1);SyncActivityNotice();
+                var snap=await Task.Run(()=>GuestWindowExplorer.Inspect(target,graph.Dialog,InspectAllowed,ct),ct);
+                watch.Stop();
+                if(!OnUi())return Stop("Граф остановлен: потеряно безопасное окно.");
+                string? outcome=null;
+                var presence=GuestWindowExplorer.GraphPresence(node.Element!,snap);
+                if(node.Kind=="condition"){
+                    if(watch.Elapsed>=budget||presence==null)return Stop("Условие не удалось подтвердить однозначно.");
+                    outcome=presence;
+                }else if(watch.Elapsed>=budget){
+                    // No invocation has occurred. A pre-action timeout may select the declared edge.
+                    outcome="timeout";
+                }else if(presence=="false"){
+                    outcome="failure";
+                }else if(presence!="true"){
+                    return Stop("Дерево окна неполное или элемент неоднозначен.");
+                }else{
+                    var candidate=GuestWindowExplorer.SignedChoice(node.Element!,snap!);
+                    if(candidate==null)return Stop("Элемент не найден однозначно.");
+                    if(history!=null)history.Text+="\n\nУзел "+node.Id+": "+(candidate.Selected?"Проверить вкладку":"Разрешить действие")+" «"+candidate.Name+"». После подтверждения вернитесь к системному окну.";
+                    activityStage="Ожидаем подтверждения";explorationConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    bool consent=false;try{UpdateButtons();consent=await explorationConsent.Task.WaitAsync(TimeSpan.FromSeconds(30),ct);}catch(TimeoutException){}finally{explorationConsent=null;UpdateButtons();}
+                    // Refusal and consent timeout are cancellation, never graph edges.
+                    if(!consent||!OnUi())return Stop("Граф отменён гостем или истекло подтверждение.");
+                    if(await Fresh()==null||!OnUi())return Stop("Назначение или подпись больше не подтверждены.");
+                    var authorization=Stopwatch.StartNew();watch.Start();
+                    bool Authorized()=>watch.Elapsed<budget&&authorization.Elapsed<TimeSpan.FromSeconds(12)&&Allowed();
+                    activityStage="Выполняем узел "+(i+1);SyncActivityNotice();
+                    var result=await Task.Run(()=>GuestWindowExplorer.Invoke(target,snap!,candidate,Authorized,ct),ct);
+                    watch.Stop();
+                    if(history!=null)history.Text+="\n\n"+result.Message;
+                    // Invoke can fail after a real click or a blocked UIA provider. Never fall through to another action in that case.
+                    if(!result.Ok||watch.Elapsed>=budget||!OnUi())return Stop("Результат действия не подтверждён в пределах бюджета.");
+                    completed++;outcome="success";
+                }
+                observations.Add(new(node.Id,outcome!));
+                if(history!=null)history.Text+="\n\nПереход: "+node.Id+" → "+outcome+".";
+            }
+            return Stop("Превышено допустимое число узлов.");
+        }catch(OperationCanceledException){return new(false,"Граф отменён. Подтверждено действий: "+completed+".");}
+        catch{return new(false,"Граф остановлен: окно, связь или подпись не подтверждены. Подтверждено действий: "+completed+". Повтора не было.");}
+        finally{explorationConsent=null;uiTargetPid=0;explorationRunning=false;window.Topmost=oldTop;UpdateButtons();}
+    }
     async Task ListSignedScenarios(){
         if(!windowExploration||!CanPlan()){if(history!=null)history.Text+="\n\nСценарии отключены или недоступны на этом ПК.";return;}
         var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Text+="\n\nДоверенный ключ сценариев не настроен. Обратитесь к администратору.";return;}
-        working=true;active=new();UpdateButtons();try{var entries=await GuestScenarioClient.Fetch(send,trusted,active.Token);if(!windowExploration||!CanPlan()||!string.Equals(trusted,GuestScenarioClient.ReadTrust(),StringComparison.Ordinal))return;if(history!=null){history.Text+="\n\nF5 · Проверенные сценарии для этого ПК: "+entries.Length;foreach(var entry in entries.Take(20)){var s=entry.Scenario;history.Text+="\n• "+s.Name+" ("+s.Id+") · "+string.Join(" → ",s.Steps.Select(x=>x.Name));}if(entries.Length>20)history.Text+="\nПоказаны первые 20 сценариев.";history.Text+="\nГрафы v2: введите «Графы помощи» (просмотр). Для запуска v1 введите «Сценарий: ID» из списка. Открытие окна и каждое нажатие требуют подтверждения.";if(history.Text.Length>8000)history.Text=history.Text[^8000..];}}catch(OperationCanceledException){}catch{if(history!=null&&expanded)history.Text+="\n\nНе удалось подтвердить каталог или подписи. Сценарии недоступны.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
+        working=true;active=new();UpdateButtons();try{var entries=await GuestScenarioClient.Fetch(send,trusted,active.Token);if(!windowExploration||!CanPlan()||!string.Equals(trusted,GuestScenarioClient.ReadTrust(),StringComparison.Ordinal))return;if(history!=null){history.Text+="\n\nF5 · Проверенные сценарии для этого ПК: "+entries.Length;foreach(var entry in entries.Take(20)){var s=entry.Scenario;history.Text+="\n• "+s.Name+" ("+s.Id+") · "+string.Join(" → ",s.Steps.Select(x=>x.Name));}if(entries.Length>20)history.Text+="\nПоказаны первые 20 сценариев.";history.Text+="\nГрафы v2: введите «Графы помощи». Для запуска v1 введите «Сценарий: ID» из списка. Открытие окна и каждое нажатие требуют подтверждения.";if(history.Text.Length>8000)history.Text=history.Text[^8000..];}}catch(OperationCanceledException){}catch{if(history!=null&&expanded)history.Text+="\n\nНе удалось подтвердить каталог или подписи. Сценарии недоступны.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     async Task PrepareSignedScenario(string id){
         if(!windowExploration||!CanPlan())return;
         var key=GuestScenarioClient.ReadTrust();if(key==null){if(history!=null)history.Text+="\n\nДоверенный ключ отсутствует.";return;}
@@ -344,7 +434,7 @@ internal sealed class GuestExperience {
         finally{explorationConsent=null;uiTargetPid=0;explorationRunning=false;window.Topmost=oldTop;UpdateButtons();}
     }
     bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
-    bool CanExecute(GuestAction a)=>enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&a.Name!=GuestScenarioClient.PlaybackAction||windowExploration&&CanPlan());
+    bool CanExecute(GuestAction a)=>enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
     void Offer(GuestAction action){pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
     bool UiHandoffAllowed(int pid)=>uiTargetPid==pid&&uiAutomation&&(!explorationRunning||windowExploration)&&enabled&&expanded&&!manualPaused&&!stopping&&!profile.Gaming&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(widget?.IsActive==true||GuestUiAutomation.ForegroundPid()==pid);
     bool CheckUiOnDispatcher(int pid,CancellationToken ct){
@@ -439,7 +529,7 @@ internal sealed class GuestExperience {
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction();if(DateTimeOffset.UtcNow>=expires)return;
         if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
         working=true;ActionRunning=true;activityStage="Выполняем действие";active=new();UpdateButtons();
-        try{var result=action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName||action.Name==GuestScenarioClient.PlaybackAction){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
+        try{var result=action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.GraphPlaybackAction?await RunSignedGraph(action,active.Token):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
         catch(OperationCanceledException){}catch{if(history!=null)history.Text+="\n\nF5 · AI: "+GuestPrompt.UnknownReply;}
         finally{working=false;ActionRunning=false;active.Dispose();active=null;UpdateButtons();}
     }

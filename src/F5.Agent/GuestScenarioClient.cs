@@ -54,7 +54,10 @@ internal static class GuestScenarioClient {
         while((read=await stream.ReadAsync(chunk.AsMemory(),ct))>0){if(buffer.Length+read>max)throw new InvalidDataException("Graph catalog too large");buffer.Write(chunk,0,read);}
         return VerifyGraphCatalog(buffer.ToArray(),key,DateTimeOffset.UtcNow);
     }
-    internal const string PlaybackAction="signed_scenario";
+    internal const string PlaybackAction="signed_scenario",GraphPlaybackAction="signed_graph";
+    internal static bool IsPlayback(string action)=>action is PlaybackAction or GraphPlaybackAction;
+    internal static string? ParseGraphId(string text)=>text.StartsWith("Граф:",StringComparison.OrdinalIgnoreCase)?ParseId("Сценарий:"+text[5..]):null;
+    internal static SignedGuestScenarioGraphs.Envelope? MatchGraph(SignedGuestScenarioGraphs.Envelope[] catalog,string id,string? signature=null)=>catalog.SingleOrDefault(e=>e.Graph.Id==id&&(signature==null||string.Equals(e.Signature,signature,StringComparison.Ordinal)));
     internal static string? ParseId(string text){
         const string prefix="Сценарий:";
         if(!text.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))return null;
@@ -92,6 +95,7 @@ internal static class GuestScenarioClient {
         if(VerifyGraphCatalog(Bytes("["+raw+"]"),key,now).Single().Graph.Id!=graph.Id)throw new InvalidOperationException("Graph catalog roundtrip failed");
         void RejectGraph(string value,string trusted,DateTimeOffset at){bool rejected=false;try{VerifyGraphCatalog(Bytes(value),trusted,at);}catch(InvalidDataException){rejected=true;}catch(JsonException){rejected=true;}if(!rejected)throw new InvalidOperationException("Untrusted graph accepted");}
         RejectGraph("["+raw+","+raw+"]",key,now);RejectGraph("["+raw+"]",wrong.ToXmlString(false),now);RejectGraph("["+raw+"]",key,now.AddDays(2));RejectGraph("["+raw.Replace("graph-preview","graph-modified")+"]",key,now);RejectGraph("["+text+"]",key,now);
+        if(ParseGraphId("Граф: graph-preview")!=graph.Id||ParseGraphId("Граф: graph-preview;cmd")!=null||MatchGraph([graphSigned],graph.Id,graphSigned.Signature)==null||MatchGraph([graphSigned],graph.Id,"wrong")!=null||MatchGraph([],graph.Id)!=null)throw new InvalidOperationException("Graph playback selection failed");
         Console.WriteLine("PASS: station scenario catalog independent trust, expiry, tamper, duplicate, size and playback selection");
     }
 }
