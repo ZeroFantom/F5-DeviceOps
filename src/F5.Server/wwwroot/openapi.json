@@ -3507,6 +3507,172 @@
           }
         }
       }
+    },
+    "/api/v1/admin/session/staff": {
+      "post": {
+        "summary": "Вход персонального сотрудника",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Сессия сотрудника"
+          },
+          "401": {
+            "description": "Неверные данные"
+          },
+          "429": {
+            "description": "Лимит попыток или сессий"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/staff-accounts": {
+      "get": {
+        "summary": "Аккаунты сотрудников (владелец)",
+        "responses": {
+          "200": {
+            "description": "Список без хешей"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          }
+        }
+      },
+      "post": {
+        "summary": "Создать аккаунт (владелец)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "operator",
+                      "viewer"
+                    ]
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Создано"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/staff-accounts/{id}": {
+      "post": {
+        "summary": "Изменить сотрудника и отозвать его сессии",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "operator",
+                      "viewer"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "password": {
+                    "type": "string",
+                    "nullable": true,
+                    "format": "password"
+                  },
+                  "expectedRevision": {
+                    "type": "integer"
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт версии"
+          }
+        }
+      }
     }
   },
   "components": {

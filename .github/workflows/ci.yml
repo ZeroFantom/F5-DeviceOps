@@ -117,6 +117,8 @@ jobs:
       - name: Check browser JavaScript
         run: |
           node --check src/F5.Server/wwwroot/app.js
+          node --check src/F5.Server/wwwroot/staff/staff.js
+          if ($LASTEXITCODE -ne 0) { throw 'Staff portal JavaScript invalid' }
           node --check src/F5.Server/wwwroot/realtime.js
           node --check src/F5.Server/wwwroot/visuals.js
           node tests/visuals.cjs

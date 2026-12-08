@@ -53,7 +53,8 @@ internal sealed class AdminSessions(string adminKey,StaffAccounts? staff=null){
         lock(gate){
             foreach(var k in entries.Where(x=>x.Value.ExpiresAt<=DateTimeOffset.UtcNow||x.Value.End.IsCancellationRequested).Select(x=>x.Key).ToArray()){entries[k].End.Dispose();entries.Remove(k);}
             var previous=CookieHash(ctx);if(previous!=null&&entries.Remove(previous,out var prior)){prior.End.Cancel();prior.End.Dispose();}
-            if(entries.Count>=128)return Results.StatusCode(429);
+            // Reserve capacity for owner sessions; one staff account cannot exhaust the table.
+            if(entries.Count>=128||account!=null&&(entries.Values.Count(x=>x.Staff!=null)>=64||entries.Values.Count(x=>x.Staff?.Id==account.Id)>=4))return Results.StatusCode(429);
             token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));s=new("f5-session:"+Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),DateTimeOffset.UtcNow.Add(Lifetime),new CancellationTokenSource(Lifetime),account);
             entries.Add(Secrets.Hash(token),s);
         }

@@ -33,7 +33,7 @@ try:
         page.route('**/guest-support.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[]},
-              'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],'guest-tickets':[{'agentId':'a'*32,'name':'LAB-01','ticket':{'id':'c'*32,'category':'audio','status':'new','created':'2026-12-08T12:00:00Z','updated':'2026-12-08T12:00:00Z'}}],'operations':[{'id':'a'*32,'kind':'remote-deployment','stage':'Сервер перезапущен','percent':45,'status':'unknown','updated':'2026-12-08T12:00:00Z'},{'id':'b'*32,'kind':'storage-upload','stage':'Завершено','percent':100,'status':'completed','updated':'2026-12-08T12:01:00Z'}],
+              'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],'staff-accounts':[{'id':'d'*32,'login':'operator','name':'Оператор смены','role':'operator','enabled':True,'revision':1}],'guest-tickets':[{'agentId':'a'*32,'name':'LAB-01','ticket':{'id':'c'*32,'category':'audio','status':'new','created':'2026-12-08T12:00:00Z','updated':'2026-12-08T12:00:00Z'}}],'operations':[{'id':'a'*32,'kind':'remote-deployment','stage':'Сервер перезапущен','percent':45,'status':'unknown','updated':'2026-12-08T12:00:00Z'},{'id':'b'*32,'kind':'storage-upload','stage':'Завершено','percent':100,'status':'completed','updated':'2026-12-08T12:01:00Z'}],
               'server-club':{'name':None,'conflict':False,'existingClubs':[]},'analytics':{'days':7,'from':'2026-01-01T00:00:00Z','stations':0,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},'network-traffic':[],'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
         session={'active':False}
         def api(route):
@@ -103,7 +103,7 @@ try:
         assert page.locator('#newClubChoice').count()==0
         page.locator('#enroll').evaluate('(d)=>d.close()')
 
-        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
+        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navStaff':'staffPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
             page.locator('#'+screen).wait_for()
@@ -254,7 +254,33 @@ try:
         assert page.locator('#fleet').is_hidden()
         page.reload();page.locator('#connect').wait_for();assert not session['active']
         assert not errors,errors
-        browser.close()
+        staff=browser.new_page(viewport={'width':390,'height':844})
+        staff_errors=[];staff.on('pageerror',lambda e:staff_errors.append(str(e)))
+        staff_session={'role':None,'status':'new'}
+        def staff_api(route):
+            k=route.request.url.split('/api/v1/admin/',1)[-1].split('?')[0];method=route.request.method
+            if k=='session/staff' and method=='POST':
+                staff_session['role']='operator' if route.request.post_data_json['login']=='operator' else 'viewer'
+                return route.fulfill(json={'token':'f5-session:staff','role':staff_session['role'],'name':'Сотрудник','expiresAt':(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()})
+            if k=='session' and method=='GET':return route.fulfill(status=401)
+            if k=='session' and method=='DELETE':staff_session['role']=None;return route.fulfill(status=204)
+            if route.request.headers.get('authorization')!='Bearer f5-session:staff' or not staff_session['role']:return route.fulfill(status=401)
+            if k=='guest-tickets' and method=='GET':
+                return route.fulfill(json=[{'agentId':'a'*32,'name':'LAB-01','assignee':'Сотрудник' if staff_session['status']=='accepted' else None,'ticket':{'id':'c'*32,'category':'audio','status':staff_session['status']}}])
+            if k=='guest-tickets/'+'c'*32+'/status' and method=='POST' and staff_session['role']=='operator':
+                staff_session['status']=route.request.post_data_json['status'];return route.fulfill(status=204)
+            return route.fulfill(status=403)
+        staff.route('**/api/**',staff_api);staff.goto(url+'/staff/')
+        staff.locator('#loginName').fill('operator');staff.locator('#password').fill('test-password-only');staff.locator('#connect').click()
+        staff.locator('#rows article').first.wait_for()
+        staff.once('dialog',lambda d:d.accept());staff.get_by_role('button',name='Принять',exact=True).click()
+        staff.get_by_text('Ответственный: Сотрудник').wait_for()
+        staff.locator('#logout').click();staff.locator('#login').wait_for()
+        staff.locator('#loginName').fill('viewer');staff.locator('#password').fill('test-password-only');staff.locator('#connect').click()
+        staff.locator('#rows article').first.wait_for();assert staff.locator('#rows button').count()==0
+        assert staff.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
+        assert not staff_errors,staff_errors
+        staff.close();browser.close()
         print('PASS: independent views, hash history, mobile menu, singleton Telegram card, logout')
 finally:
     server.shutdown();server.server_close()
