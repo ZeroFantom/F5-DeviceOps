@@ -137,7 +137,7 @@ internal static class GuestWindowExplorer {
         return new(false,"Поддерживаемый паттерн элемента больше недоступен.");
     }
     internal static void SelfTest(){
-        GuestScenarioCatalog.SelfTest();
+        GuestScenarioCatalog.SelfTest();SignedGuestScenarios.SelfTest();
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest window explorer contract failed");}
         Assert(Parse("Исследуй окно звука") is {Kind:"sound",Goal:""});
         Assert(Parse("В окне мыши открой параметры указателя") is {Kind:"mouse"});
