@@ -23,8 +23,8 @@ async function load(){if(!authenticated)return;const session=typeof key==='undef
  const rows=await api('/telegram');if(!authenticated||(session!==null&&key!==session))return;const root=node('tgList');root.replaceChildren();
  node('tgSave').disabled=rows.length>1;
  if(rows.length>1){root.append(make('p','Обнаружены старые подключения нескольких ботов. Сохраните резервную копию и отключите лишние подключения через административный API; новые подключения заблокированы.'));return;}
- const x=rows[0];if(!x){root.append(make('p','Бот не подключён. Укажите настройки выше.'));node('tgClub').readOnly=false;return;}
- node('tgClub').value=x.club;node('tgClub').readOnly=true;node('tgUrl').value=x.baseUrl;
+ const x=rows[0];if(!x){root.append(make('p','Бот не подключён. Укажите настройки выше.'));node('tgClub').value=typeof serverClub!=='undefined'?serverClub.name||'':'';node('tgClub').readOnly=true;return;}
+ node('tgClub').value=typeof serverClub!=='undefined'?serverClub.name||'':x.club;node('tgClub').readOnly=true;node('tgUrl').value=x.baseUrl;
  const title=make('div');title.className='tg-connection-title';title.append(make('strong','@'+x.username),make('span','Подключён · '+x.club));
  const actions=make('div');actions.className='tg-actions';
  const del=make('button','Отключить');del.className='secondary';del.onclick=async()=>{if(!confirm('Отключить бота от сервера?'))return;try{await api('/telegram/'+x.id,'DELETE');closeEmployees();closeHealth();closeEquipment();node('tgClub').value='';node('tgUrl').value='';notice('Доступ отключён. Кнопка в Telegram может остаться до перенастройки бота.');await load()}catch(e){notice(e.message)}};
@@ -34,6 +34,6 @@ async function load(){if(!authenticated)return;const session=typeof key==='undef
  actions.append(staff,health,equipment,del);root.append(title,actions);
  }catch(e){notice(e.message)}}
 node('tgRefresh').onclick=load;
-node('tgSave').onclick=async()=>{if(busy)return;busy=true;node('tgSave').disabled=true;node('tgProgress').hidden=false;try{const users=node('tgUsers').value.split(/[\s,;]+/).filter(Boolean).map(Number);if(users.some(x=>!Number.isSafeInteger(x)||x<=0))throw Error('Введите числовые Telegram ID');notice('Проверка токена и настройка меню Telegram…');const r=await api('/telegram','POST',{club:node('tgClub').value.trim(),baseUrl:node('tgUrl').value.trim(),token:node('tgToken').value.trim(),userIds:users});notice('Бот @'+r.username+' подключён. Откройте его меню F5 Control.');await load()}catch(e){notice(e.message)}finally{node('tgToken').value='';busy=false;node('tgSave').disabled=false;node('tgProgress').hidden=true}};
+node('tgSave').onclick=async()=>{if(busy)return;busy=true;node('tgSave').disabled=true;node('tgProgress').hidden=false;try{const users=node('tgUsers').value.split(/[\s,;]+/).filter(Boolean).map(Number);if(users.some(x=>!Number.isSafeInteger(x)||x<=0))throw Error('Введите числовые Telegram ID');notice('Проверка токена и настройка меню Telegram…');const r=await api('/telegram','POST',{club:typeof serverClub!=='undefined'?serverClub.name||'':node('tgClub').value.trim(),baseUrl:node('tgUrl').value.trim(),token:node('tgToken').value.trim(),userIds:users});notice('Бот @'+r.username+' подключён. Откройте его меню F5 Control.');await load()}catch(e){notice(e.message)}finally{node('tgToken').value='';busy=false;node('tgSave').disabled=false;node('tgProgress').hidden=true}};
 node('logout').addEventListener('click',()=>{closeEmployees();closeHealth();closeEquipment();node('tgToken').value='';node('tgUsers').value='';node('tgList').replaceChildren();node('tgClub').value='';node('tgUrl').value=''});
 })();

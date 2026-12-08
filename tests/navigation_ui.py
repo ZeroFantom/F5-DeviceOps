@@ -24,12 +24,16 @@ try:
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[]},
               'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],
-              'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
+              'server-club':{'name':None,'conflict':False,'existingClubs':[]},'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
         def api(route):
             path=route.request.url.split('?')[0]
             if path.endswith('/api/openapi.json'): return route.fulfill(json=spec)
             k=path.split('/api/v1/admin/',1)[-1]
             if route.request.headers.get('authorization')!='Bearer demo':return route.fulfill(status=401)
+            if k=='server-club' and route.request.method=='POST':
+                body=route.request.post_data_json
+                data[k]={'name':body['name'],'conflict':False,'existingClubs':[]}
+                return route.fulfill(json=data[k])
             if k=='station-groups' and route.request.method=='POST':
                 body=route.request.post_data_json
                 if body['revision']!=data[k]['revision']:return route.fulfill(status=409,json={'error':'revision'})
@@ -46,6 +50,15 @@ try:
         assert page.locator('#login').is_visible()
         assert page.locator('#logout').is_hidden()
         page.locator('#adminKey').fill('demo');page.locator('#connect').click()
+        page.locator('#serverClubSetup').wait_for()
+        choices=page.locator('#serverClubNameChoice')
+        assert choices.locator('optgroup[label="Официальный каталог F5"] option').count()==9
+        choices.select_option('F5 Медведково')
+        assert page.locator('#serverClubName').input_value()=='F5 Медведково'
+        choices.select_option(label='Другой клуб…')
+        page.locator('#serverClubName').fill('Test')
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#serverClubSave').click()
         page.locator('#stationPanel').wait_for()
         assert page.locator('#fleetConnectionChart svg').count()==1
         page.evaluate("""()=>{const r=document.getElementById('rows');for(let i=0;i<32;i++){const tr=document.createElement('tr');for(let j=0;j<9;j++){const td=document.createElement('td');td.textContent='item '+i;tr.append(td)}r.append(tr)}}""")
@@ -61,13 +74,8 @@ try:
         assert page.locator('#hardwarePanel').is_hidden()
         assert page.locator('#logout').is_visible()
         page.locator('#add').click()
-        choices=page.locator('#newClubChoice')
-        assert choices.locator('optgroup[label="Официальный каталог F5"] option').count()==9
-        choices.select_option('F5 Медведково')
-        assert page.locator('#newClub').input_value()=='F5 Медведково'
-        choices.select_option(label='Другой клуб…')
-        page.locator('#newClub').fill('Новый клуб')
-        assert page.locator('#newClub').input_value()=='Новый клуб'
+        assert page.locator('#newClub').is_hidden()
+        assert page.locator('#newClubChoice').count()==0
         page.locator('#enroll').evaluate('(d)=>d.close()')
 
         screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
@@ -81,23 +89,20 @@ try:
         page.locator('#tgList').get_by_text('@test_bot',exact=True).wait_for()
         assert page.locator('#tgList .tg-connection-title').count()==1
         assert page.locator('#tgClub').get_attribute('readonly') is not None
-        # Registered stations in two clubs; group only the first two.
+        # Three stations in one club; group only the first two.
         from datetime import datetime,timezone
         now=datetime.now(timezone.utc).isoformat()
-        data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test' if i<3 else 'Other','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
+        data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
         page.locator('#navFleet').click()
         page.locator('#refresh').click()
         page.wait_for_function("document.getElementById('total').textContent==='3'")
-        page.locator('#add').click()
-        assert page.locator('#newClubChoice optgroup[label="Зарегистрированные клубы"] option').count()==2
-        page.locator('#newClubChoice').select_option('Test')
-        assert page.locator('#newClub').input_value()=='Test'
-        page.locator('#enroll').evaluate('(d)=>d.close()')
         page.locator('#groupCreate').click()
         page.locator('#groupNameChoice').select_option('VIP')
         assert page.locator('#groupName').input_value()=='VIP'
-        page.locator('#groupClub').select_option('Test')
+        assert page.locator('#groupClub').is_hidden()
+        page.locator('#groupMemberSearch').fill('PC-0')
         page.locator('#groupMemberAll').click()
+        page.locator('#groupMembers label').filter(has_text='PC-03').locator('input').uncheck()
         assert page.locator('#groupMemberCount').inner_text()=='Выбрано: 2 / 100'
         page.locator('#groupSave').click()
         page.locator('#groupDialog').wait_for(state='hidden')

@@ -89,12 +89,12 @@
                     "type": "string"
                   },
                   "club": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Необязательное устаревшее поле; если указано, должно совпадать с клубом сервера."
                   }
                 },
                 "required": [
-                  "name",
-                  "club"
+                  "name"
                 ]
               }
             }
@@ -3092,6 +3092,69 @@
                         }
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/server-club": {
+      "get": {
+        "summary": "Текущий клуб сервера и конфликт старых регистраций",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется ключ администратора"
+          },
+          "409": {
+            "description": "Конфликт клуба"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Однократно закрепить сервер за клубом",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Требуется ключ администратора"
+          },
+          "409": {
+            "description": "Конфликт клуба"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "confirm"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "confirm": {
+                    "type": "boolean"
                   }
                 }
               }
