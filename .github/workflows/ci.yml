@@ -166,6 +166,10 @@ jobs:
         run: node tests/database_migration.mjs out/server/F5.Server.exe
       - name: Offline server data backup and registration recovery
         run: node tests/server_backup.mjs out/server/F5.Server.exe
+      - name: Published RC4 server migration and isolated rollback
+        shell: pwsh
+        timeout-minutes: 8
+        run: ./scripts/Test-Rc4ServerMigration.ps1
       - name: Real club groups, policy, traffic and analytics API
         run: node tests/club_features.mjs out/server/F5.Server.exe
       - name: Verify offline scenario MCP transport
@@ -196,7 +200,9 @@ jobs:
         if: always()
         with:
           name: F5-installer-test-logs
-          path: ${{ runner.temp }}/f5-kit-*/**/*.log
+          path: |
+            ${{ runner.temp }}/f5-kit-*/**/*.log
+            ${{ runner.temp }}/f5-rc4-migration-*/**/*.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
