@@ -95,60 +95,7 @@ try{
     $line=[Console]::In.ReadLine()
     if(-not $line -or $line.Length -gt 1024){exit 1}
     $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
-    if($r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}
-$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-$stage=$null;$rc=1
-try{
-    $line=[Console]::In.ReadLine()
-    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
-    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
-    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
-    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
-    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
-    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
-    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
-    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
-    $acl=[Security.AccessControl.DirectorySecurity]::new()
-    $acl.SetAccessRuleProtection($true,$false)
-    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
-    $acl.SetOwner($admin)
-    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
-    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
-    $stage=$path
-    [Console]::WriteLine('F5:IDENTITY')
-    $line=[Console]::In.ReadLine()
-    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
-    $enrollment=[Convert]::FromBase64String($line)
-    $zip=Join-Path $stage 'kit.zip'
-    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-    try{
-        while($true){
-            $line=[Console]::In.ReadLine()
-            if($line -eq 'F5:END'){break}
-            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
-            $bytes=[Convert]::FromBase64String($line)
-            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
-            $f.Write($bytes,0,$bytes.Length)
-        }
-        if($f.Length -ne $r.size){throw 'Size mismatch'}
-    }finally{$f.Dispose()}
-    [Console]::WriteLine('F5:VERIFY')
-    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
-    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
-    $registration=Join-Path $stage 'enrollment.json'
-    [IO.File]::WriteAllBytes($registration,$enrollment)
-    [Console]::WriteLine('F5:INSTALL')
-    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
-    $p=Start-Process -FilePath $setup -ArgumentList @('--managed-install',('"'+$registration+'"')) -Wait -PassThru
-    $rc=$p.ExitCode
-}catch{$rc=1}finally{
-    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
-}
-exit ([int]$rc)
-""";
-}
- -or $env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){exit 1}
+    if($r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}$' -or $env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){exit 1}
     if(([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){[Console]::WriteLine('F5:VERIFIED')}
     else{[Console]::WriteLine('F5:READ-ONLY')}
     exit 0
