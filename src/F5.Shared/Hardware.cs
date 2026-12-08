@@ -29,3 +29,6 @@ public record ComponentComparison(string State,DateTimeOffset? CapturedAt,DateTi
 public record ComponentCaptureRequest(bool Confirm,DateTimeOffset ReadingAt);
 
 public record EquipmentHistoryEvent(DateTimeOffset At,string Scope,string Kind,string[] Details);
+
+public record EquipmentCategory(string Key,string State);
+public record EquipmentSummary(string State,EquipmentCategory[] Categories);

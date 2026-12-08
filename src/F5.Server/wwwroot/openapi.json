@@ -51,7 +51,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "equipment: состояние комплектации и категории peripheral/cpu/gpu/ram/board/disk. В Telegram только право hardware и свой клуб; иначе null."
       },
       "post": {
         "summary": "Регистрация агента и выдача токена",
@@ -1094,17 +1095,117 @@
     "/api/v1/admin/agents/{id}/hardware/component-baseline": {
       "post": {
         "summary": "Подтвердить текущую конфигурацию комплектующих как эталон",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
-        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["confirm","readingAt"],"properties":{"confirm":{"type":"boolean","enum":[true]},"readingAt":{"type":"string","format":"date-time"}}}}}},
-        "responses":{"204":{"description":"Эталон сохранён"},"400":{"description":"Нет подтверждения"},"401":{"description":"Требуется авторизация"},"404":{"description":"ПК не найден"},"409":{"description":"Снимок изменился, неполный или недоступен"}}
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirm",
+                  "readingAt"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "readingAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Эталон сохранён"
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился, неполный или недоступен"
+          }
+        }
       }
     },
     "/api/v1/admin/agents/{id}/hardware/peripheral-baseline": {
       "post": {
         "summary": "Подтвердить текущий состав периферии как эталон",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
-        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["confirm","inventoryAt"],"properties":{"confirm":{"type":"boolean","enum":[true]},"inventoryAt":{"type":"string","format":"date-time"}}}}}},
-        "responses":{"204":{"description":"Эталон сохранён"},"400":{"description":"Нет подтверждения"},"401":{"description":"Требуется авторизация"},"404":{"description":"ПК не найден"},"409":{"description":"Снимок изменился или недоступен"}}
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirm",
+                  "inventoryAt"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "inventoryAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Эталон сохранён"
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          }
+        }
       }
     },
     "/api/v1/admin/agents/{id}/hardware": {
@@ -2005,7 +2106,8 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "description": "equipment: состояние комплектации и категории peripheral/cpu/gpu/ram/board/disk. В Telegram только право hardware и свой клуб; иначе null."
       }
     },
     "/api/v1/telegram/{clubId}/pc/{id}/{section}": {
@@ -2748,11 +2850,70 @@
     "/api/v1/admin/telegram/{id}/equipment-alerts": {
       "post": {
         "summary": "Настроить уведомления о комплектации ПК клуба",
-        "description":"Отключены по умолчанию. Только новые события после сохранения. Получатели с правом hardware. Попытки сохраняются до отправки.",
-        "security":[{"bearerAuth":[]}],
-        "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
-        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["enabled","cooldownMinutes","recipients"],"properties":{"enabled":{"type":"boolean"},"cooldownMinutes":{"type":"integer","minimum":5,"maximum":60},"recipients":{"type":"array","maxItems":10,"uniqueItems":true,"items":{"type":"integer","format":"int64"}}}}}}},
-        "responses":{"200":{"description":"Политика сохранена"},"400":{"description":"Некорректная политика или получатели"},"401":{"description":"Требуется авторизация"},"404":{"description":"Клуб не найден"}}
+        "description": "Отключены по умолчанию. Только новые события после сохранения. Получатели с правом hardware. Попытки сохраняются до отправки.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "cooldownMinutes",
+                  "recipients"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "cooldownMinutes": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 60
+                  },
+                  "recipients": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Политика сохранена"
+          },
+          "400": {
+            "description": "Некорректная политика или получатели"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Клуб не найден"
+          }
+        }
       }
     },
     "/api/v1/admin/telegram/{id}/health-alerts": {

@@ -76,15 +76,37 @@ sealed class HardwareStore(Database database) {
     }
     internal AgentView[] WithHealth(AgentView[] agents){
         if(agents.Length==0)return agents;
-        var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;
+        var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var peripheral=new Dictionary<string,PeripheralBaseline>(StringComparer.Ordinal);var components=new Dictionary<string,ComponentBaseline>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
         foreach(var chunk in agents.Chunk(100)){
             var args=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
             using var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",args.Select(x=>x.Name))+")",args);
-            using var r=cmd.ExecuteReader();while(r.Read())latest[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+            using(var r=cmd.ExecuteReader())while(r.Read())latest[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+            var keys=chunk.SelectMany(a=>new[]{BaselineKey(a.Id),ComponentKey(a.Id)}).Select((k,i)=>(Name:"$key"+i,Value:(object?)k)).ToArray();
+            using var baselineCmd=Database.Command(c,t,"SELECT id,payload FROM settings WHERE id IN ("+string.Join(",",keys.Select(x=>x.Name))+")",keys);
+            using var b=baselineCmd.ExecuteReader();while(b.Read()){
+                var key=b.GetString(0);var payload=b.GetString(1);
+                if(key.StartsWith("peripheral-baseline:",StringComparison.Ordinal))peripheral[key]=Database.Decode<PeripheralBaseline>(payload);
+                else components[key]=Database.Decode<ComponentBaseline>(payload);
+            }
         }
         t.Commit();
-        return agents.Select(a=>{latest.TryGetValue(a.Id,out var reading);var h=HealthAssessment.Evaluate(reading,Inventory(a),now,a.Jobs);return a with{Health=new(h.Score,h.Coverage,h.State,reading?.At)};}).ToArray();
+        return agents.Select(a=>{
+            latest.TryGetValue(a.Id,out var reading);var inv=Inventory(a);var h=HealthAssessment.Evaluate(reading,inv,now,a.Jobs);
+            peripheral.TryGetValue(BaselineKey(a.Id),out var pb);components.TryGetValue(ComponentKey(a.Id),out var cb);
+            var p=Compare(pb,inv,now);var m=ComponentInventory.Compare(cb,reading,a.ServiceOnline,now);
+            EquipmentCategory[] categories=[new("peripheral",p.State),..ComponentInventory.Keys.Select(k=>new EquipmentCategory(k,m.Categories.FirstOrDefault(x=>x.Key==k)?.State??"not-configured"))];
+            return a with{Health=new(h.Score,h.Coverage,h.State,reading?.At),Equipment=Summarize(categories)};
+        }).ToArray();
+    }
+    internal static EquipmentSummary Summarize(EquipmentCategory[] categories){
+        var state=categories.Any(x=>x.State=="changed")?"changed":categories.All(x=>x.State=="not-configured")?"not-configured":categories.Any(x=>x.State=="unknown")?"unknown":categories.Any(x=>x.State=="not-configured")?"partial":categories.All(x=>x.State=="match")?"match":"unknown";
+        return new(state,categories);
+    }
+    internal static void EquipmentSummaryTest(){
+        EquipmentSummary S(params string[] states)=>Summarize(states.Select((s,i)=>new EquipmentCategory(i.ToString(),s)).ToArray());
+        if(S("match","match").State!="match"||S("match","not-configured").State!="partial"||S("not-configured","not-configured").State!="not-configured"||S("unknown","match").State!="unknown"||S("changed","unknown","not-configured").State!="changed")throw new Exception("Equipment fleet state failed");
+        Console.WriteLine("PASS: equipment summary distinguishes changes, partial baseline and unknown");
     }
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);
