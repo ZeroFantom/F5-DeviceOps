@@ -110,13 +110,13 @@ internal sealed class LocalWindow : Window {
         var config=New("Настройки");config.Children.Add(Label("Привязка станции выполняется техническим специалистом. Логин пользователя F5 не требуется.",14,Muted));config.Children.Add(Btn("Импорт регистрации",Import));config.Children.Add(Btn("Подключение и обслуживание",()=>{StartMode("--setup",true);return Task.CompletedTask;}));config.Children.Add(Btn("Автоматизация FlaUI",()=>{StartMode("--worker",true);return Task.CompletedTask;}));config.Children.Add(Btn("Редактор сценариев",()=>{StartMode("--studio",true);return Task.CompletedTask;}));config.Children.Add(Btn("Проверить связь",Tick));config.Children.Add(Btn("Свернуть в трей",()=>{MinimizeToTray();return Task.CompletedTask;}));
         Navigate("Обзор");LockAdmin();try{if(EntryPoint.Managed)ManagedEnrollment.Import(folder);LoadSettings();}catch(Exception e){status.Text="Регистрация требует проверки";WriteLog(e.GetType().Name);}enrollmentButton.IsVisible=cfg==null;
         timer.Tick+=async(_,_)=>{if(!Unlocked&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
-        Deactivated+=(_,_)=>{if(adminSession!=null||checkingPin)LockAdmin();};PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible)LockAdmin();};RefreshActivity();
+        Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(!IsActive&&recoveryDialog?.IsActive!=true&&(adminSession!=null||checkingPin))LockAdmin();});PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible)LockAdmin();};RefreshActivity();
     }
     static TextBlock Label(string text,double size,IBrush brush)=>new(){Text=text,FontSize=size,Foreground=brush,TextWrapping=TextWrapping.Wrap};
     Button Btn(string label,Func<Task> run,bool primary=false,bool guard=true){var b=new Button{Content=label,CornerRadius=new CornerRadius(10),Padding=new Thickness(13,10),Margin=new Thickness(0,0,5,4),Background=primary?Accent:Surface,Foreground=primary?Canvas:Ink};b.Click+=async(_,_)=>{try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}};return b;}
     Window? recoveryDialog;CancellationTokenSource? recoveryAutomation;
     void LockAdmin(){
-        recoveryAutomation?.Cancel();recoveryDialog?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
+        recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;closingRecovery?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
         rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;
         adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;
         software.Text="";logs.Text="";RenderProcesses([]);transfers?.Locked();
@@ -226,6 +226,7 @@ internal sealed class LocalWindow : Window {
         using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);recoveryAutomation=autoCancel;
         var dialog=new Window{Title="F5 · "+guide.Name,Width=540,Height=440,Background=Canvas,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         recoveryDialog=dialog;
+        dialog.Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(ReferenceEquals(recoveryDialog,dialog)&&!dialog.IsActive&&!IsActive&&Unlocked)LockAdmin();});
         var body=new StackPanel{Spacing=12,Margin=new Thickness(20)};
         body.Children.Add(Label("Восстановление · "+guide.Name,22,Ink));
         body.Children.Add(Label("Подтвердите, что ПК выделен для обслуживания и игра закрыта. Действия выполняет техник вручную. Не отключайте защиту и не вводите данные клиентов.",14,Muted));
@@ -241,26 +242,28 @@ internal sealed class LocalWindow : Window {
         fail.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("failed",guide.Name+": техник сообщил, что проблема осталась."));};
         var cancel=new Button{Content="Отменить / не проверено"};cancel.Click+=(_,_)=>dialog.Close(new JobResult("declined","Техник не подтвердил результат."));
         body.Children.Add(open);
-        if(SteamGameVerification.Supports(job.Kind)){
-            body.Children.Add(Label("FlaUI (экспериментально): откройте в Steam свойства именно этой игры → Установленные файлы. Нажатие выполняется один раз, только при однозначном распознавании кнопки и окна. Завершение проверки не отслеживается автоматически.",13,Muted));
+        if(SteamGameVerification.Supports(job.Kind)||LauncherGameVerification.Supports(job.Kind)){
+            bool steam=SteamGameVerification.Supports(job.Kind);
+            body.Children.Add(Label(steam?"FlaUI: заранее откройте в Steam свойства нужной игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Muted));
+            body.Children.Add(Label("Окно лаунчера должно быть подготовлено до разблокировки агента. Один вызов только при однозначном распознавании игры и элемента. Не переключайтесь в другое приложение до вызова. Завершение проверки подтверждает техник.",13,Muted));
             var automationStatus=Label("Ожидает локального подтверждения.",13,Muted);
             var verify=new Button{Content="FlaUI · запустить проверку файлов",IsEnabled=false};
             bool attempted=false;
-            consent.IsCheckedChanged+=(_,_)=>verify.IsEnabled=consent.IsChecked==true&&!attempted;
+            consent.IsCheckedChanged+=(_,_)=>{verify.IsEnabled=consent.IsChecked==true&&!attempted;if(attempted&&consent.IsChecked!=true)autoCancel.Cancel();};
             verify.Click+=async(_,_)=>
             {
                 if(attempted||!Unlocked||lockEpoch!=epoch||consent.IsChecked!=true)return;
-                attempted=true;verify.IsEnabled=false;automationStatus.Text="Поиск кнопки в окне Steam…";
+                attempted=true;verify.IsEnabled=false;automationStatus.Text="Поиск разрешённого элемента в лаунчере…";
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(autoCancel.Token);
                 var remaining=adminExpires-DateTimeOffset.UtcNow;
                 if(remaining<=TimeSpan.Zero){automationStatus.Text="PIN-сеанс истёк.";return;}
                 deadline.CancelAfter(remaining<TimeSpan.FromSeconds(15)?remaining:TimeSpan.FromSeconds(15));
                 var token=deadline.Token;
                 try{
-                    var outcome=await Task.Run(()=>SteamGameVerification.TryInvoke(job.Kind,token)).WaitAsync(token);
+                    var outcome=await Task.Run(()=>steam?SteamGameVerification.TryInvoke(job.Kind,token):LauncherGameVerification.TryInvoke(job.Kind,token)).WaitAsync(token);
                     automationStatus.Text=outcome.Message;
                     if(outcome.Invoked&&Unlocked&&lockEpoch==epoch){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
-                }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте Steam вручную: нажатие могло уже произойти. Повтор не выполняется.";}
+                }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте лаунчер вручную: нажатие могло уже произойти. Повтор не выполняется.";}
                 catch(Exception){automationStatus.Text="FlaUI: результат не подтверждён. Продолжите вручную.";}
                 finally{deadline.Cancel();}
             };
