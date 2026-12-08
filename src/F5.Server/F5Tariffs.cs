@@ -78,10 +78,11 @@ internal sealed class F5Tariffs {
             if(!cache.TryGetValue(slug,out var current)||now-current.At>TimeSpan.FromMinutes(15)){
                 if(failed.TryGetValue(slug,out var last)&&now-last<TimeSpan.FromMinutes(2))return No("Актуальные цены не подтверждены. "+url);
                 try{
-                    using var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,ct);response.EnsureSuccessStatusCode();
+                    using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(8));var downloadToken=deadline.Token;
+                    using var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,downloadToken);response.EnsureSuccessStatusCode();
                     if(response.Content.Headers.ContentLength>2*1024*1024)throw new IOException("Page too large");
-                    await using var stream=await response.Content.ReadAsStreamAsync(ct);using var buffer=new MemoryStream();var chunk=new byte[16384];int n;
-                    while((n=await stream.ReadAsync(chunk.AsMemory(),ct))>0){if(buffer.Length+n>2*1024*1024)throw new IOException("Page too large");buffer.Write(chunk,0,n);}
+                    await using var stream=await response.Content.ReadAsStreamAsync(downloadToken);using var buffer=new MemoryStream();var chunk=new byte[16384];int n;
+                    while((n=await stream.ReadAsync(chunk.AsMemory(),downloadToken))>0){if(buffer.Length+n>2*1024*1024)throw new IOException("Page too large");buffer.Write(chunk,0,n);}
                     var parsed=Parse(Encoding.UTF8.GetString(buffer.ToArray()));if(parsed.Count==0)throw new InvalidDataException("Unknown tariff layout");
                     current=(DateTimeOffset.UtcNow,parsed);cache[slug]=current;failed.Remove(slug);
                 }catch(Exception) when(!ct.IsCancellationRequested){failed[slug]=now;return No("Не удалось однозначно прочитать свежие тарифы. Проверьте официальный сайт: "+url);}
