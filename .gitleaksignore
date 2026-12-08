@@ -8,3 +8,5 @@ dc08127e6ccefb947790c2d563eb25a7806b33d5:src/F5.Agent/GuestModel.cs:generic-api-
 dc08127e6ccefb947790c2d563eb25a7806b33d5:src/F5.Agent/GuestModel.cs:generic-api-key:77
 # Runtime-generated operation ID and dynamic authorization header, no literal credential.
 8e58ddc96ffd8a1894906dfa164c1396089ed169:src/F5.Server/wwwroot/app.js:generic-api-key:140
+# Historical installer test lists environment variable names only; no credential value.
+07010a38e21a024029fc932fa42539c343b82b3a:scripts/Test-WindowsInstaller.ps1:generic-api-key:31
