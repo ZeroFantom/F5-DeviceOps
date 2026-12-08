@@ -14,7 +14,7 @@ internal static class ComponentInventory {
         }
         if(s.RamTotal is >0)Add("ram",[s.RamTotal.Value.ToString(CultureInfo.InvariantCulture)]);
         if(s.DetailedAt is not {} at||!Fresh(at,now,15)||s.Warnings.Contains("Detailed inventory refresh pending"))return list.ToArray();
-        bool Failed(string prefix)=>s.Warnings.Any(w=>w.StartsWith(prefix,StringComparison.OrdinalIgnoreCase));
+        bool Failed(string prefix)=>s.Warnings.Any(w=>w?.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)==true);
         if(!Failed("CPU: CIM"))Add("cpu",[s.Cpu]);
         if(!Failed("Board/BIOS: CIM"))Add("board",[s.Board]);
         if(!Failed("GPU: CIM")&&!Failed("NVIDIA SMI: unavailable")&&!Failed("NVIDIA SMI: no readings")&&s.Gpus.Length<16)Add("gpu",s.Gpus.Select(g=>g.Name));

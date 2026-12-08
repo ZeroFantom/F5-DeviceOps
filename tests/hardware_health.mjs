@@ -34,7 +34,7 @@ try{
  assert.equal(d.componentBaseline.state,'not-configured');
  await call(cc,'POST',pc.token,creq,401);
  await call(cc,'POST',key,{...creq,confirm:false},400);
- await call(cc,'POST',key,{...creq,readingAt:stamp},409);
+ await call(cc,'POST',key,{...creq,readingAt:new Date(Date.parse(d.latest.at)-3600000).toISOString()},409);
  await call(cc,'POST',key,creq,204);
  d=await call(path);assert.equal(d.componentBaseline.state,'match');assert.equal(d.componentBaseline.categories.length,5);assert.equal(d.health.score,100);
  await call(path,'GET',pc.token,undefined,401);
