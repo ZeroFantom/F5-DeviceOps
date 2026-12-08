@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--software-status-self-test"]){Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
-if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();return;}
+if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();return;}
 if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -132,6 +132,12 @@ admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(s
 admin.MapGet("/software/baselines", ()=>software.Baselines());
 admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
+admin.MapPost("/agents/{id}/hardware/component-baseline", (string id,ComponentCaptureRequest req)=>{
+    if(!req.Confirm)return Results.BadRequest(new {error="Требуется подтверждение сохранения эталона"});
+    if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
+    if(!hardware.CaptureComponentBaseline(a,req.ReadingAt))return Results.Conflict(new {error="Нужен актуальный полный снимок комплектующих от работающей службы. Обновите данные ПК."});
+    return Results.NoContent();
+});
 admin.MapPost("/agents/{id}/hardware/peripheral-baseline", (string id,PeripheralCaptureRequest req)=>{
     if(!req.Confirm)return Results.BadRequest(new {error="Требуется подтверждение сохранения эталона"});
     if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
@@ -303,7 +309,7 @@ sealed class Store {
     public string? ActiveInstall(string id,string jobId){lock(gate){var a=records.Find(x=>x.Id==id);return a?.Jobs.FirstOrDefault(j=>j.Id==jobId&&j.State=="delivered"&&CentralAssets.KindValid(j.Kind))?.Kind;}}
     internal (StationInventory? Inventory,Job[] Jobs) HealthContext(string id){lock(gate){var a=records.Find(a=>a.Id==id);if(a==null)return (null,[]);var s=a.Snapshot;return (s==null?null:new(s.InventoryAt,s.Devices,s.Displays??[],a.LastSeen is {} t&&DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45),s.InventoryError),a.Jobs.ToArray());}}
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}
-    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
+    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
     public object[] Batch(BatchJob req) { lock(gate) { return req.AgentIds.Distinct().Select(id => {
         var a=records.Find(x=>x.Id==id);
         object Status(string status)=>new {id,status,jobId=(string?)null};

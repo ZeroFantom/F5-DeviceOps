@@ -42,7 +42,23 @@ sealed class HardwareStore(Database database) {
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",a.Id)))if(check.ExecuteScalar()==null)return false;
         Database.Put(c,t,"settings",BaselineKey(a.Id),Database.Json(new PeripheralBaseline(now,expected,models)));t.Commit();return true;
     }
-    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now)};}
+    static string ComponentKey(string id)=>"component-baseline:"+id;
+    ComponentComparison CompareComponents(AgentView a,HardwareReading? reading,DateTimeOffset now){
+        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",ComponentKey(a.Id)));
+        var baseline=cmd.ExecuteScalar() is string json?Database.Decode<ComponentBaseline>(json):null;
+        return ComponentInventory.Compare(baseline,reading,a.ServiceOnline,now);
+    }
+    public bool CaptureComponentBaseline(AgentView a,DateTimeOffset expected){
+        if(!a.ServiceOnline)return false;
+        using var c=database.Open();using var t=c.BeginTransaction();
+        using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",a.Id)))if(check.ExecuteScalar()==null)return false;
+        HardwareReading? reading=null;
+        using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",a.Id)))if(cmd.ExecuteScalar() is string json)reading=Database.Decode<HardwareReading>(json);
+        var now=DateTimeOffset.UtcNow;var models=ComponentInventory.Models(reading,true,now);
+        if(reading?.At!=expected||models.Length!=ComponentInventory.Keys.Length)return false;
+        Database.Put(c,t,"settings",ComponentKey(a.Id),Database.Json(new ComponentBaseline(now,expected,models)));t.Commit();return true;
+    }
+    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now)};}
     internal AgentView[] WithHealth(AgentView[] agents){
         if(agents.Length==0)return agents;
         var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;

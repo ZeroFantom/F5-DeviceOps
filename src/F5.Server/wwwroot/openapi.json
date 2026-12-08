@@ -1091,6 +1091,14 @@
         }
       }
     },
+    "/api/v1/admin/agents/{id}/hardware/component-baseline": {
+      "post": {
+        "summary": "Подтвердить текущую конфигурацию комплектующих как эталон",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["confirm","readingAt"],"properties":{"confirm":{"type":"boolean","enum":[true]},"readingAt":{"type":"string","format":"date-time"}}}}}},
+        "responses":{"204":{"description":"Эталон сохранён"},"400":{"description":"Нет подтверждения"},"401":{"description":"Требуется авторизация"},"404":{"description":"ПК не найден"},"409":{"description":"Снимок изменился, неполный или недоступен"}}
+      }
+    },
     "/api/v1/admin/agents/{id}/hardware/peripheral-baseline": {
       "post": {
         "summary": "Подтвердить текущий состав периферии как эталон",
