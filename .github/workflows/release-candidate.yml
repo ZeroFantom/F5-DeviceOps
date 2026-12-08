@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: f5-deviceops-release-1-0-0-rc-1
+      group: f5-deviceops-release-1-0-0-rc-2
       cancel-in-progress: false
     permissions:
       actions: read
@@ -57,7 +57,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
-      TAG: v1.0.0-rc.1
+      TAG: v1.0.0-rc.2
     steps:
       - name: Check release does not already exist
         id: existing
@@ -76,6 +76,20 @@ jobs:
               exit 1
             fi
           fi
+      - name: Verify source and security audit
+        if: steps.existing.outputs.skip == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          [[ "$head" == "$SOURCE_SHA" ]] || { echo "Main changed; refusing stale build"; exit 1; }
+          for attempt in $(seq 1 30); do
+            result=$(gh api "repos/$GH_REPO/actions/workflows/release-candidate.yml/runs?head_sha=$SOURCE_SHA&event=push" --jq '.workflow_runs[0].conclusion // ""')
+            if [[ "$result" == "success" ]]; then exit 0; fi
+            if [[ -n "$result" ]]; then echo "History audit not successful: $result"; exit 1; fi
+            sleep 10
+          done
+          echo "No successful history audit for this commit"; exit 1
       - name: Download successful main CI artifact
         if: steps.existing.outputs.skip == 'false'
         shell: bash
@@ -115,13 +129,22 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/package"
           cat > "$RUNNER_TEMP/notes.md" <<'EOF'
-          ## F5 DeviceOps 1.0.0 — предварительный релиз
+          ## F5 DeviceOps 1.0.0 — RC 2
 
           Система управления компьютерным парком киберспортивного центра: Server, Agent, Service и Updater, веб-панель, Telegram, SQLite, диагностика и автоматизация.
 
           Пройдены Windows CI, аудит NuGet, API, миграция SQLite, синтетическая нагрузка 100 ПК, реальная служба и IPC, подписанное обновление и откат, установка и удаление на чистой Windows.
 
           Физическая приёмка, производительность на игровых ПК и реальные интеграции клуба ещё не подтверждены. Использовать для пилота на свободных станциях, не для массового развёртывания. Установщики не имеют Authenticode-подписи. SHA256SUMS.txt проверяет целостность, но не удостоверяет издателя.
+
+          ### Изменения после RC 1
+          - Один сервер — один клуб, первичная настройка со справочником F5 и собственным названием.
+          - 30-минутная сессия администратора с восстановлением при обновлении страницы.
+          - Отдельные разделы веб-панели, пагинация, карточки, диаграммы и плавные графики.
+          - Именованные группы ПК и массовое управление периферией, вложенные карточки инфраструктуры.
+          - Обнаружение Windows-станций, DNS/NetBIOS и проверка редакции ОС до установки.
+          - Один Telegram-бот на сервер; инструкция получения ключа администратора.
+          - Портативный архив исключён.
 
           ### Комплект
           - Server.exe — административный сервер.
@@ -135,5 +158,5 @@ jobs:
             F5-DeviceOps-1.0.0-win-x64-Updater.exe \
             F5-DeviceOps-1.0.0-win-x64-Server.exe \
             SHA256SUMS.txt \
-            --target "$SOURCE_SHA" --title "F5 DeviceOps 1.0.0 RC 1" \
+            --target "$SOURCE_SHA" --title "F5 DeviceOps 1.0.0 RC 2" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false

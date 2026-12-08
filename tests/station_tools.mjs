@@ -69,7 +69,7 @@ try{
  await result(a,{id:cap.id,success:true,summary:'Mock',grid});
  const dashboard=await call('admin/desktop/layouts');assert.deepEqual(dashboard.profiles.find(p=>p.sourceId===a.id).grid,grid);
  await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id],confirm:false},400);
- await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id,unknown],confirm:true},400);
+ await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id,unknown],confirm:true},409);
  await work(b,204);
  await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id,c.id],confirm:true},204);
  for(const p of [b,c]){const task=await work(p);assert.equal(task.kind,'apply');assert.deepEqual(task.grid,grid);await result(p,{id:task.id,success:true,summary:'Mock only'});}

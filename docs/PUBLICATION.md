@@ -17,3 +17,7 @@ Gitleaks выявил семь совпадений правила generic-api-k
 Предлагаемые Topics: csharp, dotnet, dotnet-10, avalonia, aspnet-core, windows, devops, automation, device-management, pc-management, gaming, esports, cybercafe, signalr, sqlite, telegram-bot, remote-management, hardware-monitoring, auto-update, inno-setup. Добавить через настройки About на главной странице репозитория, не удаляя существующие подходящие Topics.
 
 Не менять опубликованный тег RC. Стабильный тег v1.0.0 создавать после подтверждённого физического пилота.
+
+## Подготовка RC 2
+
+RC 2 публикуется отдельным тегом `v1.0.0-rc.2` после успешного CI и аудита истории для того же актуального коммита main. Только три EXE и SHA256SUMS.txt; опубликованный RC 1 сохраняется без изменений. Физический пилот остаётся обязательным для стабильного релиза.
