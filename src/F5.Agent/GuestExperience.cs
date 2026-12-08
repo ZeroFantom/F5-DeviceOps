@@ -28,7 +28,7 @@ internal sealed class GuestExperience {
     ProgressBar? progress;
     CancellationTokenSource? active,preparation;
     GuestProfile profile=GuestProfile.Game;
-    DateTimeOffset nextProfileCheck,nextMemoryCheck;
+    DateTimeOffset nextProfileCheck,nextMemoryCheck,nextUnloadRetry;
     Task<bool>? profileProbe;
     DateTimeOffset lastGameSeen=DateTimeOffset.UtcNow;
     bool enabled,expanded,manualPaused,working,preparing,attempted,unloading,stopping;
@@ -62,7 +62,7 @@ internal sealed class GuestExperience {
     void DesktopTick(){
         if(!enabled||stopping)return;
         var onDesktop=DesktopForeground()||widget?.IsActive==true;
-        if(!onDesktop){preparation?.Cancel();if(widget?.IsVisible==true){widget.Hide();expanded=false;_ = Suspend();}return;}
+        if(!onDesktop){preparation?.Cancel();if(widget?.IsVisible==true){widget.Hide();expanded=false;_ = Suspend();}else if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}return;}
         var now=DateTimeOffset.UtcNow;
         if(profileProbe is {IsCompletedSuccessfully:true}){
             bool game=profileProbe.Result;profileProbe=null;if(game)lastGameSeen=now;
@@ -95,7 +95,7 @@ internal sealed class GuestExperience {
     async Task Toggle(){if(manualPaused){manualPaused=false;UpdateButtons();if(!expanded||!enabled)return;await Resume();}else{manualPaused=true;UpdateButtons();await Suspend();}}
     async Task Resume(){if(working||preparing||unloading||!enabled||!expanded)return;working=true;active=new();UpdateButtons();try{await model.Resume(profile,Set,active.Token);}catch(OperationCanceledException){}catch{Set("Модель недоступна · обратитесь к администратору");manualPaused=true;}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     async Task Suspend(){if(unloading)return;active?.Cancel();unloading=true;UpdateButtons();try{if(working){var until=DateTime.UtcNow.AddSeconds(15);while(working&&DateTime.UtcNow<until)await Task.Delay(100);}await model.Pause(Set);}catch{Set("Выгрузка не подтверждена · сообщите администратору");}finally{unloading=false;UpdateButtons();}}
-    async Task Ask(){if(!enabled||!expanded||manualPaused||working||preparing||unloading||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];working=true;active=new();UpdateButtons();try{await RefreshKnowledge();var response=await model.Ask(q,knowledge,profile,Set,active.Token);if(expanded&&history!=null)history.Text+="\n\nF5 · AI: "+response;}catch(OperationCanceledException){}catch{if(expanded&&history!=null)history.Text+="\n\nНе удалось получить ответ. Попробуйте позже или обратитесь к администратору.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
+    async Task Ask(){if(!enabled||!expanded||manualPaused||working||preparing||unloading||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];working=true;active=new();UpdateButtons();try{await RefreshKnowledge();active.Token.ThrowIfCancellationRequested();var response=await model.Ask(q,knowledge,profile,Set,active.Token);if(expanded&&history!=null)history.Text+="\n\nF5 · AI: "+response;}catch(OperationCanceledException){}catch{if(expanded&&history!=null)history.Text+="\n\nНе удалось получить ответ. Попробуйте позже или обратитесь к администратору.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     void ShowNotice(GuestNotice n){
         var central=n.Kind=="center";var w=WindowBase(central?540:360,central?300:180,true);notice=w;w.ShowActivated=central;
         var sender=Text("Администратор",19);sender.Foreground=Violet;var hint=Text(central?"Сообщение · 5 секунд":"Уведомление",12);var message=Text(n.Text,17);

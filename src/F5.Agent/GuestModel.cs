@@ -47,7 +47,7 @@ internal sealed class GuestModel {
         _=>false};
     public async Task Resume(GuestProfile profile,Action<string> status,CancellationToken ct){
         if(profile.Gaming&&!prepared)throw new IOException("Подготовка модели доступна только после выхода из игры.");
-        if(!profile.CanLoad(GuestResources.FreeRamMiB()))throw new IOException("Недостаточно свободной оперативной памяти.");
+        if(!profile.CanLoad(GuestResources.FreeRamMiB())&&(!mayBeLoaded||profile.MustStop(GuestResources.FreeRamMiB())))throw new IOException("Недостаточно свободной оперативной памяти.");
         await Prepare(status,ct);await gate.WaitAsync(ct);try{
             if(!profile.CanLoad(GuestResources.FreeRamMiB())&&(!mayBeLoaded||profile.MustStop(GuestResources.FreeRamMiB())))throw new IOException("Недостаточно свободной оперативной памяти.");
             var already=await Loaded(ct);
