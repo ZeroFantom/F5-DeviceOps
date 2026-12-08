@@ -31,13 +31,19 @@ sealed class ClubAnalytics {
         foreach(var n in names){
             var before=old!=null&&old.RunId==sample.RunId&&old.Running.Contains(n,StringComparer.Ordinal);
             var start=before?0:1;var running=before?seconds:0;var active=before&&foreground==n&&old!.Foreground==n?seconds:0;
-            if(start!=0||running!=0)Database.Execute(c,t,"""
-            INSERT INTO analytics_usage(day,id,app,running,active,starts) VALUES($day,$id,$app,$r,$a,$s)
-            ON CONFLICT(day,id,app) DO UPDATE SET running=running+excluded.running,active=active+excluded.active,starts=starts+excluded.starts
-            """,("$day",Day(now)),("$id",id),("$app",n),("$r",running),("$a",active),("$s",start));
+            if(start!=0||running!=0){
+            var startDay=Day(now);var previousDay=old==null?startDay:Day(old.At);
+            var beforeMidnight=running>0&&previousDay<startDay?Math.Min(running,Math.Max(0,DateTimeOffset.FromUnixTimeSeconds(startDay*86400).ToUnixTimeSeconds()-old!.At.ToUnixTimeSeconds())):0;
+            if(beforeMidnight>0)WriteUsage(c,t,previousDay,id,n,beforeMidnight,active>0?beforeMidnight:0,0);
+            WriteUsage(c,t,startDay,id,n,running-beforeMidnight,active>0?active-beforeMidnight:0,start);
+            }
         }
         Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground))));t.Commit();
     }
+    static void WriteUsage(SqliteConnection c,SqliteTransaction t,long day,string id,string n,long running,long active,long start)=>Database.Execute(c,t,"""
+            INSERT INTO analytics_usage(day,id,app,running,active,starts) VALUES($day,$id,$app,$r,$a,$s)
+            ON CONFLICT(day,id,app) DO UPDATE SET running=running+excluded.running,active=active+excluded.active,starts=starts+excluded.starts
+            """,("$day",day),("$id",id),("$app",n),("$r",running),("$a",active),("$s",start));
     internal void Network(string id,NetworkSample sample,NetworkTrafficStore.Point point){
         using var c=db.Open();using var t=c.BeginTransaction();var now=point.At;
         Database.Execute(c,t,"INSERT OR IGNORE INTO analytics_network_points(id,at,payload) VALUES($id,$at,$p)",("$id",id),("$at",Database.Time(now)),("$p",Database.Json(point)));

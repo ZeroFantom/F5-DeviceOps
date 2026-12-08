@@ -259,7 +259,7 @@ function renderMap(rows){
 $('toggleMap').onclick=()=>{const hide=!$('pcMap').hidden;$('pcMap').hidden=hide;$('toggleMap').textContent=hide?'Показать карту':'Свернуть карту';$('toggleMap').setAttribute('aria-expanded',String(!hide));};
 function filterApi(){const q=$('apiSearch').value.toLowerCase().trim(),verb=$('apiVerb').value;let n=0;for(const row of $('endpoints').children){row.hidden=!!((verb&&row.dataset.verb!==verb)||(q&&!row.textContent.toLowerCase().includes(q)));if(!row.hidden)n++;}$('apiCount').textContent=n+' методов';}
 $('apiSearch').oninput=filterApi;$('apiVerb').onchange=filterApi;
-const pages={"stations":["Парк компьютеров","Состояние рабочих станций, периферия и задания."],"hardware":["Мониторинг","Телеметрия, состояние оборудования и история показателей."],"network":["Локальная сеть","Обнаружение и проверка доступности рабочих станций."],"webrules":["Правила сайтов","Категории запрещённых доменов и назначение станциям."],"traffic":["Сетевой трафик","Скорость, нагрузка и сетевые приложения."],"deployment":["Развёртывание","Регистрация, политика клуба и установка компонентов."],"storage":["Хранилище клуба","Сетевые ресурсы, файлы и управление кешем."],"assets":["Пакеты и сценарии","Библиотека установок и сценариев автоматизации."],"releases":["Обновления F5","Подписанные релизы, назначение и состояние обновлений."],"events":["Журнал событий","История операций и диагностика ошибок."],"telegram":["Telegram","Подключение бота, сотрудники и уведомления."],"api":["Документация API","Интерфейс интеграции F5 DeviceOps."]};
+const pages={"stations":["Парк компьютеров","Состояние рабочих станций, периферия и задания."],"hardware":["Мониторинг","Телеметрия, состояние оборудования и история показателей."],"network":["Локальная сеть","Обнаружение и проверка доступности рабочих станций."],"webrules":["Правила сайтов","Категории запрещённых доменов и назначение станциям."],"traffic":["Сетевой трафик","Скорость, нагрузка и сетевые приложения."],"analytics":["Аналитика","Рейтинги игр, приложений и сетевой нагрузки."],"deployment":["Развёртывание","Регистрация, политика клуба и установка компонентов."],"storage":["Хранилище клуба","Сетевые ресурсы, файлы и управление кешем."],"assets":["Пакеты и сценарии","Библиотека установок и сценариев автоматизации."],"releases":["Обновления F5","Подписанные релизы, назначение и состояние обновлений."],"events":["Журнал событий","История операций и диагностика ошибок."],"telegram":["Telegram","Подключение бота, сотрудники и уведомления."],"api":["Документация API","Интерфейс интеграции F5 DeviceOps."]};
 function navActive(id){for(const b of document.querySelectorAll('#mainNav button[data-route]')){b.classList.toggle('active',b.id===id);if(b.id===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
 function showPage(route,{load=true,scroll=true}={}){
  if(!Object.hasOwn(pages,route))route='stations';
@@ -267,7 +267,7 @@ function showPage(route,{load=true,scroll=true}={}){
  navActive(button.id);$('fleet').dataset.page=route;$('fleet').hidden=!authenticated||route==='api'||!serverClub.name||serverClub.conflict;$('serverClubSetup').hidden=!authenticated||!!serverClub.name&&!serverClub.conflict||route==='api';$('login').hidden=authenticated||route==='api';$('apiPage').hidden=route!=='api';$('logout').hidden=!authenticated;$('add').hidden=!authenticated||route!=='stations'||!serverClub.name||serverClub.conflict;$('refresh').hidden=!authenticated||route==='api';
  $('pageTitle').textContent=pages[route][0];$('subtitle').textContent=pages[route][1];if(scroll)$('navToggle').setAttribute('aria-expanded','false');
  if(scroll)window.scrollTo(0,0);
- if(load&&authenticated&&serverClub.name&&!serverClub.conflict){if(route==='storage'){storageSelect();showStorage();}if(route==='hardware')refreshHardware();if(route==='network')refreshLan();if(route==='deployment')refreshSetupWizard();if(route==='traffic')refreshTraffic();if(route==='webrules')refreshWebRules();if(route==='releases')refreshReleases();if(route==='assets')refreshAssets();if(route==='events')$('eventRefresh').click();if(route==='telegram')$('tgRefresh').click();}
+ if(load&&authenticated&&serverClub.name&&!serverClub.conflict){if(route==='storage'){storageSelect();showStorage();}if(route==='hardware')refreshHardware();if(route==='network')refreshLan();if(route==='deployment')refreshSetupWizard();if(route==='traffic')refreshTraffic();if(route==='analytics')refreshAnalytics();if(route==='webrules')refreshWebRules();if(route==='releases')refreshReleases();if(route==='assets')refreshAssets();if(route==='events')$('eventRefresh').click();if(route==='telegram')$('tgRefresh').click();}
 }
 function navigatePage(route){if(!Object.hasOwn(pages,route))route='stations';if(location.hash!=='#'+route)location.hash=route;showPage(route);}
 for(const b of document.querySelectorAll('#mainNav button[data-route]'))b.onclick=()=>navigatePage(b.dataset.route);
@@ -653,3 +653,31 @@ async function changeTrafficLimit(remove){
 $('trafficLimitApply').onclick=()=>changeTrafficLimit(false);$('trafficLimitRemove').onclick=()=>changeTrafficLimit(true);
 $('trafficRefresh').addEventListener('click',()=>refreshTrafficLimit());
 document.addEventListener('f5-admin-session-ended',()=>{trafficLimitEpoch++;trafficLimitId='';trafficLimitAvailable=false;trafficLimitHasQueue=false;$('trafficLimitStatus').textContent='Выберите ПК.';$('trafficLimitApply').disabled=$('trafficLimitRemove').disabled=true;});
+
+let analyticsEpoch=0;
+const analyticsHours=n=>Number((n||0)/3600).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ч';
+const analyticsBytes=n=>{const units=['Б','КБ','МБ','ГБ','ТБ','ПБ'];let i=0,v=n||0;while(v>=1000&&i<units.length-1){v/=1000;i++;}return v.toLocaleString('ru-RU',{maximumFractionDigits:2})+' '+units[i];};
+function analyticsRank(id,rows,metric,fmt){
+ const host=$(id);host.replaceChildren();
+ const sorted=[...rows].filter(x=>Number.isFinite(metric(x))&&metric(x)>0).sort((a,b)=>metric(b)-metric(a)||a.name.localeCompare(b.name)).slice(0,10);
+ if(!sorted.length){host.append(el('p','Нет измерений'));return;}
+ const max=metric(sorted[0]);
+ for(const [i,x] of sorted.entries()){const row=el('div',null,'analytics-rank'),label=el('div',null,'analytics-rank-label'),bar=el('progress');label.append(el('span',(i+1)+'. '+x.name),el('strong',fmt(metric(x))));bar.max=max;bar.value=metric(x);bar.setAttribute('aria-label',x.name);row.append(label,bar);host.append(row);}
+}
+const analyticsIds=['analyticsTraffic','analyticsPeak','analyticsGameStarts','analyticsGames','analyticsApps','analyticsRunning','analyticsAppStarts','analyticsActivity'];
+async function refreshAnalytics(){
+ if(!key||!authenticated)return;const session=key,epoch=++analyticsEpoch,select=$('analyticsPc'),old=select.value;
+ select.replaceChildren(new Option('Весь клуб',''),...agents.map(a=>new Option(a.name,a.id)));select.value=agents.some(a=>a.id===old)?old:'';
+ const id=select.value,days=$('analyticsDays').value;$('analyticsStatus').textContent='Загрузка…';
+ try{
+ const d=await api('/analytics?days='+encodeURIComponent(days)+(id?'&id='+encodeURIComponent(id):''));if(key!==session||epoch!==analyticsEpoch)return;
+ const t=d.traffic||[],g=d.games||[],a=d.applications||[],activity=d.activity||[],sum=(rows,k)=>rows.reduce((n,x)=>n+(x[k]||0),0);
+ $('analyticsRx').textContent=t.length?analyticsBytes(sum(t,'downloadBytes')):'—';$('analyticsTx').textContent=t.length?analyticsBytes(sum(t,'uploadBytes')):'—';
+ $('analyticsGameHours').textContent=activity.length?analyticsHours(sum(activity,'gameSeconds')):'—';$('analyticsAppHours').textContent=activity.length?analyticsHours(sum(activity,'activeSeconds')-sum(activity,'gameSeconds')):'—';
+ analyticsRank('analyticsTraffic',t,x=>x.downloadBytes+x.uploadBytes,analyticsBytes);analyticsRank('analyticsPeak',t,x=>Math.max(x.peakDownloadMbps,x.peakUploadMbps),mbps);analyticsRank('analyticsGameStarts',g,x=>x.observedStarts,n=>n.toLocaleString('ru-RU'));analyticsRank('analyticsGames',g,x=>x.activeSeconds,analyticsHours);analyticsRank('analyticsApps',a,x=>x.activeSeconds,analyticsHours);analyticsRank('analyticsRunning',a,x=>x.runningSeconds,analyticsHours);analyticsRank('analyticsAppStarts',a,x=>x.observedStarts,n=>n.toLocaleString('ru-RU'));analyticsRank('analyticsActivity',activity,x=>x.gameSeconds,analyticsHours);
+ $('analyticsStatus').textContent=(id?agents.find(x=>x.id===id)?.name||'ПК':'Весь клуб')+' · '+d.stations+' ПК в выборке · с '+new Date(d.from).toISOString().slice(0,10)+' UTC. '+(t.length||activity.length?'Данные обновлены.':'Ожидаются измерения от обновлённых агентов.');
+ }catch(e){if(key===session&&epoch===analyticsEpoch){for(const id of analyticsIds)$(id).replaceChildren();for(const id of ['analyticsRx','analyticsTx','analyticsGameHours','analyticsAppHours'])$(id).textContent='—';$('analyticsStatus').textContent=e.message;}}
+}
+$('analyticsRefresh').onclick=refreshAnalytics;$('analyticsPc').onchange=refreshAnalytics;$('analyticsDays').onchange=refreshAnalytics;
+document.addEventListener('f5-admin-session-ended',()=>{analyticsEpoch++;for(const id of analyticsIds)$(id).replaceChildren();$('analyticsPc').replaceChildren(new Option('Весь клуб',''));for(const id of ['analyticsRx','analyticsTx','analyticsGameHours','analyticsAppHours'])$(id).textContent='—';$('analyticsStatus').textContent='';});
+setInterval(()=>{if(key&&!document.hidden&&$('fleet').dataset.page==='analytics')refreshAnalytics();},60000);

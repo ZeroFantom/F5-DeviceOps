@@ -3314,6 +3314,40 @@
           }
         }
       }
+    },
+    "/api/v1/admin/analytics": {
+      "get": {
+        "summary": "Рейтинги клуба или станции по серверным измерениям",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Рейтинги трафика, игр, приложений и активности"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          }
+        }
+      }
     }
   },
   "components": {
