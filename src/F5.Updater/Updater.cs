@@ -1,0 +1,46 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+/// <summary>Оркестратор обновления: локальное восстановление, получение релиза и замена компонентов.</summary>
+sealed partial class Updater {
+    static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
+    static readonly string Agent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent");
+    static readonly string Up=Path.Combine(Root,"updater"), Stage=Path.Combine(Up,"stage"), Backup=Path.Combine(Up,"backup"), Tx=Path.Combine(Up,"transaction.json"), Current=Path.Combine(Up,"version.txt"), Result=Path.Combine(Up,"result.json");
+    static readonly (string Name,string Live)[] Parts=[("service",Path.Combine(Root,"bin")),("agent",Agent)];
+    internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
+        if(File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
+        // Recovery is local and must not depend on network availability.
+        if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);ValidateTransaction(t);if(!t.Restored&&!await PauseAgent()){ResumeAgent();return;}try{await ConfirmRollback(t,"Recovered previous binaries");}finally{ResumeAgent();}}
+        else if(File.Exists(PausePath))ResumeAgent();
+        var cfg=Package.Read<Config>(Path.Combine(Root,"settings.json"));if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var uri)||uri.Scheme is not ("https" or "http")||(uri.Scheme!="https"&&!(uri.IsLoopback&&cfg.AllowInsecureLab))||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid service settings");
+        using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);
+        async Task<bool> Fetch(string path,string file,long limit){using var cts=new CancellationTokenSource(TimeSpan.FromMinutes(15));using var r=await http.GetAsync(path,HttpCompletionOption.ResponseHeadersRead,cts.Token);if(r.StatusCode==HttpStatusCode.NoContent)return false;r.EnsureSuccessStatusCode();if(r.Content.Headers.ContentLength>limit)throw new IOException("Download exceeds limit");await using var src=await r.Content.ReadAsStreamAsync(cts.Token);await using var dst=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);var buf=new byte[131072];long n=0;int count;while((count=await src.ReadAsync(buf,cts.Token))>0){n+=count;if(n>limit)throw new IOException("Download exceeds limit");await dst.WriteAsync(buf.AsMemory(0,count),cts.Token);}return true;}
+        async Task Send(Report r,bool terminal=false){ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",r,Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
+        async Task Flush(){if(!File.Exists(Result))return;await Send(Package.Read<Report>(Result),true);File.Delete(Result);}
+        await Flush();DeleteTree(Stage);Directory.CreateDirectory(Stage);var targetPath=Path.Combine(Stage,"target.json");if(!await Fetch("../release",targetPath,8192))return;var target=Package.Read<Target>(targetPath);var v=target.Version;if(!Package.ValidVersion(v))throw new InvalidDataException("Invalid target version");var previous=File.ReadAllText(Current).Trim();if(!Package.ValidVersion(previous))throw new InvalidDataException("Invalid installed version");
+        async Task Finish(string state,string detail){Save(Result,new Report(v,state,detail.Length>1000?detail[..1000]:detail));await Flush();}
+        if(Version.Parse(v)<Version.Parse(previous)){await Finish("failed","Downgrades are not accepted");return;}if(v==previous){await Finish("completed","Already installed");return;}if(target.State=="applying")throw new IOException("Interrupted rollout requires review");
+        if(target.Busy||AutomationBusy()||(Busy()&&AgentTask()==null)){await Send(new(v,"waiting","Wait for a free PC and a managed Agent"));return;}
+        FileStream? gate=null;bool committed=false,pauseRequested=false;try{
+            await Send(new(v,"downloading","Downloading signed release"));var mp=Path.Combine(Stage,"manifest.json");var sp=Path.Combine(Stage,"manifest.sig");var zip=Path.Combine(Stage,"bundle.zip");if(!await Fetch(v+"/manifest.json",mp,16384)||!await Fetch(v+"/manifest.sig",sp,1024))throw new IOException("Missing manifest");var m=Package.Verify(File.ReadAllBytes(mp),File.ReadAllBytes(sp),File.ReadAllText(Path.Combine(Up,"release-public.xml")),v);
+            if(!await Fetch(v+"/bundle.zip",zip,m.Size)||new FileInfo(zip).Length!=m.Size)throw new IOException("Size mismatch");using(var f=File.OpenRead(zip))if(!Convert.ToHexString(SHA256.HashData(f)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Hash mismatch");var files=Path.Combine(Stage,"files");Package.Extract(zip,files,v);
+            pauseRequested=Busy();if(!await PauseAgent()){await Send(new(v,"waiting","Agent is active, a game or local maintenance is running"));return;}
+            try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy"));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active"));return;}
+            foreach(var p in Parts)Package.RequireComponent(p.Live,p.Name,previous);
+            var originals=Parts.Select(p=>Fingerprint(p.Live,p.Name)).ToArray();
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals));await Send(new(v,"applying","Replacing binaries"));Service(false);
+            CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals);
+            foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
+        }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);await ConfirmRollback(t,"Previous binaries restored: "+e.GetType().Name);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();if(pauseRequested||File.Exists(PausePath))ResumeAgent();}
+    }
+}

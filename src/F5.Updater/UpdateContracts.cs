@@ -1,0 +1,20 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+// Контракты локальных журналов и подписанного релиза. Имена и типы полей не изменены.
+record Config(string Server,string Id,string Token,bool AllowInsecureLab);
+record Target(string Version,string State,bool Busy);
+record Manifest(int Schema,string Version,string Architecture,long Size,string Sha256,string[] Components);
+record ComponentFingerprint(string Name,int Files,long Bytes,string Sha256);
+record Transaction(string Version,string Previous,bool Restored=false,ComponentFingerprint[]? Originals=null);
+record Report(string Version,string State,string Detail);

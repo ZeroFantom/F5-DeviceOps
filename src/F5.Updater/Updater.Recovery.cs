@@ -1,0 +1,93 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+// Проверка исходных компонентов, восстановление и подтверждение отката.
+sealed partial class Updater {
+    /// <summary>Отпечаток имён, размеров и SHA-256 всех файлов исходного компонента.</summary>
+    static ComponentFingerprint Fingerprint(string path,string name){
+        if(!Directory.Exists(path))throw new IOException("Missing original component");
+        CheckTree(path);
+        using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var files=Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories)
+            .Select(f=>(File:f,Relative:Path.GetRelativePath(path,f).Replace('\\','/')))
+            .OrderBy(f=>f.Relative,StringComparer.Ordinal).Take(30001).ToArray();
+        if(files.Length is <1 or >30000)throw new IOException("Invalid original file count");
+        long total=0;
+        foreach(var entry in files){
+            var relative=System.Text.Encoding.UTF8.GetBytes(entry.Relative);
+            using var input=new FileStream(entry.File,FileMode.Open,FileAccess.Read,FileShare.Read);
+            var length=input.Length;checked{total+=length;}
+            if(total>Package.MaxExpanded)throw new IOException("Original component exceeds size limit");
+            var hash=SHA256.HashData(input);
+            if(input.Length!=length)throw new IOException("Original file changed during verification");
+            digest.AppendData(BitConverter.GetBytes(relative.Length));digest.AppendData(relative);
+            digest.AppendData(BitConverter.GetBytes(length));digest.AppendData(hash);
+        }
+        return new(name,files.Length,total,Convert.ToHexString(digest.GetHashAndReset()));
+    }
+    static void RequireFingerprint(string path,string name,ComponentFingerprint[]? originals){
+        // Legacy transactions did not contain fingerprints; retain their original validation path.
+        if(originals==null)return;
+        var expected=originals.Single(x=>x.Name==name);
+        if(Fingerprint(path,name)!=expected)throw new InvalidDataException("Original component integrity mismatch: "+name);
+    }
+    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
+        // Validate ALL original components before removing any live directory.
+        foreach(var p in parts){
+            var old=Path.Combine(backup,p.Name);var source=Directory.Exists(old)?old:p.Live;
+            CheckTree(source);verify(source,p.Name,previous);RequireFingerprint(source,p.Name,originals);
+        }
+    }
+    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
+        CheckRecovery(parts,backup,previous,verify,originals);
+        foreach(var p in parts){
+            var old=Path.Combine(backup,p.Name);
+            if(!Directory.Exists(old))continue;
+            // Keep the original in backup until replacement deletion succeeds. A crash
+            // before Directory.Move leaves a recoverable original; a crash afterward
+            // is recognized by the validated previous version in the live directory.
+            DeleteTree(p.Live);Directory.Move(old,p.Live);
+        }
+        foreach(var p in parts){verify(p.Live,p.Name,previous);RequireFingerprint(p.Live,p.Name,originals);}
+    }
+    static void ValidateTransaction(Transaction t){
+        if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Version.Parse(t.Version)<=Version.Parse(t.Previous))throw new IOException("Invalid recovery transaction");
+        if(t.Originals!=null&&(t.Originals.Length!=Parts.Length||t.Originals.Any(x=>x==null||
+            !Parts.Any(p=>p.Name==x.Name)||x.Files is <1 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
+            x.Sha256 is not {Length:64}||!x.Sha256.All(Uri.IsHexDigit))||
+            t.Originals.Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=Parts.Length))
+            throw new InvalidDataException("Invalid original component fingerprints");
+    }
+    static void VerifyRestored(Transaction t){
+        ValidateTransaction(t);if(File.ReadAllText(Current).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
+        foreach(var p in Parts){CheckTree(p.Live);Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
+    }
+    static void RestoreLocal(Transaction t){
+        ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
+        using var gate=Lock(Path.Combine(Root,"operation.lock"));
+        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals);
+        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals);
+        AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
+        // Commit the local restore before waiting for remote confirmation. A later run
+        // must not stop or swap the already restored service merely because the server is offline.
+        VerifyRestored(t);Save(Tx,t with{Restored=true});
+    }
+    static async Task ConfirmRollback(Transaction t,string detail){
+        ValidateTransaction(t);
+        if(!t.Restored)RestoreLocal(t);
+        else VerifyRestored(t);
+        Service(true);
+        if(!await Health(t.Previous))throw new IOException("Previous binaries restored; waiting for server heartbeat, recovery journal retained");
+        Save(Result,new Report(t.Version,"rolled-back",detail));File.Delete(Tx);
+    }
+}

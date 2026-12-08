@@ -1,0 +1,46 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+// Взаимодействие с SCM, Task Scheduler, Agent и ACL; проверка heartbeat.
+sealed partial class Updater {
+    static bool Running(string name){var processes=Process.GetProcessesByName(name);try{return processes.Length>0;}finally{foreach(var p in processes)p.Dispose();}}
+    static bool AutomationBusy()=>Running("F5.Automation")||Directory.Exists(Path.Combine(Root,"automation"))&&Directory.EnumerateFiles(Path.Combine(Root,"automation")).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");
+    static bool Busy()=>Running("F5.Agent")||AutomationBusy();
+    static string PausePath=>Path.Combine(Agent,UpdatePause.FileName);
+    static dynamic? AgentTask(){try{var cls=Type.GetTypeFromProgID("Schedule.Service");if(cls==null)return null;dynamic svc=Activator.CreateInstance(cls)!;svc.Connect();dynamic task=svc.GetFolder("\\").GetTask("F5DeviceOpsAgent");dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=3||(int)def.Principal.RunLevel!=0)return null;dynamic action=def.Actions.Item(1);return ((string)action.Path).Equals(Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)&&(string)action.Arguments=="--tray --managed"?task:null;}catch{return null;}}
+    static void ResumeAgent(){if(File.Exists(PausePath))File.Delete(PausePath);if(!File.Exists(Tx)&&!Busy()){try{dynamic? task=AgentTask();if(task!=null)task.Run(null);}catch(Exception e){ComponentEventSpool.Add(Root,"updater","updater-agent-resume-failed");Console.Error.WriteLine("Agent resume not confirmed: "+e.GetType().Name);}}}
+    static async Task<bool> PauseAgent(){if(!Busy())return true;if(AutomationBusy()||AgentTask()==null)return false;
+        var marker=new UpdatePause(Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddMinutes(2));Atomic(PausePath,JsonSerializer.Serialize(marker));
+        for(int i=0;i<30;i++){await Task.Delay(2000);if(!Busy())return true;if(AutomationBusy())return false;}
+        return false;
+    }
+    static void Service(bool start){
+        using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();var desired=start?ServiceControllerStatus.Running:ServiceControllerStatus.Stopped;
+        if(sc.Status==desired)return;
+        if(start){
+            if(sc.Status==ServiceControllerStatus.StartPending){sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));return;}
+            if(sc.Status!=ServiceControllerStatus.Stopped)sc.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30));
+            sc.Start();
+        }else{
+            if(sc.Status==ServiceControllerStatus.StartPending)sc.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(30));
+            sc.Refresh();if(sc.Status==ServiceControllerStatus.Stopped)return;if(sc.Status!=ServiceControllerStatus.StopPending)sc.Stop();
+        }
+        sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));
+    }
+    static void AgentAcl(){var acl=new DirectorySecurity();acl.SetAccessRuleProtection(true,false);foreach(var (sid,rights) in new[]{("S-1-5-18",FileSystemRights.FullControl),("S-1-5-32-544",FileSystemRights.FullControl),("S-1-5-32-545",FileSystemRights.ReadAndExecute)})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),rights,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(Agent).SetAccessControl(acl);}
+    static bool HealthMarker(string version,DateTimeOffset now,string path){
+        try{using var doc=JsonDocument.Parse(File.ReadAllText(path));var h=doc.RootElement;return h.GetProperty("version").GetString()==version&&h.GetProperty("utc").GetDateTimeOffset() is var utc&&utc<=now.AddSeconds(5)&&utc>=now.AddSeconds(-45);}
+        catch(Exception e) when(e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or UnauthorizedAccessException){return false;}
+    }
+    static async Task<bool> Health(string version){for(int i=0;i<30;i++){await Task.Delay(2000);using var sc=new ServiceController("F5DeviceOpsService");try{if(sc.Status==ServiceControllerStatus.Running&&HealthMarker(version,DateTimeOffset.UtcNow,Path.Combine(Root,"service-health.json")))return true;}catch(InvalidOperationException){}}return false;}
+}

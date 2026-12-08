@@ -8,7 +8,7 @@ assert 'DirectorySwap.Restore' in a and 'WaitVersion(p.Previous)' in a and 'Wait
 assert 'File.Delete(MigrationMarker)' in a and 'RequireExternalKit()' in a
 assert 'if(!Directory.Exists(backup))' in s and 'Directory.Move(live,quarantine)' in s and 'Directory.Move(backup,live)' in s
 assert 'Restore(live,bak,q);Restore(live,bak,q)' in s
-assert 'migration.json' in (p/'src/F5.Updater/Program.cs').read_text()
+assert 'migration.json' in (p/'src/F5.Updater/Updater.cs').read_text()
 assert 'req.MaintenancePaused||' in (p/'src/F5.Server/Program.cs').read_text()
 assert '!migrationPaused&&data?.Job' in (p/'src/F5.Service/Worker.cs').read_text()
 assert '--migration-self-test' in (p/'.github/workflows/ci.yml').read_text()
