@@ -104,6 +104,8 @@ try:
         page.locator('#enroll').evaluate('(d)=>d.close()')
 
         screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navStaff':'staffPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
+        assert page.locator('#mainNav button').count()==len(screens)
+        assert page.locator('#mainNav button').evaluate_all("(nodes) => nodes.every(n => n.querySelectorAll('svg').length === 1 && getComputedStyle(n,'::before').content === 'none' && getComputedStyle(n,'::after').content === 'none' && n.getBoundingClientRect().height <= 40)")
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
             page.locator('#'+screen).wait_for()

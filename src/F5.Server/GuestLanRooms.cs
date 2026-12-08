@@ -18,7 +18,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
     internal IResult Open(string host,string? observed,GuestLanOpen req){
         var club=store.ClubOf(host);
         if(!req.Confirmed||club==null||!GuestLanGames.Valid(req.Game,req.Port)||!GuestLanGames.PrivateIPv4(observed)||req.LocalAddresses==null||req.LocalAddresses.Length>16||!req.LocalAddresses.Contains(observed!,StringComparer.Ordinal)||!Ready(host,club))return Results.BadRequest(new{error="Требуется активный ПК в локальной сети и совпадение его адреса с прямым подключением к серверу."});
-        var name=req.Name??GuestLanGames.Label(req.Game);var preset=req.Preset??GuestGamePresets.Default(req.Game);
+        var name=req.Name??(req.Game=="cs2"?"Counter Strike 2":"Minecraft Java");var preset=req.Preset??GuestGamePresets.Default(req.Game);
         if(!GuestGamePresets.SafeName(name,48)||!GuestGamePresets.Valid(req.Game,preset)||!PasswordValid(req.Password))return Results.BadRequest(new{error="Проверьте название, параметры и пароль комнаты."});
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);if(rooms.Count>=1000&&!rooms.ContainsKey(host))return Results.StatusCode(429);
             var salt=req.Password==null?null:RandomNumberGenerator.GetBytes(32);var hash=salt==null?null:PasswordHash(req.Password!,salt);
@@ -56,7 +56,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         if(!req.Confirmed||!Guid.TryParseExact(req.HostId,"N",out _)||!PasswordValid(req.Password))return Results.BadRequest();
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);
             if(!rooms.TryGetValue(req.HostId,out var room)||target==room.Host||!Ready(target,room.Club))return Results.NotFound();
-            if(room.Hash!=null){var prior=attempts.GetValueOrDefault(target,(now,0));if(prior.Count>=5)return Results.StatusCode(429);attempts[target]=(prior.Since,prior.Count+1);if(!PasswordMatches(room,req.Password))return Results.StatusCode(403);}
+            if(room.Hash!=null){var prior=attempts.GetValueOrDefault(target,(Since:now,Count:0));if(prior.Count>=5)return Results.StatusCode(429);attempts[target]=(prior.Since,prior.Count+1);if(!PasswordMatches(room,req.Password))return Results.StatusCode(403);}
             return Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port));}
     }
     internal static void SelfTest(){

@@ -39,7 +39,7 @@ internal sealed class LocalWindow : Window {
     readonly UsageCollector usageCollector=new();
     readonly TextBlock status=Label("Ожидание регистрации",12,Muted), stage=Label("Готов к работе",13,Ink), detail=Label("Нет активных заданий",14,Muted), inventory=Label("Устройства ещё не проверены",14,Ink);
     readonly ProgressBar progress=new(){Minimum=0,Maximum=100,Height=5,IsVisible=false};
-    readonly StackPanel nav=new(){Spacing=7}, page=new(){Spacing=12};
+    readonly StackPanel nav=new(){Spacing=3}, page=new(){Spacing=12};
     readonly Dictionary<string,Control> pages=new();
     readonly ComboBox[] checks=DeviceTests.Names.Select(_=>new ComboBox{ItemsSource=new[]{"Не проверено","Исправно","Неисправно"},SelectedIndex=0,MinWidth=185}).ToArray();
     readonly TextBlock rgbWatchLabel=Label("Наблюдение RGB: ожидание данных",13,Muted);
@@ -148,7 +148,7 @@ internal sealed class LocalWindow : Window {
         }catch{pinHint.Text="Нет связи с сервером. Административный доступ закрыт.";}
         finally{checkingPin=false;}
     }
-    StackPanel New(string name){var panel=new StackPanel{Spacing=12};panel.Children.Add(Label(name,24,Violet));pages.Add(name,panel);nav.Children.Add(Btn(name,()=>{Navigate(name);return Task.CompletedTask;}));return panel;}
+    StackPanel New(string name){var panel=new StackPanel{Spacing=12};panel.Children.Add(Label(name,24,Violet));pages.Add(name,panel);var item=Btn(name,()=>{Navigate(name);return Task.CompletedTask;});item.Padding=new Thickness(10,6);item.Margin=new Thickness(0);item.HorizontalAlignment=HorizontalAlignment.Stretch;nav.Children.Add(item);return panel;}
     void Navigate(string name){page.Children.Clear();page.Children.Add(pages[name]);if(IsVisible){page.Opacity=.65;page.Transitions=new Transitions{new DoubleTransition{Property=OpacityProperty,Duration=TimeSpan.FromMilliseconds(160)}};page.Opacity=1;}}
     internal bool HasTray=>tray!=null;
     internal void InitTray(){try{using var stream=typeof(LocalWindow).Assembly.GetManifestResourceStream("F5.Agent.f5.ico");if(stream==null)return;tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText="F5 DeviceOps",IsVisible=true};var menu=new NativeMenu();var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();TrayIcon.SetIcons(Avalonia.Application.Current!,new TrayIcons{tray});}catch{tray=null;}}
