@@ -31,7 +31,7 @@ public static class DesktopLayout {
             var x=Scale(i.X,source.Width,source.StepX,cols);var y=Scale(i.Y,source.Height,source.StepY,rows);
             (int x,int y) chosen=(-1,-1);long best=long.MaxValue;
             // Search nearest grid ring; stop once a later ring cannot improve squared distance.
-            for(int radius=0;radius<Math.Max(cols,rows);radius++){
+            for(int radius=0;radius<cols+rows;radius++){
                 for(int dx=-radius;dx<=radius;dx++){
                     int dy=radius-Math.Abs(dx);
                     foreach(var sign in dy==0?new[]{1}:new[]{-1,1}){

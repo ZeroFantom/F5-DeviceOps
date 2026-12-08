@@ -1,0 +1,98 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using F5.Shared;
+
+namespace F5.AgentInternal;
+// Explorer's documented COM folder-view API; no injection or remote process memory.
+internal sealed class DesktopShell:IDisposable {
+    [StructLayout(LayoutKind.Sequential)] struct Point {public int X,Y;public Point(int x,int y){X=x;Y=y;}}
+    [StructLayout(LayoutKind.Sequential)] struct Rect {public int Left,Top,Right,Bottom;}
+    [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Time;}
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rect r);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h,ref Point p);
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action,uint param,out Rect rect,uint flags);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+    [DllImport("shell32.dll")] static extern int SHGetNameFromIDList(IntPtr pidl,uint sigdn,out IntPtr name);
+    [ComImport,Guid("6D5140C1-7436-11CE-8034-00AA006009FA"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface Provider {[PreserveSig]int QueryService(ref Guid service,ref Guid iid,out IntPtr result);}
+    [ComImport,Guid("000214E2-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface Browser {
+        [PreserveSig]int GetWindow(out IntPtr h); [PreserveSig]int ContextSensitiveHelp(int enter);
+        [PreserveSig]int InsertMenusSB(IntPtr a,IntPtr b);[PreserveSig]int SetMenuSB(IntPtr a,IntPtr b,IntPtr c);[PreserveSig]int RemoveMenusSB(IntPtr a);
+        [PreserveSig]int SetStatusTextSB(IntPtr a);[PreserveSig]int EnableModelessSB(int a);[PreserveSig]int TranslateAcceleratorSB(IntPtr a,ushort b);
+        [PreserveSig]int BrowseObject(IntPtr a,uint b);[PreserveSig]int GetViewStateStream(uint a,out IntPtr b);
+        [PreserveSig]int GetControlWindow(uint a,out IntPtr b);[PreserveSig]int SendControlMsg(uint a,uint b,IntPtr c,IntPtr d,out IntPtr e);
+        [PreserveSig]int QueryActiveShellView(out IntPtr view);
+    }
+    [ComImport,Guid("000214E3-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ShellView {[PreserveSig]int GetWindow(out IntPtr h);}
+    [ComImport,Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface FolderView {
+        [PreserveSig]int GetCurrentViewMode(out uint mode);[PreserveSig]int SetCurrentViewMode(uint mode);
+        [PreserveSig]int GetFolder(ref Guid iid,out IntPtr folder);[PreserveSig]int Item(int index,out IntPtr item);[PreserveSig]int ItemCount(uint flags,out int count);
+        [PreserveSig]int Items(uint flags,ref Guid iid,out IntPtr items);[PreserveSig]int GetSelectionMarkedItem(out int index);[PreserveSig]int GetFocusedItem(out int index);
+        [PreserveSig]int GetItemPosition(IntPtr item,out Point position);[PreserveSig]int GetSpacing(out Point spacing);[PreserveSig]int GetDefaultSpacing(out Point spacing);
+        [PreserveSig]int GetAutoArrange();[PreserveSig]int SelectItem(int index,uint flags);
+        [PreserveSig]int SelectAndPositionItems(uint count,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]IntPtr[] items,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]Point[] positions,uint flags);
+    }
+    readonly List<object> com=[];readonly List<IntPtr> pidls=[];readonly Dictionary<string,IntPtr> itemIds=new(StringComparer.OrdinalIgnoreCase);
+    FolderView view=null!;Point origin;DesktopGrid grid=null!;
+    static void Check(int hr)=>Marshal.ThrowExceptionForHR(hr);
+    T Own<T>(T obj) where T:class {com.Add(obj);return obj;}
+    static object Obj(IntPtr p){if(p==IntPtr.Zero)throw new IOException("Explorer interface missing.");try{return Marshal.GetObjectForIUnknown(p);}finally{Marshal.Release(p);}}
+    internal static bool Idle(){
+        var i=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
+        return GetLastInputInfo(ref i)&&unchecked((uint)Environment.TickCount-i.Time)>=120_000&&!GuestResources.GameRunning();
+    }
+    DesktopShell(){
+        try{
+            if(GetSystemMetrics(80)!=1)throw new InvalidOperationException("Поддерживается один монитор; схема нескольких мониторов требует отдельного профиля.");
+            var cls=Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"),true)!;
+            dynamic windows=Own(Activator.CreateInstance(cls)!);object location=0,root=Type.Missing;int hwnd;
+            object dispatch=Own((object)windows.FindWindowSW(ref location,ref root,8,out hwnd,1));
+            var sid=new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");var iid=typeof(Browser).GUID;
+            Check(((Provider)dispatch).QueryService(ref sid,ref iid,out var ptr));var browser=(Browser)Own(Obj(ptr));
+            Check(browser.QueryActiveShellView(out ptr));var shell=Own(Obj(ptr));view=(FolderView)shell;
+            Check(((ShellView)shell).GetWindow(out var h));Check(view.GetSpacing(out var spacing));
+            if(!GetClientRect(h,out var client)||!SystemParametersInfo(0x30,0,out var work,0))throw new IOException("Не удалось определить рабочую область.");
+            var top=new Point(work.Left,work.Top);var bottom=new Point(work.Right,work.Bottom);
+            if(!ScreenToClient(h,ref top)||!ScreenToClient(h,ref bottom))throw new IOException("Не удалось преобразовать координаты.");
+            origin=new(Math.Max(client.Left,top.X),Math.Max(client.Top,top.Y));
+            var width=Math.Min(client.Right,bottom.X)-origin.X;var height=Math.Min(client.Bottom,bottom.Y)-origin.Y;
+            Check(view.ItemCount(2,out var count));if(count<0||count>500)throw new IOException("Слишком много объектов рабочего стола.");
+            var icons=new List<DesktopIcon>();
+            for(int i=0;i<count;i++){
+                Check(view.Item(i,out var pidl));if(pidl==IntPtr.Zero)throw new IOException("Пустой Shell PIDL.");pidls.Add(pidl);
+                Check(SHGetNameFromIDList(pidl,0x80028000,out var name));
+                string raw;try{raw=Marshal.PtrToStringUni(name)??"";}finally{Marshal.FreeCoTaskMem(name);}
+                var key=Path.IsPathRooted(raw)?Path.GetFileName(raw):raw;
+                if(!DesktopLayout.ValidKey(key)||!itemIds.TryAdd(key,pidl))throw new IOException("Неоднозначное имя объекта рабочего стола.");
+                Check(view.GetItemPosition(pidl,out var p));icons.Add(new(key,p.X-origin.X,p.Y-origin.Y));
+            }
+            grid=new(width,height,spacing.X,spacing.Y,icons.ToArray());
+            if(!DesktopLayout.Valid(grid))throw new IOException("Рабочая область или положения значков не поддерживаются.");
+        }catch{Dispose();throw;}
+    }
+    internal static DesktopGrid Capture(){using var s=new DesktopShell();return s.grid;}
+    void Position(DesktopIcon[] items){
+        if(items.Length==0)return;
+        var ids=items.Select(i=>itemIds[i.Key]).ToArray();var points=items.Select(i=>new Point(i.X+origin.X,i.Y+origin.Y)).ToArray();
+        Check(view.SelectAndPositionItems((uint)ids.Length,ids,points,0x80));
+    }
+    internal static string Apply(DesktopGrid source,string folder,string jobId){
+        using var s=new DesktopShell();
+        int auto=s.view.GetAutoArrange();Check(auto);if(auto==0)throw new InvalidOperationException("Отключите автоматическое упорядочивание значков Explorer; настройки не менялись.");
+        var planned=DesktopLayout.Plan(source,s.grid);if(planned.Length==0)throw new InvalidOperationException("Нет совпадающих значков.");
+        var backup=Path.Combine(folder,"desktop-backups");Directory.CreateDirectory(backup);var file=Path.Combine(backup,jobId+".json");
+        if(File.Exists(file))throw new IOException("Обнаружена предыдущая попытка. Повторное изменение заблокировано.");
+        using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s.grid);stream.Flush(true);}
+        var old=s.grid.Icons.Where(i=>planned.Any(p=>string.Equals(i.Key,p.Key,StringComparison.OrdinalIgnoreCase))).ToArray();
+        try{
+            s.Position(planned);
+            foreach(var p in planned){Check(s.view.GetItemPosition(s.itemIds[p.Key],out var actual));if(Math.Abs(actual.X-s.origin.X-p.X)>s.grid.StepX/2||Math.Abs(actual.Y-s.origin.Y-p.Y)>s.grid.StepY/2)throw new IOException("Explorer не подтвердил новые координаты.");}
+        }catch{try{s.Position(old);}catch{throw new IOException("Не удалось подтвердить или восстановить позиции. Сохранена резервная схема.");}throw;}
+        return $"Позиции подтверждены: {planned.Length}; отсутствуют на целевом ПК: {source.Icons.Length-planned.Length}. Другие значки не изменялись. Рабочая область {s.grid.Width}×{s.grid.Height}, шаг {s.grid.StepX}×{s.grid.StepY}.";
+    }
+    public void Dispose(){foreach(var p in pidls)Marshal.FreeCoTaskMem(p);pidls.Clear();for(int i=com.Count-1;i>=0;i--)try{if(Marshal.IsComObject(com[i]))Marshal.ReleaseComObject(com[i]);}catch{}com.Clear();}
+}
