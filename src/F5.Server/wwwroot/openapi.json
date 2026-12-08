@@ -1692,6 +1692,15 @@
     "/api/v1/admin/events": {
       "get": {
         "summary": "Журнал сервера",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Число последних сохранённых событий. По умолчанию 200; допустимый диапазон 1–2000.",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200}
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -1708,6 +1717,15 @@
     "/api/v1/admin/agents/{id}/events": {
       "get": {
         "summary": "Журнал компьютера",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Число последних сохранённых событий. По умолчанию 200; допустимый диапазон 1–2000.",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200}
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"

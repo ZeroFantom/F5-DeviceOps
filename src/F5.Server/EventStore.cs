@@ -14,5 +14,5 @@ sealed class EventStore(Database database) {
         }
     }
     public void Audit(string code){var now=DateTimeOffset.UtcNow;using var c=database.Open();using var t=c.BeginTransaction();Database.InsertEvent(c,t,"server",new(Guid.NewGuid().ToString("N"),now,"server",code,null,now));Database.TrimEvents(c,t,"server",Database.Time(now.AddDays(-7)));t.Commit();}
-    public Row[] View(string id){using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM events WHERE pc=$id AND received>=$cut ORDER BY received DESC,seq DESC LIMIT 200",("$id",id),("$cut",Database.Time(DateTimeOffset.UtcNow.AddDays(-7))));using var r=cmd.ExecuteReader();var result=new List<Row>();while(r.Read())result.Add(Database.Decode<Row>(r.GetString(0)));return result.ToArray();}
+    public Row[] View(string id,int limit=200){using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM events WHERE pc=$id AND received>=$cut ORDER BY received DESC,seq DESC LIMIT $limit",("$id",id),("$cut",Database.Time(DateTimeOffset.UtcNow.AddDays(-7))),("$limit",Math.Clamp(limit,1,2000)));using var r=cmd.ExecuteReader();var result=new List<Row>();while(r.Read())result.Add(Database.Decode<Row>(r.GetString(0)));return result.ToArray();}
 }

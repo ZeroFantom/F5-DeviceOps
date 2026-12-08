@@ -111,8 +111,8 @@ app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await t
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverEquipmentAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram equipment worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverNotices(store,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram notification worker stopped");}});});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
-admin.MapGet("/events",()=>Results.Ok(events.View("server")));
-admin.MapGet("/agents/{id}/events",(string id)=>store.Exists(id)?Results.Ok(events.View(id)):Results.NotFound());
+admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
+admin.MapGet("/agents/{id}/events",(string id,int? limit)=>store.Exists(id)?Results.Ok(events.View(id,limit??200)):Results.NotFound());
 admin.MapGet("/releases", () => new { versions=releases.List(), targets=releases.Views() });
 admin.MapPost("/releases/assign", (ReleaseAssignment req) => {
     if(!Releases.ValidVersion(req.Version)||req.AgentIds is null||req.AgentIds.Length is <1 or >100||req.AgentIds.Any(id=>!Guid.TryParseExact(id,"N",out _)))return Results.BadRequest();

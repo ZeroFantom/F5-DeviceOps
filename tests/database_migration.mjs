@@ -23,7 +23,7 @@ try{
  const agent={Id:id,Name:'MIGRATION-PC',Club:'LAB',TokenHash:hash(token),ServiceTokenHash:hash(serviceToken),LastSeen:null,Snapshot:null,Jobs:[]};
  await put('agents.json',[agent]);
  await put(`hardware/${id}.json`,{Latest:null,History:[{At:now,CpuLoad:10,CpuTemperature:null,RamLoad:30,GpuLoad:null,GpuTemperature:null}]});
- await put(`events/${id}.json`,[{Id:eventId,At:now,Source:'agent',Code:'fixture',JobId:null,Received:now}]);
+ await put(`events/${id}.json`,[...Array.from({length:249},(_,i)=>({Id:randomUUID().replaceAll('-',''),At:new Date(Date.parse(now)-(250-i)*1000).toISOString(),Source:'agent',Code:'fixture-'+i,JobId:null,Received:new Date(Date.parse(now)-(250-i)*1000).toISOString()})),{Id:eventId,At:now,Source:'agent',Code:'fixture',JobId:null,Received:now}]);
  await put(`software/${id}.json`,{At:now,Components:[],Games:[{Name:'Fixture Game',Launcher:'Steam',Drive:'D:'}],Notes:[]});
  await put('software-baselines.json',{msi:'1.2.3'});
  const original=await readFile(join(root,'agents.json'),'utf8');
@@ -31,7 +31,12 @@ try{
  assert.equal((await call('admin/agents'))[0].id,id);
  assert.equal((await call('admin/server-club')).name,'LAB');
  assert.equal((await call(`admin/agents/${id}/hardware`)).history[0].cpuLoad,10);
- assert.equal((await call(`admin/agents/${id}/events`))[0].id,eventId);
+ const legacyEvents=await call(`admin/agents/${id}/events`);
+ assert.equal(legacyEvents[0].id,eventId);assert.equal(legacyEvents.length,200);
+ const allEvents=await call(`admin/agents/${id}/events?limit=2000`);
+ assert.equal(allEvents.length,250);assert.equal(allEvents.at(-1).code,'fixture-0');
+ assert.equal((await call(`admin/agents/${id}/events?limit=1`)).length,1);
+ assert.equal((await call(`admin/agents/${id}/events?limit=999999`)).length,250);
  assert.equal((await call(`admin/agents/${id}/software`)).sample.games[0].name,'Fixture Game');
  assert.equal((await call('admin/software/baselines')).msi,'1.2.3');
  await call(`agent/${id}/heartbeat`,'POST',token,{snapshot:{machine:'LAB',os:'Windows',devices:[],agentVersion:'0.8.2'}});
