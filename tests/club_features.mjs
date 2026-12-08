@@ -41,6 +41,15 @@ try{
     assert.equal((await agent(a,{})).guest.uiAutomation,true);
     assert.equal((await agent(b,{})).guest.uiAutomation,false);
     assert.equal((await call('admin/guest-support/'+a.id)).uiAutomation,true);
+    assert.equal((await agent(a,{})).guest.displayChanges,false);
+    await call('admin/guest-support/display-changes','POST',a.token,uiPolicy,401);
+    await call('admin/guest-support/display-changes','POST',key,{...uiPolicy,confirmed:false},400);
+    await call('admin/guest-support/display-changes','POST',key,{...uiPolicy,agentIds:[b.id]},400);
+    await call('admin/guest-support/display-changes','POST',key,uiPolicy,204);
+    assert.equal((await agent(a,{})).guest.displayChanges,true);
+    assert.equal((await agent(b,{})).guest.displayChanges,false);
+    await call('admin/guest-support/display-changes','POST',key,{...uiPolicy,enabled:false},204);
+    assert.equal((await agent(a,{})).guest.displayChanges,false);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,enabled:false},204);
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,enabled:false},204);

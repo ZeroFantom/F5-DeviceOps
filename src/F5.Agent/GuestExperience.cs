@@ -20,7 +20,8 @@ internal sealed class GuestExperience {
     readonly Func<string,int,string,CancellationToken,Task> receiveModelPart;
     readonly GuestMcp mcp=new(); readonly Func<bool> canAct;
     GuestAction? pendingAction; Button? confirmAction,cancelAction;
-    bool networkTools,uiAutomation; DateTimeOffset policyAt,pendingUntil,lastUiResultAt;
+    bool networkTools,uiAutomation,displayChanges;
+    TaskCompletionSource<bool>? displayConsent; bool displayRunning; DateTimeOffset policyAt,pendingUntil,lastUiResultAt;
     int uiTargetPid; bool audioActionRunning; string? lastUiResult;
     internal bool ActionRunning {get;private set;}
     internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled,working||preparing||unloading,ct);
@@ -68,9 +69,10 @@ internal sealed class GuestExperience {
         var nextPolicy=AiResourceProfiles.Valid(state.AiProfile)?state.AiProfile:null;
         if(resourcePolicy!=nextPolicy||autoDownload!=state.AiAutoDownload){extraCancel?.Cancel();nextExtraCheck=DateTimeOffset.MinValue;}
         resourcePolicy=nextPolicy;autoDownload=state.Enabled&&state.AiAutoDownload;
-        policyAt=DateTimeOffset.UtcNow;networkTools=state.Enabled&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;
+        policyAt=DateTimeOffset.UtcNow;networkTools=state.Enabled&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;displayChanges=uiAutomation&&state.DisplayChanges;
+        if(!displayChanges&&displayRunning){displayConsent?.TrySetResult(false);active?.Cancel();}
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
-        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation))ClearAction();
+        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges))ClearAction();
         if(!state.Enabled){lastUiResult=null;lastUiResultAt=default;}
         if(enabled!=state.Enabled){enabled=state.Enabled;if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         foreach(var n in state.Notices??[]){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){if(notice!=null)continue;if(n.Kind is not ("center" or "toast"))continue;ShowNotice(n);shown.Add(n.Id);if(shown.Count>500)shown.Clear();}
@@ -117,7 +119,7 @@ internal sealed class GuestExperience {
         status=Text(manualPaused?"Помощник на паузе":"Готов к Вашим вопросам",12);status.Foreground=Violet;Grid.SetRow(status,1);body.Children.Add(status);
         history=new TextBox{IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=GuestPrompt.Greeting+" Не присылайте личные данные."+(lastUiResult!=null&&DateTimeOffset.UtcNow-lastUiResultAt<TimeSpan.FromMinutes(1)?"\n\nПоследнее действие: "+lastUiResult:""),Margin=new Thickness(0,8),VerticalAlignment=VerticalAlignment.Stretch};Grid.SetRow(history,2);body.Children.Add(history);
         question=new TextBox{Watermark="Напишите вопрос…",MaxLength=profile.QuestionChars,AcceptsReturn=false};question.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;_ = Ask();}};Grid.SetRow(question,3);body.Children.Add(question);
-        var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=3};pause=Btn(manualPaused?"Включить чат":"Пауза",()=>_ = Toggle());ask=Btn("Отправить",()=>_ = Ask());ask.Background=Violet;ask.Foreground=Bg;actions.Children.Add(pause);actions.Children.Add(ask);confirmAction=Btn("Подтвердить",()=>_ = RunAction());cancelAction=Btn("Отмена",()=>ClearAction());actions.Children.Add(confirmAction);actions.Children.Add(cancelAction);Grid.SetRow(actions,4);body.Children.Add(actions);
+        var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=3};pause=Btn(manualPaused?"Включить чат":"Пауза",()=>_ = Toggle());ask=Btn("Отправить",()=>_ = Ask());ask.Background=Violet;ask.Foreground=Bg;actions.Children.Add(pause);actions.Children.Add(ask);confirmAction=Btn("Подтвердить",()=>{if(displayConsent!=null)displayConsent.TrySetResult(true);else _ = RunAction();});cancelAction=Btn("Отмена",()=>{if(displayConsent!=null)displayConsent.TrySetResult(false);else ClearAction();});actions.Children.Add(confirmAction);actions.Children.Add(cancelAction);Grid.SetRow(actions,4);body.Children.Add(actions);
         var links=new StackPanel{Orientation=Orientation.Horizontal,Spacing=3};links.Children.Add(Btn("Правила F5",()=>Open(GuestSources.Rules)));links.Children.Add(Btn("LANGAME",()=>Open(GuestSources.Langame)));progress=new ProgressBar{IsIndeterminate=true,IsVisible=working||preparing||unloading,Height=3};var foot=new StackPanel{Children={links,progress}};Grid.SetRow(foot,5);body.Children.Add(foot);widget.Content=Card(body);Place(widget);UpdateButtons();
     }
     static void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}}
@@ -132,20 +134,20 @@ internal sealed class GuestExperience {
             _=>"Подготавливаем помощника…"
         };
     }
-    void UpdateButtons(){if(confirmAction!=null)confirmAction.IsVisible=pendingAction!=null;if(cancelAction!=null)cancelAction.IsVisible=pendingAction!=null;if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=enabled&&!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null;if(progress!=null)progress.IsVisible=working||preparing||unloading;}
+    void UpdateButtons(){if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=enabled&&!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null;if(progress!=null)progress.IsVisible=working||preparing||unloading;}
     async Task RefreshKnowledge(){if(DateTimeOffset.UtcNow-checkedKnowledge<TimeSpan.FromMinutes(15))return;checkedKnowledge=DateTimeOffset.UtcNow;try{using var response=await send(HttpMethod.Get,"guest-knowledge",null);response.EnsureSuccessStatusCode();var next=await response.Content.ReadFromJsonAsync<GuestKnowledge>();if(next!=null){knowledge=next;File.WriteAllText(cache,JsonSerializer.Serialize(next,new JsonSerializerOptions(JsonSerializerDefaults.Web)));}}catch{}}
     async Task Toggle(){if(manualPaused){manualPaused=false;UpdateButtons();if(!expanded||!enabled)return;await Resume();}else{manualPaused=true;UpdateButtons();await Suspend();}}
     async Task Resume(){if(working||preparing||unloading||!enabled||!expanded)return;working=true;active=new();UpdateButtons();try{await model.Resume(profile,Set,active.Token);}catch(OperationCanceledException){}catch{Set("Модель недоступна · обратитесь к администратору");manualPaused=true;}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     async Task Suspend(){ClearAction();if(unloading)return;active?.Cancel();unloading=true;UpdateButtons();try{if(working){var until=DateTime.UtcNow.AddSeconds(15);while(working&&DateTime.UtcNow<until)await Task.Delay(100);}await model.Pause(Set);}catch{Set("Выгрузка не подтверждена · сообщите администратору");}finally{unloading=false;UpdateButtons();}}
     async Task Ask(){if(!enabled||!expanded||manualPaused||working||preparing||unloading||pendingAction!=null||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];var intent=GuestMcp.Interpret(q);if(intent.Message!=null){history.Text+="\n\nF5 · AI: "+intent.Message;return;}if(intent.Action is {} action){if(!CanExecute(action)){history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}Offer(action);return;}working=true;active=new();UpdateButtons();try{
-        if(CanPlan()&&GuestPlanner.Topic(q) is {} topic){
+        if(CanPlan()&&GuestPlanner.Topic(q) is {} topic&&(topic!=GuestPlanner.DisplayPreview||displayChanges)){
             GuestAction? planned=null;try{planned=await model.Plan(q,topic,profile,Set,active.Token);}catch(OperationCanceledException) when(active.IsCancellationRequested){throw;}catch{/* No model proposal: never invent an action. */}
             active.Token.ThrowIfCancellationRequested();
             if(planned!=null&&CanExecute(planned)){Offer(planned);return;}
         }
         await RefreshKnowledge();active.Token.ThrowIfCancellationRequested();var response=await model.Ask(q,knowledge,profile,Set,active.Token);if(expanded&&history!=null)history.Text+="\n\nF5 · AI: "+response;}catch(OperationCanceledException){}catch{if(expanded&&history!=null)history.Text+="\n\nК сожалению, не удалось получить ответ. Пожалуйста, попробуйте позже или обратитесь к администратору.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
-    bool CanExecute(GuestAction a)=>enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan());
+    bool CanExecute(GuestAction a)=>enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges);
     void Offer(GuestAction action){pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
     bool UiHandoffAllowed(int pid)=>uiTargetPid==pid&&uiAutomation&&enabled&&expanded&&!manualPaused&&!stopping&&!profile.Gaming&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(widget?.IsActive==true||GuestUiAutomation.ForegroundPid()==pid);
     bool CheckUiOnDispatcher(int pid,CancellationToken ct){
@@ -171,12 +173,26 @@ internal sealed class GuestExperience {
             return await Task.Run(()=>action.Name==GuestPlanner.DisplayCheck?GuestDisplay.Run(action,()=>CheckAudioOnDispatcher(ct),ct):action.Name==GuestPlanner.AudioDevices?GuestAudio.Inventory(action,()=>CheckAudioOnDispatcher(ct),ct):GuestAudio.Run(action,()=>CheckAudioOnDispatcher(ct),ct),ct);
         }finally{audioActionRunning=false;}
     }
-    void ClearAction(){pendingAction=null;pendingUntil=default;UpdateButtons();}
+    async Task<bool> ConfirmDisplay(CancellationToken ct){
+        if(!displayChanges||!CanPlan()||widget==null)return false;
+        Place(widget);displayConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if(history!=null)history.Text+="\n\nНовый режим применён временно. Если всё видно, нажмите «Сохранить». Иначе прежний режим будет восстановлен.";
+        try{UpdateButtons();return await displayConsent.Task.WaitAsync(ct);}
+        finally{displayConsent=null;UpdateButtons();}
+    }
+    async Task<GuestActionResult> RunDisplay(GuestAction action,CancellationToken ct){
+        displayRunning=true;
+        try{
+            await model.Pause(Set);ct.ThrowIfCancellationRequested();
+            return await GuestDisplayPreview.Run(action.Value,()=>displayChanges&&CanPlan(),ConfirmDisplay,ct);
+        }finally{displayRunning=false;}
+    }
+    void ClearAction(){pendingAction=null;pendingUntil=default;displayConsent?.TrySetResult(false);UpdateButtons();}
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction();if(DateTimeOffset.UtcNow>=expires)return;
         if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
         working=true;ActionRunning=true;active=new();UpdateButtons();
-        try{var result=GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
+        try{var result=action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
         catch(OperationCanceledException){}catch{if(history!=null)history.Text+="\n\nF5 · AI: "+GuestPrompt.UnknownReply;}
         finally{working=false;ActionRunning=false;active.Dispose();active=null;UpdateButtons();}
     }

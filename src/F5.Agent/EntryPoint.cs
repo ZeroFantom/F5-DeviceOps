@@ -10,6 +10,7 @@ internal static class EntryPoint {
     internal static Func<Avalonia.Controls.Window>? WindowFactory;
     internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=factory;return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
+        if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
         if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();return 0;}
         if(args is ["--guest-profile-self-test"])return GuestProfile.SelfTest();

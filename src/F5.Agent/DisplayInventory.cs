@@ -27,7 +27,61 @@ internal static class DisplayInventory {
     [return:MarshalAs(UnmanagedType.Bool)]static extern bool Device(string? name,uint index,ref DisplayDevice device,uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="EnumDisplaySettingsW")]
     [return:MarshalAs(UnmanagedType.Bool)]static extern bool Settings(string name,int index,ref Mode mode);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="ChangeDisplaySettingsExW")]
+    static extern int Change(string name,ref Mode mode,IntPtr hwnd,uint flags,IntPtr param);
     static DisplayDevice NewDevice()=>new(){Size=Marshal.SizeOf<DisplayDevice>()};
+    // Only a single, physically identified, active primary display. Do not alter topology.
+    static (string Name,string Id)? Single(){
+        if(Marshal.SizeOf<Mode>()!=220)return null;
+        var active=new List<DisplayDevice>();
+        for(uint i=0;i<32;i++){var d=NewDevice();if(!Device(null,i,ref d,0))break;if((d.Flags&1)!=0)active.Add(d);}
+        if(active.Count!=1)return null;
+        var a=active[0];if((a.Flags&4)==0||(a.Flags&(8u|0x04000000u))!=0)return null;
+        var monitors=new List<DisplayDevice>();
+        for(uint i=0;i<16;i++){var m=NewDevice();if(!Device(a.Name,i,ref m,0))break;if((m.Flags&1)!=0)monitors.Add(m);}
+        if(monitors.Count!=1||string.IsNullOrWhiteSpace(monitors[0].Id))return null;
+        return (a.Name,monitors[0].Id);
+    }
+    static Mode? Current(string name){var m=new Mode{Size=(ushort)Marshal.SizeOf<Mode>()};return Settings(name,-1,ref m)?m:null;}
+    static bool Same(Mode a,Mode b)=>a.Width==b.Width&&a.Height==b.Height&&a.Frequency==b.Frequency&&a.Bits==b.Bits&&a.Flags==b.Flags&&a.Orientation==b.Orientation&&a.X==b.X&&a.Y==b.Y;
+    static Mode ChangeFields(Mode mode){mode.Fields=0x00040000u|0x00080000u|0x00100000u|0x00200000u|0x00400000u;return mode;}
+    // CDS_TEST = 2, flag 0 = temporary/dynamic mode, no registry update.
+    internal static string Preview(int width,int height,int hz,Func<bool> allowed,Func<bool> confirm,Action ready){
+        var identity=Single();if(identity==null||!allowed())return "unsupported";
+        var screen=identity.Value;var previous=Current(screen.Name);if(previous is not {} old||old.Frequency<=1)return "unsupported";
+        uint w=width==0?old.Width:(uint)width,h=height==0?old.Height:(uint)height,f=hz==0?old.Frequency:(uint)hz;
+        if(!F5.AgentInternal.GuestDisplayPreview.Valid((int)w,(int)h,(int)f)||w<1280||h<720)return "unsupported";
+        if(w==old.Width&&h==old.Height&&f==old.Frequency)return "unchanged";
+        Mode? selected=null;
+        for(int i=0;i<4096;i++){
+            var m=new Mode{Size=(ushort)Marshal.SizeOf<Mode>()};
+            if(!Settings(screen.Name,i,ref m))break;
+            if(m.Width==w&&m.Height==h&&m.Frequency==f&&m.Bits==old.Bits&&m.Flags==old.Flags&&m.Orientation==old.Orientation){m.X=old.X;m.Y=old.Y;selected=m;break;}
+        }
+        if(selected is not {} target)return "unsupported";
+        var change=ChangeFields(target);var restore=ChangeFields(old);
+        if(Change(screen.Name,ref restore,IntPtr.Zero,2,IntPtr.Zero)!=0||Change(screen.Name,ref change,IntPtr.Zero,2,IntPtr.Zero)!=0)return "unsupported";
+        if(!allowed()||Single()!=identity||Current(screen.Name) is not {} before||!Same(before,old))return "cancelled";
+        bool kept=false;string result="failed";
+        try{
+            if(Change(screen.Name,ref change,IntPtr.Zero,0,IntPtr.Zero)==0&&Current(screen.Name) is {} after&&Same(after,target)){
+                ready();
+                if(confirm()&&allowed()&&Single()==identity&&Current(screen.Name) is {} final&&Same(final,target)){kept=true;result="kept";}
+            }
+        }catch{/* fall through to rollback */}
+        finally{
+            if(!kept){
+                try{
+                    // If the hardware changed or a third party already changed the mode, never overwrite it.
+                    if(Single()==identity&&Current(screen.Name) is {} now){
+                        if(Same(now,old))result="restored";
+                        else if(Same(now,target)&&Change(screen.Name,ref restore,IntPtr.Zero,0,IntPtr.Zero)==0&&Current(screen.Name) is {} restored&&Same(restored,old))result="restored";
+                    }
+                }catch{/* no unverified rollback claim */}
+            }
+        }
+        return result;
+    }
     internal static DisplayMode[] Read(){
         var result=new List<DisplayMode>();
         if(Marshal.SizeOf<Mode>()!=220)return [];
