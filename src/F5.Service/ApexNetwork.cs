@@ -18,7 +18,7 @@ internal static class ApexNetwork {
         var name=profile?.GetValue("Name") as string;
         var expected=profile?.GetValue("ServiceImageSha256") as string;
         var image=service?.GetValue("ImagePath",null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-        if(string.IsNullOrWhiteSpace(name)||name.Length>100||name.Any(char.IsControl)||string.IsNullOrWhiteSpace(image))throw new InvalidOperationException("Сетевой профиль Apex не утверждён на этом ПК.");
+        if(string.IsNullOrWhiteSpace(name)||name.Length>100||name.Any(char.IsControl)||string.IsNullOrWhiteSpace(image))throw new InvalidOperationException("Сетевой профиль Zapret не утверждён на этом ПК.");
         var actual=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(image)));
         if(!ApexNetworkPolicy.Matches(expected,actual))throw new InvalidOperationException("Конфигурация Zapret изменилась. Требуется повторная проверка техником.");
         return name;
@@ -30,7 +30,7 @@ internal static class ApexNetwork {
         using var service=new ServiceController("zapret");
         service.Refresh();
         var status=service.Status;
-        if(status==ServiceControllerStatus.Running&&!restart)return "Профиль "+profile+" уже запущен. Вход в лобби и матч не проверены. Если подключения нет, обратитесь к администратору.";
+        if(status==ServiceControllerStatus.Running&&!restart)return "Профиль "+profile+" уже запущен. Доступность Discord, YouTube и Apex не проверена. Если подключения нет, обратитесь к администратору.";
         if(status!=ServiceControllerStatus.Stopped&&status!=ServiceControllerStatus.Running)throw new InvalidOperationException("Состояние службы меняется. Повторите после завершения операции.");
         if(restart&&status==ServiceControllerStatus.Running){
             if(!service.CanStop||service.DependentServices.Length!=0)throw new InvalidOperationException("Службу нельзя безопасно перезапустить.");
@@ -45,6 +45,6 @@ internal static class ApexNetwork {
         service.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(15));
         service.Refresh();
         if(service.Status!=ServiceControllerStatus.Running)throw new InvalidOperationException("Запуск Zapret не подтверждён.");
-        return "Профиль "+profile+": служба Zapret запущена. Проверьте вход в лобби и матч Apex. Доступность игры автоматически не подтверждена.";
+        return "Профиль "+profile+": служба Zapret запущена. Проверьте Discord, YouTube или подключение в Apex. Доступность ресурсов автоматически не подтверждена.";
     }
 }

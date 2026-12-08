@@ -38,6 +38,8 @@ internal sealed class GuestMcp {
                 return (new("apex_network_fix",null,"Запустить утверждённый сетевой профиль Apex (Zapret)"),null);
             if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не запуска","не открыва","ошиб","вылет","античит","anti-cheat","eac","почин","фикс","не работает"}.Any(v=>Has(s,v)))
                 return (null,ApexHelp);
+            if(new[]{"discord","дискорд","youtube","ютуб","ютьюб"}.Any(v=>Has(s,v))&&new[]{"не работает","не грузит","не открыва","не подключа","не воспроизвод","почини","исправь","включи zapret","включи запрет","сетевой фикс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини|исправляй)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+                return (new("zapret_start",null,"Запустить утверждённый профиль Zapret для Discord / YouTube"),null);
             if(!Verb.IsMatch(s))return (null,null);
             if(Regex.IsMatch(s,@"\b(?:не|нельзя)\s+(?:откро|запусти|включи|поменяй|измени|сделай|поставь)",RegexOptions.IgnoreCase))return (null,null);
             if(Regex.IsMatch(s,@"^\s*(?:как|почему|можно ли|зачем|что будет)",RegexOptions.IgnoreCase))return (null,null);
@@ -77,7 +79,7 @@ internal sealed class GuestMcp {
     };
     static object Tool(string name,string description,string? arg=null)=>new{name,description,inputSchema=new{type="object",properties=arg==null?new Dictionary<string,object>():new Dictionary<string,object>{{arg,new{type="string"}}},required=arg==null?Array.Empty<string>():new[]{arg},additionalProperties=false}};
     static object[] Tools(bool network)=>network?
-        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Включить Zapret"),Tool("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК"),Tool("apex_warp","Подключить утверждённый резервный WARP для Apex")]:
+        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Запустить утверждённый профиль Zapret для Discord и YouTube на текущем ПК"),Tool("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК"),Tool("apex_warp","Подключить утверждённый резервный WARP для Apex")]:
         [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color")];
     static JsonElement Envelope(JsonElement id,object result)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,result});
     static JsonElement Error(JsonElement id,int code,string message)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,error=new{code,message}});
@@ -160,14 +162,9 @@ internal sealed class GuestMcp {
                     if(!F5.Network.ApexNetwork.Ready())return new(false,"Сетевой профиль Apex не утверждён на этом ПК. Обратитесь к администратору.");
                     return new(true,await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct));
                 case "zapret_start":
-                    // Fixed, already installed service only; ordinary user's existing Windows ACL decides.
-                    // Never create a service, change its configuration, grant permissions or invoke UAC.
-                    using(var service=new ServiceController("zapret")){
-                        if(service.Status==ServiceControllerStatus.Running)return new(true,"Zapret уже запущен.");
-                        if(service.Status!=ServiceControllerStatus.Stopped)return new(false,"Состояние Zapret меняется. Пожалуйста, попробуйте позже.");
-                        await Task.Run(()=>service.Start(),ct);
-                        return new(true,"Запрос на запуск Zapret отправлен. Подключение может восстановиться не сразу.");
-                    }
+                    // Same approved installed service as the administrator's network fix.
+                    if(!F5.Network.ApexNetwork.Ready())return new(false,"Профиль Zapret не утверждён на этом ПК. Обратитесь к администратору.");
+                    return new(true,await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct));
                 default:return new(false,Denied);
             }
         }catch(OperationCanceledException){throw;}catch{return new(false,"К сожалению, выполнить действие не удалось. Возможно, потребуется помощь администратора.");}
@@ -202,6 +199,12 @@ internal sealed class GuestMcp {
         Assert(Interpret("Включи WARP").Action?.Name=="warp_connect");
         Assert(Interpret("Запусти Fixnet").Action?.Name=="fixnet_launch");
         Assert(Interpret("Включи Zapret").Action?.Name=="zapret_start");
+        Assert(Interpret("Discord не работает").Action?.Name=="zapret_start");
+        Assert(Interpret("Ютуб не грузит видео").Action?.Name=="zapret_start");
+        Assert(Interpret("Почини Discord").Action?.Name=="zapret_start");
+        Assert(Interpret("Как исправить Discord?").Action==null);
+        Assert(Interpret("Не включай Zapret для YouTube").Action==null);
+        Assert(Network("zapret_start")&&!Allowed(new("zapret_start",null,""),false)&&!Allowed(new("zapret_start","other-service",""),true));
         Assert(Interpret("Поменяй подсветку мыши на синий").Action?.Value=="#0000FF");
         Assert(Interpret("Перезагрузи ПК").Action==null&&Interpret("Перезагрузи ПК в BIOS").Message==Denied);
         Assert(Interpret("Как открыть браузер?").Action==null&&Interpret("Не включи WARP").Action==null);
