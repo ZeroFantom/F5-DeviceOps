@@ -66,6 +66,10 @@ try {
     @{Server=$url;Id=$a.id;Token=$a.serviceToken;AllowInsecureLab=$true;IncludeProcessNames=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $serviceRoot 'settings.json') -Encoding utf8
     $bin=Join-Path $root 'out/service/F5.Service.exe'
     $null=New-Service -Name $svc -BinaryPathName ('"'+$bin+'"') -StartupType Manual; $created=$true
+    & sc.exe failure $svc reset= 86400 actions= restart/5000/restart/30000/none/0 | Out-Null
+    Require ($LASTEXITCODE -eq 0) 'SCM recovery configuration failed'
+    & sc.exe failureflag $svc 1 | Out-Null
+    Require ($LASTEXITCODE -eq 0) 'SCM recovery flag failed'
     Start-Service $svc
     $online=$false
     for ($i=0;$i -lt 45;$i++) {
@@ -99,7 +103,23 @@ try {
     }
     Require $recovered 'Client heartbeat did not recover after server restart'
     Require ((PipeCall $a.id $a.token 'GET' 'software').Status -eq 200) 'IPC failed after server restart'
-    Write-Host 'PASS: standalone server, real client Windows service, heartbeat, read-only named pipe, PC and route isolation, wake, server restart recovery.'
+    # Only the disposable service, no jobs: simulate a process crash and require SCM to launch a new process.
+    $oldPid=(Get-CimInstance Win32_Service -Filter "Name='$svc'").ProcessId
+    Require ($oldPid -gt 0) 'Missing disposable service PID'
+    $lastSeen=[DateTimeOffset]::Parse((@(Admin 'agents' | Where-Object id -eq $a.id)[0]).serviceLastSeen.ToString())
+    Stop-Process -Id $oldPid -Force -ErrorAction Stop
+    $restarted=$false
+    for($i=0;$i -lt 60;$i++){
+        try{
+            $current=Get-CimInstance Win32_Service -Filter "Name='$svc'"
+            $pc=@(Admin 'agents' | Where-Object id -eq $a.id)
+            if($current.State -eq 'Running' -and $current.ProcessId -gt 0 -and $current.ProcessId -ne $oldPid -and $pc.Count -eq 1 -and [DateTimeOffset]::Parse($pc[0].serviceLastSeen.ToString()) -gt $lastSeen){$restarted=$true;break}
+        }catch{}
+        Start-Sleep -Seconds 1
+    }
+    Require $restarted 'SCM did not recover service after a crash'
+    Require ((PipeCall $a.id $a.token 'GET' 'software').Status -eq 200) 'IPC failed after SCM recovery'
+    Write-Host 'PASS: standalone server, real client Windows service, heartbeat, read-only named pipe, PC and route isolation, wake, server restart and SCM crash recovery.'
 } finally {
     try {
         if ($created) {

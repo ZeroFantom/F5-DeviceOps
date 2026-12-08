@@ -24,7 +24,7 @@ internal static class Program {
 record Config(string Server,string Id,string Token,bool AllowInsecureLab);
 record Target(string Version,string State,bool Busy);
 record Manifest(int Schema,string Version,string Architecture,long Size,string Sha256,string[] Components);
-record Transaction(string Version,string Previous);
+record Transaction(string Version,string Previous,bool Restored=false);
 record Report(string Version,string State,string Detail);
 static class Package {
     internal static readonly string[] Parts=["agent","service"];
@@ -71,8 +71,9 @@ sealed class Updater {
     static void Atomic(string path,string content){var temp=path+".tmp";using(var f=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){var b=System.Text.Encoding.UTF8.GetBytes(content);f.Write(b);f.Flush(true);}File.Move(temp,path,true);}
     static void Save<T>(string path,T value)=>Atomic(path,JsonSerializer.Serialize(value,Package.Json));
     static FileStream Lock(string path)=>new(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
-    static bool AutomationBusy()=>Process.GetProcessesByName("F5.Automation").Length>0||Directory.Exists(Path.Combine(Root,"automation"))&&Directory.EnumerateFiles(Path.Combine(Root,"automation")).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");
-    static bool Busy()=>Process.GetProcessesByName("F5.Agent").Length>0||AutomationBusy();
+    static bool Running(string name){var processes=Process.GetProcessesByName(name);try{return processes.Length>0;}finally{foreach(var p in processes)p.Dispose();}}
+    static bool AutomationBusy()=>Running("F5.Automation")||Directory.Exists(Path.Combine(Root,"automation"))&&Directory.EnumerateFiles(Path.Combine(Root,"automation")).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");
+    static bool Busy()=>Running("F5.Agent")||AutomationBusy();
     static string PausePath=>Path.Combine(Agent,UpdatePause.FileName);
     static dynamic? AgentTask(){try{var cls=Type.GetTypeFromProgID("Schedule.Service");if(cls==null)return null;dynamic svc=Activator.CreateInstance(cls)!;svc.Connect();dynamic task=svc.GetFolder("\\").GetTask("F5DeviceOpsAgent");dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=3||(int)def.Principal.RunLevel!=0)return null;dynamic action=def.Actions.Item(1);return ((string)action.Path).Equals(Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)&&(string)action.Arguments=="--tray --managed"?task:null;}catch{return null;}}
     static void ResumeAgent(){if(File.Exists(PausePath))File.Delete(PausePath);if(!File.Exists(Tx)&&!Busy()){try{dynamic? task=AgentTask();if(task!=null)task.Run(null);}catch{}}}
@@ -81,9 +82,25 @@ sealed class Updater {
         for(int i=0;i<30;i++){await Task.Delay(2000);if(!Busy())return true;if(AutomationBusy())return false;}
         return false;
     }
-    static void Service(bool start){using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();var desired=start?ServiceControllerStatus.Running:ServiceControllerStatus.Stopped;if(sc.Status==desired)return;if(start){if(sc.Status!=ServiceControllerStatus.Stopped)sc.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30));sc.Start();}else if(sc.Status!=ServiceControllerStatus.StopPending)sc.Stop();sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));}
+    static void Service(bool start){
+        using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();var desired=start?ServiceControllerStatus.Running:ServiceControllerStatus.Stopped;
+        if(sc.Status==desired)return;
+        if(start){
+            if(sc.Status==ServiceControllerStatus.StartPending){sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));return;}
+            if(sc.Status!=ServiceControllerStatus.Stopped)sc.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30));
+            sc.Start();
+        }else{
+            if(sc.Status==ServiceControllerStatus.StartPending)sc.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(30));
+            sc.Refresh();if(sc.Status==ServiceControllerStatus.Stopped)return;if(sc.Status!=ServiceControllerStatus.StopPending)sc.Stop();
+        }
+        sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));
+    }
     static void AgentAcl(){var acl=new DirectorySecurity();acl.SetAccessRuleProtection(true,false);foreach(var (sid,rights) in new[]{("S-1-5-18",FileSystemRights.FullControl),("S-1-5-32-544",FileSystemRights.FullControl),("S-1-5-32-545",FileSystemRights.ReadAndExecute)})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),rights,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(Agent).SetAccessControl(acl);}
-    static async Task<bool> Health(string version){for(int i=0;i<30;i++){await Task.Delay(2000);try{using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var h=doc.RootElement;if(h.GetProperty("version").GetString()==version&&Math.Abs((DateTimeOffset.UtcNow-h.GetProperty("utc").GetDateTimeOffset()).TotalSeconds)<45)return true;}catch(IOException){}catch(JsonException){}}return false;}
+    static bool HealthMarker(string version,DateTimeOffset now,string path){
+        try{using var doc=JsonDocument.Parse(File.ReadAllText(path));var h=doc.RootElement;return h.GetProperty("version").GetString()==version&&h.GetProperty("utc").GetDateTimeOffset() is var utc&&utc<=now.AddSeconds(5)&&utc>=now.AddSeconds(-45);}
+        catch(Exception e) when(e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or UnauthorizedAccessException){return false;}
+    }
+    static async Task<bool> Health(string version){for(int i=0;i<30;i++){await Task.Delay(2000);using var sc=new ServiceController("F5DeviceOpsService");try{if(sc.Status==ServiceControllerStatus.Running&&HealthMarker(version,DateTimeOffset.UtcNow,Path.Combine(Root,"service-health.json")))return true;}catch(InvalidOperationException){}}return false;}
     static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify){
         // Validate ALL original components before removing any live directory.
         foreach(var p in parts){
@@ -103,12 +120,28 @@ sealed class Updater {
         }
         foreach(var p in parts)verify(p.Live,p.Name,previous);
     }
-    static void Rollback(Transaction t){
-        if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Version.Parse(t.Version)<=Version.Parse(t.Previous)||Busy())throw new IOException("Recovery requires idle PC and valid transaction");
+    static void ValidateTransaction(Transaction t){if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Version.Parse(t.Version)<=Version.Parse(t.Previous))throw new IOException("Invalid recovery transaction");}
+    static void VerifyRestored(Transaction t){
+        ValidateTransaction(t);if(File.ReadAllText(Current).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
+        foreach(var p in Parts){CheckTree(p.Live);Package.RequireComponent(p.Live,p.Name,t.Previous);}
+    }
+    static void RestoreLocal(Transaction t){
+        ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
         using var gate=Lock(Path.Combine(Root,"operation.lock"));
         CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent);
         Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent);
-        AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();Service(true);
+        AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
+        // Commit the local restore before waiting for remote confirmation. A later run
+        // must not stop or swap the already restored service merely because the server is offline.
+        VerifyRestored(t);Save(Tx,t with{Restored=true});
+    }
+    static async Task ConfirmRollback(Transaction t,string detail){
+        ValidateTransaction(t);
+        if(!t.Restored)RestoreLocal(t);
+        else VerifyRestored(t);
+        Service(true);
+        if(!await Health(t.Previous))throw new IOException("Previous binaries restored; waiting for server heartbeat, recovery journal retained");
+        Save(Result,new Report(t.Version,"rolled-back",detail));File.Delete(Tx);
     }
     internal static void RecoverySelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-updater-recovery-"+Guid.NewGuid().ToString("N"));
@@ -130,13 +163,19 @@ sealed class Updater {
             File.WriteAllText(Path.Combine(parts[1].Item2,"version.fixture"),target);
             bool rejected=false;try{RestoreComponents(parts,backup,previous,Verify);}catch(InvalidDataException){rejected=true;}
             if(!rejected||File.ReadAllText(Path.Combine(parts[0].Item2,"version.fixture"))!=target||!Directory.Exists(Path.Combine(backup,"service"))||File.ReadAllText(settings)!="unchanged")throw new Exception("Recovery preflight or configuration isolation failed");
-            Console.WriteLine("PASS: interrupted component swaps, repeatable recovery and fail-closed backup preflight");
+            var tx=Path.Combine(root,"transaction.json");Save(tx,new Transaction(target,previous,true));if(!Package.Read<Transaction>(tx).Restored)throw new Exception("Recovery phase lost");
+            Atomic(tx,JsonSerializer.Serialize(new{version=target,previous},Package.Json));if(Package.Read<Transaction>(tx).Restored)throw new Exception("Legacy transaction incorrectly restored");
+            var marker=Path.Combine(root,"health.json");var now=DateTimeOffset.UtcNow;
+            Save(marker,new{version=previous,utc=now});if(!HealthMarker(previous,now,marker)||HealthMarker(target,now,marker))throw new Exception("Health marker version");
+            Save(marker,new{version=previous,utc=now.AddMinutes(2)});if(HealthMarker(previous,now,marker))throw new Exception("Future health marker accepted");
+            Save(marker,new{version=previous});if(HealthMarker(previous,now,marker))throw new Exception("Incomplete health marker accepted");
+            Console.WriteLine("PASS: interrupted component swaps, durable restore phase, legacy transaction, health marker and fail-closed backup preflight");
         }finally{DeleteTree(root);}
     }
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
         if(File.Exists(Path.Combine(Root,"migration.json")))return;
         // Recovery is local and must not depend on network availability.
-        if(File.Exists(Tx)){if(!await PauseAgent()){ResumeAgent();return;}try{var t=Package.Read<Transaction>(Tx);Rollback(t);if(!await Health(t.Previous))throw new IOException("Rollback heartbeat not confirmed; recovery journal retained");Save(Result,new Report(t.Version,"rolled-back","Recovered previous binaries"));File.Delete(Tx);}finally{ResumeAgent();}}
+        if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);ValidateTransaction(t);if(!t.Restored&&!await PauseAgent()){ResumeAgent();return;}try{await ConfirmRollback(t,"Recovered previous binaries");}finally{ResumeAgent();}}
         else if(File.Exists(PausePath))ResumeAgent();
         var cfg=Package.Read<Config>(Path.Combine(Root,"settings.json"));if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var uri)||uri.Scheme is not ("https" or "http")||(uri.Scheme!="https"&&!(uri.IsLoopback&&cfg.AllowInsecureLab))||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid service settings");
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);
@@ -153,6 +192,6 @@ sealed class Updater {
             pauseRequested=Busy();if(!await PauseAgent()){await Send(new(v,"waiting","Agent is active, a game or local maintenance is running"));return;}
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy"));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active"));return;}
             foreach(var p in Parts)Package.RequireComponent(p.Live,p.Name,previous);DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous));await Send(new(v,"applying","Replacing binaries"));Service(false);foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
-        }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);Rollback(t);if(!await Health(t.Previous))throw new IOException("Rollback heartbeat not confirmed; recovery journal retained",e);Save(Result,new Report(v,"rolled-back","Previous binaries restored: "+e.GetType().Name));File.Delete(Tx);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();if(pauseRequested||File.Exists(PausePath))ResumeAgent();}
+        }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);await ConfirmRollback(t,"Previous binaries restored: "+e.GetType().Name);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();if(pauseRequested||File.Exists(PausePath))ResumeAgent();}
     }
 }
