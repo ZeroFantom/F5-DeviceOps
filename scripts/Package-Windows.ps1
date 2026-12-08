@@ -58,11 +58,17 @@ foreach ($path in @($zip,$exe,$bootstrap,$server,(Join-Path $dist 'SHA256SUMS.tx
 $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($command) { $iscc = $command.Source } else { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
 if (-not (Test-Path $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found' }
+# Distinguish builds even when the numeric RC version is identical.
+$serverRoot=Join-Path $out 'server'
+$marker=Join-Path $serverRoot 'build-id.txt'
+$lines=@(Get-ChildItem -LiteralPath $serverRoot -File -Recurse | Where-Object FullName -ne $marker | Sort-Object FullName | ForEach-Object { ([IO.Path]::GetRelativePath($serverRoot,$_.FullName))+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+$build=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))).Substring(0,16).ToLowerInvariant()
+[IO.File]::WriteAllText($marker,$build)
 & $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.DeviceOps.iss')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe -PathType Leaf)) { throw 'Inno Setup compilation failed' }
 & $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.Bootstrap.iss')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $bootstrap -PathType Leaf)) { throw 'Bootstrap compilation failed' }
-& $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.Server.iss')
+& $iscc "/DReleaseVersion=$version" "/DServerBuild=$build" (Join-Path $root 'installer/F5.Server.iss')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $server -PathType Leaf)) { throw 'Standalone server compilation failed' }
 foreach ($path in @($exe,$bootstrap,$server)) {
     if ((Get-Item -LiteralPath $path).Length -le 0) { throw "Empty installer: $path" }

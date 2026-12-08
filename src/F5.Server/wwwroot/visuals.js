@@ -19,11 +19,38 @@
   for(const [t,value] of [...unique].sort((a,b)=>a[0]-b[0])){if(typeof value!=='number'||!Number.isFinite(value)||value<0){last=null;continue;}if(last===null||t-last>gap){current=[];out.push(current);}current.push({t,value});last=t;}
   return out;
  }
- function paginate(id,{size=25,cards=false}={}){
+ const collator=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
+ function compareValue(a,b,dir){
+  if(a==null||a==='')return b==null||b===''?0:1;
+  if(b==null||b==='')return -1;
+  const cmp=typeof a==='number'&&typeof b==='number'?a-b:collator.compare(String(a),String(b));
+  return dir*cmp;
+ }
+ function paginate(id,{size=25,cards=false,search=false,columns=[],rank=false}={}){
   const root=document.getElementById(id);if(!root||states.has(id))return;
   const table=root.tagName==='TBODY'?root.closest('table'):null,anchor=table?(table.closest('.tablewrap')||table):root;
   const bar=make('div',null,'list-tools'),info=make('span','','list-count'),sizeSelect=make('select'),prev=make('button','Назад','secondary'),next=make('button','Далее','secondary'),pageText=make('span','1 / 1','list-page');
   const state={root,page:0,size,bar,refresh:null};states.set(id,state);
+  const original=new WeakMap();let sequence=0;
+  let filterBar=null,query=null,sort=null;
+  if(search||columns.length||rank){
+   filterBar=make('div',null,'list-filter-tools');filterBar.dataset.list=id;
+   const control=(tag,idSuffix,label)=>{const x=make(tag);x.id=id+'-'+idSuffix;x.setAttribute('aria-label',label);return x;};
+   if(search){query=control('input','filter','Поиск: '+id);query.type='search';query.placeholder='Поиск по списку';query.autocomplete='off';filterBar.append(query);}
+   if(columns.length||rank){
+    sort=control('select','sort','Сортировка: '+id);
+    const add=(value,label)=>{const opt=make('option',label);opt.value=value;sort.append(opt);};
+    add('original',rank?'По рейтингу':'Исходный порядок');
+    const labels=table?[...table.querySelectorAll('thead th')].map(h=>h.textContent.trim()):[];
+    for(const column of columns){const label=labels[column]||'Колонка '+(column+1);add(column+':1',label+' ↑');add(column+':-1',label+' ↓');}
+    if(rank){add('name:1','Название А–Я');add('name:-1','Название Я–А');add('metric:1','От меньшего к большему');add('metric:-1','От большего к меньшему');}
+    filterBar.append(sort);
+   }
+   const clear=make('button','Сбросить','secondary');clear.type='button';clear.onclick=()=>{if(query)query.value='';if(sort)sort.value='original';state.page=0;state.refresh();};filterBar.append(clear);
+   anchor.before(filterBar);
+   state.clear=()=>{if(query)query.value='';if(sort)sort.value='original';};
+   const changed=()=>{state.page=0;state.refresh();};if(query)query.addEventListener('input',changed);if(sort)sort.addEventListener('change',changed);
+  }
   info.setAttribute('aria-live','polite');sizeSelect.setAttribute('aria-label','Строк на странице: '+id);
   for(const n of [10,25,50,100]){const opt=make('option',n+' / стр.');opt.value=String(n);sizeSelect.append(opt);}sizeSelect.value=String(size);
   prev.type=next.type='button';bar.append(info,sizeSelect,prev,pageText,next);anchor.after(bar);
@@ -36,11 +63,30 @@
   const headers=table?[...table.querySelectorAll('thead th')].map(h=>h.textContent.trim()):[];
   let queued=false;
   state.refresh=()=>{
-   const all=[...root.children],items=all.filter(n=>!n.hidden&&!(n.tagName==='P'&&!n.classList.contains('item'))&&!(n.tagName==='TR'&&n.querySelector('td[colspan]')));
+   const all=[...root.children],candidates=all.filter(n=>!n.hidden&&!(n.tagName==='P'&&!n.classList.contains('item'))&&!(n.tagName==='TR'&&n.querySelector('td[colspan]')));
+   for(const node of candidates)if(!original.has(node))original.set(node,sequence++);
+   const q=(query?.value||'').trim().toLocaleLowerCase('ru');
+   const items=candidates.filter(n=>!q||(n.dataset.search||n.textContent).toLocaleLowerCase('ru').includes(q));
+   const order=sort?.value||'original';
+   if(sort){
+    const [field,direction]=order.split(':'),dir=Number(direction)||1;
+    const value=n=>{
+     if(field==='name')return n.dataset.name||n.textContent;
+     if(field==='metric')return n.dataset.metric==null||n.dataset.metric===''?null:Number(n.dataset.metric);
+     const cell=n.cells?.[Number(field)];if(!cell)return null;
+     return cell.dataset.sort!=null?(cell.dataset.sort===''?null:Number(cell.dataset.sort)):cell.textContent.trim();
+    };
+    const sorted=[...candidates].sort((a,b)=>(order==='original'?0:compareValue(value(a),value(b),dir))||original.get(a)-original.get(b));
+    // Reorder only when necessary; keep node identity, event handlers and selections.
+    if(sorted.some((node,i)=>node!==candidates[i]))for(const node of sorted)root.append(node);
+    const matched=new Set(items);items.splice(0,items.length,...sorted.filter(n=>matched.has(n)));
+   }
    const count=items.length,pages=Math.max(1,Math.ceil(count/state.size));state.page=Math.max(0,Math.min(state.page,pages-1));
    const first=state.page*state.size,last=Math.min(count,first+state.size),shown=new Set(items.slice(first,last)),eligibleItems=new Set(items);
-   for(const node of all){const eligible=eligibleItems.has(node);node.classList.toggle('page-off',eligible&&!shown.has(node));if(table&&eligible)for(const [i,cell] of [...node.cells].entries())cell.dataset.label=headers[i]||'Действие';}
-   info.textContent=count?(first+1)+'–'+last+' из '+count:'0 записей';pageText.textContent=(state.page+1)+' / '+pages;prev.disabled=state.page===0;next.disabled=state.page>=pages-1;bar.hidden=count===0;
+   const candidateSet=new Set(candidates);
+   for(const node of all){const eligible=eligibleItems.has(node);node.classList.toggle('page-off',candidateSet.has(node)&&!shown.has(node));if(table&&eligible)for(const [i,cell] of [...node.cells].entries())cell.dataset.label=headers[i]||'Действие';}
+   info.textContent=count?(first+1)+'–'+last+' из '+count+(count!==candidates.length?' · всего '+candidates.length:''):(candidates.length?'Нет совпадений · всего '+candidates.length:'0 записей');pageText.textContent=(state.page+1)+' / '+pages;prev.disabled=state.page===0;next.disabled=state.page>=pages-1;bar.hidden=candidates.length===0;
+   if(filterBar)filterBar.hidden=candidates.length===0&&!q;
   };
   function schedule(){if(queued)return;queued=true;queueMicrotask(()=>{queued=false;state.refresh();});}
   sizeSelect.onchange=()=>{state.size=Number(sizeSelect.value);state.page=0;state.refresh();};
@@ -53,8 +99,14 @@
  function reset(id){const s=states.get(id);if(s){s.page=0;s.refresh();}}
  function init(){
   const cards=new Set(['rows','lanRows','storageRows','eventRows','softwareRows','launcherRows','gameRows','processRows']);
-  for(const id of ['rows','pcMap','groupList','lanRows','lanApprovals','eventRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','endpoints','tgEmployeeRows','softwareRows','launcherRows','gameRows','processRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks'])paginate(id,{size:25,cards:cards.has(id)});
-  for(const [id,target] of [['club','rows'],['groupFilter','rows'],['search','rows'],['healthSort','rows'],['equipmentFilter','fleetEquipmentRows'],['lanFilter','lanRows'],['lanTransport','lanRows'],['lanShowOther','lanRows'],['eventPc','eventRows'],['storageClub','storageRows'],['apiSearch','endpoints'],['apiVerb','endpoints']]){
+  const tableColumns={lanRows:[1,2,3,4,5],eventRows:[0,1,2],storageRows:[0,1,2],softwareRows:[0,1,2,3,4],launcherRows:[0,1,2],gameRows:[0,1],processRows:[0,1,2]};
+  const extraSearch=new Set(['groupList','lanApprovals','eventRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','tgEmployeeRows','softwareRows','launcherRows','gameRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks','webRulesList','webRulesStatus']);
+  for(const id of ['rows','pcMap','groupList','lanRows','lanApprovals','eventRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','endpoints','tgEmployeeRows','softwareRows','launcherRows','gameRows','processRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks','webRulesList','webRulesStatus'])paginate(id,{size:25,cards:cards.has(id),search:extraSearch.has(id),columns:tableColumns[id]||[]});
+  const rankings=['trafficRanking','trafficApps','trafficRouting','analyticsTraffic','analyticsPeak','analyticsGameStarts','analyticsGames','analyticsApps','analyticsRunning','analyticsAppStarts','analyticsActivity','analyticsGameStations','analyticsAppActivity','analyticsReach'];
+  for(const id of rankings)paginate(id,{size:10,search:true,rank:true});
+  for(const [id,targets] of [['analyticsPc',rankings.filter(x=>x.startsWith('analytics'))],['analyticsDays',rankings.filter(x=>x.startsWith('analytics'))],['analyticsGame',['analyticsGameStations']],['analyticsGameMetric',['analyticsGameStations']],['trafficPc',['trafficApps','trafficRouting']],['processFilter',['processRows']]]){const control=document.getElementById(id);if(control)control.addEventListener(control.tagName==='INPUT'?'input':'change',()=>targets.forEach(reset));}
+  document.addEventListener('f5-admin-session-ended',()=>{for(const state of states.values()){state.clear?.();state.page=0;state.refresh();}});
+  for(const [id,target] of [['club','rows'],['groupFilter','rows'],['search','rows'],['healthSort','rows'],['stationStatus','rows'],['equipmentFilter','fleetEquipmentRows'],['lanFilter','lanRows'],['lanTransport','lanRows'],['lanShowOther','lanRows'],['eventPc','eventRows'],['storageClub','storageRows'],['apiSearch','endpoints'],['apiVerb','endpoints']]){
    const control=document.getElementById(id);if(control)for(const ev of ['input','change'])control.addEventListener(ev,()=>{reset(target);if(target==='rows')reset('pcMap');});
   }
  }

@@ -86,6 +86,11 @@ jobs:
         run: |
           $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --desktop-layout-self-test -Wait -PassThru
           if ($test.ExitCode -ne 0) { throw "Desktop layout geometry failed: $($test.ExitCode)" }
+      - name: Validate local inspector query and paging
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --inspector-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Local inspector test failed: $($test.ExitCode)" }
       - name: Validate guest AI resource profiles
         shell: pwsh
         run: |
@@ -150,6 +155,10 @@ jobs:
           } finally { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
       - name: SQLite migration and restart test
         run: node tests/database_migration.mjs out/server/F5.Server.exe
+      - name: Offline server data backup and registration recovery
+        run: node tests/server_backup.mjs out/server/F5.Server.exe
+      - name: Real club groups, policy, traffic and analytics API
+        run: node tests/club_features.mjs out/server/F5.Server.exe
       - name: Synthetic fleet API load test (100 PCs)
         run: node tests/api_load.mjs out/server/F5.Server.exe
       - name: Real Windows client service and IPC smoke
@@ -198,8 +207,29 @@ jobs:
           python -m pip install playwright beautifulsoup4
           python -m playwright install --with-deps chromium
       - name: Verify independent web pages and responsive navigation
+        env:
+          F5_SCREENSHOT_DIR: ui-screenshots
         run: python tests/navigation_ui.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F5-web-design-mock
+          path: ui-screenshots/
+          if-no-files-found: ignore
       - name: Verify Telegram employee editing
         run: python tests/telegram_staff_ui.py
+      - name: Verify Telegram Mini App fleet, permission and process lifecycle
+        env:
+          F5_TELEGRAM_SCREENSHOT: telegram-mini.png
+          F5_PROCESS_SCREENSHOT: telegram-process.png
+        run: |
+          python tests/telegram_ui.py
+          python tests/telegram_process_ui.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F5-telegram-design-mock
+          path: telegram-*.png
+          if-no-files-found: ignore
       - name: Verify 24-hour smooth chart rendering
         run: python tests/chart_load.py

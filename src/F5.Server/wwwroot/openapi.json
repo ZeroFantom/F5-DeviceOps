@@ -1692,6 +1692,15 @@
     "/api/v1/admin/events": {
       "get": {
         "summary": "Журнал сервера",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Число последних сохранённых событий. По умолчанию 200; допустимый диапазон 1–2000.",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200}
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -1708,6 +1717,15 @@
     "/api/v1/admin/agents/{id}/events": {
       "get": {
         "summary": "Журнал компьютера",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Число последних сохранённых событий. По умолчанию 200; допустимый диапазон 1–2000.",
+            "schema": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200}
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -3204,6 +3222,147 @@
           },
           "401": {
             "description": "Сессия отсутствует"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/network-setup": {
+      "get": {
+        "summary": "Диагностика текущего сетевого режима (без изменения настроек)",
+        "responses": {
+          "200": {
+            "description": "Локальные интерфейсы, адреса прослушивания и режим HTTPS"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/website-rules": {
+      "get": {
+        "summary": "Категории доменов и назначения",
+        "responses": {
+          "200": {
+            "description": "Правила"
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить категории с подтверждением и ревизией",
+        "responses": {
+          "200": {
+            "description": "Сохранено"
+          },
+          "400": {
+            "description": "Ошибка данных"
+          },
+          "409": {
+            "description": "Конфликт ревизии"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/website-rules/status": {
+      "get": {
+        "summary": "Подтверждение применения политик на ПК",
+        "responses": {
+          "200": {
+            "description": "Состояние"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/network-traffic": {
+      "get": {
+        "summary": "Сводка скорости зарегистрированных ПК, Мбит/с",
+        "responses": {
+          "200": {
+            "description": "Сетевые измерения"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/network-traffic/{id}": {
+      "get": {
+        "summary": "Трафик станции, приложения, IP и история",
+        "responses": {
+          "200": {
+            "description": "Измерения"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/network-traffic": {
+      "post": {
+        "summary": "Отправка сетевой телеметрии от службы",
+        "responses": {
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "429": {
+            "description": "Слишком частые измерения"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/network-traffic/{id}/limit": {
+      "get": {
+        "summary": "Состояние управляемого ограничения RouterOS",
+        "responses": {
+          "200": {
+            "description": "Состояние"
+          }
+        }
+      },
+      "post": {
+        "summary": "Один порог Мбит/с для обоих направлений (0 — снять)",
+        "responses": {
+          "200": {
+            "description": "Конфигурация подтверждена"
+          },
+          "400": {
+            "description": "Недопустимый порог"
+          },
+          "409": {
+            "description": "Шлюз недоступен или конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/analytics": {
+      "get": {
+        "summary": "Рейтинги клуба или станции по серверным измерениям",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Рейтинги трафика, игр, приложений и активности"
+          },
+          "404": {
+            "description": "Станция не найдена"
           }
         }
       }

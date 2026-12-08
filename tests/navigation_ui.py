@@ -19,13 +19,22 @@ try:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page(viewport={'width':1440,'height':900})
         errors=[]
+        screenshot_dir=os.environ.get('F5_SCREENSHOT_DIR')
+        def capture(name):
+            if screenshot_dir:
+                target=Path(screenshot_dir)
+                target.mkdir(parents=True,exist_ok=True)
+                old_scroll=page.evaluate('window.scrollY')
+                page.evaluate('window.scrollTo(0,0)')
+                page.screenshot(path=str(target/(name+'.png')),full_page=True,animations='disabled')
+                page.evaluate('(y)=>window.scrollTo(0,y)',old_scroll)
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.route('**/realtime.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         page.route('**/guest-support.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[]},
-              'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],
-              'server-club':{'name':None,'conflict':False,'existingClubs':[]},'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
+              'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],
+              'server-club':{'name':None,'conflict':False,'existingClubs':[]},'analytics':{'days':7,'from':'2026-01-01T00:00:00Z','stations':0,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},'network-traffic':[],'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
         session={'active':False}
         def api(route):
             path=route.request.url.split('?')[0]
@@ -42,6 +51,11 @@ try:
             if k=='server-club' and route.request.method=='POST':
                 body=route.request.post_data_json
                 data[k]={'name':body['name'],'conflict':False,'existingClubs':[]}
+                return route.fulfill(json=data[k])
+            if k=='website-rules' and route.request.method=='POST':
+                body=route.request.post_data_json
+                if body['revision']!=data[k]['revision']:return route.fulfill(status=409,json={'error':'revision'})
+                data[k]={'revision':body['revision']+1,'categories':body['categories']}
                 return route.fulfill(json=data[k])
             if k=='station-groups' and route.request.method=='POST':
                 body=route.request.post_data_json
@@ -89,13 +103,43 @@ try:
         assert page.locator('#newClubChoice').count()==0
         page.locator('#enroll').evaluate('(d)=>d.close()')
 
-        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
+        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
             page.locator('#'+screen).wait_for()
             for other in screens.values():
                 if other!=screen: assert page.locator('#'+other).is_hidden(),(screen,other)
             assert page.locator('#'+nav).get_attribute('aria-current')=='page'
+        page.locator('#navAnalytics').click();page.locator('#analyticsPanel').wait_for()
+        page.locator('#analyticsGames').get_by_text('Нет измерений',exact=True).wait_for()
+        data['analytics']['games']=[{'name':f'Game {i:02}','activeSeconds':i*60,'runningSeconds':i*120,'observedStarts':i,'stations':1} for i in range(1,33)]
+        page.locator('#analyticsDays').select_option('30')
+        page.wait_for_function("document.querySelectorAll('#analyticsGames .analytics-rank').length===32")
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==10
+        rank_tools=page.locator('#analyticsGames').locator('xpath=following-sibling::div[contains(@class,"list-tools")][1]')
+        rank_tools.get_by_role('button',name='Далее').click()
+        assert 'Game 22' in page.locator('#analyticsGames .analytics-rank:not(.page-off)').first.inner_text()
+        page.locator('#analyticsGames-sort').select_option('metric:1')
+        assert 'Game 01' in page.locator('#analyticsGames .analytics-rank:not(.page-off)').first.inner_text()
+        page.locator('#analyticsGames-filter').fill('Game 32')
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==1
+        assert 'Game 32' in page.locator('#analyticsGames .analytics-rank:not(.page-off)').first.inner_text()
+        page.locator('#analyticsGames-filter').fill('no match')
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==0
+        assert 'Нет совпадений' in rank_tools.inner_text()
+        page.locator('[data-list="analyticsGames"]').get_by_role('button',name='Сбросить').click()
+        assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==10
+        capture('analytics-desktop')
+        page.locator('#navTraffic').click();page.locator('#trafficPanel').wait_for()
+        page.wait_for_function("document.getElementById('trafficCount').textContent==='0 / 0'")
+        page.locator('#navWebRules').click()
+        page.locator('#webRulesList').get_by_text('Казино',exact=True).wait_for()
+        page.locator('#webRulesNew').click();page.locator('#webRulesDialog').wait_for();page.locator('#webRulesCancel').click()
+        page.locator('#navDeployment').click()
+        page.locator('#setupCheck').click()
+        page.locator('#setupInterface option').filter(has_text='192.168.10.2').wait_for(state='attached')
+        page.locator('#setupManual').click()
+        assert page.locator('#deployMachines').evaluate('(e)=>document.activeElement===e')
         page.locator('#navTelegram').click()
         page.locator('#tgList').get_by_text('@test_bot',exact=True).wait_for()
         assert page.locator('#tgList .tg-connection-title').count()==1
@@ -103,6 +147,27 @@ try:
         # Three stations in one club; group only the first two.
         from datetime import datetime,timezone
         now=datetime.now(timezone.utc).isoformat()
+        # Real filtered fleet (not injected table rows): all pages must remain selectable.
+        data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':i%2==0,'serviceOnline':i%2==0} for i in range(1,33)]
+        page.locator('#navFleet').click()
+        page.locator('#refresh').click()
+        page.wait_for_function("document.getElementById('total').textContent==='32'")
+        page.locator('#stationStatus').select_option('offline')
+        page.locator('#healthSort').select_option('name-desc')
+        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===16")
+        assert 'PC-31' in page.locator('#rows tr:not(.page-off)').first.inner_text()
+        page.locator('#selectVisible').click()
+        assert page.locator('#picked').inner_text()=='16 ПК'
+        page.locator('#clearSelection').click()
+        page.locator('#stationStatus').select_option('')
+        page.locator('#healthSort').select_option('name')
+        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
+        page.locator('#selectVisible').click()
+        assert page.locator('#picked').inner_text()=='32 ПК'
+        page.locator('#clearSelection').click()
+        # Cards previously created 20 implicit rows per cell (CSS row span), making the page 12k+ pixels tall.
+        assert page.locator('#rows tr:not(.page-off)').first.bounding_box()['height'] < 500
+        capture('stations-desktop')
         data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
         page.locator('#navFleet').click()
         page.locator('#refresh').click()
@@ -119,6 +184,25 @@ try:
         page.locator('#groupDialog').wait_for(state='hidden')
         page.locator('#groupList').get_by_text('VIP',exact=True).wait_for()
         assert len(data['station-groups']['groups'][0]['agentIds'])==2
+        page.locator('#navWebRules').click();page.locator('#webRulesList').get_by_text('Казино',exact=True).wait_for()
+        page.locator('#webRulesNew').click();page.locator('#webRulesName').fill('Учебный список');page.locator('#webRulesDomains').fill('example.org\nexample.net');page.locator('#webRulesEnabled').check()
+        page.locator('#webRulesGroup').select_option(label='VIP');page.locator('#webRulesAddGroup').click()
+        assert page.locator('#webRulesCount').inner_text()=='Выбрано: 2 ПК'
+        page.locator('#webRulesRange').fill('3');page.locator('#webRulesAddRange').click();assert page.locator('#webRulesCount').inner_text()=='Выбрано: 3 ПК'
+        page.locator('#webRulesRemoveGroup').click();assert page.locator('#webRulesCount').inner_text()=='Выбрано: 1 ПК'
+        page.locator('#webRulesRange').fill('3');page.locator('#webRulesRemoveRange').click();assert page.locator('#webRulesCount').inner_text()=='Выбрано: 0 ПК'
+        page.locator('#webRulesGroup').select_option(label='VIP');page.locator('#webRulesAddGroup').click()
+        page.once('dialog',lambda d:d.accept());page.locator('#webRulesSave').click();page.locator('#webRulesDialog').wait_for(state='hidden')
+        rule=next(x for x in data['website-rules']['categories'] if x['name']=='Учебный список');assert rule['agentIds']==[f'{i:032x}' for i in (1,2)] and rule['enabled']
+        page.locator('#webRulesList-filter').fill('example.net')
+        assert page.locator('#webRulesList .item:not(.page-off)').count()==1
+        capture('website-rules-desktop')
+        page.locator('#webRulesList-filter').fill('')
+        entry=page.locator('#webRulesList .item').filter(has_text='Учебный список')
+        page.once('dialog',lambda d:d.accept());entry.get_by_role('button',name='Выключить',exact=True).click();entry.get_by_role('button',name='Включить',exact=True).wait_for()
+        assert not next(x for x in data['website-rules']['categories'] if x['name']=='Учебный список')['enabled']
+        page.once('dialog',lambda d:d.accept());entry.get_by_role('button',name='Удалить',exact=True).click();entry.wait_for(state='detached')
+        page.locator('#navFleet').click()
         page.locator('#groupList').get_by_role('button',name='Цвет мыши',exact=True).click()
         assert page.locator('#picked').inner_text()=='2 ПК'
         assert page.locator('#operation').input_value()=='rgb-mouse'
@@ -152,6 +236,13 @@ try:
         page.locator('#navNetwork').click();page.locator('#lanPanel').wait_for()
         assert page.locator('#navToggle').get_attribute('aria-expanded')=='false'
         assert page.locator('#mainNav').is_hidden()
+        capture('network-mobile')
+        page.locator('#navToggle').click()
+        page.locator('#navAnalytics').click()
+        page.locator('#analyticsPanel').wait_for()
+        page.locator('#analyticsGames .analytics-rank').first.wait_for()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
+        capture('analytics-mobile')
         if os.environ.get('F5_NAV_SCREENSHOT'):
             page.screenshot(path=os.environ['F5_NAV_SCREENSHOT'],full_page=True)
         page.locator('#logout').click()

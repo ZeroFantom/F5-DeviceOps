@@ -10,7 +10,9 @@ $zip = Join-Path $dist "F5-DeviceOps-$version-win-x64-portable.zip"
 $bootstrap = Join-Path $dist "F5-DeviceOps-$version-win-x64-Updater.exe"
 $bootstrapDir = Join-Path $env:ProgramFiles "F5 DeviceOps Bootstrap\$version"
 $serverExe = Join-Path $dist "F5-DeviceOps-$version-win-x64-Server.exe"
-$serverDir = Join-Path $env:ProgramFiles "F5 DeviceOps Server\$version"
+$build=(Get-Content -LiteralPath (Join-Path $root 'out/server/build-id.txt') -Raw).Trim()
+if($build -notmatch '^[a-f0-9]{16}$'){throw 'Invalid server build ID'}
+$serverDir = Join-Path $env:ProgramFiles "F5 DeviceOps Server\$version-$build"
 $logs = Join-Path $env:RUNNER_TEMP "f5-kit-$version"
 if ((Test-Path $kit) -or (Test-Path $serverDir) -or (Test-Path $bootstrapDir)) { throw 'Test requires a clean runner; never replace an existing kit' }
 if (Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue) { throw 'Test requires a clean runner without F5 services' }

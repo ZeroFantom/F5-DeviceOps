@@ -28,7 +28,7 @@ sealed partial class SetupForm {
     static async Task StartService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);sc.Refresh();if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Running){if(sc.Status==System.ServiceProcess.ServiceControllerStatus.Stopped)sc.Start();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Running,TimeSpan.FromSeconds(30)));}}
     void Stage(int completed,string label){progress.IsIndeterminate=false;progress.Maximum=6;progress.Value=completed;Say(label);}
     async Task Upgrade(){
-        RequireAdmin();RequireExternalKit();CheckNoMigration();
+        RequireAdmin();RequireExternalKit();CheckNoMigration();if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(!Directory.Exists(Root)||!Directory.Exists(Agent)||!File.Exists(Path.Combine(Root,"settings.json")))throw new IOException("Нужна существующая установка F5.");
         CheckTree(Root);CheckTree(Agent);CheckUpdaterIdle();
         var previous=VersionAt(Path.Combine(Root,"bin"));if(!SupportedPrevious(previous)||VersionAt(Agent)!=previous||Version.Parse(previous)>Version.Parse(ReleaseVersion.Current))throw new IOException("Поддерживаются согласованные версии 0.9.4–0.9.9 и текущая версия; понижение не разрешено.");
@@ -39,7 +39,7 @@ sealed partial class SetupForm {
         var parts=UpgradeParts(p);foreach(var part in parts){var source=Path.Combine(Kit,part.Name);CheckTree(source);if(VersionAt(source)!=p.Target||!File.Exists(Path.Combine(source,"F5."+part.Name+".exe")))throw new IOException("Неполный комплект "+part.Name);}
         if(!Idle()||!await Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? ПК должен быть свободен, задания на сервере завершены, агент и Worker закрыты. Сохраняются настройки и токены. Старый Worker будет отключён; настройте его заново после перехода."))return;
         using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));CheckNoMigration();
-        using var runLock=hasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();
+        using var runLock=hasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(VersionAt(Path.Combine(Root,"bin"))!=previous||VersionAt(Agent)!=previous)throw new IOException("Версия изменилась во время подготовки");
         var backup=BackupOf(p);var stage=Path.Combine(backup,"stage");Directory.CreateDirectory(stage);Protect(backup);
         Stage(0,"1/6. Подготовка копии компонентов…");

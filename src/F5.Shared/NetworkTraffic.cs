@@ -1,0 +1,11 @@
+namespace F5.Shared;
+public sealed record NetworkApplication(string Name,double DownloadMbps,double UploadMbps,bool Routing);
+public sealed record NetworkSample(string[] LocalIps,double? DownloadMbps,double? UploadMbps,NetworkApplication[] Applications,string ApplicationState,string? PublicIp=null,long? DownloadBytes=null,long? UploadBytes=null,double? IntervalSeconds=null);
+
+public static class NetworkRouting {
+    public static bool IsTool(string name){
+        var n=name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?name[..^4].ToLowerInvariant():name.ToLowerInvariant();
+        return n is "warp" or "goodbyedpi" or "nfqws" or "cloudflare warp" or "cloudflare-warp"||
+            n.StartsWith("zapret",StringComparison.Ordinal)||n.StartsWith("winws",StringComparison.Ordinal)||n.StartsWith("fixnet",StringComparison.Ordinal)||n.StartsWith("warp-",StringComparison.Ordinal);
+    }
+}
