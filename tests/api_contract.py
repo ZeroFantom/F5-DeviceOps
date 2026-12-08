@@ -87,3 +87,29 @@ for prefix, source in [("/api/v1/admin/diagnostics/", "DiagnosticEndpoints.cs"),
                        ("/api/v1/admin/software/baselines", "TelemetryEndpoints.cs")]:
     matches = [files for (_, path), files in registered.items() if path.startswith(prefix)]
     assert matches and all(files == {source} for files in matches), (prefix, "unexpected route owner")
+
+# Validate local schema references and require explicit payloads for reviewed operations.
+def schema_refs(value):
+    if isinstance(value, dict):
+        if "$ref" in value:
+            yield value["$ref"]
+        for child in value.values():
+            yield from schema_refs(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from schema_refs(child)
+for reference in schema_refs(spec):
+    if reference.startswith("#/components/schemas/"):
+        assert reference.split("/")[-1] in spec["components"]["schemas"], reference
+reviewed = [["get","/api/v1/admin/agents/{id}/hardware"],["post","/api/v1/service/{id}/hardware"],["post","/api/v1/admin/agents/{id}/hardware/component-baseline"],["post","/api/v1/admin/agents/{id}/hardware/peripheral-baseline"],["get","/api/v1/admin/agents/{id}/software"],["get","/api/v1/admin/software/baselines"],["post","/api/v1/admin/software/baselines"],["post","/api/v1/service/{id}/software"],["get","/api/v1/agent/{id}/software"],["post","/api/v1/agent/{id}/admin-pin/software"],["get","/api/v1/admin/network-traffic"],["get","/api/v1/admin/network-traffic/{id}"],["post","/api/v1/service/{id}/network-traffic"],["get","/api/v1/admin/network-traffic/{id}/limit"],["post","/api/v1/admin/network-traffic/{id}/limit"],["get","/api/v1/admin/analytics"],["get","/api/v1/admin/diagnostics/workers"],["get","/api/v1/admin/diagnostics/errors"],["get","/api/v1/admin/diagnostics/stations"],["get","/api/v1/admin/diagnostics/recommendations/{id}"]]
+for method, path in reviewed:
+    op = documented[(method,path)]
+    if "200" in op["responses"]:
+        assert op["responses"]["200"]["content"]["application/json"]["schema"], (method,path)
+    if method == "post":
+        assert op["requestBody"]["content"]["application/json"]["schema"], (method,path)
+    for code in ("204",):
+        if code in op["responses"]:
+            assert "content" not in op["responses"][code], (method,path,code)
+print("Reviewed typed operations:", len(reviewed))
+print("Named schemas:", len(spec["components"]["schemas"]))

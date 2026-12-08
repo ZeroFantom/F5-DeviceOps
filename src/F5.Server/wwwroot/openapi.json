@@ -1191,7 +1191,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
             }
           }
         ],
@@ -1200,23 +1201,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "confirm",
-                  "readingAt"
-                ],
-                "properties": {
-                  "confirm": {
-                    "type": "boolean",
-                    "enum": [
-                      true
-                    ]
-                  },
-                  "readingAt": {
-                    "type": "string",
-                    "format": "date-time"
-                  }
-                }
+                "$ref": "#/components/schemas/ComponentCaptureRequest"
               }
             }
           }
@@ -1245,7 +1230,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Сохраняет эталон только при явном подтверждении и совпадении времени свежего измерения."
       }
     },
     "/api/v1/admin/agents/{id}/hardware/peripheral-baseline": {
@@ -1257,7 +1243,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
             }
           }
         ],
@@ -1266,23 +1253,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "confirm",
-                  "inventoryAt"
-                ],
-                "properties": {
-                  "confirm": {
-                    "type": "boolean",
-                    "enum": [
-                      true
-                    ]
-                  },
-                  "inventoryAt": {
-                    "type": "string",
-                    "format": "date-time"
-                  }
-                }
+                "$ref": "#/components/schemas/PeripheralCaptureRequest"
               }
             }
           }
@@ -1311,7 +1282,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Сохраняет эталон только при явном подтверждении и совпадении времени свежего измерения."
       }
     },
     "/api/v1/admin/agents/{id}/hardware": {
@@ -1323,7 +1295,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
             }
           }
         ],
@@ -1334,7 +1307,14 @@
         ],
         "responses": {
           "200": {
-            "description": "HardwareView (latest, history)"
+            "description": "HardwareView (latest, history)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareView"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized"
@@ -1345,7 +1325,8 @@
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
-        }
+        },
+        "description": "Последний отчёт, история, состояние здоровья, сравнение эталонов и изменения оборудования. Null означает отсутствие измерения, а не исправность."
       }
     },
     "/api/v1/service/{id}/hardware": {
@@ -1357,7 +1338,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
             }
           }
         ],
@@ -1371,7 +1353,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "$ref": "#/components/schemas/HardwareSample"
               }
             }
           }
@@ -1392,7 +1374,8 @@
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
-        }
+        },
+        "description": "Приём измерений от Service. Проверки диапазонов, уникальности и времени дополнительно выполняются сервером."
       }
     },
     "/api/v1/admin/deployment/enroll": {
@@ -1562,16 +1545,20 @@
         "summary": "Инвентаризация ПО, игр, лаунчеров и официальный каталог",
         "responses": {
           "200": {
-            "description": "OK"
-          },
-          "204": {
-            "description": "Принято"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareView"
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется авторизация"
           },
-          "409": {
-            "description": "Конфликт"
+          "404": {
+            "description": "Станция не найдена"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -1580,6 +1567,18 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "description": "Полная инвентаризация, оценки версий, диагностика игр и рекомендации RGB.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
           }
         ]
       }
@@ -1589,16 +1588,17 @@
         "summary": "Эталонные версии ПО",
         "responses": {
           "200": {
-            "description": "OK"
-          },
-          "204": {
-            "description": "Принято"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareBaselines"
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется авторизация"
-          },
-          "409": {
-            "description": "Конфликт"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -1608,22 +1608,20 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Эталонные версии ПО"
       },
       "post": {
         "summary": "Сохранить эталонные версии",
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
             "description": "Принято"
           },
+          "400": {
+            "description": "Некорректный запрос"
+          },
           "401": {
             "description": "Требуется авторизация"
-          },
-          "409": {
-            "description": "Конфликт"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -1633,7 +1631,18 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Заменяет весь набор эталонов. Пустой объект удаляет все эталоны; отсутствующие ключи не сохраняются.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SoftwareBaselines"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/agents/{id}/process-view": {
@@ -1743,20 +1752,44 @@
       "post": {
         "summary": "Инвентаризация ПО, игр и лаунчеров от службы",
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
             "description": "Принято"
+          },
+          "400": {
+            "description": "Некорректный запрос"
           },
           "401": {
             "description": "Требуется авторизация"
           },
-          "409": {
-            "description": "Конфликт"
-          },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "description": "Сохраняет инвентаризацию; сервер заменяет at временем приёма. Требуются шесть базовых ключей, уникальность компонентов и допустимые ключи лаунчеров.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PcSoftware"
+              }
+            }
           }
         }
       }
@@ -2905,21 +2938,42 @@
         "summary": "Инвентаризация ПО и игр только собственного ПК (токен агента)",
         "responses": {
           "200": {
-            "description": "OK"
-          },
-          "204": {
-            "description": "Принято"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareView"
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется авторизация"
           },
-          "409": {
-            "description": "Конфликт"
+          "403": {
+            "description": "Нет разрешения"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
-        }
+        },
+        "description": "Инвентаризация своего ПК без PIN доступна только пока PIN не настроен.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/service/{id}/local-job": {
@@ -3107,7 +3161,8 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
             }
           }
         ],
@@ -3116,23 +3171,21 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "session"
-                ],
-                "properties": {
-                  "session": {
-                    "type": "string",
-                    "writeOnly": true
-                  }
-                }
+                "$ref": "#/components/schemas/AdminPinSession"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Инвентаризация"
+            "description": "Инвентаризация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareView"
+                }
+              }
+            }
           },
           "401": {
             "description": "Нет доступа"
@@ -3143,7 +3196,13 @@
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
-        }
+        },
+        "description": "Инвентаризация собственного ПК с действующим локальным PIN-сеансом.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/admin/deployment/preflight": {
@@ -3757,7 +3816,20 @@
         "summary": "Сводка скорости зарегистрированных ПК, Мбит/с",
         "responses": {
           "200": {
-            "description": "Сетевые измерения"
+            "description": "Сетевые измерения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NetworkStation"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3767,7 +3839,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Сводка станций без подробной истории. Скорости в Мбит/с."
       }
     },
     "/api/v1/admin/network-traffic/{id}": {
@@ -3775,7 +3848,20 @@
         "summary": "Трафик станции, приложения, IP и история",
         "responses": {
           "200": {
-            "description": "Измерения"
+            "description": "Измерения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkStation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3784,6 +3870,18 @@
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "description": "Подробные сетевые измерения, приложения и история выбранной станции. Неполные данные не подтверждают обрыв.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
           }
         ]
       }
@@ -3795,6 +3893,9 @@
           "204": {
             "description": "Принято"
           },
+          "400": {
+            "description": "Некорректный запрос"
+          },
           "401": {
             "description": "Нет доступа"
           },
@@ -3804,6 +3905,33 @@
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
+        },
+        "description": "Приём сетевой телеметрии. Если передаются байты и длительность интервала, оба направления должны соответствовать измеренным скоростям.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkSample"
+              }
+            }
+          }
         }
       }
     },
@@ -3812,7 +3940,20 @@
         "summary": "Состояние управляемого ограничения RouterOS",
         "responses": {
           "200": {
-            "description": "Состояние"
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficLimitView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3822,16 +3963,41 @@
           {
             "bearerAuth": []
           }
+        ],
+        "description": "Состояние управляемого ограничения RouterOS",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
         ]
       },
       "post": {
         "summary": "Один порог Мбит/с для обоих направлений (0 — снять)",
         "responses": {
           "200": {
-            "description": "Конфигурация подтверждена"
+            "description": "Конфигурация подтверждена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficLimitView"
+                }
+              }
+            }
           },
           "400": {
             "description": "Недопустимый порог"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
           },
           "409": {
             "description": "Шлюз недоступен или конфликт"
@@ -3844,7 +4010,29 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Подтверждённое изменение управляемой очереди RouterOS. 0 снимает ограничение; конфликт требует сверки состояния перед повтором.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrafficLimitRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/analytics": {
@@ -3873,7 +4061,17 @@
         ],
         "responses": {
           "200": {
-            "description": "Рейтинги трафика, игр, приложений и активности"
+            "description": "Рейтинги трафика, игр, приложений и активности",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
           },
           "404": {
             "description": "Станция не найдена"
@@ -3886,7 +4084,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Рейтинги клуба или станции по серверным измерениям"
       }
     },
     "/api/v1/admin/operations": {
@@ -6532,48 +6731,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "properties": {
-                      "name": {
-                        "type": "string"
-                      },
-                      "state": {
-                        "type": "string",
-                        "enum": [
-                          "registered",
-                          "running",
-                          "failed",
-                          "stopped"
-                        ]
-                      },
-                      "changedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "failureCount": {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      "lastFailureAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "lastCode": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "recommendation": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      }
-                    }
+                    "$ref": "#/components/schemas/WorkerState"
                   }
                 }
               }
@@ -7332,60 +7490,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "entries": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "at": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "severity": {
-                            "type": "string"
-                          },
-                          "code": {
-                            "type": "string"
-                          },
-                          "component": {
-                            "type": "string"
-                          },
-                          "context": {
-                            "type": "string"
-                          },
-                          "errorId": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "status": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
-                          },
-                          "recommendation": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    },
-                    "droppedSinceStart": {
-                      "type": "integer"
-                    },
-                    "retentionDays": {
-                      "type": "integer"
-                    },
-                    "maxEntries": {
-                      "type": "integer"
-                    }
-                  }
+                  "$ref": "#/components/schemas/DiagnosticHistory"
                 }
               }
             }
@@ -7463,44 +7568,9 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string",
-                        "pattern": "^[a-fA-F0-9]{32}$"
-                      },
-                      "stationId": {
-                        "type": "string",
-                        "pattern": "^[a-fA-F0-9]{32}$"
-                      },
-                      "component": {
-                        "type": "string"
-                      },
-                      "at": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "receivedAt": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "severity": {
-                        "type": "string"
-                      },
-                      "code": {
-                        "type": "string"
-                      },
-                      "jobId": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "recommendation": {
-                        "type": "string"
-                      }
-                    }
-                  }
+                    "$ref": "#/components/schemas/StationDiagnosticEntry"
+                  },
+                  "maxItems": 200
                 }
               }
             }
@@ -7543,59 +7613,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "stationId": {
-                      "type": "string"
-                    },
-                    "evaluatedAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "recommendations": {
-                      "type": "array",
-                      "maxItems": 64,
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "code": {
-                            "type": "string"
-                          },
-                          "category": {
-                            "type": "string",
-                            "enum": [
-                              "availability",
-                              "hardware",
-                              "network",
-                              "software",
-                              "security"
-                            ]
-                          },
-                          "severity": {
-                            "type": "string",
-                            "enum": [
-                              "error",
-                              "warning",
-                              "info"
-                            ]
-                          },
-                          "evidence": {
-                            "type": "string"
-                          },
-                          "action": {
-                            "type": "string"
-                          },
-                          "observedAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ],
-                            "format": "date-time"
-                          }
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/StationRecommendationReport"
                 }
               }
             }
@@ -11167,6 +11185,2307 @@
         "in": "cookie",
         "name": "F5.AdminSession",
         "description": "HttpOnly cookie административной сессии. Для восстановления нужен заголовок X-F5-Session: restore."
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "errorId": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Device": {
+        "type": "object",
+        "properties": {
+          "class": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "name",
+          "status"
+        ]
+      },
+      "DisplayMode": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "hertz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primary": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "code",
+          "width",
+          "height",
+          "hertz",
+          "primary"
+        ]
+      },
+      "GpuMetric": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "driver": {
+            "type": "string"
+          },
+          "bus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "load": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usedMiB": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalMiB": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "driver"
+        ]
+      },
+      "DiskMetric": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "health": {
+            "type": "string"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wear": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "health"
+        ]
+      },
+      "VolumeMetric": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "free": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "name",
+          "total",
+          "free"
+        ]
+      },
+      "SoftwareMetric": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "ProcessMetric": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "count"
+        ]
+      },
+      "MonitorIdentity": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "code"
+        ]
+      },
+      "WindowsEventGroup": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "count24h": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count7d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "capped"
+        ]
+      },
+      "WindowsEventHealth": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "oldest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WindowsEventGroup"
+            }
+          }
+        },
+        "required": [
+          "at",
+          "groups"
+        ]
+      },
+      "HardwareSample": {
+        "type": "object",
+        "properties": {
+          "cpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuLoad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuTemperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ramTotal": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ramFree": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "board": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bios": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "windows": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpus": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GpuMetric"
+            }
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskMetric"
+            }
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolumeMetric"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "software": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SoftwareMetric"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "processes": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProcessMetric"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detailedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "freshDetail": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "monitors": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MonitorIdentity"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eventHealth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WindowsEventHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "gpus",
+          "disks",
+          "volumes",
+          "warnings"
+        ]
+      },
+      "HardwareReading": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sample": {
+            "$ref": "#/components/schemas/HardwareSample"
+          }
+        },
+        "required": [
+          "at",
+          "sample"
+        ]
+      },
+      "HardwarePoint": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cpuLoad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuTemperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ramLoad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpuLoad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpuTemperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "healthScore": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "healthCoverage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "healthRevision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "at"
+        ]
+      },
+      "StationInventory": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            }
+          },
+          "displays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DisplayMode"
+            }
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "devices",
+          "displays",
+          "online"
+        ]
+      },
+      "HealthFactor": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "integer"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coverage": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "weight",
+          "coverage",
+          "detail"
+        ]
+      },
+      "StationHealth": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coverage": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "factors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthFactor"
+            }
+          }
+        },
+        "required": [
+          "coverage",
+          "state",
+          "factors"
+        ]
+      },
+      "PeripheralModel": {
+        "type": "object",
+        "properties": {
+          "class": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "name"
+        ]
+      },
+      "PeripheralComparison": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "capturedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inventoryAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeripheralModel"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeripheralModel"
+            }
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeripheralModel"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "expected",
+          "missing",
+          "added"
+        ]
+      },
+      "ComponentDifference": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "current": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "state",
+          "expected",
+          "current"
+        ]
+      },
+      "ComponentComparison": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "capturedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readingAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComponentDifference"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "categories"
+        ]
+      },
+      "EquipmentHistoryEvent": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "at",
+          "scope",
+          "kind",
+          "details"
+        ]
+      },
+      "HardwareView": {
+        "type": "object",
+        "properties": {
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HardwareReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HardwarePoint"
+            }
+          },
+          "inventory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StationInventory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StationHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peripheralBaseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeripheralComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "componentBaseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComponentComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "equipmentHistory": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/EquipmentHistoryEvent"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "history"
+        ]
+      },
+      "ComponentCaptureRequest": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          },
+          "readingAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "confirm",
+          "readingAt"
+        ]
+      },
+      "PeripheralCaptureRequest": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          },
+          "inventoryAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "confirm",
+          "inventoryAt"
+        ]
+      },
+      "InstalledComponent": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installed",
+              "not-detected",
+              "unknown"
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "state"
+        ]
+      },
+      "InstalledGame": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "launcher": {
+            "type": "string"
+          },
+          "drive": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "launcher"
+        ]
+      },
+      "PcSoftware": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstalledComponent"
+            },
+            "minItems": 6,
+            "maxItems": 10
+          },
+          "games": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstalledGame"
+            },
+            "maxItems": 1000
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20
+          },
+          "launchers": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InstalledComponent"
+                },
+                "minItems": 5,
+                "maxItems": 5
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "components",
+          "games",
+          "notes"
+        ]
+      },
+      "SoftwareBaselines": {
+        "type": "object",
+        "properties": {
+          "nvidia": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "ghub": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "msi": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "zapret": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "warp": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "fixnet": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "nvidia-app": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "signalrgb": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "fury-ctrl": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          },
+          "openrgb": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "Числовая версия System.Version."
+          }
+        },
+        "additionalProperties": false
+      },
+      "VendorVersion": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "version",
+          "source",
+          "checkedAt",
+          "note"
+        ]
+      },
+      "SoftwareAssessment": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "state",
+          "label",
+          "stale"
+        ]
+      },
+      "GameDiagnostic": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "state",
+          "label",
+          "evidence",
+          "next"
+        ]
+      },
+      "OpenRgbDevice": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          },
+          "leds": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "direct": {
+            "type": "boolean"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "vendor",
+          "type",
+          "leds",
+          "mode",
+          "zones",
+          "direct"
+        ]
+      },
+      "RgbRecoveryReport": {
+        "type": "object",
+        "properties": {
+          "controller": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "persistent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "controller",
+          "state",
+          "attempts",
+          "at",
+          "persistent"
+        ]
+      },
+      "RgbAdvice": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "recommendation": {
+            "type": "string"
+          },
+          "observation": {
+            "type": "string"
+          },
+          "control": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "installed",
+          "recommendation",
+          "observation",
+          "control"
+        ]
+      },
+      "RgbAdviceView": {
+        "type": "object",
+        "properties": {
+          "controllers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RgbAdvice"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "openRgb": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OpenRgbDevice"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RgbRecoveryReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "controllers",
+          "note"
+        ]
+      },
+      "SoftwareView": {
+        "type": "object",
+        "properties": {
+          "sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PcSoftware"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baselines": {
+            "$ref": "#/components/schemas/SoftwareBaselines"
+          },
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VendorVersion"
+            }
+          },
+          "assessments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoftwareAssessment"
+            }
+          },
+          "gameDiagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GameDiagnostic"
+            }
+          },
+          "rgbRecommendations": {
+            "$ref": "#/components/schemas/RgbAdviceView"
+          }
+        },
+        "required": [
+          "baselines",
+          "catalog",
+          "assessments",
+          "gameDiagnostics",
+          "rgbRecommendations"
+        ]
+      },
+      "AdminPinSession": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "writeOnly": true,
+            "pattern": "^[a-fA-F0-9]{64}$"
+          }
+        },
+        "required": [
+          "session"
+        ]
+      },
+      "NetworkApplication": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "downloadMbps": {
+            "type": "number"
+          },
+          "uploadMbps": {
+            "type": "number"
+          },
+          "routing": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "downloadMbps",
+          "uploadMbps",
+          "routing"
+        ]
+      },
+      "NetworkSample": {
+        "type": "object",
+        "properties": {
+          "localIps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16
+          },
+          "downloadMbps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uploadMbps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkApplication"
+            },
+            "maxItems": 30
+          },
+          "applicationState": {
+            "type": "string",
+            "enum": [
+              "estimated",
+              "unavailable"
+            ]
+          },
+          "publicIp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "downloadBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uploadBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intervalSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "localIps",
+          "applications",
+          "applicationState"
+        ]
+      },
+      "NetworkPoint": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "downloadMbps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uploadMbps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "at"
+        ]
+      },
+      "NetworkEntry": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observedIp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample": {
+            "$ref": "#/components/schemas/NetworkSample"
+          }
+        },
+        "required": [
+          "at",
+          "sample"
+        ]
+      },
+      "NetworkStation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "fresh": {
+            "type": "boolean"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetworkEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NetworkPoint"
+            }
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "fresh",
+          "history"
+        ]
+      },
+      "TrafficLimitRequest": {
+        "type": "object",
+        "properties": {
+          "mbps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "mbps",
+          "confirm"
+        ]
+      },
+      "TrafficLimitView": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "mbps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "state",
+          "detail"
+        ]
+      },
+      "UsageRank": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "type": "boolean"
+          },
+          "runningSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "activeSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "observedStarts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stations": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "game",
+          "runningSeconds",
+          "activeSeconds",
+          "observedStarts",
+          "stations"
+        ]
+      },
+      "TrafficRank": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "downloadBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uploadBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "peakDownloadMbps": {
+            "type": "number"
+          },
+          "peakUploadMbps": {
+            "type": "number"
+          },
+          "measuredSeconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "downloadBytes",
+          "uploadBytes",
+          "peakDownloadMbps",
+          "peakUploadMbps",
+          "measuredSeconds"
+        ]
+      },
+      "StationActivity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "activeSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "gameSeconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "activeSeconds",
+          "gameSeconds"
+        ]
+      },
+      "GameStation": {
+        "type": "object",
+        "properties": {
+          "game": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "activeSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "runningSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "observedStarts": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "game",
+          "id",
+          "name",
+          "activeSeconds",
+          "runningSeconds",
+          "observedStarts"
+        ]
+      },
+      "AnalyticsReport": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "games": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageRank"
+            }
+          },
+          "applications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageRank"
+            }
+          },
+          "traffic": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficRank"
+            }
+          },
+          "activity": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationActivity"
+            }
+          },
+          "stations": {
+            "type": "integer"
+          },
+          "gameStations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GameStation"
+            }
+          }
+        },
+        "required": [
+          "days",
+          "from",
+          "to",
+          "games",
+          "applications",
+          "traffic",
+          "activity",
+          "stations",
+          "gameStations"
+        ]
+      },
+      "WorkerState": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "registered",
+              "running",
+              "failed",
+              "stopped"
+            ]
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failureCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastFailureAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recommendation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "changedAt",
+          "failureCount"
+        ]
+      },
+      "DiagnosticEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          },
+          "context": {
+            "type": "string"
+          },
+          "errorId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recommendation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "severity",
+          "code",
+          "component",
+          "context",
+          "recommendation"
+        ]
+      },
+      "DiagnosticHistory": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticEntry"
+            },
+            "maxItems": 200
+          },
+          "droppedSinceStart": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "retentionDays": {
+            "type": "integer"
+          },
+          "maxEntries": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "droppedSinceStart",
+          "retentionDays",
+          "maxEntries"
+        ]
+      },
+      "StationDiagnosticEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "stationId": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "component": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "service",
+              "worker",
+              "updater"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recommendation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stationId",
+          "component",
+          "at",
+          "receivedAt",
+          "severity",
+          "code",
+          "recommendation"
+        ]
+      },
+      "StationRecommendation": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "availability",
+              "hardware",
+              "network",
+              "software",
+              "security"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning",
+              "info"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "category",
+          "severity",
+          "evidence",
+          "action"
+        ]
+      },
+      "StationRecommendationReport": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationRecommendation"
+            },
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "stationId",
+          "evaluatedAt",
+          "recommendations"
+        ]
       }
     }
   }

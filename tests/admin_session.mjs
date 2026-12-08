@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {checkResponse} from './openapi_response.mjs';
 const base=(process.env.F5_TEST_URL||'http://127.0.0.1:5275')+'/api/v1/admin',key=process.env.F5_ADMIN_KEY;
 async function req(path,method,headers,status){const r=await fetch(base+path,{method,headers});assert.equal(r.status,status,method+' '+path);return r;}
 await req('/session','GET',{'X-F5-Session':'restore'},401);
@@ -12,24 +13,24 @@ await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token,Origin:'ht
 await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
 await req('/diagnostics/workers','GET',{},401);
 const diagnostics=await req('/diagnostics/workers','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
-const workers=await diagnostics.json();
+const workers=await diagnostics.json();checkResponse('get','/api/v1/admin/diagnostics/workers',workers);
 assert.equal(workers.length,7);assert.equal(new Set(workers.map(x=>x.name)).size,7);
 assert(workers.every(x=>['registered','running','failed','stopped'].includes(x.state)&&Number.isSafeInteger(x.failureCount)));
 assert(!JSON.stringify(workers).includes(key));
 await req('/diagnostics/errors','GET',{},401);
 const history=await req('/diagnostics/errors?limit=1','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
-const log=await history.json();assert(Array.isArray(log.entries)&&log.entries.length<=1);assert.equal(log.retentionDays,7);assert.equal(log.maxEntries,5000);
+const log=await history.json();checkResponse('get','/api/v1/admin/diagnostics/errors',log);assert(Array.isArray(log.entries)&&log.entries.length<=1);assert.equal(log.retentionDays,7);assert.equal(log.maxEntries,5000);
 await req('/diagnostics/errors?errorId=invalid','GET',{Cookie:jar,Authorization:'Bearer '+s.token},400);
 await req('/diagnostics/errors?severity=invalid','GET',{Cookie:jar,Authorization:'Bearer '+s.token},400);
 await req('/diagnostics/stations?stationId=invalid','GET',{Cookie:jar,Authorization:'Bearer '+s.token},400);
 await req('/diagnostics/stations?severity=invalid','GET',{Cookie:jar,Authorization:'Bearer '+s.token},400);
 await req('/network-traffic','GET',{},401);
-await req('/network-traffic','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
+checkResponse('get','/api/v1/admin/network-traffic',await (await req('/network-traffic','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200)).json());
 await req('/software/baselines','GET',{},401);
-await req('/software/baselines','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
+checkResponse('get','/api/v1/admin/software/baselines',await (await req('/software/baselines','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200)).json());
 await req('/diagnostics/stations','GET',{},401);
 const stationDiagnostics=await req('/diagnostics/stations?component=service&severity=warning&limit=1','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
-assert(Array.isArray(await stationDiagnostics.json()));
+const stationEntries=await stationDiagnostics.json();checkResponse('get','/api/v1/admin/diagnostics/stations',stationEntries);assert(Array.isArray(stationEntries));
 await req('/diagnostics/stations?component=server','GET',{Cookie:jar,Authorization:'Bearer '+s.token},400);
 await req('/diagnostics/recommendations/'+'0'.repeat(32),'GET',{},401);
 await req('/diagnostics/recommendations/invalid','GET',{Cookie:jar,Authorization:'Bearer '+s.token},400);
