@@ -19,8 +19,8 @@ function openEquipment(x){equipmentClub=x.id;const p=x.equipmentAlerts||{};node(
 node('tgEquipmentClose').onclick=closeEquipment;
 node('tgEquipmentSave').onclick=async()=>{if(!equipmentClub||busy)return;const id=equipmentClub,policy={enabled:node('tgEquipmentEnabled').checked,cooldownMinutes:Number(node('tgEquipmentCooldown').value),recipients:[...node('tgEquipmentRecipients').querySelectorAll('input:checked')].map(e=>Number(e.value))};if(!confirm('Сохранить политику? Будут учитываться только события после сохранения.'))return;busy=true;node('tgEquipmentSave').disabled=true;try{const x=await api('/telegram/'+id+'/equipment-alerts','POST',policy);if(equipmentClub===id){openEquipment(x);node('tgEquipmentNotice').textContent='Сохранено.';}await load();}catch(e){if(equipmentClub===id)node('tgEquipmentNotice').textContent=e.message;}finally{busy=false;node('tgEquipmentSave').disabled=false;}};
 const notice=s=>node('tgNotice').textContent=s;
-async function load(){if(!authenticated)return;try{
- const rows=await api('/telegram');if(!authenticated)return;const root=node('tgList');root.replaceChildren();
+async function load(){if(!authenticated)return;const session=typeof key==='undefined'?null:key;try{
+ const rows=await api('/telegram');if(!authenticated||(session!==null&&key!==session))return;const root=node('tgList');root.replaceChildren();
  node('tgSave').disabled=rows.length>1;
  if(rows.length>1){root.append(make('p','Обнаружены старые подключения нескольких ботов. Сохраните резервную копию и отключите лишние подключения через административный API; новые подключения заблокированы.'));return;}
  const x=rows[0];if(!x){root.append(make('p','Бот не подключён. Укажите настройки выше.'));node('tgClub').readOnly=false;return;}

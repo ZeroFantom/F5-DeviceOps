@@ -177,3 +177,20 @@ jobs:
           path: dist/
           if-no-files-found: error
           compression-level: 0
+
+  browser-navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install playwright beautifulsoup4
+          python -m playwright install --with-deps chromium
+      - name: Verify independent web pages and responsive navigation
+        run: python tests/navigation_ui.py
+      - name: Verify Telegram employee editing
+        run: python tests/telegram_staff_ui.py
