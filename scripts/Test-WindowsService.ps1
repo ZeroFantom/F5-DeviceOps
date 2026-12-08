@@ -81,7 +81,25 @@ try {
     Require ((PipeCall $a.id $a.token 'GET' '../admin/agents').Status -eq 403) 'Arbitrary IPC route accepted'
     Require ((PipeCall $a.id $a.token 'WAIT' 'wake' '0').Status -eq 200) 'Local wake channel failed'
     Require (-not (Get-Service 'F5DeviceOpsServer' -ErrorAction SilentlyContinue)) 'Unexpected server service'
-    Write-Host 'PASS: standalone server, real client Windows service, heartbeat, read-only named pipe, PC and route isolation, wake.'
+    # Restart the server with the same isolated database and credentials, without restarting the client service.
+    $before=[DateTimeOffset]::Parse((@(Admin 'agents' | Where-Object id -eq $a.id)[0]).serviceLastSeen.ToString())
+    Stop-Process -Id $server.Id -ErrorAction Stop
+    $server.WaitForExit(10000) | Out-Null
+    Start-Sleep -Seconds 12
+    Require ((Get-Service $svc).Status -eq 'Running') 'Client stopped during server outage'
+    $server=Start-Process -FilePath (Join-Path $root 'out/server/F5.Server.exe') -WorkingDirectory (Join-Path $root 'out/server') -ArgumentList '--urls',$url -PassThru -RedirectStandardOutput (Join-Path $logs 'server-restart.log') -RedirectStandardError (Join-Path $logs 'server-restart-error.log')
+    $recovered=$false
+    for ($i=0;$i -lt 60;$i++) {
+        try {
+            $pc=@(Admin 'agents' | Where-Object id -eq $a.id)
+            if ($pc.Count -eq 1 -and $pc[0].serviceOnline -and [DateTimeOffset]::Parse($pc[0].serviceLastSeen.ToString()) -gt $before) { $recovered=$true; break }
+        } catch {}
+        if ($server.HasExited) { throw 'Restarted server exited' }
+        Start-Sleep -Seconds 1
+    }
+    Require $recovered 'Client heartbeat did not recover after server restart'
+    Require ((PipeCall $a.id $a.token 'GET' 'software').Status -eq 200) 'IPC failed after server restart'
+    Write-Host 'PASS: standalone server, real client Windows service, heartbeat, read-only named pipe, PC and route isolation, wake, server restart recovery.'
 } finally {
     try {
         if ($created) {
