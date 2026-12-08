@@ -92,7 +92,7 @@ sealed partial class SetupForm : F5Dialog {
         Directory.CreateDirectory(Root);Protect(Root);Directory.CreateDirectory(Agent);Protect(Agent,true);
         await Task.Run(()=>{CopyTree(Path.Combine(Kit,"service"),Path.Combine(Root,"bin"));CopyTree(Path.Combine(Kit,"agent"),Agent);foreach(var part in new[]{"packages","journal","automation"})Directory.CreateDirectory(Path.Combine(Root,part));File.WriteAllText(Path.Combine(Root,"settings.json"),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false}));});
         var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await Run("sc.exe","start",ServiceName);if(agentSid!=null)ProvisionAgent(c,agentSid);if(releaseKey!=null)await ProvisionInitialUpdater(releaseKey);if(sshProfile!=null){report?.Invoke("Настройка OpenSSH");await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);}report?.Invoke("Служба зарегистрирована. Ожидание heartbeat…");
-        for(int i=0;i<30;i++){await Task.Delay(2000);if(Healthy())return true;}return false;
+        for(int i=0;i<30;i++){await Task.Delay(2000);if(Healthy()){if(agentSid!=null)TryStartManagedAgent();return true;}}return false;
     }
     static async Task ProvisionInitialUpdater(string key){
         var dir=Path.Combine(Root,"updater");if(Directory.Exists(dir))throw new IOException("Updater уже существует");

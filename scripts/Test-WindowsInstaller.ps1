@@ -7,6 +7,8 @@ $kit = Join-Path $env:ProgramFiles "F5 DeviceOps\$version"
 $dist = Join-Path $root 'dist'
 $exe = Join-Path $dist "F5-DeviceOps-$version-win-x64-Setup.exe"
 $zip = Join-Path $dist "F5-DeviceOps-$version-win-x64-portable.zip"
+$bootstrap = Join-Path $dist "F5-DeviceOps-$version-win-x64-Updater.exe"
+$bootstrapDir = Join-Path $env:ProgramFiles "F5 DeviceOps Bootstrap\$version"
 $logs = Join-Path $env:RUNNER_TEMP "f5-kit-$version"
 if (Test-Path $kit) { throw 'Test requires a clean runner; never replace an existing kit' }
 if (Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue) { throw 'Test requires a clean runner without F5 services' }
@@ -26,8 +28,20 @@ try {
     if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }
     Check-Tree $kit
     if (Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue) { throw 'Unexpected service registration' }
-    Write-Host 'PASS: installer and portable ZIP contain matching files; no service registration'
+    if (Test-Path $bootstrapDir) { throw 'Bootstrap test requires clean directory' }
+    $b = Start-Process -FilePath $bootstrap -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
+    if ($b.ExitCode -ne 0) { throw "Bootstrap installer exit $($b.ExitCode)" }
+    foreach ($part in @('agent','service','updater')) {
+        foreach ($f in Get-ChildItem -LiteralPath (Join-Path $root "out/$part") -File -Recurse) {
+            $relative = [IO.Path]::GetRelativePath((Join-Path $root 'out'),$f.FullName)
+            $other = Join-Path $bootstrapDir $relative
+            if (-not (Test-Path $other -PathType Leaf) -or (Get-FileHash -LiteralPath $other).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) { throw "Bootstrap differs: $relative" }
+        }
+    }
+    if (Get-Service -Name 'F5DeviceOpsService' -ErrorAction SilentlyContinue) { throw 'Silent bootstrap unexpectedly registered service' }
+    Write-Host 'PASS: installer, portable ZIP and bootstrap contain matching files; silent setup does not register services'
 } finally {
+    if (Test-Path $bootstrapDir) { Remove-Item -LiteralPath $bootstrapDir -Recurse -Force }
     $uninstaller = Join-Path $kit 'unins000.exe'
     if (Test-Path $uninstaller -PathType Leaf) {
         $u = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$logs\uninstall.log`"") -PassThru -Wait

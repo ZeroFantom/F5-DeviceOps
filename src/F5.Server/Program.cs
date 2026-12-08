@@ -11,10 +11,10 @@ if(args is ["--software-status-self-test"]){Environment.ExitCode=SoftwareStatus.
 if(args is ["--telegram-self-test"]){Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
-var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal);
+var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal)||(args.Length==0&&OperatingSystem.IsWindows()&&File.Exists(ManagedServerSettings.SettingsPath));
 ManagedServerSettings? hosted=null;
 if(serviceMode){
-    if(!OperatingSystem.IsWindows()||args.Length!=1)throw new InvalidOperationException("Некорректный запуск сервера с настроенным HTTPS.");
+    if(!OperatingSystem.IsWindows()||args.Length>1)throw new InvalidOperationException("Некорректный запуск сервера с настроенным HTTPS.");
     hosted=JsonSerializer.Deserialize<ManagedServerSettings>(File.ReadAllText(ManagedServerSettings.SettingsPath))??throw new InvalidDataException("Нет конфигурации сервера.");
     if(!hosted.Valid())throw new InvalidDataException("Некорректная конфигурация HTTPS.");
 }
