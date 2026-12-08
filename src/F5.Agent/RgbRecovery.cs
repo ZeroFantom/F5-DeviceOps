@@ -26,7 +26,7 @@ internal sealed class RgbRecovery {
         var file=FileFor(key);CheckPath(file);if(!ExactRunning(file)||RgbControllers.Keys.Any(k=>k!=key&&Running(k,true)))throw new InvalidOperationException("RGB: сначала запустите единственный контроллер из стандартного каталога");
         return new(key,file,Hash(file));
     }
-    void State(string state){if(approval is {} a&&(Report?.State!=state||Report.Attempts!=attempts))Report=new(a.Key,state,attempts,DateTimeOffset.UtcNow);}
+    void State(string state){if(approval is {} a&&(Report?.State!=state||Report?.Attempts!=attempts))Report=new(a.Key,state,attempts,DateTimeOffset.UtcNow);}
     internal void Arm(Approved a){approval=a;absent=null;next=default;attempts=0;State("armed");}
     internal void Disarm(){approval=null;absent=null;next=default;attempts=0;Report=null;}
     internal async Task Tick(Func<bool> permitted,CancellationToken ct){
@@ -34,6 +34,7 @@ internal sealed class RgbRecovery {
             if(Running(a.Key,false)){absent=null;State("observed");return;}
             if(!AllAbsent()){absent=null;State("blocked");return;}
             var now=DateTimeOffset.UtcNow;absent??=now;
+            if(next==DateTimeOffset.MaxValue){State("changed");return;}
             if(attempts>=2){State("limit");return;}
             if(!RgbRecoveryPolicy.Due(absent,now,next,attempts)){State("waiting");return;}
             if(!Normal()||!permitted()){State("blocked");return;}
