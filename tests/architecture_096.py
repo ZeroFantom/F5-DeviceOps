@@ -14,3 +14,14 @@ assert 'MigrationCheck' in cs and 'automation-bin' in (a/'Setup/Migration.cs').r
 import xml.etree.ElementTree as ET
 assert tuple(map(int, ET.parse(p/'Directory.Build.props').findtext('./PropertyGroup/Version').split('.'))) >= (0,9,6)
 print('PASS: Avalonia source contract; setup/automation/editor modes, no direct WinForms, migration diagnostics')
+# Partial layout: keep the consent boundary in the dispatcher, not the executor.
+for group in ['Model','Support','Chat','Scenarios','Actions','Notifications']:
+    assert (a/('GuestExperience.'+group+'.cs')).exists()
+for group in ['Intent','Execution','Tests']:
+    assert (a/('GuestMcp.'+group+'.cs')).exists()
+dispatcher=(a/'GuestMcp.cs').read_text(encoding='utf-8-sig')
+executor=(a/'GuestMcp.Execution.cs').read_text(encoding='utf-8-sig')
+assert 'approved.Name!=name' in dispatcher and '!allowed()' in dispatcher
+assert 'await Execute(approved,ct)' in dispatcher
+assert 'static async Task<GuestActionResult> Execute(' in executor
+assert 'async Task<JsonElement> Dispatch(' not in executor

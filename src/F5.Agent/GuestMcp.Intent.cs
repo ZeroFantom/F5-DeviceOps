@@ -1,0 +1,62 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.ServiceProcess;
+using F5.Shared;
+
+namespace F5.AgentInternal;
+
+internal sealed partial class GuestMcp {
+    // Разбор намерений и проверка адресов; не выдаёт разрешения на действие.
+    internal static bool ValidUrl(string? value){
+        if(value==null||value.Length>500||value.Any(char.IsControl)||value.Contains('\\')||!Uri.TryCreate(value,UriKind.Absolute,out var u)||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.HostNameType!=UriHostNameType.Dns||u.IsLoopback)return false;
+        var host=u.IdnHost.TrimEnd('.');return host.Contains('.')&&!IPAddress.TryParse(host,out _)&&!new[]{".local",".localhost",".internal",".lan",".home",".test",".invalid",".onion"}.Any(s=>host.EndsWith(s,StringComparison.OrdinalIgnoreCase))&&!host.Equals("localhost",StringComparison.OrdinalIgnoreCase);
+    }
+    internal static bool Network(string name)=>name is "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp";
+    internal static (GuestAction? Action,string? Message) Interpret(string text){
+        try{
+            var s=text.Trim().ToLowerInvariant();
+            if(Block.IsMatch(s))return (null,Denied);
+            if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
+            if(GuestFaceitRepair.MissingFiles(s))return (new(GuestFaceitRepair.ActionName,null,GuestFaceitRepair.Label),null);
+            if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+                return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
+            if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:(?:включи(?:те)?|запусти(?:те)?)\s+)?(?:apex(?: legends)?|апекс(?: легендс)?)\s+через\s+(?:warp|варп|уорп)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+                return (new("apex_warp",null,"Подключить утверждённый резервный WARP для Apex"),null);
+            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не подключа","не соединя","не пуска","не заходит","не входит","не грузит","не находит матч","не видно сервер","unable to connect","бесконечная загрузка","черный экран","чёрный экран","не работает в россии","сетевой фикс","почини apex","почини апекс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+                return (new("apex_network_fix",null,"Запустить утверждённый сетевой профиль Apex (Zapret)"),null);
+            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не запуска","не открыва","ошиб","вылет","античит","anti-cheat","eac","почин","фикс","не работает"}.Any(v=>Has(s,v)))
+                return (null,ApexHelp);
+            if(new[]{"discord","дискорд","youtube","ютуб","ютьюб"}.Any(v=>Has(s,v))&&new[]{"не работает","не грузит","не открыва","не подключа","не воспроизвод","почини","исправь","включи zapret","включи запрет","сетевой фикс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини|исправляй)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+                return (new("zapret_start",null,"Запустить утверждённый профиль Zapret для Discord / YouTube"),null);
+            if(!Verb.IsMatch(s))return (null,null);
+            if(Regex.IsMatch(s,@"\b(?:не|нельзя)\s+(?:откро|запусти|включи|поменяй|измени|сделай|поставь)",RegexOptions.IgnoreCase))return (null,null);
+            if(Regex.IsMatch(s,@"^\s*(?:как|почему|можно ли|зачем|что будет)",RegexOptions.IgnoreCase))return (null,null);
+            if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
+            var actions=new List<GuestAction>();
+            if(Has(s,"браузер")||Has(s,"сайт")||Has(s,"страниц")||Has(s,"ссылк")||Address.IsMatch(text)){
+                if(Has(s,"file:")||Has(s,"javascript:")||Has(s,"data:")||Has(s,"chrome:")||Has(s,"ms-settings:")||Has(s,"ftp:")||Has(s,"http://")||Has(s,"\\")||Regex.IsMatch(s,@"\b(?:[a-z]:/|localhost)\b",RegexOptions.IgnoreCase))return (null,"Пожалуйста, укажите обычную публичную HTTPS-ссылку.");
+                var addresses=Address.Matches(text).Select(m=>m.Value.TrimEnd('.',',','!','?',')',']')).Distinct().ToArray();
+                if(addresses.Length>1)return (null,"Пожалуйста, укажите одну страницу за раз.");
+                string? url=addresses.Length==0?null:addresses[0];
+                if(url!=null&&!url.Contains("://"))url="https://"+url;
+                if(url!=null&&!ValidUrl(url))return (null,"Пожалуйста, укажите обычную публичную HTTPS-ссылку.");
+                if(url==null&&!Has(s,"браузер"))return (null,"Пожалуйста, пришлите адрес страницы.");
+                actions.Add(url==null?new("open_browser",null,"Открыть браузер на странице F5"):new("open_page",url,"Открыть "+url));
+            }
+            if(Has(s,"warp")||Has(s,"варп")||Has(s,"уорп"))actions.Add(new("warp_connect",null,"Включить WARP"));
+            if(Has(s,"fixnet")||Has(s,"фикснет")||Has(s,"фикс нет"))actions.Add(new("fixnet_launch",null,"Запустить Fixnet"));
+            if(Has(s,"zapret")||Has(s,"запрет"))actions.Add(new("zapret_start",null,"Включить Zapret"));
+            if(Has(s,"подсвет")||Has(s,"rgb")){
+                var hex=Regex.Match(text,@"(?i)#[0-9a-f]{6}(?![0-9a-f])").Value.ToUpperInvariant();
+                var colors=Colors.Where(c=>Has(s,c.Stem)).Select(c=>c.Hex).Distinct().ToArray();
+                if(hex.Length==0&&colors.Length==1)hex=colors[0];
+                if(hex.Length==0||colors.Length>1)return (null,"Пожалуйста, укажите один цвет подсветки, например синий.");
+                actions.Add(new(Has(s,"мыш")?"rgb_mouse":"rgb_pc",hex,(Has(s,"мыш")?"Изменить подсветку мыши: ":"Изменить подсветку ПК: ")+hex));
+            }
+            if(actions.Count>1)return (null,"Пожалуйста, попросите выполнить только одно действие за раз.");
+            return actions.Count==1?(actions[0],null):(null,null);
+        }catch(RegexMatchTimeoutException){return (null,Denied);}
+    }
+}
