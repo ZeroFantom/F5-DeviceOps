@@ -9,7 +9,7 @@ using F5.Shared;
 // file writes, credential collection, password attempts or security configuration changes.
 sealed record PreflightRequest(string Ip,string Hostname,bool Confirmed);
 sealed record PreflightResult(string Ip,string Hostname,DateTimeOffset CheckedAt,string WinRm,string Ssh,string Wmi,string Smb);
-sealed class DeploymentPreflight(LanDiscovery discovery) {
+sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment bootstrap,string dataDir) {
     readonly SemaphoreSlim single=new(1,1);
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&Regex.IsMatch(host,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}(?:\.[A-Za-z0-9-]+)*\z");
@@ -21,7 +21,7 @@ sealed class DeploymentPreflight(LanDiscovery discovery) {
         if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен свежий результат обнаружения с тем же DNS-именем."});
         if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется проверка канала."});
         try{
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(50));
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(80));
             var ips=await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token);
             if(ips.Length==0||ips.Any(ip=>ip.ToString()!=r.Ip))return Results.Conflict(new{error="DNS не соответствует однозначно выбранному IPv4."});
             var ports=host.Ports;
@@ -36,7 +36,7 @@ sealed class DeploymentPreflight(LanDiscovery discovery) {
                 if(proc.ExitCode!=0||raw.Length>4096)throw new IOException("Preflight failed");
                 using var doc=JsonDocument.Parse(raw);var j=doc.RootElement;
                 string State(string name)=>j.GetProperty(name).GetString() switch{"verified"=>"verified","read-only"=>"read-only","denied"=>"denied","not-observed"=>"not-observed","unsupported"=>"unsupported","identity-required"=>"identity-required","existing-session"=>"existing-session",_=>"unknown"};
-                var ssh=!ports.Contains("SSH")?"not-observed":SshDeployment.Trusted(r.Ip)?"key-pinned":"untrusted-key";
+                var policy=bootstrap.RemoteDefaults();var ssh=!ports.Contains("SSH")?"not-observed":!SshDeployment.Trusted(r.Ip)?"untrusted-key":policy==null?"key-pinned":await SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,timeout.Token);
                 return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,State("winrm"),ssh,State("wmi"),State("smb")));
             }catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}throw;}
         }catch{return Results.Conflict(new{error="Проверка не завершена. Проверьте DNS, доменные права и доступность каналов. Установка не запускалась."});}

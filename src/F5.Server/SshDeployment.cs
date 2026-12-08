@@ -32,12 +32,26 @@ sealed class SshDeployment {
     }
     internal static bool Trusted(string ip){try{return Pins(ip,File.ReadLines(Settings().KnownHosts)).Length==1;}catch{return false;}}
     internal static string[] TrustedHosts(string[] candidates){try{var lines=File.ReadAllLines(Settings().KnownHosts);return candidates.Where(ip=>Pins(ip,lines).Length==1).ToArray();}catch{return [];}}
-    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user){
+    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false){
         if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,19}\z")||!SshManagement.PrivateIp(ip))throw new InvalidDataException("Некорректный SSH адрес или пользователь.");
         var p=new ProcessStartInfo(cfg.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false)};
         string path=pinned.Replace('\\','/');
-        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,"powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(Bridge))})p.ArgumentList.Add(a);
+        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,"powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(probe?ProbeBridge:Bridge))})p.ArgumentList.Add(a);
         return p;
+    }
+    internal static async Task<string> Probe(string dataDir,string ip,string machine,string user,CancellationToken ct){
+        if(!SshManagement.OnLink(ip)||!Regex.IsMatch(machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z"))return "denied";
+        Config cfg;string[] pins;try{cfg=Settings();pins=Pins(ip,File.ReadLines(cfg.KnownHosts));}catch{return "unsupported";}if(pins.Length!=1)return "untrusted-key";
+        var stage=Path.Combine(dataDir,"deployment-stage","probe-"+Guid.NewGuid().ToString("N"));
+        try{
+            Directory.CreateDirectory(stage);var pinned=Path.Combine(stage,"known-hosts");File.WriteAllLines(pinned,pins,new UTF8Encoding(false));
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(20));using var proc=Process.Start(Start(cfg,pinned,ip,user,true))??throw new IOException();
+            try{
+                var output=proc.StandardOutput.ReadToEndAsync(timeout.Token);var errors=proc.StandardError.ReadToEndAsync(timeout.Token);
+                await proc.StandardInput.WriteLineAsync(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new{machine,ip},Json)).AsMemory(),timeout.Token);proc.StandardInput.Close();await proc.WaitForExitAsync(timeout.Token);
+                var raw=(await output).Trim();_ = await errors;return proc.ExitCode==0?raw switch{"F5:VERIFIED"=>"verified","F5:READ-ONLY"=>"read-only",_=>"denied"}:"denied";
+            }catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}return "denied";}
+        }catch{return "denied";}finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
     internal static async Task<int> Run(string stage,string archive,string sha,string id,string ip,string machine,string user,string enrollment,Action<string,int> progress){
         if(!Guid.TryParseExact(id,"N",out _)||!Regex.IsMatch(machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z")||!TransferPolicy.Hash(sha)||!SshManagement.OnLink(ip))throw new InvalidDataException("Проверьте одобренную локальную станцию.");
@@ -75,6 +89,71 @@ sealed class SshDeployment {
         var p=Start(new("ssh.exe","identity","known"),"C:/F5/known hosts",ip,"Admin");if(!p.ArgumentList.Contains("StrictHostKeyChecking=yes")||!p.ArgumentList.Contains("BatchMode=yes")||!p.ArgumentList.Contains("IdentityAgent=none")||p.ArgumentList.Contains("StrictHostKeyChecking=no"))throw new Exception("Unsafe SSH invocation");
         Console.WriteLine("PASS: SSH exact host key pinning, noninteractive fixed deployment command");
     }
+    const string ProbeBridge="""
+$ErrorActionPreference='Stop'
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 1024){exit 1}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    $registration=Join-Path $stage 'enrollment.json'
+    [IO.File]::WriteAllBytes($registration,$enrollment)
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    $p=Start-Process -FilePath $setup -ArgumentList @('--managed-install',('"'+$registration+'"')) -Wait -PassThru
+    $rc=$p.ExitCode
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or $env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){exit 1}
+    if(([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){[Console]::WriteLine('F5:VERIFIED')}
+    else{[Console]::WriteLine('F5:READ-ONLY')}
+    exit 0
+}catch{exit 1}
+""";
     const string Bridge="""
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
