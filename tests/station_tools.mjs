@@ -20,6 +20,22 @@ const result=(p,body,code=204)=>call('agent/'+p.id+'/desktop/result','POST',p.to
 const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfer/'+op,'POST',p.token,{session,...body},code);
 try{
  const a=await create('Layout-A','LAB-STATION'),b=await create('Layout-B','LAB-STATION'),c=await create('Layout-C','LAB-STATION'),d=await create('Layout-D','OTHER-STATION');
+ // Software report compatibility: six legacy required keys, three optional keys, no arbitrary names.
+ const component=k=>({key:k,state:'installed',version:'1.2.3',available:null,activity:null,evidence:'Synthetic registry fixture'});
+ const oldKeys=['nvidia','ghub','msi','zapret','warp','fixnet'];
+ const oldReport={at:new Date().toISOString(),components:oldKeys.map(component),games:[],notes:[]};
+ const sw='service/'+a.id+'/software',view='admin/agents/'+a.id+'/software';
+ await call(sw,'POST',a.serviceToken,oldReport,204);
+ assert.equal((await call(view)).sample.components.length,6);
+ const extended={...oldReport,components:[...oldReport.components,...['nvidia-app','signalrgb','fury-ctrl'].map(component)]};
+ await call(sw,'POST',a.serviceToken,extended,204);
+ let data=await call(view);assert.equal(data.sample.components.length,9);assert.equal(data.assessments.find(x=>x.key==='signalrgb').key,'signalrgb');assert.equal(data.assessments.find(x=>x.key==='fury-ctrl').key,'fury-ctrl');
+ await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('arbitrary')]},400);
+ await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('signalrgb'),component('signalrgb')]},400);
+ await call(sw,'POST',a.serviceToken,{...extended,components:extended.components.filter(x=>x.key!=='ghub')},400);
+ await call(view,'GET',a.token,undefined,401);
+ await call(sw,'POST',a.serviceToken,oldReport,204);
+ assert.equal((await call(view)).sample.components.length,6);
  const reportPath='admin/deployment/acceptance/'+a.id;
  await call(reportPath,'GET',a.token,undefined,401);
  await call('admin/deployment/acceptance/'+'0'.repeat(32),'GET',key,undefined,404);
