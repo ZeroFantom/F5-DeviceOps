@@ -21,6 +21,7 @@ internal sealed class GuestExperience {
     GuestAction? pendingAction; Button? confirmAction,cancelAction;
     bool networkTools; DateTimeOffset policyAt;
     internal bool ActionRunning {get;private set;}
+    internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled,working||preparing||unloading,ct);
     readonly DispatcherTimer desktopTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
     readonly HashSet<string> shown=new();
     readonly string cache;

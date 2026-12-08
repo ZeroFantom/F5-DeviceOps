@@ -68,5 +68,14 @@ try{
  await call(ai,'POST',key,{confirm:true,expected:'enhanced'},409);
  const changed=await call(ai,'POST',key,{confirm:true,automatic:false});assert.equal(changed.state.automatic,false);
  assert.equal((await call(ai)).state.automatic,false);
- console.log('PASS: adaptive AI policy authorization and persistence');
+ const runtime={at:new Date().toISOString(),state:'loaded',profile:'standard',last:{at:new Date(Date.now()-1000).toISOString(),profile:'standard',promptTokens:120,completionTokens:50,durationMs:2500}};
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,profile:'arbitrary'}}},400);
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,last:{...runtime.last,completionTokens:-1}}}},400);
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:runtime}});
+ const actual=(await call(ai)).runtime;assert.equal(actual.state,'loaded');assert.equal(actual.last.completionTokens,50);assert.equal(actual.last.durationMs,2500);
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{at:new Date().toISOString(),state:'unloaded',last:runtime.last}}});
+ assert.equal((await call(ai)).runtime.state,'unloaded');
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{at:new Date(Date.now()-180000).toISOString(),state:'unloaded'}}});
+ assert.equal((await call(ai)).runtime,null);
+ console.log('PASS: adaptive AI policy authorization, persistence, runtime and aggregate inference telemetry');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

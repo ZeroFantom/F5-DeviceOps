@@ -20,3 +20,18 @@ public static class AiResourceProfiles {
     public static bool Valid(AiResourceProfile? profile)=>profile!=null&&Find(profile.Key)==profile;
 }
 public sealed record AiTuningRequest(bool Confirm,string? Expected=null,bool? Automatic=null);
+
+// Aggregate inference metrics only. Never include conversation, prompt, answer or local file paths.
+public sealed record AiInference(DateTimeOffset At,string Profile,int? PromptTokens,int? CompletionTokens,int DurationMs);
+public sealed record AiRuntime(DateTimeOffset At,string State,string? Profile=null,AiInference? Last=null);
+public static class AiRuntimePolicy {
+    public static bool Profile(string? p)=>p is "gaming" or "economy" or "standard" or "enhanced";
+    public static bool Valid(AiRuntime? r,DateTimeOffset now){
+        if(r==null)return true;
+        if(r.At==default||r.At>now.AddMinutes(2)||r.State is not ("disabled" or "unloaded" or "loaded" or "busy" or "unknown"))return false;
+        if(r.State=="loaded"?!Profile(r.Profile):r.Profile!=null)return false;
+        return r.Last==null||(r.Last.At!=default&&r.Last.At<=r.At&&Profile(r.Last.Profile)&&r.Last.DurationMs is >=1 and <=180000
+            &&(r.Last.PromptTokens==null||r.Last.PromptTokens is >=0 and <=32768)
+            &&(r.Last.CompletionTokens==null||r.Last.CompletionTokens is >=0 and <=8192));
+    }
+}

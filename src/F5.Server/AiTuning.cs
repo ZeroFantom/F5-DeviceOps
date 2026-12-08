@@ -1,13 +1,14 @@
 using F5.Shared;
 internal sealed record AiTuningState(AiResourceProfile Profile,bool Automatic=true,DateTimeOffset? ReviewedAt=null);
 internal sealed record AiRecommendation(AiResourceProfile? Profile,string Reason,int Samples);
-internal sealed record AiTuningView(AiTuningState State,AiRecommendation Recommendation);
+internal sealed record AiTuningView(AiTuningState State,AiRecommendation Recommendation,AiRuntime? Runtime=null);
 internal sealed class AiTuning(Database database,HardwareStore hardware){
     internal static string Key(string id)=>"ai-tuning:"+id;
     static AiTuningState Default()=>new(AiResourceProfiles.Standard);
     AiTuningState Read(string id){using var c=database.Open();return EquipmentHistory.Read<AiTuningState>(c,null,Key(id))??Default();}
     internal AiResourceProfile Current(string id)=>Read(id).Profile;
-    internal AiTuningView View(AgentView pc)=>new(Read(pc.Id),Recommend(hardware.Read(pc.Id),pc.ServiceOnline,DateTimeOffset.UtcNow));
+        static AiRuntime? Runtime(AgentView pc,DateTimeOffset now)=>pc.Online&&pc.Snapshot?.Ai is {} r&&r.At<=now.AddMinutes(1)&&now-r.At<=TimeSpan.FromSeconds(90)&&AiRuntimePolicy.Valid(r,now)?r:null;
+    internal AiTuningView View(AgentView pc)=>new(Read(pc.Id),Recommend(hardware.Read(pc.Id),pc.ServiceOnline,DateTimeOffset.UtcNow),Runtime(pc,DateTimeOffset.UtcNow));
     static double Percentile(IEnumerable<double> values){var sorted=values.Order().ToArray();return sorted[(int)Math.Ceiling(sorted.Length*.9)-1];}
     internal static AiRecommendation Recommend(HardwareView data,bool online,DateTimeOffset now){
         var latest=data.Latest;
@@ -31,7 +32,7 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         if(req.Automatic==null&&req.Expected==null)throw new InvalidDataException("Нет изменения");
         if(req.Expected!=null&&(rec.Profile==null||rec.Profile.Key!=req.Expected))throw new InvalidDataException("Рекомендация изменилась или данные устарели");
         var next=old with{Automatic=req.Automatic??old.Automatic,Profile=req.Expected!=null?rec.Profile!:old.Profile,ReviewedAt=req.Expected!=null?DateTimeOffset.UtcNow:old.ReviewedAt};
-        Database.Put(c,t,"settings",Key(pc.Id),Database.Json(next));t.Commit();return new(next,rec);
+        Database.Put(c,t,"settings",Key(pc.Id),Database.Json(next));t.Commit();return new(next,rec,Runtime(pc,DateTimeOffset.UtcNow));
     }
     internal static bool Due(AiTuningState state,DateTimeOffset now)=>state.Automatic&&(state.ReviewedAt==null||now-state.ReviewedAt>=TimeSpan.FromHours(72));
     internal bool Review(AgentView pc){
@@ -49,6 +50,8 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         var points=Enumerable.Range(0,480).Select(i=>new HardwarePoint(now.AddMinutes(-i),10,null,30,10,50)).ToArray();
         var view=new HardwareView(new(now,sample),points);
         var state=new AiTuningState(AiResourceProfiles.Standard,true,now);
+        var inference=new AiInference(now,"standard",120,50,2500);var runtime=new AiRuntime(now,"loaded","standard",inference);
+        if(!AiRuntimePolicy.Valid(runtime,now)||AiRuntimePolicy.Valid(runtime with{Profile="arbitrary"},now)||AiRuntimePolicy.Valid(runtime with{State="unloaded"},now)||AiRuntimePolicy.Valid(runtime with{Last=inference with{CompletionTokens=-1}},now))throw new Exception("AI runtime validation failed");
         if(Due(state,now.AddHours(71))||!Due(state,now.AddHours(72))||Due(state with{Automatic=false},now.AddDays(10)))throw new Exception("Adaptive AI review schedule failed");
         if(Recommend(view,true,now).Profile!=AiResourceProfiles.Enhanced||Recommend(view with{History=[]},true,now).Profile!=null||Recommend(view,false,now).Profile!=null||Recommend(view with{Latest=new(now,sample with{CpuLoad=95})},true,now).Profile!=AiResourceProfiles.Economy)throw new Exception("Adaptive AI profile policy failed");
     }

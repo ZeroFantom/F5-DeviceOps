@@ -11,6 +11,8 @@ internal sealed class GuestModel {
     readonly SemaphoreSlim gate=new(1,1);
     bool prepared,mayBeLoaded;
     GuestProfile? loadedProfile;
+    AiInference? lastInference;
+    static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
     internal bool Prepared=>prepared;
     internal bool MayBeLoaded=>mayBeLoaded;
     static string? Cli(){var p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".lmstudio","bin","lms.exe");return File.Exists(p)?p:null;}
@@ -45,6 +47,25 @@ internal sealed class GuestModel {
         JsonValueKind.Array=>element.EnumerateArray().Any(HasIdentifier),
         JsonValueKind.Object=>element.EnumerateObject().Any(x=>HasIdentifier(x.Value)),
         _=>false};
+    internal async Task<AiRuntime> Observe(bool enabled,bool busy,CancellationToken ct){
+        AiRuntime Report(string state,string? profile=null)=>new(DateTimeOffset.UtcNow,state,profile,Volatile.Read(ref lastInference));
+        if(busy||!await gate.WaitAsync(0,ct))return Report("busy");
+        try{
+            if(!enabled&&!mayBeLoaded)return Report("disabled");
+            if(Cli()==null)return Report("unknown");
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            if(!await Loaded(timeout.Token)){mayBeLoaded=false;loadedProfile=null;return Report("unloaded");}
+            mayBeLoaded=true;
+            return loadedProfile is {} actual?Report("loaded",ProfileKey(actual)):Report("unknown");
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch{return Report("unknown");}
+        finally{gate.Release();}
+    }
+    static int? Usage(JsonElement root,string key,int max)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out var n)&&n>=0&&n<=max?n:null;
+    internal static AiInference Measure(JsonElement root,string key,long elapsed,DateTimeOffset now){
+        var usage=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("usage",out var u)?u:default;
+        return new(now,key,Usage(usage,"prompt_tokens",32768),Usage(usage,"completion_tokens",8192),(int)Math.Clamp(elapsed,1,180000));
+    }
     async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
         if(profile.Model==Name)return profile;
         if(GuestResources.GameRunning())return GuestProfile.Game;
@@ -75,6 +96,9 @@ internal sealed class GuestModel {
         using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
         using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
         using var ambiguous=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q4_k_m.gguf"},{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q8_0.gguf"}]""");
+        using var metrics=JsonDocument.Parse("""{"usage":{"prompt_tokens":120,"completion_tokens":50}}""");using var missing=JsonDocument.Parse("""{"usage":{"completion_tokens":-1}}""");
+        var m=Measure(metrics.RootElement,"standard",2500,DateTimeOffset.UtcNow);var n=Measure(missing.RootElement,"standard",10,DateTimeOffset.UtcNow);
+        if(m.PromptTokens!=120||m.CompletionTokens!=50||m.DurationMs!=2500||n.PromptTokens!=null||n.CompletionTokens!=null)throw new Exception("AI inference metrics failed");
         if(FindEnhancedKey(sample.RootElement)!="qwen2.5-7b-instruct@q4_k_m"||FindEnhancedKey(wrong.RootElement)!=null||FindEnhancedKey(ambiguous.RootElement)!=null)throw new Exception("Adaptive model selection failed");
     }
     public async Task Resume(GuestProfile profile,Action<string> status,CancellationToken ct)=>await ResumeCore(await Resolve(profile,status,ct),status,ct);
@@ -109,15 +133,17 @@ internal sealed class GuestModel {
         }finally{gate.Release();}
     }
     public async Task<string> Ask(string question,GuestKnowledge knowledge,GuestProfile profile,Action<string> status,CancellationToken ct){
-        profile=await Resolve(profile,status,ct);
-        if(question.Length>profile.QuestionChars)return "Пожалуйста, сократите вопрос до "+profile.QuestionChars+" символов.";
         if(GuestPrompt.IsInternal(question))return GuestPrompt.PrivateReply;
         if(GuestPrompt.IsGreeting(question))return GuestPrompt.Greeting;
+        profile=await Resolve(profile,status,ct);
+        if(question.Length>profile.QuestionChars)return "Пожалуйста, сократите вопрос до "+profile.QuestionChars+" символов.";
         var fragments=profile.Fit(GuestPrompt.System,question,Find(question,knowledge));if(fragments.Length==0)return GuestPrompt.UnknownReply;
         await ResumeCore(profile,status,ct);await gate.WaitAsync(ct);try{
             var context=string.Join("\n\n",fragments);
+            var watch=Stopwatch.StartNew();
             using var result=await Http.PostAsJsonAsync("v1/chat/completions",new{model=Identifier,temperature=0.1,max_tokens=profile.Output,stream=false,messages=new[]{new{role="system",content=GuestPrompt.System},new{role="user",content="Материалы:\n"+context+"\n\nВопрос: "+question}}},ct);
             result.EnsureSuccessStatusCode();using var doc=JsonDocument.Parse(await result.Content.ReadAsStringAsync(ct));var answer=doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
+            Volatile.Write(ref lastInference,Measure(doc.RootElement,ProfileKey(profile),watch.ElapsedMilliseconds,DateTimeOffset.UtcNow));
             return GuestPrompt.CleanAnswer(answer);
         }finally{gate.Release();}
     }
