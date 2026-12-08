@@ -22,7 +22,9 @@ function Require($condition,[string]$message){if(-not $condition){throw $message
 function Admin([string]$path,[string]$method='GET',$body=$null){
     $request=@{Uri="$url/api/v1/admin/$path";Method=$method;Headers=@{Authorization="Bearer $env:F5_ADMIN_KEY"};TimeoutSec=10}
     if($null -ne $body){$request.ContentType='application/json';$request.Body=ConvertTo-Json -InputObject $body -Depth 6 -Compress}
-    Invoke-RestMethod @request
+    $response = Invoke-RestMethod @request
+    if ($response -is [array]) { foreach ($row in $response) { Write-Output $row } }
+    else { Write-Output $response }
 }
 function Copy-Part([string]$source,[string]$destination){
     $null=New-Item -ItemType Directory -Path $destination
@@ -35,7 +37,7 @@ function Build-Fixture([string]$v){
         $dest=Join-Path $base $part
         if($v -eq $version){Copy-Part (Join-Path $root "out/$part") $dest}
         else{
-            & dotnet publish (Join-Path $root "src/F5.$part/F5.$part.csproj") -c Release -r win-x64 --self-contained true --disable-build-servers -m:1 -o $dest "-p:Version=$v" "-p:UseSharedCompilation=false" "-p:ArtifactsPath=$base/build-$part" "-p:UseArtifactsOutput=true" | Out-Host
+            & dotnet publish (Join-Path $root "src/F5.$part/F5.$part.csproj") -c Release -r win-x64 --self-contained true --disable-build-servers -m:1 -o $dest "-p:Version=$v" "-p:UseSharedCompilation=false" "-p:ArtifactsPath=$work/build-$v-$part" "-p:UseArtifactsOutput=true" | Out-Host
             if($LASTEXITCODE -ne 0){throw "Fixture publish failed: $part $v"}
         }
         $dll=Join-Path $dest 'F5.Shared.dll'
@@ -53,6 +55,11 @@ function Wait-Heartbeat([string]$v){
         }catch{}
         Start-Sleep -Seconds 1
     }
+    $status=(Get-Service $svc -ErrorAction SilentlyContinue).Status
+    $healthExists=Test-Path -LiteralPath $health
+    Write-Host "Heartbeat diagnostic: SCM=$status; health file exists=$healthExists; expected=$v"
+    if($healthExists){try{$lastHealth=Get-Content -LiteralPath $health -Raw | ConvertFrom-Json; Write-Host "Local health version=$($lastHealth.version) utc=$($lastHealth.utc)"}catch{Write-Host 'Local health file unreadable'}}
+    try{$matches=@(Admin 'agents' | Where-Object id -eq $a.id);Write-Host "Matching registered stations=$($matches.Count)";if($matches.Count -eq 1){Write-Host "Server serviceOnline=$($matches[0].serviceOnline); serviceVersion=$($matches[0].serviceVersion)"}}catch{Write-Host 'Admin heartbeat query failed'}
     throw "Heartbeat not confirmed: $v"
 }
 function Publish-Fixture([string]$base,[bool]$broken){
