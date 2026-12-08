@@ -59,6 +59,15 @@ try{
     assert.equal((await agent(b,{})).guest.peripheralChanges,false);
     await call('admin/guest-support/peripheral-changes','POST',key,{...uiPolicy,enabled:false},204);
     assert.equal((await agent(a,{})).guest.peripheralChanges,false);
+    assert.equal((await agent(a,{})).guest.windowExploration,false);
+    await call('admin/guest-support/window-exploration','POST',a.token,uiPolicy,401);
+    await call('admin/guest-support/window-exploration','POST',key,{...uiPolicy,confirmed:false},400);
+    await call('admin/guest-support/window-exploration','POST',key,{...uiPolicy,agentIds:[b.id]},400);
+    await call('admin/guest-support/window-exploration','POST',key,uiPolicy,204);
+    assert.equal((await agent(a,{})).guest.windowExploration,true);
+    assert.equal((await agent(b,{})).guest.windowExploration,false);
+    await call('admin/guest-support/window-exploration','POST',key,{...uiPolicy,enabled:false},204);
+    assert.equal((await agent(a,{})).guest.windowExploration,false);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,enabled:false},204);
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,enabled:false},204);
