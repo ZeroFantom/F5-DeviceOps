@@ -159,6 +159,8 @@ admin.MapPost("/jobs/batch", (BatchJob req) => {
 });
 admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
+var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);
+app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await stationTransfers.Cleanup(app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}});});
 var desktopLayouts=new DesktopLayouts(store,signals);desktopLayouts.Map(admin,agent,Bearer);
 agent.MapPost("/admin-pin/verify",(HttpContext ctx,string id,AdminPinAttempt req)=>store.Auth(id,Bearer(ctx))?store.VerifyPin(id,req.Pin):Results.Unauthorized());
 var guestSupport=new GuestSupport(dataDir);
