@@ -283,3 +283,7 @@ F5 DeviceOps · Windows x64 · 1.0.0 Release Candidate · [MIT](LICENSE)
 ### Обновление сервера и Updater
 
 [Локальное безопасное обновление и резервное копирование](docs/SERVER-UPDATER-UPDATE.md): отдельные каталоги сборок Server, копирование SQLite и данных, подтверждаемая замена самого Updater из комплекта.
+
+### Развитие 1.1.0
+
+[Гостевой AI и FlaUI](docs/GUEST-AI-AUTOMATION.md) · [Аудит и приоритеты следующего релиза](docs/AUDIT-1.1.md).

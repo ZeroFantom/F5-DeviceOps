@@ -13,7 +13,7 @@ namespace F5.AgentInternal;
 internal static class GuestWindowExplorer {
     internal const string ActionName="window_explore";
     internal record Request(string Kind,string Goal);
-    internal record Candidate(int Id,string Name,string Kind,string Path,string AutomationId);
+    internal record Candidate(int Id,string Name,string Kind,string Path,string AutomationId,bool Selected=false);
     internal record Snapshot(IntPtr Handle,int Pid,string Kind,Candidate[] Items,int Visited,bool Complete);
     static readonly Regex Ask=new(@"(?i)^\s*(?:пожалуйста,?\s*)?(?:исследуй(?:те)?|изучи(?:те)?|посмотри(?:те)?|покажи(?:те)?|открой(?:те)?)\s+окно\s+(звука|мыши)(?:\s*[,.:;]?\s+(?:и\s+)?(.{1,160}))?\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex Inside=new(@"(?i)^\s*(?:пожалуйста,?\s*)?в\s+окне\s+(звука|мыши)\s+(.{1,160})\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
@@ -71,7 +71,7 @@ internal static class GuestWindowExplorer {
             if(key!=null&&Canonical(kind,key,e.Name) is {} caption&&e.IsEnabled&&(key=="tab"?e.Patterns.SelectionItem.IsSupported:e.Patterns.Invoke.IsSupported)){
                 if(entries.Count>=24){complete=false;break;}
                 var id=e.AutomationId??"";if(id.Length>256){complete=false;break;}
-                int n=entries.Count+1;entries.Add(new(n,caption,key,node.Path,id));elements.Add(n,e);
+                int n=entries.Count+1;entries.Add(new(n,caption,key,node.Path,id,key=="tab"&&e.Patterns.SelectionItem.Pattern.IsSelected.Value));elements.Add(n,e);
             }
             // Never descend into editable fields, document/web content, lists of user data or trees.
             if(type is ControlType.Edit or ControlType.Document or ControlType.List or ControlType.ListItem or ControlType.Tree or ControlType.TreeItem or ControlType.DataGrid or ControlType.DataItem or ControlType.Text)continue;
@@ -101,8 +101,11 @@ internal static class GuestWindowExplorer {
             var matches=snap.Items.Where(x=>x.Id==n&&Permitted(snap.Kind,x.Kind,x.Name)).ToArray();return matches.Length==1?matches[0]:null;
         }catch(JsonException){return null;}
     }
-    internal static string ModelData(Snapshot snap)=>JsonSerializer.Serialize(snap.Items.Select(x=>new{id=x.Id,kind=x.Kind,name=x.Name}));
-    internal static string Describe(Snapshot snap)=>"Исследовано элементов: "+snap.Visited+". Доступная навигация: "+(snap.Items.Length==0?"нет":string.Join("; ",snap.Items.Select(x=>x.Name+" ("+(x.Kind=="tab"?"вкладка":"кнопка")+")")))+(snap.Complete?".":"; дерево неполное, автоматическое нажатие недоступно.");
+    internal static string ModelData(Snapshot snap)=>JsonSerializer.Serialize(snap.Items.Select(x=>new{id=x.Id,kind=x.Kind,name=x.Name,selected=x.Selected}));
+    internal const int MaxSteps=4;
+    internal static string Key(Candidate c)=>c.Kind+":"+c.Name;
+    internal static Snapshot Available(Snapshot snap,IReadOnlySet<string> completed)=>snap with{Items=snap.Items.Where(x=>!x.Selected&&!completed.Contains(Key(x))).ToArray()};
+    internal static string Describe(Snapshot snap)=>"Исследовано элементов: "+snap.Visited+". Доступная навигация: "+(snap.Items.Length==0?"нет":string.Join("; ",snap.Items.Select(x=>x.Name+" ("+(x.Kind=="tab"?(x.Selected?"выбрана":"вкладка"):"кнопка")+")")))+(snap.Complete?".":"; дерево неполное, автоматическое нажатие недоступно.");
     internal static bool Same(Candidate a,Candidate b)=>a.Name==b.Name&&a.Kind==b.Kind&&a.Path==b.Path&&a.AutomationId==b.AutomationId;
     internal static GuestActionResult Invoke(Process process,Snapshot snap,Candidate selected,Func<bool> allowed,CancellationToken ct){
         if(!snap.Complete||snap.Pid!=process.Id||!Permitted(snap.Kind,selected.Kind,selected.Name)||!snap.Items.Any(x=>x==selected))return new(false,GuestMcp.Denied);
@@ -146,7 +149,16 @@ internal static class GuestWindowExplorer {
         Assert(Choice("{\"id\":1}",snap with{Complete=false})==null);
         Assert(Choice("{\"id\":1}",snap with{Items=[a with{Name="Удалить"}]})==null);
         Assert(!Permitted("sound","button","Применить")&&!Permitted("mouse","button","OK")&&!Permitted("mouse","tab","Запись")&&Permitted("mouse","tab","Параметры указателя"));
-        Assert(!Same(a,a with{Path="r/2"})&&!Same(a,a with{AutomationId="new"})&&!ModelData(snap).Contains("r/0")&&!ModelData(snap).Contains("42"));
+        Assert(!Same(a,a with{Path="r/2"})&&!Same(a,a with{AutomationId="new"}));
+        using(var model=JsonDocument.Parse(ModelData(snap))){
+            var rows=model.RootElement.EnumerateArray().ToArray();
+            Assert(rows.Length==2&&rows[0].GetProperty("id").GetInt32()==1&&rows[0].GetProperty("name").GetString()=="Запись");
+            Assert(rows.All(x=>x.EnumerateObject().Select(p=>p.Name).ToHashSet().SetEquals(new[]{"id","kind","name","selected"})));
+        }
+        var used=new HashSet<string>{Key(a)};
+        Assert(Available(snap,used).Items.SequenceEqual(new[]{b}));
+        Assert(Available(snap with{Items=[a with{Selected=true},b]},new HashSet<string>()).Items.SequenceEqual(new[]{b}));
+        Assert(Choice("{\"id\":1}",Available(snap,used))==null&&MaxSteps==4);
         Console.WriteLine("PASS: dynamic guest UI inspection scope, opaque choices, strict JSON, denied controls and stale selector");
     }
 }

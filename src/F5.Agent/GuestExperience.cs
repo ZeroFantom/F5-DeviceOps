@@ -30,7 +30,8 @@ internal sealed class GuestExperience {
     readonly HashSet<string> shown=new();
     readonly string cache;
     GuestKnowledge knowledge=new([]);
-    Window? widget,notice;
+    Window? widget,notice,activityNotice;
+    TextBlock? activityText; string activityStage="Выполняем запрос"; bool maintenanceActive;
     Button? pause,ask;
     TextBlock? status;
     TextBox? history,question;
@@ -77,13 +78,14 @@ internal sealed class GuestExperience {
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
         if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||a.Name==GuestWindowExplorer.ActionName&&!windowExploration))ClearAction();
         if(!state.Enabled){lastUiResult=null;lastUiResultAt=default;}
-        if(enabled!=state.Enabled){enabled=state.Enabled;if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
+        if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         foreach(var n in state.Notices??[]){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){if(notice!=null)continue;if(n.Kind is not ("center" or "toast"))continue;ShowNotice(n);shown.Add(n.Id);if(shown.Count>500)shown.Clear();}
             try{using var r=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(n.Id));}catch{}
         }
     }
     void DesktopTick(){
         if(!enabled||stopping)return;
+        SyncActivityNotice();
         if(uiTargetPid!=0){if(!UiHandoffAllowed(uiTargetPid))active?.Cancel();return;}
         if(pendingAction!=null&&DateTimeOffset.UtcNow>=pendingUntil)ClearAction();
         var onDesktop=DesktopForeground()||widget?.IsActive==true;
@@ -127,6 +129,10 @@ internal sealed class GuestExperience {
     }
     static void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}}
     void Set(string value){
+        if(value.Contains("Подбираем действие"))activityStage="Анализируем запрос";
+        else if(value.Contains("Выгружаем"))activityStage="Освобождаем ресурсы";
+        else if(value.Contains("Подготов"))activityStage="Подготавливаем помощника";
+        SyncActivityNotice();
         if(status==null)return;
         status.Text=value switch {
             var s when s.Contains("не подтверждена")||s.Contains("недоступна")||s.Contains("не завершена")=>"Помощник временно недоступен. Пожалуйста, обратитесь к администратору.",
@@ -137,12 +143,12 @@ internal sealed class GuestExperience {
             _=>"Подготавливаем помощника…"
         };
     }
-    void UpdateButtons(){if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=enabled&&!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null;if(progress!=null)progress.IsVisible=working||preparing||unloading;}
+    void UpdateButtons(){SyncActivityNotice();if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=enabled&&!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null;if(progress!=null)progress.IsVisible=working||preparing||unloading;}
     async Task RefreshKnowledge(){if(DateTimeOffset.UtcNow-checkedKnowledge<TimeSpan.FromMinutes(15))return;checkedKnowledge=DateTimeOffset.UtcNow;try{using var response=await send(HttpMethod.Get,"guest-knowledge",null);response.EnsureSuccessStatusCode();var next=await response.Content.ReadFromJsonAsync<GuestKnowledge>();if(next!=null){knowledge=next;File.WriteAllText(cache,JsonSerializer.Serialize(next,new JsonSerializerOptions(JsonSerializerDefaults.Web)));}}catch{}}
     async Task Toggle(){if(manualPaused){manualPaused=false;UpdateButtons();if(!expanded||!enabled)return;await Resume();}else{manualPaused=true;UpdateButtons();await Suspend();}}
     async Task Resume(){if(working||preparing||unloading||!enabled||!expanded)return;working=true;active=new();UpdateButtons();try{await model.Resume(profile,Set,active.Token);}catch(OperationCanceledException){}catch{Set("Модель недоступна · обратитесь к администратору");manualPaused=true;}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     async Task Suspend(){ClearAction();if(unloading)return;active?.Cancel();unloading=true;UpdateButtons();try{if(working){var until=DateTime.UtcNow.AddSeconds(15);while(working&&DateTime.UtcNow<until)await Task.Delay(100);}await model.Pause(Set);}catch{Set("Выгрузка не подтверждена · сообщите администратору");}finally{unloading=false;UpdateButtons();}}
-    async Task Ask(){if(!enabled||!expanded||manualPaused||working||preparing||unloading||pendingAction!=null||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];var intent=GuestMcp.Interpret(q);if(intent.Message!=null){history.Text+="\n\nF5 · AI: "+intent.Message;return;}if((GuestWindowExplorer.Offer(q)??intent.Action) is {} action){if(!CanExecute(action)){history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}Offer(action);return;}working=true;active=new();UpdateButtons();try{
+    async Task Ask(){if(!enabled||!expanded||manualPaused||working||preparing||unloading||pendingAction!=null||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];var intent=GuestMcp.Interpret(q);if(intent.Message!=null){history.Text+="\n\nF5 · AI: "+intent.Message;return;}if((GuestWindowExplorer.Offer(q)??intent.Action) is {} action){if(!CanExecute(action)){history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}Offer(action);return;}working=true;activityStage="Анализируем запрос";active=new();UpdateButtons();try{
         if(CanPlan()&&GuestPlanner.Topic(q) is {} topic&&(topic!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(topic)||peripheralChanges)){
             GuestAction? planned=null;try{planned=await model.Plan(q,topic,profile,Set,active.Token);}catch(OperationCanceledException) when(active.IsCancellationRequested){throw;}catch{/* No model proposal: never invent an action. */}
             active.Token.ThrowIfCancellationRequested();
@@ -183,19 +189,34 @@ internal sealed class GuestExperience {
             using var target=GuestWindowExplorer.Start(request.Kind);uiTargetPid=target.Id;var pid=uiTargetPid;
             bool Allowed()=>CheckUiOnDispatcher(pid,ct);
             if(history!=null)history.Text+="\n\nИсследуем окно. Если оно не активировалось, щёлкните по нему. Не переключайтесь на другие приложения.";
-            var snap=await Task.Run(()=>GuestWindowExplorer.Inspect(target,request.Kind,Allowed,ct),ct);
-            if(snap==null)return new(false,"Окно не удалось безопасно исследовать. Проверьте, что оно открыто и активно.");
-            var summary=GuestWindowExplorer.Describe(snap);if(history!=null)history.Text+="\n\n"+summary;
-            if(string.IsNullOrWhiteSpace(request.Goal)||!snap.Complete||snap.Items.Length==0)return new(snap.Complete,summary);
-            var proposed=await model.PlanWindow(request.Goal,snap,profile,Set,ct);
-            if(proposed==null||!UiHandoffAllowed(pid))return new(false,"Не найдено однозначное разрешённое действие. Нажатия не было.");
-            await model.Pause(Set);ct.ThrowIfCancellationRequested();if(!UiHandoffAllowed(pid))return new(false,GuestMcp.Denied);
-            if(history!=null)history.Text+="\n\nПредлагаю выбрать «"+proposed.Name+"» ("+(proposed.Kind=="tab"?"вкладка":"кнопка")+"). После подтверждения вернитесь фокусом в исследованное окно в течение 8 секунд.";
-            explorationConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
-            bool approved=false;
-            try{UpdateButtons();approved=await explorationConsent.Task.WaitAsync(TimeSpan.FromSeconds(30),ct);}catch(TimeoutException){}finally{explorationConsent=null;UpdateButtons();}
-            if(!approved||!UiHandoffAllowed(pid))return new(false,"Нажатие отменено.");
-            return await Task.Run(()=>GuestWindowExplorer.Invoke(target,snap,proposed,Allowed,ct),ct);
+            var completed=new List<string>();var used=new HashSet<string>(StringComparer.Ordinal);var overall=Stopwatch.StartNew();
+            for(int step=0;step<GuestWindowExplorer.MaxSteps&&overall.Elapsed<TimeSpan.FromMinutes(3);step++){
+                ct.ThrowIfCancellationRequested();
+                activityStage="Исследуем окно · "+(step+1)+"/"+GuestWindowExplorer.MaxSteps;SyncActivityNotice();
+                var snap=await Task.Run(()=>GuestWindowExplorer.Inspect(target,request.Kind,Allowed,ct),ct);
+                if(snap==null)return new(false,completed.Count==0?"Окно не удалось безопасно исследовать.":"Выполнено шагов: "+completed.Count+". Следующее окно не поддерживается или недоступно; цепочка остановлена.");
+                var summary=GuestWindowExplorer.Describe(snap);if(history!=null)history.Text+="\n\n"+summary;
+                if(string.IsNullOrWhiteSpace(request.Goal))return new(snap.Complete,summary);
+                var available=GuestWindowExplorer.Available(snap,used);
+                if(!snap.Complete||available.Items.Length==0)return new(false,"Подтверждённых шагов: "+completed.Count+". Больше нет однозначных доступных действий.");
+                var proposed=await model.PlanWindow(request.Goal,available,completed,profile,Set,ct);
+                if(proposed==null||!UiHandoffAllowed(pid))return new(false,completed.Count==0?"Не найдено однозначное разрешённое действие. Нажатия не было.":"Подтверждённых шагов: "+completed.Count+". Модель не предложила следующий шаг; итог задачи не подтверждён.");
+                await model.Pause(Set);ct.ThrowIfCancellationRequested();if(!UiHandoffAllowed(pid))return new(false,GuestMcp.Denied);
+                if(history!=null)history.Text+="\n\nШаг "+(step+1)+": «"+proposed.Name+"». После подтверждения вернитесь фокусом в исследованное окно в течение 8 секунд.";
+                activityStage="Ожидаем подтверждения";
+                explorationConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool approved=false;
+                try{UpdateButtons();approved=await explorationConsent.Task.WaitAsync(TimeSpan.FromSeconds(30),ct);}catch(TimeoutException){}finally{explorationConsent=null;UpdateButtons();}
+                if(!approved||!UiHandoffAllowed(pid))return new(false,"Цепочка остановлена. Подтверждённых шагов: "+completed.Count+".");
+                activityStage="Выполняем шаг "+(step+1);SyncActivityNotice();
+                var result=await Task.Run(()=>GuestWindowExplorer.Invoke(target,snap,proposed,Allowed,ct),ct);
+                if(history!=null)history.Text+="\n\n"+result.Message;
+                if(!result.Ok)return new(false,"Действие не подтверждено; цепочка остановлена. "+result.Message);
+                used.Add(GuestWindowExplorer.Key(proposed));completed.Add(proposed.Name);
+                // A verified child dialog is a terminal result until a separate adapter permits its controls.
+                if(proposed.Kind=="button")return new(true,result.Message);
+            }
+            return new(false,"Достигнут лимит цепочки. Подтверждённых шагов: "+completed.Count+". Итог задачи требует проверки.");
         }catch(OperationCanceledException){throw;}catch{return new(false,"Не удалось подтвердить исследование или действие. Автоматического повтора не было.");}
         finally{explorationConsent=null;uiTargetPid=0;explorationRunning=false;window.Topmost=oldTop;UpdateButtons();}
     }
@@ -229,10 +250,30 @@ internal sealed class GuestExperience {
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction();if(DateTimeOffset.UtcNow>=expires)return;
         if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
-        working=true;ActionRunning=true;active=new();UpdateButtons();
+        working=true;ActionRunning=true;activityStage="Выполняем действие";active=new();UpdateButtons();
         try{var result=action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
         catch(OperationCanceledException){}catch{if(history!=null)history.Text+="\n\nF5 · AI: "+GuestPrompt.UnknownReply;}
         finally{working=false;ActionRunning=false;active.Dispose();active=null;UpdateButtons();}
+    }
+    // A non-activating activity card, distinct from admin notifications. Never keep it alive at idle.
+    internal static bool ActivityVisible(bool stopping,bool guestEnabled,bool guestWorking,bool guestPreparing,bool guestUnloading,bool maintenance)=>!stopping&&(maintenance||guestEnabled&&(guestWorking||guestPreparing||guestUnloading));
+    internal void MaintenanceActivity(bool running){if(maintenanceActive==running)return;maintenanceActive=running;SyncActivityNotice();}
+    void SyncActivityNotice(){
+        bool visible=ActivityVisible(stopping,enabled,working,preparing,unloading,maintenanceActive);
+        if(!visible){if(activityNotice is {} old){activityNotice=null;activityText=null;old.Close();}return;}
+        string message=maintenanceActive?"Выполняется обслуживание ПК":explorationConsent!=null||displayConsent!=null?"Ожидаем подтверждения":unloading?"Освобождаем ресурсы":preparing?"Подготавливаем помощника":activityStage;
+        if(activityNotice==null){
+            var w=WindowBase(322,108,true);w.ShowActivated=false;w.Focusable=false;
+            var header=Text("F5 · Агент работает",16);header.Foreground=Violet;
+            activityText=Text(message,13);
+            w.Content=Card(new StackPanel{Spacing=7,Children={header,activityText,new ProgressBar{Height=3,IsIndeterminate=true}}},14);
+            activityNotice=w;w.Closed+=(_,_)=>{if(ReferenceEquals(activityNotice,w)){activityNotice=null;activityText=null;}};
+            w.Show();
+        }
+        if(activityText!=null)activityText.Text=message;
+        Place(activityNotice!,top:true);
+        // Keep separate admin toast readable, without moving or dismissing it.
+        if(notice?.IsVisible==true&&notice.WindowState!=WindowState.Maximized&&notice.Height==180){var p=activityNotice!.Position;var scale=activityNotice.Screens.Primary?.Scaling??1;activityNotice.Position=new PixelPoint(p.X,p.Y+(int)Math.Ceiling(196*scale));}
     }
     void ShowNotice(GuestNotice n){
         var central=n.Kind=="center";var w=WindowBase(central?540:360,central?300:180,true);notice=w;w.ShowActivated=central;
@@ -240,10 +281,10 @@ internal sealed class GuestExperience {
         var close=Btn("Закрыть",()=>w.Close());close.IsEnabled=!central;var panel=new StackPanel{Spacing=12,Children={sender,hint,new ScrollViewer{MaxHeight=180,Content=message},close}};var card=Card(panel);
         var overlay=new Grid{Background=Brush.Parse("#A010101A")};card.Width=central?520:double.NaN;card.HorizontalAlignment=central?HorizontalAlignment.Center:HorizontalAlignment.Stretch;card.VerticalAlignment=central?VerticalAlignment.Center:VerticalAlignment.Stretch;overlay.Children.Add(card);w.Content=central?overlay:card;
         bool released=!central;var deadline=new DispatcherTimer{Interval=TimeSpan.FromSeconds(central?30:8)};deadline.Tick+=(_,_)=>{deadline.Stop();w.Close();};
-        w.Closed+=(_,_)=>{deadline.Stop();if(ReferenceEquals(notice,w))notice=null;};w.KeyDown+=(_,e)=>{if(released&&e.Key==Key.Escape)w.Close();};w.Deactivated+=(_,_)=>{if(central&&released)w.Close();};
+        w.Closed+=(_,_)=>{deadline.Stop();if(ReferenceEquals(notice,w))notice=null;SyncActivityNotice();};w.KeyDown+=(_,e)=>{if(released&&e.Key==Key.Escape)w.Close();};w.Deactivated+=(_,_)=>{if(central&&released)w.Close();};
         w.Show();if(central){w.WindowState=WindowState.Maximized;w.Activate();_ = Release();}else Place(w,top:true);
-        deadline.Start();
+        deadline.Start();SyncActivityNotice();
         async Task Release(){await Task.Delay(5000);if(!ReferenceEquals(notice,w))return;released=true;close.IsEnabled=true;hint.Text="Щёлкните вне окна, чтобы закрыть";w.Content=null;overlay.Children.Clear();w.Content=card;w.WindowState=WindowState.Normal;w.Width=540;w.Height=300;Place(w,center:true);}
     }
-    public async Task Stop(){stopping=true;desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();notice?.Close();await Suspend();}
+    public async Task Stop(){stopping=true;SyncActivityNotice();desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();notice?.Close();await Suspend();}
 }
