@@ -384,6 +384,8 @@
                       "rgb-mouse",
                       "browser-normal",
                       "browser-private",
+                      "fix-browser-privacy",
+                      "fix-apex-diagnose",
                       "browser-no-private",
                       "update-ghub",
                       "update-nvidia-app",

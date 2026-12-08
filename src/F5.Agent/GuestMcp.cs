@@ -121,12 +121,13 @@ internal sealed class GuestMcp {
             switch(a.Name){
                 case "apex_launch":
                     // Guest session only, fixed app ID. No process termination, elevation, validation or repair.
+                    using var self=Process.GetCurrentProcess();var session=self.SessionId;
                     var running=Process.GetProcessesByName("r5apex");
-                    try{if(running.Length>0)return new(true,"Процесс Apex уже запущен. Если окно не появилось, обратитесь к администратору.");}finally{foreach(var p in running)p.Dispose();}
+                    try{if(running.Any(p=>p.SessionId==session))return new(true,"Процесс Apex уже запущен. Если окно не появилось, обратитесь к администратору.");}finally{foreach(var p in running)p.Dispose();}
                     var steam=Process.GetProcessesByName("steam");
-                    try{if(steam.Length==0)return new(false,"Сначала откройте Steam и войдите в свой аккаунт. "+ApexHelp);}finally{foreach(var p in steam)p.Dispose();}
+                    try{if(!steam.Any(p=>p.SessionId==session))return new(false,"Сначала откройте Steam и войдите в свой аккаунт. "+ApexHelp);}finally{foreach(var p in steam)p.Dispose();}
                     var roots=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam"),@"C:\SteamLibrary",@"D:\SteamLibrary",@"C:\Steam",@"D:\Steam",@"D:\Games\Steam",@"D:\Games"};
-                    if(!roots.Any(root=>File.Exists(Path.Combine(root,"steamapps","appmanifest_1172470.acf"))))return new(false,"Установка Apex не подтверждена в стандартных папках Steam. "+ApexHelp);
+                    if(!roots.Any(root=>File.Exists(Path.Combine(root,"steamapps","appmanifest_1172470.acf"))&&File.Exists(Path.Combine(root,"steamapps","common","Apex Legends","r5apex.exe"))))return new(false,"Установка Apex не подтверждена в стандартных папках Steam. "+ApexHelp);
                     Process.Start(new ProcessStartInfo("steam://run/1172470"){UseShellExecute=true})?.Dispose();
                     return new(true,"Запрос на запуск Apex передан Steam. Если игра не открылась, сообщите код ошибки.");
                 case "open_browser":
