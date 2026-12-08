@@ -40,6 +40,11 @@ jobs:
       - name: Publish four applications
         shell: pwsh
         run: ./scripts/Build.ps1 -SelfContained
+      - name: Validate network package preparation
+        shell: pwsh
+        run: |
+          & ./out/service/F5.Service.exe --network-package-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Network package policy self-test failed' }
       - name: Validate Telegram signature contract
         shell: pwsh
         run: |

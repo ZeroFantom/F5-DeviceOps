@@ -37,5 +37,12 @@ try{
   await call(s+'/jobs/'+j.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
   view=(await call('admin/agents')).find(x=>x.id===pc.id);assert.equal(view.jobs.at(-1).state,'completed');
  }
- console.log('PASS: Apex approvals, stale capability, role isolation and result persistence');
+ await call('admin/jobs/batch','POST',key,batch('fix-network-stage-zapret'),400);
+ assert.equal((await enqueue('fix-network-stage-zapret',{confirmInstallation:true})).status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,zapretStageReady:true});
+ const stage=await enqueue('fix-network-stage-zapret',{confirmInstallation:true});assert.equal(stage.status,'queued');
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
+ const staged=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,zapretStageReady:true});assert.equal(staged.job.kind,'fix-network-stage-zapret');
+ await call(s+'/jobs/'+stage.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+ console.log('PASS: Apex and package approvals, stale capability, role isolation and result persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

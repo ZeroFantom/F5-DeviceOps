@@ -388,6 +388,7 @@
                       "fix-apex-diagnose",
                       "fix-apex-network",
                       "fix-apex-network-restart",
+                      "fix-network-stage-zapret",
                       "browser-no-private",
                       "update-ghub",
                       "update-nvidia-app",
