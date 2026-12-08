@@ -64,6 +64,17 @@ try:
                 return route.fulfill(json=data[k])
             if k=='guest-scenario-catalog':
                 return route.fulfill(json={'revision':1,'maxSteps':4,'aiEnabled':True,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись','Воспроизведение'],'buttons':['Свойства']}]})
+            if k=='guest-scenario-drafts':
+                drafts=data.setdefault('editableDrafts',{})
+                if route.request.method=='GET':
+                    return route.fulfill(json=list(drafts.values()))
+                body=route.request.post_data_json
+                old=drafts.get(body['key'])
+                if old and body['revision']!=old['revision']:
+                    return route.fulfill(status=409,json={'error':'Конфликт ревизии'})
+                row={**body,'revision':(old['revision'] if old else 0)+1,'scenarioId':body.get('scenarioId') or 'draft-'+body['key'],'name':body.get('name') or 'Звук · '+(body['steps'][0]['name'] if body['steps'] else 'новый сценарий'),'description':body.get('description') or 'Автоматическое описание','autoName':not body.get('name'),'autoDescription':not body.get('description'),'createdAt':now,'updatedAt':now}
+                drafts[body['key']]=row
+                return route.fulfill(json=row)
             if k=='guest-scenario-suggest' and route.request.method=='POST':
                 assert route.request.post_data_json['dialog']=='sound'
                 return route.fulfill(json={'steps':[{'kind':'tab','name':'Запись'}]})
@@ -242,6 +253,20 @@ try:
         assert downloaded.value.suggested_filename=='visual-sound.draft.json'
         page.locator('#studioName').fill('Изменено')
         assert page.locator('#studioExport').is_disabled()
+        page.locator('#studioDescription').fill('Описание для переиспользования')
+        page.locator('#studioPersist').click()
+        page.wait_for_function("document.getElementById('studioSaveState').dataset.state==='ok'")
+        assert any(x['name']=='Изменено' and x['description']=='Описание для переиспользования' for x in data['editableDrafts'].values())
+        stored=next(x for x in data['editableDrafts'].values() if x['name']=='Изменено')
+        page.locator('#studioNew').click()
+        page.locator('#studioNodes button').first.wait_for(state='detached')
+        page.locator('#studioDraftLibrary > summary').click()
+        page.locator('#studioSaved').select_option(stored['key'])
+        page.locator('#studioOpenSaved').click()
+        page.wait_for_function("document.getElementById('studioName').value==='Изменено'")
+        assert page.locator('#studioDescription').input_value()=='Описание для переиспользования'
+        assert page.locator('#studioNodes button').count()==3
+        page.locator('#studioDraftLibrary > summary').click()
         capture('scenario-studio-desktop')
         page.locator('#studioClose').click()
         page.locator('#scenarioStudio').wait_for(state='hidden')
