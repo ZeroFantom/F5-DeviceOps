@@ -16,7 +16,15 @@ assert 'NamedPipeClientStream' in s and 'new HttpClient' not in s and 'new JobSi
 assert 'NamedPipeClientStream' in (agent/'LocalWindow.Transport.cs').read_text(encoding='utf-8-sig')
 assert 'NamedPipeClientStream' not in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
 assert 'SubscribeRelay' in (p/'src/F5.Server/Realtime.cs').read_text()
-assert 'relay:true' in (p/'src/F5.Service/Program.cs').read_text()
+service=p/'src/F5.Service'
+assert 'relay:true' in (service/'Worker.cs').read_text()
+assert 'AddHostedService<Worker>' in (service/'Program.cs').read_text()
+assert 'sealed class Worker' not in (service/'Program.cs').read_text()
+assert 'operation.lock' in (service/'Worker.cs').read_text()
+assert 'new HttpRequestMessage' in (service/'ServiceTransport.cs').read_text()
+for method in ['MonitorHardware','MonitorNetwork','RefreshSoftware','MonitorSoftware','FlushComponentLogs','RefreshSsh']:
+ assert 'ServiceBackgroundTasks.'+method+'(' in (service/'Worker.cs').read_text()
+ assert method+'(' in (service/'ServiceBackgroundTasks.cs').read_text()
 assert 'kit\\agent\\F5.Agent.exe' in (p/'src/F5.Server/RemoteDeployment.cs').read_text()
 assert 'static readonly string[] Parts=["agent","service"]' in (p/'src/F5.Updater/Program.cs').read_text()
 assert 'WindowsPrincipal' in (p/'src/F5.Service/LocalAgentBridge.cs').read_text()

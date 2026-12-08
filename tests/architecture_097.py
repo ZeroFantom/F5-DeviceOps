@@ -10,6 +10,6 @@ assert 'if(!Directory.Exists(backup))' in s and 'Directory.Move(live,quarantine)
 assert 'Restore(live,bak,q);Restore(live,bak,q)' in s
 assert 'migration.json' in (p/'src/F5.Updater/Program.cs').read_text()
 assert 'req.MaintenancePaused||' in (p/'src/F5.Server/Program.cs').read_text()
-assert '!migrationPaused&&data?.Job' in (p/'src/F5.Service/Program.cs').read_text()
+assert '!migrationPaused&&data?.Job' in (p/'src/F5.Service/Worker.cs').read_text()
 assert '--migration-self-test' in (p/'.github/workflows/ci.yml').read_text()
 print('PASS: migration source contract; journal, backups, rollback, maintenance pause, CI self-test')
