@@ -35,7 +35,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "..\out\server\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{group}\F5 Server"; Filename: "{app}\F5.Server.exe"; WorkingDir: "{app}"
-Name: "{group}\Backup server data"; Filename: "{app}\F5.Server.exe"; Parameters: "--backup-data"; WorkingDir: "{app}"
+Name: "{group}\Backup server data"; Filename: "{app}\F5.Server.exe"; Parameters: "--backup-data --interactive"; WorkingDir: "{app}"
 Name: "{group}\{cm:UninstallProgram,{#ServerName}}"; Filename: "{uninstallexe}"
 [Run]
 Filename: "{app}\F5.Server.exe"; WorkingDir: "{app}"; Description: "F5 Server"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked
