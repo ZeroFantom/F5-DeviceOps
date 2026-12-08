@@ -142,6 +142,10 @@ admin.MapPost("/agents/{id}/software-review/{component}",(string id,string compo
     var kind="software-review-"+component;if(!LauncherReview.Valid(kind))return Results.BadRequest(new {error="Неизвестный компонент"});
     return store.Queue(id,kind) switch {null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется агент 0.8.3+"}),var j=>Results.Ok(j)};
 });
+admin.MapPost("/agents/admin-pin", (AdminPinSet req) => {
+    if(!AdminPins.Valid(req.Pin)||req.AgentIds is not {Length:>=1 and <=100}||req.AgentIds.Any(id=>!Guid.TryParseExact(id,"N",out _)))return Results.BadRequest(new {error="Выберите 1–100 ПК и PIN из 6–10 цифр."});
+    return store.SetPins(req.AgentIds,req.Pin)?Results.NoContent():Results.NotFound();
+});
 admin.MapPost("/jobs/batch", (BatchJob req) => {
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
     if(MaintenanceJobs.NetworkFix(req.Kind)&&!req.ConfirmNetwork)return Results.BadRequest(new {error="Требуется явное подтверждение сетевого фикса."});
@@ -155,6 +159,7 @@ admin.MapPost("/jobs/batch", (BatchJob req) => {
 });
 admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
+agent.MapPost("/admin-pin/verify",(HttpContext ctx,string id,AdminPinAttempt req)=>store.Auth(id,Bearer(ctx))?store.VerifyPin(id,req.Pin):Results.Unauthorized());
 var guestSupport=new GuestSupport(dataDir);
 guestSupport.Map(admin,agent,store,signals,Bearer);
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await guestSupport.Run(app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("guest knowledge refresh stopped");}});});
@@ -162,7 +167,7 @@ agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Aut
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
     if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null))) return Results.BadRequest();
-    return Results.Ok(new PollResponse(store.Poll(id, req.Snapshot, false, pause:releases.Target(id)?.State=="applying"), releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id)));
+    return Results.Ok(new PollResponse(store.Poll(id, req.Snapshot, false, pause:releases.Target(id)?.State=="applying"), releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id),store.PinStatus(id,req.AdminSession)));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():Results.Ok(software.Read(id,vendorCatalog.View())));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());
@@ -222,9 +227,10 @@ static class Secrets {
 }
 record EnrollmentRow(string Machine,string Name,string Club);
 record EnrollmentCreated(string Machine,string Name,string Club,string Id,string Token,string ServiceToken);
-record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false);
+record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, PinVerifier? AdminPin = null);
 sealed class Store {
     readonly object gate = new(); readonly Database database; readonly List<AgentRecord> records;
+    readonly Dictionary<string,PinGrant> pinGrants=new(StringComparer.Ordinal);
     public Action? Changed {get;set;}
     public Action<string,bool>? Queued {get;set;}
     static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices);
@@ -234,7 +240,7 @@ sealed class Store {
     static AgentRecord Copy(AgentRecord a)=>a with{Jobs=new List<Job>(a.Jobs)};
     AgentRecord ExpiredCopy(AgentRecord a){if(!a.Jobs.Any(j=>j.State is "queued" or "delivered"))return a;var copy=Copy(a);if(Expire(copy)){Save(copy);return copy;}return a;}
     void SaveMany(IEnumerable<AgentRecord> changed){using var c=database.Open();using var t=c.BeginTransaction();foreach(var a in changed)Database.Put(c,t,"agents",a.Id,Database.Json(a));t.Commit();}
-    public AgentView[] Views() { lock(gate) { for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]); return records.Select(a=>new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45), ServiceOnline(a), a.ServiceLastSeen, a.ServiceVersion, ServiceOnline(a)&&a.AutomationReady,ServiceOnline(a)&&a.FirmwareRestartReady,ServiceOnline(a)&&a.FixesReady,ServiceOnline(a)&&a.ApexNetworkReady,ServiceOnline(a)&&a.ZapretStageReady,ServiceOnline(a)&&a.WarpFallbackReady)).ToArray(); } }
+    public AgentView[] Views() { lock(gate) { for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]); return records.Select(a=>new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45), ServiceOnline(a), a.ServiceLastSeen, a.ServiceVersion, ServiceOnline(a)&&a.AutomationReady,ServiceOnline(a)&&a.FirmwareRestartReady,ServiceOnline(a)&&a.FixesReady,ServiceOnline(a)&&a.ApexNetworkReady,ServiceOnline(a)&&a.ZapretStageReady,ServiceOnline(a)&&a.WarpFallbackReady,a.AdminPin!=null)).ToArray(); } }
     public object Create(RegisterAgent r) { lock(gate) { var id=Guid.NewGuid().ToString("N"); var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var created=new AgentRecord(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken)); Save(created); records.Add(created); return new { id, token, serviceToken }; } }
     public EnrollmentCreated[] CreateBatch(EnrollmentRow[] rows) { lock(gate) {
         var names=new HashSet<(string,string)>();
@@ -253,10 +259,27 @@ sealed class Store {
     public bool Auth(string id,string token,bool service=false) { lock(gate) return records.Find(a=>a.Id==id) is {} a && (service?a.ServiceTokenHash:a.TokenHash) is {} hash && Secrets.Match(token,hash); }
     static bool ServiceOnline(AgentRecord a) => a.ServiceLastSeen is {} t && DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45);
     public Job? JobStatus(string id,string job,string club){lock(gate){var a=records.Find(x=>x.Id==id&&string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase));return a==null?null:ExpiredCopy(a).Jobs.FirstOrDefault(j=>j.Id==job);}}
+    public bool SetPins(string[] ids,string pin){
+        var unique=ids.Distinct(StringComparer.Ordinal).ToArray();
+        // Independent random salts, even when administrators select a shared PIN for several PCs.
+        lock(gate){if(unique.Any(id=>!records.Any(a=>a.Id==id)))return false;}
+        var verifiers=unique.ToDictionary(id=>id,_=>AdminPins.Create(pin),StringComparer.Ordinal);
+        lock(gate){if(unique.Any(id=>!records.Any(a=>a.Id==id)))return false;var updates=unique.Select(id=>records.First(a=>a.Id==id) with{AdminPin=verifiers[id]}).ToArray();SaveMany(updates);foreach(var a in updates){records[records.FindIndex(x=>x.Id==a.Id)]=a;pinGrants.Remove(a.Id);}Changed?.Invoke();return true;}
+    }
+    public IResult VerifyPin(string id,string? pin){lock(gate){
+        var a=records.Find(x=>x.Id==id);if(a?.AdminPin is not {} v)return Results.StatusCode(403);
+        var now=DateTimeOffset.UtcNow;if(v.BlockedUntil is {} until&&until>now)return Results.StatusCode(429);
+        if(!AdminPins.Valid(pin)||!AdminPins.Verify(pin!,v)){
+            var count=v.BlockedUntil!=null?1:v.Failures+1;Save(a with{AdminPin=v with{Failures=count,BlockedUntil=count>=5?now.AddMinutes(5):null}});return Results.StatusCode(count>=5?429:403);
+        }
+        if(v.Failures!=0||v.BlockedUntil!=null)Save(a with{AdminPin=v with{Failures=0,BlockedUntil=null}});
+        var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var expires=now.AddMinutes(5);pinGrants[id]=new(AdminPins.Hash(token),expires);return Results.Ok(new AdminPinGrant(token,expires));
+    }}
+    public AdminPinStatus PinStatus(string id,string? token){lock(gate){var configured=records.Any(a=>a.Id==id&&a.AdminPin!=null);if(!configured||!AdminPins.ValidSession(token)||!pinGrants.TryGetValue(id,out var grant))return new(configured,false);if(grant.ExpiresAt<=DateTimeOffset.UtcNow){pinGrants.Remove(id);return new(configured,false);}return new(true,CryptographicOperations.FixedTimeEquals(Convert.FromHexString(grant.Hash),Convert.FromHexString(AdminPins.Hash(token!))));}}
     public string? ClubOf(string id){lock(gate)return records.Find(x=>x.Id==id)?.Club;}
     public string? ActiveInstall(string id,string jobId){lock(gate){var a=records.Find(x=>x.Id==id);return a?.Jobs.FirstOrDefault(j=>j.Id==jobId&&j.State=="delivered"&&CentralAssets.KindValid(j.Kind))?.Kind;}}
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}
-    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));t.Commit();}records.RemoveAll(a=>a.Id==id);removed?.Invoke();return true; } }
+    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
     public object[] Batch(BatchJob req) { lock(gate) { return req.AgentIds.Distinct().Select(id => {
         var a=records.Find(x=>x.Id==id);
         object Status(string status)=>new {id,status,jobId=(string?)null};
