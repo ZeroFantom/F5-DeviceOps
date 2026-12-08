@@ -30,6 +30,15 @@ try:
             if path.endswith('/api/openapi.json'): return route.fulfill(json=spec)
             k=path.split('/api/v1/admin/',1)[-1]
             if route.request.headers.get('authorization')!='Bearer demo':return route.fulfill(status=401)
+            if k=='station-groups' and route.request.method=='POST':
+                body=route.request.post_data_json
+                if body['revision']!=data[k]['revision']:return route.fulfill(status=409,json={'error':'revision'})
+                data[k]={'revision':body['revision']+1,'groups':body['groups']}
+                return route.fulfill(json=data[k])
+            if k=='jobs/batch' and route.request.method=='POST':
+                body=route.request.post_data_json
+                data['lastBatch']=body
+                return route.fulfill(json=[{'id':i,'status':'queued'} for i in body['agentIds']])
             if k in data:return route.fulfill(json=data[k])
             return route.fulfill(status=404)
         page.route('**/api/**',api)
@@ -62,6 +71,45 @@ try:
         page.locator('#tgList').get_by_text('@test_bot',exact=True).wait_for()
         assert page.locator('#tgList .tg-connection-title').count()==1
         assert page.locator('#tgClub').get_attribute('readonly') is not None
+        # Registered stations in two clubs; group only the first two.
+        from datetime import datetime,timezone
+        now=datetime.now(timezone.utc).isoformat()
+        data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test' if i<3 else 'Other','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
+        page.locator('#navFleet').click()
+        page.locator('#refresh').click()
+        page.wait_for_function("document.getElementById('total').textContent==='3'")
+        page.locator('#groupCreate').click()
+        page.locator('#groupName').fill('VIP')
+        page.locator('#groupClub').select_option('Test')
+        page.locator('#groupMemberAll').click()
+        assert page.locator('#groupMemberCount').inner_text()=='Выбрано: 2 / 100'
+        page.locator('#groupSave').click()
+        page.locator('#groupDialog').wait_for(state='hidden')
+        page.locator('#groupList').get_by_text('VIP',exact=True).wait_for()
+        assert len(data['station-groups']['groups'][0]['agentIds'])==2
+        page.locator('#groupList').get_by_role('button',name='Цвет мыши',exact=True).click()
+        assert page.locator('#picked').inner_text()=='2 ПК'
+        assert page.locator('#operation').input_value()=='rgb-mouse'
+        page.locator('#rgb').fill('#112233')
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#runBatch').click()
+        page.wait_for_function("document.getElementById('batchResult').textContent.includes('В очереди')")
+        assert data['lastBatch']['agentIds']==[f'{i:032x}' for i in (1,2)]
+        assert data['lastBatch']['color']=='#112233'
+        page.locator('#navNetwork').click()
+        assert page.locator('#fleetTopology .pc-group').filter(has_text='VIP').locator('[data-pc]').count()==2
+        page.locator('#fleetTopology').get_by_role('button',name='Выбрать группу',exact=True).click()
+        assert page.locator('#picked').inner_text()=='2 ПК'
+        page.locator('#groupList').get_by_role('button',name='Изменить',exact=True).click()
+        page.locator('#groupName').fill('VIP 2')
+        page.locator('#groupSave').click()
+        page.locator('#groupDialog').wait_for(state='hidden')
+        page.locator('#groupList').get_by_text('VIP 2',exact=True).wait_for()
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#groupList').get_by_role('button',name='Удалить',exact=True).click()
+        page.locator('#groupList').get_by_text('Групп пока нет.',exact=False).wait_for()
+        assert data['station-groups']['groups']==[] and len(data['agents'])==3
+
         page.locator('#navReleases').click();page.locator('#releaseChoose').click()
         page.locator('#stationPanel').wait_for()
         assert page.url.endswith('#stations')
