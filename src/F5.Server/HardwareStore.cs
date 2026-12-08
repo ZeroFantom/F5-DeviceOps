@@ -15,7 +15,34 @@ sealed class HardwareStore(Database database) {
         &&(s.Processes==null||(s.Processes.Length<=256&&s.Processes.All(x=>x!=null&&Text(x.Name)&&x.Count is >0 and <=10000)));
     static void CheckId(string id){if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException("Invalid ID");}
     internal static StationInventory? Inventory(AgentView a)=>a.Snapshot is {} s?new(s.InventoryAt,s.Devices,s.Displays??[],a.Online,s.InventoryError):null;
-    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,DateTimeOffset.UtcNow,a.Jobs)};}
+    static string BaselineKey(string id)=>"peripheral-baseline:"+id;
+    static readonly HashSet<string> TrackedClasses=new(StringComparer.OrdinalIgnoreCase){"Keyboard","Mouse","Monitor","Display","AudioEndpoint"};
+    static PeripheralModel[]? Models(StationInventory? inv,DateTimeOffset now){
+        if(inv is not {Online:true,Error:null,At:{ } at}||at>now.AddMinutes(1)||now-at>TimeSpan.FromMinutes(15)||inv.Devices.Length>=500)return null;
+        var models=inv.Devices.Where(d=>TrackedClasses.Contains(d.Class)&&!string.IsNullOrWhiteSpace(d.Name)).Select(d=>new PeripheralModel(d.Class.Trim().ToUpperInvariant(),d.Name.Trim())).DistinctBy(d=>(d.Class,d.Name.ToUpperInvariant())).OrderBy(d=>d.Class,StringComparer.Ordinal).ThenBy(d=>d.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+        return models.Length==0?null:models;
+    }
+    static string ModelKey(PeripheralModel m)=>m.Class+"\u001f"+m.Name.ToUpperInvariant();
+    PeripheralComparison Compare(string id,StationInventory? inv,DateTimeOffset now){
+        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",BaselineKey(id)));
+        var baseline=cmd.ExecuteScalar() is string json?Database.Decode<PeripheralBaseline>(json):null;
+        if(baseline==null)return new("not-configured",null,inv?.At,[],[],[]);
+        var current=Models(inv,now);
+        if(current==null)return new("unknown",baseline.CapturedAt,inv?.At,baseline.Models,[],[]);
+        var expected=baseline.Models.Select(ModelKey).ToHashSet(StringComparer.Ordinal);
+        var actual=current.Select(ModelKey).ToHashSet(StringComparer.Ordinal);
+        var missing=baseline.Models.Where(m=>!actual.Contains(ModelKey(m))).ToArray();
+        var added=current.Where(m=>!expected.Contains(ModelKey(m))).ToArray();
+        return new(missing.Length+added.Length==0?"match":"changed",baseline.CapturedAt,inv?.At,baseline.Models,missing,added);
+    }
+    public bool CapturePeripheralBaseline(AgentView a,DateTimeOffset expected){
+        var now=DateTimeOffset.UtcNow;var inv=Inventory(a);var models=Models(inv,now);
+        if(models==null||inv?.At!=expected)return false;
+        using var c=database.Open();using var t=c.BeginTransaction();
+        using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",a.Id)))if(check.ExecuteScalar()==null)return false;
+        Database.Put(c,t,"settings",BaselineKey(a.Id),Database.Json(new PeripheralBaseline(now,expected,models)));t.Commit();return true;
+    }
+    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now)};}
     internal AgentView[] WithHealth(AgentView[] agents){
         if(agents.Length==0)return agents;
         var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;

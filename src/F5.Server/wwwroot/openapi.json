@@ -1091,6 +1091,14 @@
         }
       }
     },
+    "/api/v1/admin/agents/{id}/hardware/peripheral-baseline": {
+      "post": {
+        "summary": "Подтвердить текущий состав периферии как эталон",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["confirm","inventoryAt"],"properties":{"confirm":{"type":"boolean","enum":[true]},"inventoryAt":{"type":"string","format":"date-time"}}}}}},
+        "responses":{"204":{"description":"Эталон сохранён"},"400":{"description":"Нет подтверждения"},"401":{"description":"Требуется авторизация"},"404":{"description":"ПК не найден"},"409":{"description":"Снимок изменился или недоступен"}}
+      }
+    },
     "/api/v1/admin/agents/{id}/hardware": {
       "get": {
         "summary": "Последнее измерение и история оборудования за 24 часа",
