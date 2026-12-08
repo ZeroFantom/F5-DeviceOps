@@ -53,8 +53,8 @@
  function reset(id){const s=states.get(id);if(s){s.page=0;s.refresh();}}
  function init(){
   const cards=new Set(['rows','lanRows','storageRows','eventRows','softwareRows','launcherRows','gameRows','processRows']);
-  for(const id of ['rows','pcMap','lanRows','lanApprovals','eventRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','endpoints','tgEmployeeRows','softwareRows','launcherRows','gameRows','processRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks'])paginate(id,{size:25,cards:cards.has(id)});
-  for(const [id,target] of [['club','rows'],['search','rows'],['healthSort','rows'],['equipmentFilter','fleetEquipmentRows'],['lanFilter','lanRows'],['lanTransport','lanRows'],['lanShowOther','lanRows'],['eventPc','eventRows'],['storageClub','storageRows'],['apiSearch','endpoints'],['apiVerb','endpoints']]){
+  for(const id of ['rows','pcMap','groupList','lanRows','lanApprovals','eventRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','endpoints','tgEmployeeRows','softwareRows','launcherRows','gameRows','processRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks'])paginate(id,{size:25,cards:cards.has(id)});
+  for(const [id,target] of [['club','rows'],['groupFilter','rows'],['search','rows'],['healthSort','rows'],['equipmentFilter','fleetEquipmentRows'],['lanFilter','lanRows'],['lanTransport','lanRows'],['lanShowOther','lanRows'],['eventPc','eventRows'],['storageClub','storageRows'],['apiSearch','endpoints'],['apiVerb','endpoints']]){
    const control=document.getElementById(id);if(control)for(const ev of ['input','change'])control.addEventListener(ev,()=>{reset(target);if(target==='rows')reset('pcMap');});
   }
  }
@@ -69,15 +69,23 @@
   const legend=make('div',null,'donut-legend');for(const x of data){const line=make('div'),dot=make('i'),name=make('span',x.label),value=make('strong',String(x.value));dot.style.background=x.color;line.append(dot,name,value);legend.append(line);}
   wrap.append(chart,legend);root.append(heading,wrap);
  }
- function topology(id,agents,choose){
+ function topology(id,agents,choose,stationGroups=[],chooseGroup=()=>{},tile){
   const root=document.getElementById(id);if(!root)return;
-  const groups=new Map();for(const a of agents){const g=groups.get(a.club)||{club:a.club,total:0,connected:0};g.total++;if(a.online||a.serviceOnline)g.connected++;groups.set(a.club,g);}
-  const rows=[...groups.values()].sort((a,b)=>a.club.localeCompare(b.club,'ru')),signature=JSON.stringify(rows);
+  const clubs=new Map();for(const a of agents){if(!clubs.has(a.club))clubs.set(a.club,[]);clubs.get(a.club).push(a);}
+  const rows=[...clubs.entries()].sort((a,b)=>a[0].localeCompare(b[0],'ru')),signature=JSON.stringify([agents.map(a=>[a.id,a.name,a.club,a.online,a.serviceOnline,a.health?.state,a.jobs?.at(-1)?.state]),stationGroups]);
   if(root.dataset.signature===signature)return;root.dataset.signature=signature;root.replaceChildren();
   if(!rows.length){root.append(make('p','Нет зарегистрированных станций.'));return;}
-  const surface=make('div',null,'logical-graph-surface'),height=Math.max(190,rows.length*82+32);surface.style.height=height+'px';const edges=svg('svg',{viewBox:'0 0 640 '+height,width:640,height,'aria-hidden':true,class:'logical-edges'});
-  const mid=height/2,server=make('div',null,'logical-node logical-server');server.style.top=(mid-31)+'px';server.append(make('strong','F5 Server'),make('small',agents.length+' зарегистрировано'));surface.append(edges,server);
-  for(const [i,g] of rows.entries()){const y=16+i*82+31;edges.append(svg('path',{d:'M 212 '+mid+' C 290 '+mid+' 290 '+y+' 380 '+y,fill:'none',stroke:g.connected?'#70cdb3':'#778296','stroke-width':2,'stroke-dasharray':g.connected?'none':'6 5'}));const node=make('button',null,'logical-node logical-club');node.type='button';node.style.top=(y-31)+'px';node.append(make('strong',g.club),make('small',g.connected+' / '+g.total+' на связи'));node.title='Открыть станции клуба '+g.club;node.onclick=()=>choose(g.club);surface.append(node);}
+  const surface=make('div',null,'grouped-topology'),server=make('div',null,'topology-hub'),branches=make('div',null,'topology-branches');
+  server.append(make('strong','F5 Server'),make('small',agents.length+' зарегистрировано'));surface.append(server,branches);
+  for(const [club,members] of rows){
+   const connected=members.filter(a=>a.online||a.serviceOnline).length,node=make('section',null,'topology-club'),edge=svg('svg',{viewBox:'0 0 62 50',class:'topology-curve','aria-hidden':true'});
+   edge.append(svg('path',{d:'M 0 25 C 25 25 37 25 62 25',fill:'none',stroke:connected?'#70cdb3':'#778296','stroke-width':2,'stroke-dasharray':connected?'none':'6 5'}));node.append(edge);
+   const header=make('div',null,'toolbar'),info=make('div');info.append(make('strong',club),make('small',connected+' / '+members.length+' на связи'));const open=make('button','Открыть клуб','secondary');open.type='button';open.onclick=()=>choose(club);header.append(info,open);node.append(header);
+   const groups=stationGroups.filter(g=>g.club===club).map(g=>({g,pcs:members.filter(a=>g.agentIds.includes(a.id))})).filter(x=>x.pcs.length);
+   const used=new Set(groups.flatMap(x=>x.pcs.map(a=>a.id))),rest=members.filter(a=>!used.has(a.id));if(rest.length)groups.push({g:null,pcs:rest});
+   for(const {g,pcs} of groups){const box=make('section',null,'pc-group'),head=make('div',null,'toolbar'),label=make('div');label.append(make('strong',g?.name||'Без группы'),make('small',pcs.filter(a=>a.online||a.serviceOnline).length+' / '+pcs.length+' на связи'));head.append(label);if(g){const pick=make('button','Выбрать группу','secondary');pick.type='button';pick.onclick=()=>chooseGroup(g.id);head.append(pick);}const grid=make('div',null,'pc-group-grid');for(const a of pcs)grid.append(tile?tile(a):make('span',a.name,'pc-tile'));box.append(head,grid);node.append(box);}
+   branches.append(node);
+  }
   root.append(surface);
  }
  global.F5Visuals={smoothPath,segments,paginate,reset,init,donut,topology};
