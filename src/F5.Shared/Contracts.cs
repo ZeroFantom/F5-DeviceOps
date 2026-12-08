@@ -4,6 +4,7 @@ public record Snapshot(string Machine, string Os, Device[] Devices, string? Inve
 public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null);
 public record AdminPinSet(string[] AgentIds, string Pin);
 public record AdminPinAttempt(string Pin);
+public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
 public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null);

@@ -101,6 +101,8 @@ jobs:
             if (-not $ready) { throw 'Server did not start' }
             node tests/fixes_api.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Independent fixes API smoke failed' }
+            node tests/admin_pin.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Administrator PIN API test failed' }
             ./scripts/Smoke.ps1
             node tests/realtime_server.mjs
             if ($LASTEXITCODE -ne 0) { throw "Realtime smoke failed" }
