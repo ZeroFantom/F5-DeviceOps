@@ -92,7 +92,7 @@ jobs:
           from pathlib import Path
           import hashlib, re
           base = 'F5-DeviceOps-1.0.0-win-x64'
-          expected = {base + suffix for suffix in ('-Setup.exe', '-Updater.exe', '-Server.exe', '-portable.zip')}
+          expected = {base + suffix for suffix in ('-Setup.exe', '-Updater.exe', '-Server.exe')}
           files = {p.name for p in Path('.').iterdir()}
           assert files == expected | {'SHA256SUMS.txt'}, 'Unexpected artifact contents'
           hashes = {}
@@ -106,7 +106,7 @@ jobs:
               assert p.is_file() and not p.is_symlink() and p.stat().st_size > 0
               with p.open('rb') as f:
                   assert hashlib.file_digest(f, 'sha256').hexdigest() == digest, 'Checksum mismatch: ' + name
-          print('Verified four release assets and SHA256SUMS.txt')
+          print('Verified three release assets and SHA256SUMS.txt')
           PY
       - name: Publish preliminary release
         if: steps.existing.outputs.skip == 'false'
@@ -127,7 +127,6 @@ jobs:
           - Server.exe — административный сервер.
           - Updater.exe — первичная установка игровой станции.
           - Setup.exe — полный комплект.
-          - portable.zip — портативная сборка.
           - SHA256SUMS.txt — контрольные суммы.
           EOF
           printf '\nПроверенный коммит: `%s`. CI: https://github.com/%s/actions/runs/%s\n' "$SOURCE_SHA" "$GH_REPO" "$RUN_ID" >> "$RUNNER_TEMP/notes.md"
@@ -135,6 +134,6 @@ jobs:
             F5-DeviceOps-1.0.0-win-x64-Setup.exe \
             F5-DeviceOps-1.0.0-win-x64-Updater.exe \
             F5-DeviceOps-1.0.0-win-x64-Server.exe \
-            F5-DeviceOps-1.0.0-win-x64-portable.zip SHA256SUMS.txt \
+            SHA256SUMS.txt \
             --target "$SOURCE_SHA" --title "F5 DeviceOps 1.0.0 RC 1" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false

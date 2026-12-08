@@ -59,8 +59,7 @@ function Test-StandaloneServer {
     }
 }
 try {
-    [IO.Compression.ZipFile]::ExtractToDirectory($zip,(Join-Path $logs 'portable'))
-    Check-Tree (Join-Path $logs 'portable')
+    if(Test-Path -LiteralPath $zip){throw 'Portable archive must not be published'}
     $p = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\install.log`"") -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }
     Check-Tree $kit
@@ -87,12 +86,12 @@ try {
     foreach($name in @('agent','service','updater','F5.Agent.exe','F5.Service.exe','F5.Updater.exe')){if(Test-Path (Join-Path $serverDir $name)){throw "Unexpected client component in standalone server: $name"}}
     if(Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue){throw 'Unexpected service registration'}
     Test-StandaloneServer
-    foreach($file in @($exe,$zip,$bootstrap,$serverExe)){
+    foreach($file in @($exe,$bootstrap,$serverExe)){
         $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
         $line="$hash  $([IO.Path]::GetFileName($file))"
         if($line -notin @(Get-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt'))){throw "Missing checksum: $file"}
     }
-    Write-Host 'PASS: full kit, portable ZIP, client bootstrap and standalone server; independent web startup and SHA-256 verified'
+    Write-Host 'PASS: full kit, client bootstrap and standalone server; independent web startup and SHA-256 verified'
 } finally {
     $serverUninstaller=Join-Path $serverDir 'unins000.exe'
     if(Test-Path $serverUninstaller -PathType Leaf){

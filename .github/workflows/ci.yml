@@ -159,7 +159,7 @@ jobs:
             choco install innosetup --version=6.4.3 --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
           }
-      - name: Validate binaries and build installer / portable ZIP
+      - name: Validate binaries and build three EXE installers
         shell: pwsh
         run: ./scripts/Package-Windows.ps1
       - name: Test installation and removal on clean Windows runner

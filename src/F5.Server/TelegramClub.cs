@@ -70,7 +70,7 @@ sealed class TelegramClub
     public async Task<object> Configure(Setup req,CancellationToken ct){
         if(string.IsNullOrWhiteSpace(req.Club)||req.Club.Length>80||req.UserIds is null||req.UserIds.Length>100||req.UserIds.Any(x=>x<=0||x>4503599627370495)||!Uri.TryCreate(req.BaseUrl,UriKind.Absolute,out var origin)||origin.Scheme!="https"||origin.IsLoopback||origin.UserInfo!=""||origin.AbsolutePath!="/"||origin.Query!=""||origin.Fragment!="")throw new InvalidDataException("Нужны клуб, доступный HTTPS-адрес без пути и до 100 Telegram ID.");
         await writes.WaitAsync(ct);try{
-            Saved? old;lock(gate)old=records.FirstOrDefault(x=>x.Club.Equals(req.Club.Trim(),StringComparison.OrdinalIgnoreCase));
+            Saved? old;lock(gate){if(records.Length>1)throw new InvalidDataException("Сохранено несколько старых подключений: сначала отключите лишние.");old=records.SingleOrDefault();if(old!=null&&!old.Club.Equals(req.Club.Trim(),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("На сервере уже подключён бот. Отключите его перед сменой клуба.");}
             var token=string.IsNullOrWhiteSpace(req.Token)&&old!=null?protector.Unprotect(old.TokenCipher):req.Token?.Trim();
             if(token==null||!Regex.IsMatch(token,@"\A[0-9]{5,20}:[A-Za-z0-9_-]{20,100}\z"))throw new InvalidDataException("Некорректный токен BotFather.");
             var me=await Call(token,"getMe",new{},ct);var botId=me.GetProperty("id").GetInt64();var username=me.GetProperty("username").GetString()??"";
@@ -83,7 +83,7 @@ sealed class TelegramClub
             if(users.Length>100)throw new InvalidDataException("Не более 100 сотрудников.");
             await Call(token,"setChatMenuButton",new{menu_button=new{type="web_app",text="F5 Control",web_app=new{url}}},ct);
             var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),origin.GetLeftPart(UriPartial.Authority),users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null);
-            Save(records.Where(x=>x.Id!=id).Append(saved).ToArray());return View(saved);
+            Save([saved]);return View(saved);
         }finally{writes.Release();}
     }
     public async Task<object?> SetEmployees(string id,Employee[] rows,CancellationToken ct){

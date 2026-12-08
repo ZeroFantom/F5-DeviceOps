@@ -1,4 +1,4 @@
-# Engineering/CI only. Operators receive the graphical EXE or portable ZIP.
+# Engineering/CI only. Operators receive the graphical EXE installers.
 param([switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -55,7 +55,6 @@ $exe = Join-Path $dist "$base-Setup.exe"
 $bootstrap = Join-Path $dist "$base-Updater.exe"
 $server = Join-Path $dist "$base-Server.exe"
 foreach ($path in @($zip,$exe,$bootstrap,$server,(Join-Path $dist 'SHA256SUMS.txt'))) { if (Test-Path $path) { Remove-Item -LiteralPath $path -Force } }
-[IO.Compression.ZipFile]::CreateFromDirectory($out,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
 $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($command) { $iscc = $command.Source } else { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
 if (-not (Test-Path $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found' }
@@ -68,5 +67,5 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $server -PathType Leaf)) { throw 'St
 foreach ($path in @($exe,$bootstrap,$server)) {
     if ((Get-Item -LiteralPath $path).Length -le 0) { throw "Empty installer: $path" }
 }
-@($zip,$exe,$bootstrap,$server) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+@($exe,$bootstrap,$server) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
 Write-Host "Release artifacts ready in $dist (unsigned EXE, verify provenance)."
