@@ -112,6 +112,8 @@ admin.MapPost("/scenarios", (RecordedScenario req) => {try{assets.Publish(req);r
 admin.MapDelete("/scenarios/{kind}/{sha}", (string kind,string sha) => {try{return assets.Delete(kind,sha)?Results.NoContent():Results.NotFound();}catch(InvalidDataException){return Results.BadRequest();}});
 admin.MapGet("/agents", () => store.Views());
 admin.MapGet("/lan", () => discovery.View());
+admin.MapPost("/lan/scan",()=>discovery.RequestScan()?Results.Accepted():Results.Conflict(new{error="Обнаружение LAN отключено на сервере."}));
+admin.MapPost("/lan/approvals/batch",(ApproveHostBatch req)=>{try{return Results.Ok(discovery.ApproveBatch(req));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 RemoteDeployment.Map(admin,new RemoteDeployment(dataDir,discovery,store,operations,events));
 admin.MapPost("/lan/approvals", (ApproveHost req) => {try{return Results.Ok(discovery.Approve(req));}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/lan/approvals/{id}", (string id)=>discovery.Revoke(id)?Results.NoContent():Results.NotFound());
