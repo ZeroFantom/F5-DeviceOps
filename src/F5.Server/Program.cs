@@ -7,7 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
-if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();return;}
 if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
@@ -129,7 +129,7 @@ admin.MapDelete("/lan/approvals/{id}", (string id)=>discovery.Revoke(id)?Results
 admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
-admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View())):Results.NotFound());
+admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
 admin.MapGet("/software/baselines", ()=>software.Baselines());
 admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
@@ -198,7 +198,7 @@ app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await g
 agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():events.Append(id,"agent",batch)?Results.NoContent():Results.BadRequest());
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
-    if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null || d.Name.Length>512 || d.Class.Length>128 || d.Status.Length>128) || s.Displays is {Length:>16} || s.Displays?.Any(d=>d==null||d.Name==null||d.Name.Length>256||d.Code?.Length>128||d.Width is <1 or >32768||d.Height is <1 or >32768||d.Hertz is <2 or >1000)==true || s.InventoryAt>DateTimeOffset.UtcNow.AddMinutes(2))) return Results.BadRequest();
+    if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null || d.Name.Length>512 || d.Class.Length>128 || d.Status.Length>128) || s.Displays is {Length:>16} || s.Displays?.Any(d=>d==null||d.Name==null||d.Name.Length>256||d.Code?.Length>128||d.Width is <1 or >32768||d.Height is <1 or >32768||d.Hertz is <2 or >1000)==true || s.InventoryAt>DateTimeOffset.UtcNow.AddMinutes(2)||!RgbControllers.Valid(s.Rgb,DateTimeOffset.UtcNow))) return Results.BadRequest();
     var pause=releases.Target(id)?.State=="applying";Job? job=null;
     if(!store.AgentWrite(id,Bearer(ctx),()=>{
         job=store.Poll(id,req.Snapshot,false,pause:pause,adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools);
@@ -206,8 +206,8 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     }))return Results.Unauthorized();
     return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id)));
 });
-agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View())));
-agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View())));
+agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
+agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());
 agent.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId, JobResult req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
@@ -272,7 +272,7 @@ sealed class Store {
     readonly Dictionary<string,PinGrant> pinGrants=new(StringComparer.Ordinal);
     public Action? Changed {get;set;}
     public Action<string,bool>? Queued {get;set;}
-    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&a.GameRecoveryReady==b.GameRecoveryReady&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
+    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&a.GameRecoveryReady==b.GameRecoveryReady&&a.Rgb?.At==b.Rgb?.At&&(a.Rgb?.Processes??[]).SequenceEqual(b.Rgb?.Processes??[])&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
     public string OnlineSignature(){lock(gate){var now=DateTimeOffset.UtcNow;return string.Join(";",records.Select(a=>a.Id+":"+(a.LastSeen is {} t&&now-t<TimeSpan.FromSeconds(45)?"1":"0")+(ServiceOnline(a)?"1":"0")));}}
     public Store(Database database) { this.database=database; using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM agents ORDER BY rowid");using var r=cmd.ExecuteReader();records=[];while(r.Read())records.Add(Database.Decode<AgentRecord>(r.GetString(0))); }
     void Save(AgentRecord a){SaveMany([a]);var i=records.FindIndex(x=>x.Id==a.Id);if(i>=0)records[i]=a;}
@@ -317,6 +317,7 @@ sealed class Store {
     public AdminPinStatus PinStatus(string id,string? token){lock(gate){var configured=records.Any(a=>a.Id==id&&a.AdminPin!=null);if(!configured||!AdminPins.ValidSession(token)||!pinGrants.TryGetValue(id,out var grant))return new(configured,false);if(grant.ExpiresAt<=DateTimeOffset.UtcNow){pinGrants.Remove(id);return new(configured,false);}return new(true,CryptographicOperations.FixedTimeEquals(Convert.FromHexString(grant.Hash),Convert.FromHexString(AdminPins.Hash(token!))));}}
     public string? ClubOf(string id){lock(gate)return records.Find(x=>x.Id==id)?.Club;}
     public string? ActiveInstall(string id,string jobId){lock(gate){var a=records.Find(x=>x.Id==id);return a?.Jobs.FirstOrDefault(j=>j.Id==jobId&&j.State=="delivered"&&CentralAssets.KindValid(j.Kind))?.Kind;}}
+    internal Snapshot? RgbSnapshot(string id){lock(gate){var a=records.Find(x=>x.Id==id);return a?.LastSeen is {} t&&DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45)?a.Snapshot:null;}}
     internal (StationInventory? Inventory,Job[] Jobs) HealthContext(string id){lock(gate){var a=records.Find(a=>a.Id==id);if(a==null)return (null,[]);var s=a.Snapshot;return (s==null?null:new(s.InventoryAt,s.Devices,s.Displays??[],a.LastSeen is {} t&&DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45),s.InventoryError),a.Jobs.ToArray());}}
     public bool AgentWrite(string id,string token,Action action){lock(gate){if(!Auth(id,token))return false;action();return true;}}
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}

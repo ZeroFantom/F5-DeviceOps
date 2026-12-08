@@ -1,0 +1,43 @@
+using System.Diagnostics;
+using System.Net.Http.Json;
+using System.Text.Json;
+using F5.Shared;
+namespace F5.AgentInternal;
+internal static class RgbLocal {
+    static readonly Dictionary<string,string[]> Names=new(){
+        ["ghub"]=["lghub","lghub_agent"],["msi"]=["MSI Center","MSI.CentralServer","Mystic_Light_Service"],["signalrgb"]=["SignalRgb","SignalRgbLauncher"],["fury-ctrl"]=["FURY CTRL","Kingston FURY CTRL","FURYCTRL"],["openrgb"]=["OpenRGB"]};
+    internal static RgbWatch Observe(){
+        using var self=Process.GetCurrentProcess();int session=self.SessionId;
+        return new(DateTimeOffset.UtcNow,Names.Select(x=>{
+            try{foreach(var name in x.Value){var ps=Process.GetProcessesByName(name);try{if(ps.Any(p=>p.SessionId==session))return new RgbProcess(x.Key,"observed");}finally{foreach(var p in ps)p.Dispose();}}return new RgbProcess(x.Key,"not-observed");}catch{return new RgbProcess(x.Key,"unknown");}
+        }).ToArray());
+    }
+    static bool Seen(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="observed");
+    static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
+    static bool NativeAllowed(RgbWatch w,string key)=>Clear(w,"signalrgb")&&Clear(w,"openrgb")&&(key!="msi"||Clear(w,"fury-ctrl"));
+    internal static Task<string> Native(string key,Func<Task<string>> apply){
+        if(!NativeAllowed(Observe(),key))throw new InvalidOperationException("Возможен конфликт RGB-контроллеров. Проверьте владельца устройств; автоматического переключения нет.");
+        return apply();
+    }
+    static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:16038/api/v1/"),Timeout=TimeSpan.FromSeconds(4),MaxResponseContentBufferSize=65536};
+    static async Task<JsonDocument> Read(HttpResponseMessage response){
+        if(response.StatusCode==System.Net.HttpStatusCode.Forbidden)throw new InvalidOperationException("SignalRGB API: доступ запрещён (проверьте Pro и локальные настройки).");
+        response.EnsureSuccessStatusCode();var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());if(!doc.RootElement.TryGetProperty("status",out var status)||status.GetString()!="ok"){doc.Dispose();throw new InvalidOperationException("SignalRGB API не подтвердил операцию.");}return doc;
+    }
+    internal static async Task<string> Signal(string mode,int value){
+        var watch=Observe();if(!Seen(watch,"signalrgb")||Names.Keys.Where(k=>k!="signalrgb").Any(k=>!Clear(watch,k)))throw new InvalidOperationException("SignalRGB не обнаружен или возможен конфликт с другим контроллером.");
+        if(mode is not ("brightness" or "on" or "off")||value is <0 or >100)throw new InvalidOperationException("Некорректная операция SignalRGB.");
+        using var beforeResponse=await Http.GetAsync("lighting");using var before=await Read(beforeResponse);
+        var attribute=mode=="brightness"?"global_brightness":"enabled";object expected=mode=="brightness"?(object)value:mode=="on";
+        using var patch=new HttpRequestMessage(HttpMethod.Patch,"lighting/"+attribute){Content=JsonContent.Create(new Dictionary<string,object>{{attribute,expected}})};
+        using var response=await Http.SendAsync(patch);using var applied=await Read(response);
+        using var afterResponse=await Http.GetAsync("lighting");using var after=await Read(afterResponse);
+        var actual=after.RootElement.GetProperty("data").GetProperty("attributes").GetProperty(attribute);
+        if(mode=="brightness"?actual.GetInt32()!=value:actual.GetBoolean()!=(mode=="on"))throw new InvalidOperationException("SignalRGB: новое состояние не подтверждено чтением.");
+        return "SignalRGB API подтвердил "+(mode=="brightness"?"яркость "+value+"%":mode=="on"?"включение":"выключение")+" для всех управляемых устройств. Проверьте визуально.";
+    }
+    internal static void SelfTest(){
+        RgbWatch W(string? active)=>new(DateTimeOffset.UtcNow,RgbControllers.Keys.Select(k=>new RgbProcess(k,k==active?"observed":"not-observed")).ToArray());
+        if(!NativeAllowed(W("ghub"),"ghub")||NativeAllowed(W("signalrgb"),"ghub")||NativeAllowed(W("openrgb"),"msi")||NativeAllowed(W("fury-ctrl"),"msi")||!RgbControllers.Valid(W(null),DateTimeOffset.UtcNow))throw new Exception("RGB conflict policy failed");
+    }
+}

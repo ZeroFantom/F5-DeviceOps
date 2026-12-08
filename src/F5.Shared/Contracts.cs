@@ -1,6 +1,6 @@
 namespace F5.Shared;
 public record Device(string Class, string Name, string Status);
-public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false);
+public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false, RgbWatch? Rgb = null);
 public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null, bool PinProtection = false, bool StationTools = false);
 public record AdminPinSet(string[] AgentIds, string Pin);
 public record AdminPinAttempt(string Pin);
@@ -91,4 +91,11 @@ public static class GameRecovery {
         "game-recovery-phasmophobia"=>new("Phasmophobia","https://help.steampowered.com/en/faqs/view/0C48-FCBD-DA71-93EB","Закройте игру. Steam → Свойства Phasmophobia → Установленные файлы → Проверить целостность. Проверьте запуск и подключение."),
         "game-recovery-warzone"=>new("Warzone","https://support.activision.com/content/atvi/support/web/en/warzone-2/articles/warzone-2-pc-troubleshooting.html","Закройте игру. Убедитесь, что установлен пакет Warzone; запустите штатную проверку Steam или Scan and Repair Battle.net. Не отключайте защиту."),
         _=>null};
+}
+
+public record RgbProcess(string Key,string State);
+public record RgbWatch(DateTimeOffset At,RgbProcess[] Processes);
+public static class RgbControllers {
+    public static readonly string[] Keys=["ghub","msi","signalrgb","fury-ctrl","openrgb"];
+    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5;
 }

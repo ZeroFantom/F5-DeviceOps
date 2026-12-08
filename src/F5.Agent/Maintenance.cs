@@ -20,7 +20,7 @@ static class Maintenance {
             JobResult result;
             try {
                 string summary=j.Kind switch {
-                    "rgb-pc"=>Lighting.Msi(j.Color!), "rgb-mouse"=>await Lighting.Mouse(j.Color!),
+                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.FromResult(Lighting.Msi(j.Color!))), "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!)),
                     _=>throw new InvalidOperationException("Неизвестная операция")
                 };
                 result=new("completed",summary);
