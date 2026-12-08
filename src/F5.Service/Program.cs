@@ -44,6 +44,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
             }
         }
         var sshRefresh=RefreshSsh();
+        WebsitePolicyReport? webReport=null;DateTimeOffset webChecked=DateTimeOffset.MinValue;
         Job? active=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;
         while(!stoppingToken.IsCancellationRequested){
             try {
@@ -52,7 +53,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 if(work is {IsCompleted:true}){try{pending=await work;}catch(Exception e){pending=new("failed",e.Message);}work=null;}
                 if(active!=null&&pending!=null){using var r=await Post($"jobs/{active.Id}/result",pending);if(r.StatusCode!=HttpStatusCode.NotFound)r.EnsureSuccessStatusCode();log.LogInformation("Job {JobId}: {State}",active.Id,pending.State);journal.Add("job-"+pending.State,active.Id);active=null;pending=null;Volatile.Write(ref progress,null);}
                 var migrationPaused=File.Exists(Path.Combine(Operations.Root,"migration.json"));
-                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),!migrationPaused&&InteractiveInstall.IsReady(),migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.ApexNetwork.Ready(),ZapretStageReady:true,WarpFallbackReady:F5.Network.WarpFallback.Ready(),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true));resp.EnsureSuccessStatusCode();File.WriteAllText(Path.Combine(Operations.Root,"service-health.json"),JsonSerializer.Serialize(new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow}));var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);
+                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),!migrationPaused&&InteractiveInstall.IsReady(),migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.ApexNetwork.Ready(),ZapretStageReady:true,WarpFallbackReady:F5.Network.WarpFallback.Ready(),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport));resp.EnsureSuccessStatusCode();File.WriteAllText(Path.Combine(Operations.Root,"service-health.json"),JsonSerializer.Serialize(new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow}));var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);
+                if(!migrationPaused&&data?.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
                 if(active==null&&!migrationPaused&&data?.Job is {} j){active=j;journal.Add("job-started",j.Id);Volatile.Write(ref progress,"Подготовка");work=Task.Run(async()=>{var result=await Operations.Run(j,central,message=>{
                     if(Interlocked.Exchange(ref progress,message)==message)return;

@@ -21,4 +21,9 @@ try{
  await call('station-groups','POST',{confirm:true,revision:0,groups:[{id:'a'.repeat(32),name:'Wrong',club:'OTHER',agentIds:[pc.id]}]},400);
 }finally{await call('agents/'+pc.id,'DELETE',undefined,204);}
 assert.equal((await call('server-club')).name,'LAB');
+const rules=await call('website-rules');assert.equal(rules.categories.length,2);assert(rules.categories.every(c=>!c.enabled));
+await call('website-rules','POST',{confirm:true,revision:rules.revision,categories:[{id:'casino',name:'Test',domains:['https://example.com'],enabled:true,agentIds:[]}]},400);
+const saved=await call('website-rules','POST',{confirm:true,revision:rules.revision,categories:rules.categories});assert.equal(saved.revision,rules.revision+1);
+await call('website-rules','POST',{confirm:true,revision:rules.revision,categories:rules.categories},409);
+await call('website-rules','GET',undefined,401,'invalid');
 console.log('PASS: setup required, immutable single club, inherited enrollment, foreign club rejected');

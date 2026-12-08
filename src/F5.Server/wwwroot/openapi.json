@@ -3220,6 +3220,40 @@
           }
         }
       }
+    },
+    "/api/v1/admin/website-rules": {
+      "get": {
+        "summary": "Категории доменов и назначения",
+        "responses": {
+          "200": {
+            "description": "Правила"
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить категории с подтверждением и ревизией",
+        "responses": {
+          "200": {
+            "description": "Сохранено"
+          },
+          "400": {
+            "description": "Ошибка данных"
+          },
+          "409": {
+            "description": "Конфликт ревизии"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/website-rules/status": {
+      "get": {
+        "summary": "Подтверждение применения политик на ПК",
+        "responses": {
+          "200": {
+            "description": "Состояние"
+          }
+        }
+      }
     }
   },
   "components": {

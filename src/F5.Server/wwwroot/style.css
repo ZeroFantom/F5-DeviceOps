@@ -27,6 +27,7 @@ body{background:radial-gradient(ellipse at 86% 0%,#241c34 0%,transparent 34%),va
 #fleet[data-page="hardware"] > [data-page-section="hardware"],
 #fleet[data-page="network"] > [data-page-section="network"],
 #fleet[data-page="deployment"] > [data-page-section="deployment"],
+#fleet[data-page="webrules"] > [data-page-section="webrules"],
 #fleet[data-page="storage"] > [data-page-section="storage"],
 #fleet[data-page="assets"] > [data-page-section="assets"],
 #fleet[data-page="releases"] > [data-page-section="releases"],
@@ -129,3 +130,5 @@ table.table-card-view td[colspan]::before{display:none}
 #serverClubSetup{max-width:680px}#serverClubSetup label{max-width:480px}#serverClubSetup .catalog-choice{margin-bottom:5px}
 
 .setup-wizard{margin:0 0 16px}.setup-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;padding:0;list-style-position:inside}.setup-steps>li{border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0;overflow-wrap:anywhere}.setup-steps>li::marker{color:var(--accent);font-weight:700}.setup-methods{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.setup-steps select{width:100%;min-width:0}
+
+.web-rule-members{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:7px;max-height:210px;overflow:auto}.web-rule-members label{display:flex;align-items:center;gap:8px}.web-rule-members input{width:auto}#webRulesDialog{width:min(640px,95vw);max-height:90vh;overflow:auto}#webRulesList .item button{margin:4px}
