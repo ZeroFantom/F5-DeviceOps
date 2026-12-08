@@ -3,6 +3,12 @@ namespace F5.Shared;
 public sealed record GuestNotice(string Id,string Kind,string Text,DateTimeOffset Expires);
 public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false);
 public sealed record GuestNoticeAck(string Id);
+public sealed record GuestTicketRequest(string Category,bool Confirmed);
+public sealed record GuestTicketState(string Id,string Category,string Status,DateTimeOffset Created,DateTimeOffset Updated);
+public static class GuestTicketCategories {
+    public static bool Valid(string? key)=>key is "general" or "audio" or "peripheral" or "game" or "network";
+    public static string Label(string? key)=>key switch{"audio"=>"Звук / микрофон","peripheral"=>"Периферия","game"=>"Игра / приложение","network"=>"Сеть",_=>"Помощь администратора"};
+}
 public sealed record GuestSource(string Url,string Text,DateTimeOffset Fetched);
 public sealed record GuestKnowledge(GuestSource[] Sources);
 public static class GuestSources {

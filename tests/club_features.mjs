@@ -46,6 +46,19 @@ try{
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
+    const ticketRequest={category:'audio',confirmed:true};
+    await call('agent/'+b.id+'/guest-ticket','POST',b.token,ticketRequest,403);
+    await call('agent/'+a.id+'/guest-ticket','POST',b.token,ticketRequest,401);
+    await call('agent/'+a.id+'/guest-ticket','POST',a.token,{...ticketRequest,confirmed:false},400);
+    await call('agent/'+a.id+'/guest-ticket','POST',a.token,{...ticketRequest,category:'invalid'},400);
+    const ticket=await call('agent/'+a.id+'/guest-ticket','POST',a.token,ticketRequest);
+    assert.equal(ticket.status,'new');assert.equal(ticket.category,'audio');
+    assert.equal((await call('agent/'+a.id+'/guest-ticket','POST',a.token,{category:'game',confirmed:true})).id,ticket.id);
+    await call('admin/guest-tickets','GET',a.token,undefined,401);
+    assert.equal((await call('admin/guest-tickets?status=new'))[0].ticket.id,ticket.id);
+    await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'new',status:'accepted',confirmed:true},204);
+    await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'new',status:'accepted',confirmed:true},409);
+    assert.equal((await call('agent/'+a.id+'/guest-ticket','GET',a.token)).status,'accepted');
     await call('admin/guest-support/ui-automation','POST',a.token,uiPolicy,401);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,confirmed:false},400);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,204);
@@ -121,6 +134,9 @@ try{
     assert.equal(report.traffic[0].downloadBytes,2500000);assert.equal(report.traffic[0].uploadBytes,1250000);assert.equal(report.traffic[0].measuredSeconds,20);
     assert.equal((await call('admin/analytics?id='+b.id)).games.length,0);
     await stop();await start();
+    assert.equal((await call('admin/guest-tickets?status=accepted'))[0].ticket.id,ticket.id);
+    await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'accepted',status:'closed',confirmed:true},204);
+    assert.equal((await call('admin/guest-tickets?status=closed'))[0].ticket.id,ticket.id);
     assert.deepEqual((await call('admin/station-groups')).groups,[group]);
     assert.deepEqual((await call('admin/website-rules')).categories,[rule]);
     assert.equal((await call('admin/website-rules/status')).find(x=>x.id===a.id).state,'pending');
@@ -130,6 +146,7 @@ try{
     const persisted=await call('admin/analytics?days=7');
     assert.deepEqual(persisted.games,report.games);assert.deepEqual(persisted.traffic,report.traffic);
     await call('admin/agents/'+a.id,'DELETE',key,undefined,204);
+    assert.deepEqual(await call('admin/guest-tickets'),[]);
     assert.deepEqual((await call('admin/station-groups')).groups[0].agentIds,[b.id]);
     assert.deepEqual((await call('admin/website-rules')).categories[0].agentIds,[]);
     assert.equal((await call('admin/analytics')).games.length,0);

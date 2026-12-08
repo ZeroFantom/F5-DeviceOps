@@ -34,6 +34,7 @@ body{background:radial-gradient(ellipse at 86% 0%,#241c34 0%,transparent 34%),va
 #fleet[data-page="assets"] > [data-page-section="assets"],
 #fleet[data-page="releases"] > [data-page-section="releases"],
 #fleet[data-page="operations"] > [data-page-section="operations"],
+#fleet[data-page="tickets"] > [data-page-section="tickets"],
 #fleet[data-page="events"] > [data-page-section="events"],
 #fleet[data-page="telegram"] > [data-page-section="telegram"]{display:revert}
 #fleet[data-page="stations"] > .summary{display:grid}
@@ -148,3 +149,5 @@ table.table-card-view td[colspan]::before{display:none}
 .web-rule-card{padding:14px 0;min-width:0}.web-rule-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.web-rule-state{color:var(--muted);font-size:12px;white-space:nowrap}.web-rule-state.enabled{color:var(--green)}.web-rule-preview{display:block;overflow-wrap:anywhere;margin:0 0 10px}.web-rule-card p{margin:4px 0 7px}
 
 #operationRows td:last-child{overflow-wrap:anywhere;font-size:11px;color:var(--muted)}#operationRows progress{min-width:72px;margin:3px 0}#operationsPanel .op-status{font-weight:600}#operationsPanel .op-running{color:var(--accent)}#operationsPanel .op-completed{color:var(--green)}#operationsPanel .op-failed,#operationsPanel .op-unknown{color:var(--warn)}
+
+#ticketRows .ticket-status{font-weight:600}#ticketRows .ticket-new{color:var(--warn)}#ticketRows .ticket-accepted{color:var(--accent)}#ticketRows .ticket-closed{color:var(--green)}#ticketRows button{margin:3px;white-space:nowrap}

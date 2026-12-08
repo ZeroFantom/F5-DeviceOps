@@ -258,6 +258,7 @@ var modelCacheReports=new System.Collections.Concurrent.ConcurrentDictionary<str
 var modelCacheTransfers=new System.Collections.Concurrent.ConcurrentDictionary<string,byte>(StringComparer.Ordinal);
 var modelCacheJobs=new ModelCacheJobs(database,clubStorage,app.Lifetime.ApplicationStopping);
 guestSupport.Map(admin,agent,store,signals,Bearer);
+var guestTickets=new GuestTickets(database,events);guestTickets.Map(admin,agent,store,guestSupport,Bearer);
 agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim req)=>{
     if(req.Profile!="enhanced")return Results.BadRequest();
     IResult result=Results.Conflict();

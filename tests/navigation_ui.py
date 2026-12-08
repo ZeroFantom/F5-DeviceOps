@@ -33,7 +33,7 @@ try:
         page.route('**/guest-support.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[]},
-              'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],'operations':[{'id':'a'*32,'kind':'remote-deployment','stage':'Сервер перезапущен','percent':45,'status':'unknown','updated':'2026-12-08T12:00:00Z'},{'id':'b'*32,'kind':'storage-upload','stage':'Завершено','percent':100,'status':'completed','updated':'2026-12-08T12:01:00Z'}],
+              'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],'guest-tickets':[{'agentId':'a'*32,'name':'LAB-01','ticket':{'id':'c'*32,'category':'audio','status':'new','created':'2026-12-08T12:00:00Z','updated':'2026-12-08T12:00:00Z'}}],'operations':[{'id':'a'*32,'kind':'remote-deployment','stage':'Сервер перезапущен','percent':45,'status':'unknown','updated':'2026-12-08T12:00:00Z'},{'id':'b'*32,'kind':'storage-upload','stage':'Завершено','percent':100,'status':'completed','updated':'2026-12-08T12:01:00Z'}],
               'server-club':{'name':None,'conflict':False,'existingClubs':[]},'analytics':{'days':7,'from':'2026-01-01T00:00:00Z','stations':0,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},'network-traffic':[],'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
         session={'active':False}
         def api(route):
@@ -103,7 +103,7 @@ try:
         assert page.locator('#newClubChoice').count()==0
         page.locator('#enroll').evaluate('(d)=>d.close()')
 
-        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
+        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
             page.locator('#'+screen).wait_for()

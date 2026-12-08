@@ -3420,6 +3420,93 @@
           }
         }
       }
+    },
+    "/api/v1/admin/guest-tickets": {
+      "get": {
+        "summary": "Список обращений гостей",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "new",
+                "accepted",
+                "closed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "До 500 обращений"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-tickets/{id}/status": {
+      "post": {
+        "summary": "Изменение статуса обращения",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "expected",
+                  "status",
+                  "confirmed"
+                ],
+                "properties": {
+                  "expected": {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "accepted"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "accepted",
+                      "closed"
+                    ]
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Статус изменился"
+          }
+        }
+      }
     }
   },
   "components": {
