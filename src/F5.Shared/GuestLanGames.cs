@@ -19,9 +19,11 @@ public sealed record GuestLanOpen(string Game,int Port,string[] LocalAddresses,b
 public sealed record GuestLanInviteRequest(string HostId,string[] TargetIds,bool Confirmed);
 public sealed record GuestLanNames(string[] Names,bool Confirmed);
 public sealed record GuestLanDecision(bool Accept,bool Confirmed);
-public sealed record GuestLanRoomView(string HostId,string HostName,string Game,DateTimeOffset Expires,string Name="",bool Locked=false,GuestGamePreset? Preset=null);
+public sealed record GuestLanRoomView(string HostId,string HostName,string Game,DateTimeOffset Expires,string Name="",bool Locked=false,GuestGamePreset? Preset=null,GuestLanMember[]? Members=null);
+public sealed record GuestLanMember(string Station,string State);
+public sealed record GuestLanAttendanceUpdate(string Receipt,bool Joined,bool Confirmed);
 public sealed record GuestLanInvitation(string Id,string HostName,string Game,DateTimeOffset Expires);
-public sealed record GuestLanJoin(string Game,string Address,int Port);
+public sealed record GuestLanJoin(string Game,string Address,int Port,string? Receipt=null);
 
 public sealed record GuestLanJoinRequest(string HostId,string? Password,bool Confirmed);
 
