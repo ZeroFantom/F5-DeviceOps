@@ -80,6 +80,16 @@ try{
     await call('admin/guest-scenario-draft','POST',key,{...draftRequest,steps:[...draftRequest.steps].reverse()},400);
     await call('admin/guest-scenario-draft','POST',key,{...draftRequest,steps:[{kind:'button',name:'Применить'}]},400);
     assert.equal((await call('admin/guest-scenario-library')).scenarios.length,0);
+    const editable={key:uuid(),revision:0,dialog:'sound',days:7,steps:draftRequest.steps};
+    await call('admin/guest-scenario-drafts','GET',a.token,undefined,401);
+    await call('admin/guest-scenario-drafts','POST',a.token,editable,401);
+    const savedDraft=await call('admin/guest-scenario-drafts','POST',key,editable);
+    assert.equal(savedDraft.revision,1);assert.equal(savedDraft.autoName,true);assert.ok(savedDraft.name.includes('Запись'));assert.ok(savedDraft.description.includes('Свойства'));
+    assert.equal((await call('admin/guest-scenario-drafts','POST',key,editable)).revision,1);
+    await call('admin/guest-scenario-drafts','POST',key,{...editable,name:'Stale'},409);
+    const editedDraft=await call('admin/guest-scenario-drafts','POST',key,{...editable,revision:1,name:'Мой сценарий',description:'Моё описание'});
+    assert.equal(editedDraft.revision,2);assert.equal(editedDraft.autoName,false);
+    assert.equal((await call('admin/guest-scenario-library')).scenarios.length,0);
     const idea={text:'Add more cooperative games',confirmed:true};
     await call(guestPath(a)+'guest-ideas','POST',b.token,idea,401);
     await call(guestPath(b)+'guest-ideas','POST',b.token,idea,403);
@@ -209,6 +219,7 @@ try{
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'accepted',status:'closed',confirmed:true},204);
     assert.equal((await call('admin/guest-tickets?status=closed'))[0].ticket.id,ticket.id);
     assert.equal((await call('admin/guest-ideas')).find(x=>x.id===suggestion.id).state,'planned');
+    assert.deepEqual((await call('admin/guest-scenario-drafts')).find(x=>x.key===editable.key),editedDraft);
     assert.deepEqual((await call('admin/station-groups')).groups,[group]);
     assert.equal((await agent(a,{})).guest.tariff.zone,'vip');
     assert.equal((await agent(b,{})).guest.tariff.zone,'vip');
