@@ -1,0 +1,68 @@
+"""Инвентаризация буквальных Minimal API маршрутов; не заменяет проверку runtime."""
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / "src/F5.Server"
+METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
+spec = json.loads((SERVER / "wwwroot/openapi.json").read_text(encoding="utf-8-sig"))
+assert spec["openapi"].startswith("3.")
+assert spec["info"]["version"] == "1.1.0" or spec["info"]["version"], "Missing API version"
+
+def normalize(path):
+    return re.sub(r"\{([^}:]+):[^}]+\}", r"{\1}", path)
+
+documented = {}
+for path, operations in spec["paths"].items():
+    for method, operation in operations.items():
+        if method not in METHODS:
+            continue
+        assert operation.get("summary"), (method, path, "missing summary")
+        assert operation.get("responses"), (method, path, "missing responses")
+        documented[(method, normalize(path))] = operation
+
+registered = {}
+unresolved = []
+for file in sorted(SERVER.rglob("*.cs")):
+    if {"obj", "bin"} & set(file.relative_to(SERVER).parts):
+        continue
+    source = file.read_text(encoding="utf-8-sig")
+    groups = {"app": "", "admin": "/api/v1/admin", "agent": "/api/v1/agent/{id}",
+              "service": "/api/v1/service/{id}"}
+    for child, parent, prefix in re.findall(r'\b(\w+)\s*=\s*(\w+)\.MapGroup\("([^"]+)"\)', source):
+        if parent in groups:
+            groups[child] = groups[parent] + prefix
+    for group, method, path in re.findall(
+            r'\b(\w+)\.Map(Get|Post|Put|Delete|Patch|Head|Options)\s*\(\s*"([^"]+)"', source):
+        if group not in groups:
+            unresolved.append((file.name, group, method, path))
+            continue
+        path = normalize(groups[group] + path)
+        if path.startswith("/api/"):
+            registered.setdefault((method.lower(), path), set()).add(file.name)
+
+required = {
+    ("get", "/api/health"), ("get", "/api/openapi.json"),
+    ("post", "/api/v1/admin/accounts/{id}/unlink-telegram"),
+    ("get", "/api/v1/admin/storage/defaults"), ("post", "/api/v1/admin/storage/default"),
+    ("delete", "/api/v1/admin/storage"), ("get", "/api/v1/service/{id}/management-address")
+}
+assert required <= registered.keys(), "Required runtime route absent from static inventory"
+assert required <= documented.keys(), "Required OpenAPI operation absent"
+for key in required:
+    assert "500" in documented[key]["responses"], (key, "missing unexpected error contract")
+
+print(f"Registered literal API operations: {len(registered)}")
+print(f"OpenAPI operations: {len(documented)}")
+print(f"Matched operations: {len(registered.keys() & documented.keys())}")
+print(f"Operations without description: {sum(not op.get('description') for op in documented.values())}")
+print("\nUndocumented literal routes (manual review required):")
+for method, path in sorted(registered.keys() - documented.keys()):
+    print(f"  {method.upper():6} {path}  [{', '.join(sorted(registered[(method, path)]))}]")
+print("\nDocumented routes not resolved by static scanner (not proof of removal):")
+for method, path in sorted(documented.keys() - registered.keys()):
+    print(f"  {method.upper():6} {path}")
+print("\nUnresolved route groups:")
+for entry in unresolved:
+    print("  " + " ".join(entry))

@@ -29,6 +29,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'architecture_097 failed' }
           python tests/release_099.py
           if ($LASTEXITCODE -ne 0) { throw 'release_099 failed' }
+      - name: Inventory REST API documentation
+        run: python tests/api_contract.py
       - name: Parse PowerShell scripts
         shell: pwsh
         run: |
@@ -61,6 +63,11 @@ jobs:
       - name: Publish four applications
         shell: pwsh
         run: ./scripts/Build.ps1 -SelfContained
+      - name: Verify safe API exception diagnostics
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --api-diagnostics-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'API diagnostics self-test failed' }
       - name: Validate network package preparation
         shell: pwsh
         run: |
