@@ -267,7 +267,7 @@ function showPage(route,{load=true,scroll=true}={}){
  navActive(button.id);$('fleet').dataset.page=route;$('fleet').hidden=!authenticated||route==='api'||!serverClub.name||serverClub.conflict;$('serverClubSetup').hidden=!authenticated||!!serverClub.name&&!serverClub.conflict||route==='api';$('login').hidden=authenticated||route==='api';$('apiPage').hidden=route!=='api';$('logout').hidden=!authenticated;$('add').hidden=!authenticated||route!=='stations'||!serverClub.name||serverClub.conflict;$('refresh').hidden=!authenticated||route==='api';
  $('pageTitle').textContent=pages[route][0];$('subtitle').textContent=pages[route][1];if(scroll)$('navToggle').setAttribute('aria-expanded','false');
  if(scroll)window.scrollTo(0,0);
- if(load&&authenticated&&serverClub.name&&!serverClub.conflict){if(route==='storage'){storageSelect();showStorage();}if(route==='hardware')refreshHardware();if(route==='network')refreshLan();if(route==='releases')refreshReleases();if(route==='assets')refreshAssets();if(route==='events')$('eventRefresh').click();if(route==='telegram')$('tgRefresh').click();}
+ if(load&&authenticated&&serverClub.name&&!serverClub.conflict){if(route==='storage'){storageSelect();showStorage();}if(route==='hardware')refreshHardware();if(route==='network')refreshLan();if(route==='deployment')refreshSetupWizard();if(route==='releases')refreshReleases();if(route==='assets')refreshAssets();if(route==='events')$('eventRefresh').click();if(route==='telegram')$('tgRefresh').click();}
 }
 function navigatePage(route){if(!Object.hasOwn(pages,route))route='stations';if(location.hash!=='#'+route)location.hash=route;showPage(route);}
 for(const b of document.querySelectorAll('#mainNav button[data-route]'))b.onclick=()=>navigatePage(b.dataset.route);
@@ -538,3 +538,24 @@ async function logoutAdminSession(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&key&&sessionExpiry&&Date.now()>=sessionExpiry)expireAdminSession();});
 void restoreAdminSession();
+
+let setupRequest=0;
+async function refreshSetupWizard(){
+ if(!key||!authenticated)return;
+ const request=++setupRequest,session=key;
+ $('setupClub').textContent=serverClub.name||'Клуб не настроен';
+ $('setupNetworkStatus').textContent='Проверяем текущую конфигурацию…';
+ try{
+   const n=await api('/network-setup');if(session!==key||request!==setupRequest)return;
+   $('setupInterface').replaceChildren(...(n.interfaces||[]).map(x=>new Option(x.name+' · '+x.address,x.address)));
+   if(!$('setupInterface').options.length)$('setupInterface').append(new Option('Нет активных IPv4-интерфейсов',''));
+   $('setupListener').textContent='Адреса прослушивания: '+((n.listeners||[]).join(', ')||'Не определены');
+   $('setupNetworkStatus').textContent=n.requestHttps&&!n.loopback?'Панель открыта по сетевому HTTPS.':'Текущая панель не подтверждает сетевой HTTPS. Для другого ПК нужен действующий сетевой адрес.';
+   $('setupAddress').textContent=(n.advertisedOrigin?'На игровом ПК откройте '+n.advertisedOrigin+'/api/health и проверьте ответ status: ok. ':n.requestHttps&&!n.loopback?'На игровом ПК откройте '+location.origin+'/api/health и проверьте ответ status: ok. ':'Сетевой адрес автоматического подключения не задан. Используйте существующую конфигурацию HTTPS по документации. ')+'Сертификаты и брандмауэр не изменяются.';
+ }catch(e){if(session===key&&request===setupRequest)$('setupNetworkStatus').textContent='Проверка недоступна: '+e.message;}
+}
+$('setupCheck').onclick=refreshSetupWizard;
+$('setupRemote').onclick=()=>navigatePage('network');
+$('setupAuto').onclick=()=>{$('setupMethodHint').textContent='Updater.exe: нужен настроенный сетевой HTTPS, обнаружение и общая политика. Запустите EXE на свободном ПК, затем подтвердите код.';$('setupAutoTarget').scrollIntoView({block:'start'});$('bootstrapAgentUser').focus({preventScroll:true});};
+$('setupManual').onclick=()=>{$('setupMethodHint').textContent='Setup.exe: зарегистрируйте точное имя Windows, скачайте два JSON, установите службу и импортируйте регистрацию агента. WinRM, SSH и обнаружение не нужны.';$('setupManualTarget').scrollIntoView({block:'start'});$('deployMachines').focus({preventScroll:true});};
+document.addEventListener('f5-admin-session-ended',()=>{setupRequest++;$('setupClub').textContent='—';$('setupNetworkStatus').textContent='Нажмите «Проверить подключение».';$('setupInterface').replaceChildren();$('setupListener').textContent='';$('setupAddress').textContent='Проверьте сетевой HTTPS на игровой станции.';});

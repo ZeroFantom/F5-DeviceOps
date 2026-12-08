@@ -24,7 +24,7 @@ try:
         page.route('**/guest-support.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[]},
-              'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],
+              'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],
               'server-club':{'name':None,'conflict':False,'existingClubs':[]},'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
         session={'active':False}
         def api(route):
@@ -96,6 +96,11 @@ try:
             for other in screens.values():
                 if other!=screen: assert page.locator('#'+other).is_hidden(),(screen,other)
             assert page.locator('#'+nav).get_attribute('aria-current')=='page'
+        page.locator('#navDeployment').click()
+        page.locator('#setupCheck').click()
+        page.locator('#setupInterface option').filter(has_text='192.168.10.2').wait_for(state='attached')
+        page.locator('#setupManual').click()
+        assert page.locator('#deployMachines').evaluate('(e)=>document.activeElement===e')
         page.locator('#navTelegram').click()
         page.locator('#tgList').get_by_text('@test_bot',exact=True).wait_for()
         assert page.locator('#tgList .tg-connection-title').count()==1

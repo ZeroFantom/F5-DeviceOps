@@ -127,3 +127,5 @@ table.table-card-view td[colspan]::before{display:none}
 .catalog-choice{max-width:100%;min-width:0;width:100%;color:var(--fg)}.inline>.catalog-choice{flex:1 1 235px;width:auto;max-width:100%}.inline>.catalog-choice+input{flex:1 1 155px;min-width:0}.catalog-choice optgroup{font-weight:600}.catalog-choice:disabled{opacity:.55}
 
 #serverClubSetup{max-width:680px}#serverClubSetup label{max-width:480px}#serverClubSetup .catalog-choice{margin-bottom:5px}
+
+.setup-wizard{margin:0 0 16px}.setup-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;padding:0;list-style-position:inside}.setup-steps>li{border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0;overflow-wrap:anywhere}.setup-steps>li::marker{color:var(--accent);font-weight:700}.setup-methods{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.setup-steps select{width:100%;min-width:0}
