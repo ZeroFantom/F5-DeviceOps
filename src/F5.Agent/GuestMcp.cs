@@ -24,7 +24,7 @@ internal sealed class GuestMcp {
         if(value==null||value.Length>500||value.Any(char.IsControl)||value.Contains('\\')||!Uri.TryCreate(value,UriKind.Absolute,out var u)||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.HostNameType!=UriHostNameType.Dns||u.IsLoopback)return false;
         var host=u.IdnHost.TrimEnd('.');return host.Contains('.')&&!IPAddress.TryParse(host,out _)&&!new[]{".local",".localhost",".internal",".lan",".home",".test",".invalid",".onion"}.Any(s=>host.EndsWith(s,StringComparison.OrdinalIgnoreCase))&&!host.Equals("localhost",StringComparison.OrdinalIgnoreCase);
     }
-    internal static bool Network(string name)=>name is "warp_connect" or "fixnet_launch" or "zapret_start";
+    internal static bool Network(string name)=>name is "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix";
     internal static (GuestAction? Action,string? Message) Interpret(string text){
         try{
             var s=text.Trim().ToLowerInvariant();
@@ -32,6 +32,8 @@ internal sealed class GuestMcp {
             if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
             if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
                 return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
+            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не подключа","не соединя","не пуска","не заходит","лобби","матч","сервер","unable to connect","бесконечная загрузка","черный экран","чёрный экран","не работает в россии","сетевой фикс","почини apex","почини апекс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
+                return (new("apex_network_fix",null,"Запустить утверждённый сетевой профиль Apex (Zapret)"),null);
             if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не запуска","не открыва","ошиб","вылет","античит","anti-cheat","eac","почин","фикс","не работает"}.Any(v=>Has(s,v)))
                 return (null,ApexHelp);
             if(!Verb.IsMatch(s))return (null,null);
@@ -63,17 +65,17 @@ internal sealed class GuestMcp {
             return actions.Count==1?(actions[0],null):(null,null);
         }catch(RegexMatchTimeoutException){return (null,Denied);}
     }
-    internal const string ApexHelp="Пожалуйста, уточните код ошибки и лаунчер (Steam или EA app). В Steam откройте свойства Apex Legends → Установленные файлы → Проверить целостность файлов. В EA app: Библиотека → Apex Legends → Управление → Восстановить. Проверка может загрузить файлы; в клубе согласуйте её с администратором. Если ошибка античита сохраняется, обратитесь к администратору. Источник: https://help.ea.com/en/articles/apex-legends/error-codes/";
+    internal const string ApexHelp="Если игра открывается, но не подключается к серверам, скажите «Apex не подключается к серверам». Если окно игры вообще не появляется, уточните код ошибки и лаунчер (Steam или EA app). В Steam откройте свойства Apex Legends → Установленные файлы → Проверить целостность файлов. В EA app: Библиотека → Apex Legends → Управление → Восстановить. Проверка может загрузить файлы; в клубе согласуйте её с администратором. Если ошибка античита сохраняется, обратитесь к администратору. Источник: https://help.ea.com/en/articles/apex-legends/error-codes/";
     static bool Allowed(GuestAction a,bool network)=>a.Name switch {
         "open_browser" or "apex_launch"=>a.Value==null,
         "open_page"=>ValidUrl(a.Value),
         "rgb_pc" or "rgb_mouse"=>MaintenanceJobs.Valid(a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",a.Value),
-        "warp_connect" or "fixnet_launch" or "zapret_start"=>network&&a.Value==null,
+        "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix"=>network&&a.Value==null,
         _=>false
     };
     static object Tool(string name,string description,string? arg=null)=>new{name,description,inputSchema=new{type="object",properties=arg==null?new Dictionary<string,object>():new Dictionary<string,object>{{arg,new{type="string"}}},required=arg==null?Array.Empty<string>():new[]{arg},additionalProperties=false}};
     static object[] Tools(bool network)=>network?
-        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Включить Zapret")]:
+        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Включить Zapret"),Tool("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК")]:
         [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color")];
     static JsonElement Envelope(JsonElement id,object result)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,result});
     static JsonElement Error(JsonElement id,int code,string message)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,error=new{code,message}});
@@ -148,6 +150,9 @@ internal sealed class GuestMcp {
                     if(!File.Exists(warp))return new(false,"WARP не найден. Пожалуйста, обратитесь к администратору.");
                     if(!await RunFixed(warp,"connect",ct))return new(false,"Не удалось включить WARP. Пожалуйста, обратитесь к администратору.");
                     return new(true,"WARP принял запрос на подключение. Проверьте состояние соединения.");
+                case "apex_network_fix":
+                    if(!F5.Network.ApexNetwork.Ready())return new(false,"Сетевой профиль Apex не утверждён на этом ПК. Обратитесь к администратору.");
+                    return new(true,await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct));
                 case "zapret_start":
                     // Fixed, already installed service only; ordinary user's existing Windows ACL decides.
                     // Never create a service, change its configuration, grant permissions or invoke UAC.
@@ -173,6 +178,11 @@ internal sealed class GuestMcp {
         Assert(Interpret("Открой браузер").Action?.Name=="open_browser");
         Assert(Interpret("Запусти Apex").Action?.Name=="apex_launch");
         Assert(Interpret("Apex не запускается").Message==ApexHelp);
+        Assert(Interpret("Apex не подключается к серверам").Action?.Name=="apex_network_fix");
+        Assert(Interpret("Почему Apex не подключается к серверам?").Action==null);
+        Assert(Network("apex_network_fix")&&!Allowed(new("apex_network_fix",null,""),false));
+        Assert(!Allowed(new("apex_network_fix","ALT11",""),true));
+        Assert(ApexNetworkPolicy.SelfTest());
         Assert(Interpret("Не запускай Apex").Action==null);
         Assert(Interpret("Запусти Apex и перезагрузи ПК").Action==null);
         Assert(!Allowed(new("apex_launch","arbitrary",""),true));

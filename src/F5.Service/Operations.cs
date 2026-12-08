@@ -20,6 +20,8 @@ static class Operations {
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
+            "fix-apex-network"=>F5.Network.ApexNetwork.Run(false,CancellationToken.None),
+            "fix-apex-network-restart"=>F5.Network.ApexNetwork.Run(true,CancellationToken.None),
             "browser-normal"=>Browser(0),"browser-private"=>Browser(2),"browser-no-private"=>Browser(1),
             "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j.Kind,j.Id,central,progress),
             _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }
