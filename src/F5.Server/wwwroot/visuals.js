@@ -73,13 +73,13 @@
   const root=document.getElementById(id);if(!root)return;
   const clubs=new Map();for(const a of agents){if(!clubs.has(a.club))clubs.set(a.club,[]);clubs.get(a.club).push(a);}
   const rows=[...clubs.entries()].sort((a,b)=>a[0].localeCompare(b[0],'ru')),signature=JSON.stringify([agents.map(a=>[a.id,a.name,a.club,a.online,a.serviceOnline,a.health?.state,a.jobs?.at(-1)?.state]),stationGroups]);
-  if(root.dataset.signature===signature)return;root.dataset.signature=signature;root.replaceChildren();
+  if(root.dataset.signature===signature)return;root.dataset.signature=signature;root._topologyResize?.disconnect();root.replaceChildren();
   if(!rows.length){root.append(make('p','Нет зарегистрированных станций.'));return;}
   const surface=make('div',null,'grouped-topology'),server=make('div',null,'topology-hub'),branches=make('div',null,'topology-branches');
+  const edges=svg('svg',{class:'topology-connections','aria-hidden':true});surface.append(edges);
   server.append(make('strong','F5 Server'),make('small',agents.length+' зарегистрировано'));surface.append(server,branches);
   for(const [club,members] of rows){
-   const connected=members.filter(a=>a.online||a.serviceOnline).length,node=make('section',null,'topology-club'),edge=svg('svg',{viewBox:'0 0 62 50',class:'topology-curve','aria-hidden':true'});
-   edge.append(svg('path',{d:'M 0 25 C 25 25 37 25 62 25',fill:'none',stroke:connected?'#70cdb3':'#778296','stroke-width':2,'stroke-dasharray':connected?'none':'6 5'}));node.append(edge);
+   const connected=members.filter(a=>a.online||a.serviceOnline).length,node=make('section',null,'topology-club');node.dataset.connected=String(connected);
    const header=make('div',null,'toolbar'),info=make('div');info.append(make('strong',club),make('small',connected+' / '+members.length+' на связи'));const open=make('button','Открыть клуб','secondary');open.type='button';open.onclick=()=>choose(club);header.append(info,open);node.append(header);
    const groups=stationGroups.filter(g=>g.club===club).map(g=>({g,pcs:members.filter(a=>g.agentIds.includes(a.id))})).filter(x=>x.pcs.length);
    const used=new Set(groups.flatMap(x=>x.pcs.map(a=>a.id))),rest=members.filter(a=>!used.has(a.id));if(rest.length)groups.push({g:null,pcs:rest});
@@ -87,6 +87,15 @@
    branches.append(node);
   }
   root.append(surface);
+  const draw=()=>{
+   const r=surface.getBoundingClientRect(),h=server.getBoundingClientRect();
+   if(!r.width||!r.height)return;
+   edges.setAttribute('viewBox','0 0 '+r.width+' '+r.height);edges.replaceChildren();
+   const x=h.right-r.left,y=h.top+h.height/2-r.top;
+   for(const node of branches.children){const n=node.getBoundingClientRect(),tx=n.left-r.left,ty=n.top+n.height/2-r.top,mid=(x+tx)/2;
+    edges.append(svg('path',{d:'M '+x+' '+y+' C '+mid+' '+y+' '+mid+' '+ty+' '+tx+' '+ty,fill:'none',stroke:Number(node.dataset.connected)?'#70cdb3':'#778296','stroke-width':1.8,'stroke-dasharray':Number(node.dataset.connected)?'none':'6 5'}));}
+  };
+  if(typeof ResizeObserver!=='undefined'){const observer=new ResizeObserver(draw);observer.observe(surface);observer.observe(branches);root._topologyResize=observer;}draw();
  }
  global.F5Visuals={smoothPath,segments,paginate,reset,init,donut,topology};
  if(typeof module!=='undefined'&&module.exports)module.exports=global.F5Visuals;
