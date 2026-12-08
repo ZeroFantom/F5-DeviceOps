@@ -204,6 +204,7 @@ var aiTuning=new AiTuning(database,hardware);
 var aiDownloads=new AiDownloadSlots(database);
 var modelCacheReports=new System.Collections.Concurrent.ConcurrentDictionary<string,ModelCacheReport>(StringComparer.Ordinal);
 var modelCacheTransfers=new System.Collections.Concurrent.ConcurrentDictionary<string,byte>(StringComparer.Ordinal);
+var modelCacheFill=new SemaphoreSlim(1,1);
 guestSupport.Map(admin,agent,store,signals,Bearer);
 agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim req)=>{
     if(req.Profile!="enhanced")return Results.BadRequest();
@@ -229,6 +230,20 @@ admin.MapPost("/guest-support/{id}/model-cache/verify",async (HttpContext ctx,st
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);limit.CancelAfter(TimeSpan.FromMinutes(10));
         var report=await clubStorage.VerifyModels(club,limit.Token);modelCacheReports[club.Trim().ToUpperInvariant()]=report;return Results.Ok(report);
     }catch{return Results.Json(new{error="NAS недоступен или проверка не завершена"},statusCode:502);}
+});
+admin.MapPost("/guest-support/{id}/model-cache/fill",async (HttpContext ctx,string id,ModelCacheFillRequest req)=>{
+    if(!req.Confirm)return Results.BadRequest();
+    var club=store.ClubOf(id);if(club==null)return Results.NotFound();if(clubStorage.Revision(club)==null)return Results.Conflict(new{error="NAS клуба не настроен"});
+    if(!await modelCacheFill.WaitAsync(0,ctx.RequestAborted))return Results.Conflict(new{error="Уже заполняется кеш модели"});
+    try{
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted,app.Lifetime.ApplicationStopping);limit.CancelAfter(TimeSpan.FromMinutes(90));
+        var report=await clubStorage.FillModels(club,(_,_)=>{},limit.Token);
+        modelCacheReports[club.Trim().ToUpperInvariant()]=report;
+        if(report.Files.Any(f=>f.State!="verified"))return Results.Conflict(new{error="Не все части прошли проверку"});
+        return Results.Ok(report);
+    }catch(InvalidDataException){return Results.Conflict(new{error="Файл или лицензия не прошли проверку; существующие файлы не заменены"});}
+    catch{return Results.Json(new{error="Заполнение не завершено: проверьте NAS, свободное место и доступ к Hugging Face"},statusCode:502);}
+    finally{modelCacheFill.Release();}
 });
 agent.MapGet("/ai-model/{lease}/{part:int}",async (HttpContext ctx,string id,string lease,int part)=>{
     if(!store.Auth(id,Bearer(ctx))){ctx.Response.StatusCode=401;return;}

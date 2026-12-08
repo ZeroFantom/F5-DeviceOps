@@ -96,6 +96,25 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         }
         return new ModelCacheReport(club,DateTimeOffset.UtcNow,result.ToArray());
     },ct);
+    internal Task<ModelCacheReport> FillModels(string club,Action<string,int?> progress,CancellationToken ct)=>With(club,async cfg=>{
+        var folder=ModelFolder(cfg,true);
+        // Validate existing files before spending network bandwidth; never replace administrator files.
+        foreach(var part in ModelCacheCatalog.Parts){var p=Path.Combine(folder,part.Name);if(!File.Exists(p))continue;CheckNotLink(p);await using var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);if(!await ModelCacheCatalog.Verify(f,part,ct))throw new InvalidDataException("Existing model part failed integrity; administrator review required");}
+        progress("Проверка лицензии модели",1);
+        var license=await ModelCacheSource.License(ct);var licensePath=Path.Combine(folder,"LICENSE");
+        if(File.Exists(licensePath)){CheckNotLink(licensePath);await using var old=new FileStream(licensePath,FileMode.Open,FileAccess.Read,FileShare.Read,4096,true);if(old.Length!=license.Length)throw new InvalidDataException("Existing model license differs");var bytes=new byte[license.Length];await old.ReadExactlyAsync(bytes,ct);if(!bytes.AsSpan().SequenceEqual(license))throw new InvalidDataException("Existing model license differs");}
+        else{var temp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");try{await using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,true)){await f.WriteAsync(license,ct);await f.FlushAsync(ct);}ct.ThrowIfCancellationRequested();File.Move(temp,licensePath,false);}finally{try{File.Delete(temp);}catch{}}}
+        for(int i=0;i<ModelCacheCatalog.Parts.Length;i++){
+            ct.ThrowIfCancellationRequested();var part=ModelCacheCatalog.Parts[i];var target=Path.Combine(folder,part.Name);if(File.Exists(target))continue;
+            var temp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");int index=i;
+            try{await using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,128*1024,true)){
+                await ModelCacheSource.Download(part,f,(done,total)=>progress("Загрузка части "+(index+1)+"/2 · "+done/1048576+" МиБ",5+index*45+(int)(done*40/total)),ct);
+                await f.FlushAsync(ct);if(!await ModelCacheCatalog.Verify(f,part,ct))throw new InvalidDataException("GGUF hash mismatch");
+            }ct.ThrowIfCancellationRequested();CheckNotLink(folder);File.Move(temp,target,false);}finally{try{File.Delete(temp);}catch{}}
+        }
+        var result=new List<ModelCacheFile>();foreach(var part in ModelCacheCatalog.Parts){var path=Path.Combine(folder,part.Name);CheckNotLink(path);await using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);var valid=await ModelCacheCatalog.Verify(f,part,ct);result.Add(new(part.Name,part.Sha256,f.Length,valid?"verified":"invalid"));}
+        return new ModelCacheReport(club,DateTimeOffset.UtcNow,result.ToArray());
+    },ct);
     internal Task<bool> SendModel(string club,int index,HttpContext ctx,Func<bool> authorized,CancellationToken ct)=>With(club,async cfg=>{
         var part=ModelCacheCatalog.Parts[index];var p=Path.Combine(ModelFolder(cfg,false),part.Name);
         if(!File.Exists(p))return false;

@@ -13,6 +13,7 @@ internal static class ModelCacheCatalog {
     internal static async Task SelfTest(){
         var bytes="GGUFfixture"u8.ToArray();var hash=Convert.ToHexString(SHA256.HashData(bytes));var part=new ModelCachePart("fixture.gguf",hash);
         using var data=new MemoryStream(bytes);if(!await Verify(data,part,CancellationToken.None)||await Verify(data,part with{Sha256=Parts[0].Sha256},CancellationToken.None)||Parts.Length!=2||Parts.Any(x=>x.Sha256.Length!=64||!x.Sha256.All(Uri.IsHexDigit)))throw new Exception("Model cache hash verification failed");
+        await ModelCacheSource.SelfTest();
         Console.WriteLine("PASS: fixed GGUF catalog and streamed SHA-256 validation");
     }
 }
