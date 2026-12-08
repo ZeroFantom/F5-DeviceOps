@@ -3564,6 +3564,19 @@
           }
         }
       }
+    },
+    "/api/v1/admin/guest-scenarios": {
+      "get": {
+        "summary": "Встроенный каталог безопасной навигации FlaUI",
+        "responses": {
+          "200": {
+            "description": "Каталог версии сервера"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
     }
   },
   "components": {

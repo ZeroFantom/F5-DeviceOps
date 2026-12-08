@@ -74,7 +74,24 @@ sealed class GuestTickets {
     internal static void SelfTest(){
         var a=new Actor("tg:one:1","A");var b=new Actor("tg:one:2","B");
         if(!MayChange(null,a)||!MayChange(a.Key,a)||!MayChange(a.Key,b)||!MayChange(a.Key,null)||CleanName("A\nB")!="AB")throw new InvalidOperationException("Guest ticket ownership failed");
-        Console.WriteLine("PASS: ticket ownership, web override, safe employee caption");
+        var root=Path.Combine(Path.GetTempPath(),"f5-ticket-admin-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        try{
+            var db=new Database(root);var tickets=new GuestTickets(db,new EventStore(db));var id=Guid.NewGuid().ToString("N");var now=Database.Time(DateTimeOffset.UtcNow);
+            using(var c=db.Open())using(var t=c.BeginTransaction()){
+                Database.Put(c,t,"agents","pc-one","{}");
+                Database.Execute(c,t,"INSERT INTO guest_tickets VALUES($id,'pc-one','audio','new',$now,$now)",("$id",id),("$now",now));t.Commit();
+            }
+            void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest ticket shared admin contract failed");}
+            Assert(tickets.Update(id,new("new","accepted",true),a) is IStatusCodeHttpResult {StatusCode:204});
+            Assert(tickets.Update(id,new("new","closed",true),b) is IStatusCodeHttpResult {StatusCode:409});
+            Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"other-pc"}) is IStatusCodeHttpResult {StatusCode:404});
+            Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"pc-one"}) is IStatusCodeHttpResult {StatusCode:204});
+            using(var c=db.Open()){
+                using var owner=Database.Command(c,null,"SELECT name FROM guest_ticket_owners WHERE ticket=$id",("$id",id));Assert((string?)owner.ExecuteScalar()=="A");
+                using var status=Database.Command(c,null,"SELECT status FROM guest_tickets WHERE id=$id",("$id",id));Assert((string?)status.ExecuteScalar()=="closed");
+            }
+            Console.WriteLine("PASS: equal admin rights, stale transition rejection, club scope and preserved assignee");
+        }finally{SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
         bool Authorized(HttpContext ctx,string id)=>store.Auth(id,bearer(ctx));

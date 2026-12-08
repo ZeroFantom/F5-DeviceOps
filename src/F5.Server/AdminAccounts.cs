@@ -26,14 +26,19 @@ internal sealed class AdminAccounts {
                 using var reader=cmd.ExecuteReader();var imported=new List<Account>();
                 while(reader.Read()){
                     var id=reader.GetString(0);var login=reader.GetString(1);var name=reader.GetString(2);var salt=reader.GetString(3);var hash=reader.GetString(4);
-                    if(!Guid.TryParseExact(id,"N",out _)||Normalize(login)!=login||name.Length is <1 or >80||Convert.FromHexString(salt).Length!=32||Convert.FromHexString(hash).Length!=32||imported.Count>=100)throw new InvalidDataException("Некорректный прежний аккаунт; требуется ручная миграция.");
+                    if(!Guid.TryParseExact(id,"N",out _)||Normalize(login)!=login||!ValidName(name)||Convert.FromHexString(salt).Length!=32||Convert.FromHexString(hash).Length!=32||imported.Count>=100)throw new InvalidDataException("Некорректный прежний аккаунт; требуется ручная миграция.");
                     imported.Add(new(id,login,name,salt,hash,null,reader.GetInt32(5)==0));
                 }
-                if(imported.Count>0)Save(imported.ToArray());
+                Save(imported.ToArray()); // Empty migration is also final; never re-import a stale legacy table.
             }
         }
+        ValidateRows(rows);
     }
     static string? Normalize(string? login)=>login!=null&&Regex.IsMatch(login,@"\A[A-Za-z0-9_.-]{3,48}\z")?login.ToLowerInvariant():null;
+    static bool ValidName(string? name)=>name is {Length:>=1 and <=80}&&GuestTickets.CleanName(name)==name;
+    static void ValidateRows(Account[] values){
+        if(values.Length>100||values.Any(x=>x==null||!Guid.TryParseExact(x.Id,"N",out _)||string.IsNullOrEmpty(x.Login)||Normalize(x.Login)!=x.Login||!ValidName(x.Name)||x.Salt is not {Length:64}||!x.Salt.All(Uri.IsHexDigit)||x.Hash is not {Length:64}||!x.Hash.All(Uri.IsHexDigit)||x.TelegramId is <=0 or >4503599627370495)||values.Select(x=>x.Id).Distinct().Count()!=values.Length||values.Select(x=>x.Login).Distinct().Count()!=values.Length||values.Where(x=>x.TelegramId!=null).GroupBy(x=>x.TelegramId).Any(g=>g.Count()>1))throw new InvalidDataException("Некорректное хранилище аккаунтов. Требуется восстановление из резервной копии.");
+    }
     static bool ValidPassword(string? password)=>password!=null&&password.Length is >=12 and <=128;
     static byte[] Hash(string password,byte[] salt)=>Rfc2898DeriveBytes.Pbkdf2(password,salt,Iterations,HashAlgorithmName.SHA256,32);
     internal bool AllowAttempt(HttpContext ctx){
@@ -46,9 +51,12 @@ internal sealed class AdminAccounts {
         }
     }
     void Save(Account[] next){
-        var temp=file+".tmp";
-        using(var stream=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,next);stream.Flush(true);}
-        File.Move(temp,file,true);rows=next;
+        ValidateRows(next);
+        var temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,next);stream.Flush(true);}
+            File.Move(temp,file,true);rows=next;
+        }finally{if(File.Exists(temp))File.Delete(temp);}
     }
     internal Account? FindTelegram(long id){lock(gate)return rows.FirstOrDefault(x=>x.TelegramId==id&&!x.Disabled);}
     internal Account? Authenticate(Credentials? input){
@@ -60,15 +68,16 @@ internal sealed class AdminAccounts {
     }
     internal Account? Create(Credentials? input,long? telegramId=null){
         var login=Normalize(input?.Login);var name=input?.Name?.Trim();
-        if(login==null||input==null||!ValidPassword(input.Password)||name==null||name.Length is <1 or >80)return null;
+        if(login==null||input==null||!ValidPassword(input.Password)||!ValidName(name)||telegramId is <=0 or >4503599627370495)return null;
         var salt=RandomNumberGenerator.GetBytes(32);
-        var account=new Account(Guid.NewGuid().ToString("N"),login,name,Convert.ToHexString(salt),Convert.ToHexString(Hash(input.Password,salt)),telegramId);
+        var account=new Account(Guid.NewGuid().ToString("N"),login,name!,Convert.ToHexString(salt),Convert.ToHexString(Hash(input.Password,salt)),telegramId);
         lock(gate){
             if(rows.Length>=100||rows.Any(x=>x.Login==login||telegramId!=null&&x.TelegramId==telegramId))return null;
             Save([..rows,account]);return account;
         }
     }
     internal Account? Link(Credentials? input,long telegramId){
+        if(telegramId is <=0 or >4503599627370495)return null;
         var account=Authenticate(input);if(account==null)return null;
         lock(gate){
             var current=rows.FirstOrDefault(x=>x.Id==account.Id);
@@ -109,6 +118,24 @@ internal sealed class AdminAccounts {
             if(account.Disabled==!enabled)return true;
             Save(rows.Select(x=>x.Id==id?x with{Disabled=!enabled}:x).ToArray());return true;
         }
+    }
+    internal static void SelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-admin-migration-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        try{
+            var legacy=new Database(root);var salt=RandomNumberGenerator.GetBytes(32);const string password="Migration-test-12345";var hash=Convert.ToHexString(Hash(password,salt));var active=Guid.NewGuid().ToString("N");var disabled=Guid.NewGuid().ToString("N");
+            using(var c=legacy.Open()){
+                Database.Execute(c,null,"CREATE TABLE staff_accounts(id TEXT PRIMARY KEY,login TEXT UNIQUE,name TEXT,role TEXT,enabled INTEGER,revision INTEGER,salt TEXT,hash TEXT)");
+                foreach(var row in new[]{(active,"old-operator",1),(disabled,"old-viewer",0)})Database.Execute(c,null,"INSERT INTO staff_accounts VALUES($id,$login,$name,\'operator\',$enabled,1,$salt,$hash)",("$id",row.Item1),("$login",row.Item2),("$name",row.Item2),("$enabled",row.Item3),("$salt",Convert.ToHexString(salt)),("$hash",hash));
+            }
+            void Assert(bool ok){if(!ok)throw new InvalidOperationException("Admin account migration contract failed");}
+            var accounts=new AdminAccounts(root,legacy);Assert(accounts.Authenticate(new("old-operator",password))?.Id==active);Assert(accounts.Authenticate(new("old-viewer",password))==null);Assert(accounts.List().Length==2);
+            Assert(accounts.Link(new("old-operator",password),123456)?.Id==active);Assert(accounts.SetEnabled(active,false));
+            var restored=new AdminAccounts(root,legacy);Assert(restored.Authenticate(new("old-operator",password))==null);Assert(restored.SetEnabled(active,true));Assert(restored.FindTelegram(123456)?.Id==active);
+            Assert(restored.Create(new("bad-name",password,"Test\nName"))==null);Assert(restored.Create(new("bad-id",password,"Test"),-1)==null);
+            var invalid=Path.Combine(root,"invalid");Directory.CreateDirectory(invalid);File.WriteAllText(Path.Combine(invalid,"admin-accounts.json"),JsonSerializer.Serialize(new[]{restored.FindActive(active),restored.FindActive(active)}));
+            bool rejected=false;try{_ = new AdminAccounts(invalid);}catch(InvalidDataException){rejected=true;}Assert(rejected);
+            Console.WriteLine("PASS: legacy staff account migration, stable IDs, password hashes, disabled state, Telegram binding, invalid store rejection");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }
     internal object[] List(){lock(gate)return rows.Select(x=>(object)new{x.Id,x.Login,x.Name,x.TelegramId,enabled=!x.Disabled,role="admin"}).ToArray();}
 }
