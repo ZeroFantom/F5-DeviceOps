@@ -18,7 +18,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         return d with{Club=d.Club.Trim(),ReleasePublicKey=ReleaseTrust.PublicKey(d.ReleasePublicKey),Ssh=SshManagement.Validate(d.Ssh)};
     }
     static BootstrapDefaults? Load(Database db){using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",Settings));return cmd.ExecuteScalar() is string json?Validate(Database.Decode<BootstrapDefaults>(json)):null;}
-    IResult Configure(BootstrapDefaults d){try{d=Validate(d);lock(gate){using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, RSA ключ выпуска и публичный Ed25519 SSH."});}}
+    IResult Configure(BootstrapDefaults d){try{d=Validate(d with{Club=store.RequireClub(d.Club)});lock(gate){using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, RSA ключ выпуска и публичный Ed25519 SSH."});}}
     bool Ready=>origin!=null&&defaults!=null;
     internal BootstrapDefaults? RemoteDefaults(){lock(gate)return Ready?defaults:null;}
     string? Remote(HttpContext c){

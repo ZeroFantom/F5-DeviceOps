@@ -96,7 +96,7 @@ var admin = app.MapGroup("/api/v1/admin");
 bootstrap.Map(app,admin);
 var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
 assets.Nas=clubStorage;assets.Audit=events.Audit;
-ClubStorage.Map(admin,clubStorage,operations);
+ClubStorage.Map(admin,clubStorage,operations,store);
 var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
 TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live);
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverHealthAlerts(store,hardware,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram health worker stopped");}});});
@@ -126,15 +126,17 @@ admin.MapPost("/station-groups",(StationGroupUpdate req)=>{
     var next=stationGroups.Replace(req.Revision,req.Groups,clubs);if(next==null)return Results.Conflict(new{error="Группы изменены другим администратором. Обновите список."});
     events.Audit("station groups changed");return Results.Ok(next);
 });
+admin.MapGet("/server-club",()=>Results.Ok(store.ClubState()));
+admin.MapPost("/server-club",(ServerClubRequest req)=>{if(!req.Confirm)return Results.BadRequest(new{error="Подтвердите выбор клуба."});try{var state=store.ConfigureClub(req.Name);events.Audit("server club configured");return Results.Ok(state);}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}});
 admin.MapGet("/agents", () => hardware.WithHealth(store.Views()));
 admin.MapGet("/lan", () => discovery.View());
 admin.MapPost("/lan/scan",()=>discovery.RequestScan()?Results.Accepted():Results.Conflict(new{error="Обнаружение LAN отключено на сервере."}));
-admin.MapPost("/lan/approvals/batch",(ApproveHostBatch req)=>{try{return Results.Ok(discovery.ApproveBatch(req));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
+admin.MapPost("/lan/approvals/batch",(ApproveHostBatch req)=>{try{if(req.Hosts==null||req.Hosts.Any(h=>h==null))return Results.BadRequest();return Results.Ok(discovery.ApproveBatch(req with{Hosts=req.Hosts.Select(h=>h with{Club=store.RequireClub(h.Club)}).ToArray()}));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 var deploymentGate=new SemaphoreSlim(1,1);
 RemoteDeployment.Map(admin,new RemoteDeployment(dataDir,discovery,store,operations,events,bootstrap,deploymentGate));
 new DeploymentPreflight(discovery,bootstrap,dataDir,deploymentGate).Map(admin);
 new DeploymentAcceptance(store,releases).Map(admin);
-admin.MapPost("/lan/approvals", (ApproveHost req) => {try{return Results.Ok(discovery.Approve(req));}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
+admin.MapPost("/lan/approvals", (ApproveHost req) => {try{return Results.Ok(discovery.Approve(req with{Club=store.RequireClub(req.Club)}));}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/lan/approvals/{id}", (string id)=>discovery.Revoke(id)?Results.NoContent():Results.NotFound());
 admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
@@ -156,11 +158,11 @@ admin.MapPost("/agents/{id}/hardware/peripheral-baseline", (string id,Peripheral
     return Results.NoContent();
 });
 admin.MapPost("/agents", (RegisterAgent req) => {
-    if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Length > 80 || string.IsNullOrWhiteSpace(req.Club) || req.Club.Length > 80) return Results.BadRequest(new { error = "Укажите название ПК и клуба (до 80 символов)." });
-    return Results.Ok(store.Create(req));
+    if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Length > 80) return Results.BadRequest(new { error = "Укажите название ПК (до 80 символов)." });
+    try{return Results.Ok(store.Create(req));}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
 });
 admin.MapPost("/deployment/enroll", (EnrollmentRow[] rows) => {
-    if(rows is null || rows.Length is <1 or >100 || rows.Any(r=>r is null || r.Machine is null || !System.Text.RegularExpressions.Regex.IsMatch(r.Machine,@"\A[a-zA-Z0-9][a-zA-Z0-9-]{0,14}\z") || string.IsNullOrWhiteSpace(r.Name) || r.Name.Length>80 || string.IsNullOrWhiteSpace(r.Club) || r.Club.Length>80) || rows.Select(r=>r.Machine).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=rows.Length) return Results.BadRequest(new {error="Некорректные или повторяющиеся имена Windows, ПК или клуба (1–100)."});
+    if(rows is null || rows.Length is <1 or >100 || rows.Any(r=>r is null || r.Machine is null || !System.Text.RegularExpressions.Regex.IsMatch(r.Machine,@"\A[a-zA-Z0-9][a-zA-Z0-9-]{0,14}\z") || string.IsNullOrWhiteSpace(r.Name) || r.Name.Length>80) || rows.Select(r=>r.Machine).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=rows.Length) return Results.BadRequest(new {error="Некорректные или повторяющиеся имена Windows, ПК или клуба (1–100)."});
     try{return Results.Ok(store.CreateBatch(rows));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}
 });
 admin.MapPost("/agents/{id}/jobs/{kind}", (string id, string kind) => {
@@ -361,6 +363,7 @@ static class Secrets {
     public static string Hash(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
     public static bool Match(string supplied, string expected) => CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(supplied)), Encoding.ASCII.GetBytes(expected));
 }
+record ServerClubRequest(string Name,bool Confirm);
 record EnrollmentRow(string Machine,string Name,string Club);
 record EnrollmentCreated(string Machine,string Name,string Club,string Id,string Token,string ServiceToken);
 record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, PinVerifier? AdminPin = null, bool PinProtection = false, bool StationTools = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false);
@@ -377,8 +380,29 @@ sealed class Store {
     AgentRecord ExpiredCopy(AgentRecord a){if(!a.Jobs.Any(j=>j.State is "queued" or "delivered"))return a;var copy=Copy(a);if(Expire(copy)){Save(copy);return copy;}return a;}
     void SaveMany(IEnumerable<AgentRecord> changed){using var c=database.Open();using var t=c.BeginTransaction();foreach(var a in changed)Database.Put(c,t,"agents",a.Id,Database.Json(a));t.Commit();}
     public AgentView[] Views() { lock(gate) { for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]); return records.Select(a=>new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45), ServiceOnline(a), a.ServiceLastSeen, a.ServiceVersion, ServiceOnline(a)&&a.AutomationReady,ServiceOnline(a)&&a.FirmwareRestartReady,ServiceOnline(a)&&a.FixesReady,ServiceOnline(a)&&a.ApexNetworkReady,ServiceOnline(a)&&a.ZapretStageReady,ServiceOnline(a)&&a.WarpFallbackReady,a.AdminPin!=null,a.LastSeen is {} pinSeen&&DateTimeOffset.UtcNow-pinSeen<TimeSpan.FromSeconds(45)&&a.PinProtection,a.LastSeen is {} toolSeen&&DateTimeOffset.UtcNow-toolSeen<TimeSpan.FromSeconds(45)&&a.StationTools,ServiceOnline(a)&&a.WindowsHealthReady,ServiceOnline(a)&&a.WindowsServicingReady,ServiceOnline(a)&&a.StorageHealthReady,BootHealthReady:ServiceOnline(a)&&a.BootHealthReady,GameNetworkReady:ServiceOnline(a)&&a.GameNetworkReady,BrowserRollbackReady:ServiceOnline(a)&&a.BrowserRollbackReady)).ToArray(); } }
-    public object Create(RegisterAgent r) { lock(gate) { var id=Guid.NewGuid().ToString("N"); var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var created=new AgentRecord(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken)); Save(created); records.Add(created); return new { id, token, serviceToken }; } }
+    const string ClubSetting="server-club:v1";
+    internal record ClubIdentity(string? Name,string[] ExistingClubs,bool Conflict);
+    internal ClubIdentity ClubState(){lock(gate){
+        var names=records.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Order().ToArray();
+        using var c=database.Open();var saved=EquipmentHistory.Read<ServerClubSetting>(c,null,ClubSetting);
+        if(saved==null&&names.Length==1){using var t=c.BeginTransaction();saved=new(names[0]);Database.Put(c,t,"settings",ClubSetting,Database.Json(saved));t.Commit();}
+        return new(saved?.Name,names,names.Length>1||(saved!=null&&names.Any(n=>n!=saved.Name)));
+    }}
+    sealed record ServerClubSetting(string Name);
+    internal ClubIdentity ConfigureClub(string? name){lock(gate){
+        if(string.IsNullOrWhiteSpace(name)||name.Trim().Length>80||name.Any(char.IsControl))throw new InvalidDataException("Укажите название клуба (1–80 символов).");
+        name=name.Trim();var state=ClubState();
+        if(state.Conflict||state.Name!=null&&state.Name!=name)throw new InvalidDataException("Клуб уже закреплён за сервером или есть конфликт старых регистраций. Используйте отдельный сервер для другого клуба.");
+        if(state.Name==null){using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",ClubSetting,Database.Json(new ServerClubSetting(name)));t.Commit();}
+        return ClubState();
+    }}
+    internal string RequireClub(string? supplied=null){lock(gate){var s=ClubState();if(s.Conflict||s.Name==null)throw new InvalidDataException("Сначала настройте единственный клуб сервера и устраните конфликт старых регистраций.");
+        if(!string.IsNullOrWhiteSpace(supplied)&&!string.Equals(s.Name,supplied.Trim(),StringComparison.Ordinal))throw new InvalidDataException("Этот сервер обслуживает только клуб "+s.Name+".");
+        return s.Name;
+    }}
+    public object Create(RegisterAgent r) { lock(gate) { r=r with{Club=RequireClub(r.Club)}; var id=Guid.NewGuid().ToString("N"); var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var created=new AgentRecord(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken)); Save(created); records.Add(created); return new { id, token, serviceToken }; } }
     public EnrollmentCreated[] CreateBatch(EnrollmentRow[] rows) { lock(gate) {
+        rows=rows.Select(r=>r with{Club=RequireClub(r.Club)}).ToArray();
         var names=new HashSet<(string,string)>();
         foreach(var r in rows) {var pair=(r.Club.Trim().ToUpperInvariant(),r.Name.Trim().ToUpperInvariant());if(!names.Add(pair)||records.Any(a=>string.Equals(a.Name,r.Name.Trim(),StringComparison.OrdinalIgnoreCase)&&string.Equals(a.Club,r.Club.Trim(),StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("Повторяющийся ПК: "+r.Club+" / "+r.Name);}
         var created=new List<AgentRecord>();var results=new List<EnrollmentCreated>();
