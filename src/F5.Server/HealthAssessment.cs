@@ -38,6 +38,8 @@ internal static class HealthAssessment {
         Diagnostic("windows","Состояние Windows",8,["filesystem","update-services","profile-markers"]);
         Diagnostic("integrity","Целостность Windows",10,["component-store","system-files"]);
         Diagnostic("chkdsk","Проверка файловой системы",5,["chkdsk"]);
+        // Boot readiness is advisory: Legacy BIOS and deliberately disabled WinRE must not distort the fleet index.
+        Diagnostic("boot","Загрузка и восстановление (вне индекса)",0,["boot-bcd","boot-efi","boot-winre"]);
         var eventHealth=s?.EventHealth;
         var groupScores=EventHealthPolicy.Keys.Select(k=>eventHealth?.Groups.FirstOrDefault(g=>g.Key==k) is {} g?EventHealthPolicy.Score(eventHealth,g,now):null);
         Add("events","Системные события Windows",10,groupScores,"WHEA, Display 4101, дисковые события, сбросы контроллера и Kernel-Power 41. Повторяемость и давность; причины требуют отдельного анализа.");
@@ -60,6 +62,14 @@ internal static class HealthAssessment {
         var assessed=Evaluate(new(now,sample),null,now,[job]);if(assessed.Factors.Single(f=>f.Key=="integrity").Score!=35||assessed.Coverage!=67)throw new Exception("Diagnostic evidence ignored");
         var later=job with{Created=now,Updated=now,State="failed",Findings=null};
         if(Evaluate(new(now,sample),null,now,[job,later]).Factors.Single(f=>f.Key=="integrity").Score!=null)throw new Exception("Older evidence survived newer failure");
+        var boot=new Job("test","fix-boot-diagnose",now.AddMinutes(-2),"completed","test",now.AddMinutes(-1),Findings:[new("boot-bcd","ok"),new("boot-efi","unknown"),new("boot-winre","attention")]);
+        var bootHealth=Evaluate(new(now,sample),null,now,[boot]);
+        var bootFactor=bootHealth.Factors.Single(f=>f.Key=="boot");
+        if(bootFactor.Weight!=0||bootFactor.Score!=35||bootFactor.Coverage!=67||bootHealth.Score!=a.Score||bootHealth.Coverage!=a.Coverage)throw new Exception("Boot advisory affected weighted health");
+        var bootFailure=boot with{Created=now,Updated=now,State="failed",Findings=null};
+        if(Evaluate(new(now,sample),null,now,[boot,bootFailure]).Factors.Single(f=>f.Key=="boot").Score!=null)throw new Exception("Stale boot advisory survived failure");
+        var oldBoot=boot with{Created=now.AddDays(-8),Updated=now.AddDays(-8)};
+        if(Evaluate(new(now,sample),null,now,[oldBoot]).Factors.Single(f=>f.Key=="boot").Score!=null)throw new Exception("Expired boot advisory accepted");
         EventHealthPolicy.SelfTest();
         Console.WriteLine("PASS: weighted health score, coverage, stale data, disk failure and diagnostic evidence");
     }
