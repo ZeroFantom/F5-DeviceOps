@@ -44,13 +44,11 @@ internal static partial class Program {
                 ComponentEventSpool.Add(Root,"worker","worker-job-started",id);
                 InstallerReply result;bool release=false;
                 try{var r=InstallerProtocol.Read<InstallerRequest>(claim);if(!InstallerProtocol.Valid(r)||r.Id!=id||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))throw new InvalidDataException("Invalid or expired request");
-                    var file=Path.Combine(Root,"packages",id,"installer.exe");Progress("FlaUI: проверка подписи и SHA-256");Verify(file,r);ComponentEventSpool.Add(Root,"worker","worker-verified",id);if(r.Expires<DateTimeOffset.UtcNow||!DesktopReady())throw new InvalidOperationException("Истёк срок или рабочий стол заблокирован");
-                    var scenario=LoadScenario(r.Kind,r.Sha256,id,out var fromCentral);
-                    if(r.Kind=="update-steam"&&scenario==null)throw new InvalidOperationException("Steam: требуется утверждённый сценарий для точного SHA-256; установщик не запущен");
-                    Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
+                    Progress("FlaUI: запуск изолированного исполнителя и проверка пакета");
                     int stepNo=0;
-                    void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
-                    var outcome=scenario==null?RunInstaller(file,r.Kind,StepProgress):Replay(file,scenario,StepProgress);result=new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
+                    void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&!message.Contains("сценарий",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
+                    var outcome=IsolatedInstall(id,StepProgress);
+                    result=new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
                 }catch(Exception e){result=new(false,"FlaUI: требуется ручная проверка ("+e.GetType().Name+").");}
                 InstallerProtocol.Write(Path.Combine(Queue,id+".reply.json"),result);
                 ComponentEventSpool.Add(Root,"worker",release?"worker-job-completed":"worker-review",id);
@@ -71,11 +69,13 @@ internal static partial class Program {
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(a);si.Environment["F5_PACKAGE"]=file;si.Environment["F5_SHA"]=r.Sha256;si.Environment["F5_VENDOR"]=r.Kind=="update-ghub"?"logitech":r.Kind=="update-steam"?"valve":"nvidia";
         using var p=Process.Start(si)??throw new IOException("Signature verifier failed");if(!p.WaitForExit(60000)){p.Kill();throw new TimeoutException("Signature verification timeout");}if(p.ExitCode!=0)throw new InvalidDataException("Signature or SHA-256 check failed");
     }
-    static bool RunInstaller(string file,string kind,Action<string> progress){
+    static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse){
+        pulse();
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};using var automation=new UIA3Automation();
         var done=new HashSet<string>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastReport=DateTime.MinValue;
         while(DateTime.UtcNow<until){
+            pulse();
             if(!DesktopReady())throw new InvalidOperationException("Рабочий стол заблокирован во время установки; автоматизация остановлена");
             var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return root.HasExited&&(root.ExitCode is 0 or 3010)&&done.Contains(kind=="update-nvidia-driver"?"Далее":kind=="update-nvidia-app"?"Установка":"Обновление");
@@ -90,7 +90,9 @@ internal static partial class Program {
                 var buttons=windows.Where(w=>step.Titles.Any(t=>w.Name.Equals(t,StringComparison.OrdinalIgnoreCase))).SelectMany(w=>w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))).Where(b=>living.Contains(b.Properties.ProcessId.ValueOrDefault)&&b.IsEnabled&&!b.IsOffscreen&&step.Names.Any(n=>b.Name.Trim().Equals(n,StringComparison.OrdinalIgnoreCase))).ToArray();
                 if(buttons.Length!=1)continue;
                 if(!DesktopReady()||!buttons[0].Patterns.Invoke.IsSupported)continue; // never click by global coordinates
-                buttons[0].Patterns.Invoke.Pattern.Invoke();done.Add(step.Id);progress("FlaUI: "+step.Id);Thread.Sleep(2000);break;
+                var pattern=buttons[0].Patterns.Invoke.Pattern;
+                if(!DesktopReady()||!ProcessTree.Update(tracked).Contains(buttons[0].Properties.ProcessId.ValueOrDefault))throw new InvalidOperationException("Installer control changed");
+                pulse();pattern.Invoke();done.Add(step.Id);progress("FlaUI: "+step.Id);Thread.Sleep(2000);break;
             }
             Thread.Sleep(800);
         }

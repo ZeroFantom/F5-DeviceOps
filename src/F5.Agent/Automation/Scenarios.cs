@@ -82,12 +82,13 @@ internal static partial class Program {
             if(!DesktopReady())throw new InvalidOperationException("Desktop locked");matches[0].Button.Patterns.Invoke.Pattern.Invoke();steps.Add(x);ComponentEventSpool.Add(Root,"worker","worker-step-"+steps.Count);await Task.Delay(750);
         }throw new TimeoutException("Recording timed out; review manually.");
     }
-    static bool Replay(string file,RecordedScenario scenario,Action<string> progress){
+    static bool Replay(string file,RecordedScenario scenario,Action<string> progress,Action pulse){
+        pulse();
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         using var automation=new UIA3Automation();var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastStep=DateTime.UtcNow;int i=0;
-        while(DateTime.UtcNow<until){if(!DesktopReady())throw new InvalidOperationException("Desktop locked");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
+        while(DateTime.UtcNow<until){pulse();if(!DesktopReady())throw new InvalidOperationException("Desktop locked");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return i==scenario.Steps.Length&&root.HasExited&&(root.ExitCode is 0 or 3010);
-            if(i<scenario.Steps.Length){if(DateTime.UtcNow-lastStep>TimeSpan.FromMinutes(8))throw new TimeoutException("Recorded step did not appear: "+(i+1));var match=Match(Buttons(automation,living,scenario.Kind),scenario.Steps[i]);if(match.Length==1&&DesktopReady()){match[0].Button.Patterns.Invoke.Pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI scenario: {i}/{scenario.Steps.Length}");Thread.Sleep(2000);}}
+            if(i<scenario.Steps.Length){if(DateTime.UtcNow-lastStep>TimeSpan.FromMinutes(8))throw new TimeoutException("Recorded step did not appear: "+(i+1));var match=Match(Buttons(automation,living,scenario.Kind),scenario.Steps[i]);if(match.Length==1&&DesktopReady()){var pattern=match[0].Button.Patterns.Invoke.Pattern;if(!DesktopReady()||!ProcessTree.Update(tracked).Contains(match[0].Button.Properties.ProcessId.ValueOrDefault))throw new InvalidOperationException("Installer control changed");pulse();pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI scenario: {i}/{scenario.Steps.Length}");Thread.Sleep(2000);}}
             Thread.Sleep(500);
         }return false;
     }

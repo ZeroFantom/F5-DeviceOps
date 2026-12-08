@@ -10,6 +10,8 @@ internal static class EntryPoint {
     internal static Func<Avalonia.Controls.Window>? WindowFactory;
     internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=factory;return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
+        if(args is ["--installer-uia-worker",var installerParent,var installerStarted,var job,var channel])return Automation.Program.InstallerWorker(installerParent,installerStarted,job,channel);
+        if(args is ["--installer-uia-self-test"]){Automation.Program.InstallerWatchdogSelfTest().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-uia-worker",var parent,var started,var budget])return GuestUiaIsolation.Worker(parent,started,budget);
         if(args is ["--recorder-uia-worker",var recorderParent,var recorderStarted,var recorderBudget])return GuestUiaIsolation.Worker(recorderParent,recorderStarted,recorderBudget,recorder:true);
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
