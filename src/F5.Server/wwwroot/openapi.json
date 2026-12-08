@@ -2600,6 +2600,90 @@
           }
         }
       }
+    },
+    "/api/v1/admin/deployment/preflight": {
+      "post": {
+        "summary": "Проверить доступ к обнаруженной станции без установки",
+        "description": "Требуются сетевой HTTPS, свежий результат LAN, однозначный DNS и явное подтверждение. WinRM и SSH проверяют имя, IP и административные права; WMI и SMB проверяются только на чтение. Результат не является разрешением на установку.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ip",
+                  "hostname",
+                  "confirmed"
+                ],
+                "properties": {
+                  "ip": {
+                    "type": "string",
+                    "format": "ipv4"
+                  },
+                  "hostname": {
+                    "type": "string",
+                    "maxLength": 253
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результаты каналов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ip": {
+                      "type": "string"
+                    },
+                    "hostname": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "winRm": {
+                      "type": "string"
+                    },
+                    "ssh": {
+                      "type": "string"
+                    },
+                    "wmi": {
+                      "type": "string"
+                    },
+                    "smb": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или нет HTTPS"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "409": {
+            "description": "Проверка недоступна, занята или не подтверждена"
+          }
+        }
+      }
     }
   },
   "components": {
