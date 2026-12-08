@@ -48,14 +48,17 @@ internal sealed class StationDiagnostics(Database database)
     };
 
     /// <summary>Возвращает события существующих станций за семь дней по времени поступления.</summary>
+    internal static string? FilterError(string? stationId,string? component,string? severity)
+    {
+        if (stationId != null && !Guid.TryParseExact(stationId, "N", out _)) return "Неверный ID станции.";
+        if (component != null && component is not ("agent" or "service" or "worker" or "updater")) return "Неизвестный компонент.";
+        if (severity != null && severity is not ("error" or "warning")) return "Неизвестный уровень диагностики.";
+        return null;
+    }
+
     internal Entry[] Read(string? stationId, string? component, string? severity, int limit)
     {
-        if (stationId != null && !Guid.TryParseExact(stationId, "N", out _))
-            throw new InvalidDataException("Неверный ID станции.");
-        if (component != null && component is not ("agent" or "service" or "worker" or "updater"))
-            throw new InvalidDataException("Неизвестный компонент.");
-        if (severity != null && severity is not ("error" or "warning"))
-            throw new InvalidDataException("Неизвестный уровень диагностики.");
+        if (FilterError(stationId,component,severity) is {} error) throw new InvalidDataException(error);
         var codes = Rules.Where(x => severity == null || x.Value.Severity == severity).Select(x => x.Key).ToArray();
         var parameters = new List<(string Name, object? Value)>
         {

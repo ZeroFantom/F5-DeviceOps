@@ -80,3 +80,10 @@ for key in registered.keys():
     assert "500" in op["responses"], (key, "missing 500 contract")
     if key[1].startswith("/api/v1/admin/"):
         assert op.get("security"), (key, "missing administrative security description")
+
+# Refactoring guard: modules must register routes in the existing admin group.
+for prefix, source in [("/api/v1/admin/diagnostics/", "DiagnosticEndpoints.cs"),
+                       ("/api/v1/admin/network-traffic", "TelemetryEndpoints.cs"),
+                       ("/api/v1/admin/software/baselines", "TelemetryEndpoints.cs")]:
+    matches = [files for (_, path), files in registered.items() if path.startswith(prefix)]
+    assert matches and all(files == {source} for files in matches), (prefix, "unexpected route owner")

@@ -9,12 +9,35 @@ sealed class SoftwareStore(Database database){
     static void CheckId(string id){if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException("Invalid ID");}
     static bool Text(string? s)=>s==null||s.Length<=256;
     public bool Write(string id,PcSoftware req){CheckId(id);if((req.Launchers!=null&&(req.Launchers.Length!=5||!req.Launchers.All(ValidLauncher)||req.Launchers.Select(x=>x.Key).Distinct().Count()!=5))||req.Components is not {Length:>=6 and <=10}||req.Components.Any(x=>x==null||!Keys.Contains(x.Key)||x.State is not ("installed" or "not-detected" or "unknown")||!Text(x.Version)||!Text(x.Available)||!Text(x.Activity)||!Text(x.Evidence))||req.Components.Select(x=>x.Key).Distinct().Count()!=req.Components.Length||!Keys.Take(6).All(k=>req.Components.Any(x=>x.Key==k))||req.Games is not {Length:<=1000}||req.Games.Any(x=>x==null||!Text(x.Name)||!Text(x.Launcher)||!Text(x.Drive))||req.Notes is not {Length:<=20}||!req.Notes.All(Text))return false;using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"software",id,Database.Json(req with{At=DateTimeOffset.UtcNow}));t.Commit();return true;}
-    /// <summary>Возвращает только измерение ПО и оценки версий, без вычисления дополнительных представлений.</summary>
-    internal (PcSoftware? Sample,SoftwareAssessment[] Assessments) ReadAssessments(string id,VendorVersion[] catalog,DateTimeOffset now){
-        CheckId(id);using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM software WHERE id=$id",("$id",id));
+    private (PcSoftware? Sample,Dictionary<string,string> Baselines,SoftwareAssessment[] Assessments)
+        ReadVersionInputs(string id,VendorVersion[] catalog,DateTimeOffset now)
+    {
+        CheckId(id);
+        using var c=database.Open();
+        using var cmd=Database.Command(c,null,"SELECT payload FROM software WHERE id=$id",("$id",id));
         var sample=cmd.ExecuteScalar() is string text?Database.Decode<PcSoftware>(text):null;
-        var baselines=Baselines();var refs=catalog.Select(x=>new SoftwareReference(x.Key,x.Version,x.Source,x.CheckedAt,x.Note)).ToArray();
-        return (sample,sample==null?[]:sample.Components.Concat(sample.Launchers??[]).Select(x=>SoftwareStatus.Assess(x,sample.At,baselines,refs,now)).ToArray());
+        var baselines=Baselines();
+        var refs=catalog.Select(x=>new SoftwareReference(x.Key,x.Version,x.Source,x.CheckedAt,x.Note)).ToArray();
+        var assessments=sample==null?Array.Empty<SoftwareAssessment>():sample.Components.Concat(sample.Launchers??[])
+            .Select(x=>SoftwareStatus.Assess(x,sample.At,baselines,refs,now)).ToArray();
+        return (sample,baselines,assessments);
     }
-    public object Read(string id,VendorVersion[] catalog,Snapshot? snapshot=null){CheckId(id);using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM software WHERE id=$id",("$id",id));var sample=cmd.ExecuteScalar() is string text?Database.Decode<PcSoftware>(text):null;var baselines=Baselines();var now=DateTimeOffset.UtcNow;var refs=catalog.Select(x=>new SoftwareReference(x.Key,x.Version,x.Source,x.CheckedAt,x.Note)).ToArray();var assessments=sample==null?Array.Empty<SoftwareAssessment>():sample.Components.Concat(sample.Launchers??[]).Select(x=>SoftwareStatus.Assess(x,sample.At,baselines,refs,now)).ToArray();HardwareReading? hw=null;using(var h=Database.Command(c,null,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(h.ExecuteScalar() is string hwJson)hw=Database.Decode<HardwareReading>(hwJson);return new {sample,baselines,catalog,assessments,gameDiagnostics=GameDiagnostics.Assess(sample,now),rgbRecommendations=RgbRecommendation.Assess(sample,snapshot,hw,now)};}
+
+    /// <summary>Возвращает только измерение ПО и оценки версий, без вычисления дополнительных представлений.</summary>
+    internal (PcSoftware? Sample,SoftwareAssessment[] Assessments) ReadAssessments(string id,VendorVersion[] catalog,DateTimeOffset now)
+    {
+        var input=ReadVersionInputs(id,catalog,now);
+        return (input.Sample,input.Assessments);
+    }
+
+    /// <summary>Возвращает полное представление ПО станции с диагностикой игр и рекомендациями RGB.</summary>
+    public object Read(string id,VendorVersion[] catalog,Snapshot? snapshot=null)
+    {
+        var now=DateTimeOffset.UtcNow;
+        var (sample,baselines,assessments)=ReadVersionInputs(id,catalog,now);
+        using var c=database.Open();
+        using var h=Database.Command(c,null,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id));
+        HardwareReading? hw=h.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;
+        return new {sample,baselines,catalog,assessments,gameDiagnostics=GameDiagnostics.Assess(sample,now),rgbRecommendations=RgbRecommendation.Assess(sample,snapshot,hw,now)};
+    }
 }

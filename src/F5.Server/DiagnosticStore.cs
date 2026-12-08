@@ -82,10 +82,16 @@ internal sealed class DiagnosticStore : BackgroundService
     }
 
     /// <summary>Читает ограниченное число записей с фильтром по уровню и идентификатору ошибки.</summary>
+    internal static string? FilterError(string? severity,string? errorId)
+    {
+        if (severity != null && severity is not ("error" or "warning")) return "Неизвестный уровень диагностики.";
+        if (errorId != null && !Guid.TryParseExact(errorId, "N", out _)) return "Неверный идентификатор ошибки.";
+        return null;
+    }
+
     internal View Read(string? severity, string? errorId, int limit)
     {
-        if (severity != null && severity is not ("error" or "warning")) throw new InvalidDataException("Неизвестный уровень диагностики.");
-        if (errorId != null && !Guid.TryParseExact(errorId, "N", out _)) throw new InvalidDataException("Неверный идентификатор ошибки.");
+        if (FilterError(severity,errorId) is {} error) throw new InvalidDataException(error);
         using var c = database.Open();
         using var cmd = Database.Command(c, null, """
             SELECT payload FROM diagnostics WHERE at >= $cut
