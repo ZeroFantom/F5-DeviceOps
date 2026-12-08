@@ -64,7 +64,7 @@ sealed class NetworkMonitor {
                 try{using var response=await publicHttp.GetAsync("https://api64.ipify.org?format=json",ct);if(response.IsSuccessStatusCode){var value=await response.Content.ReadFromJsonAsync<PublicResult>(cancellationToken:ct);if(IPAddress.TryParse(value?.ip,out var ip)&&!IPAddress.IsLoopback(ip))publicIp=ip.ToString();}}catch(Exception) when(!ct.IsCancellationRequested){}
             }
         }
-        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,traceReady?"estimated":"unavailable",publicIp);
+        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,traceReady?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null);
     }
     sealed record PublicResult(string ip);
     internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||!Routing("Fixnet.Client.exe")||!Routing("Cloudflare WARP")||Routing("steam"))throw new InvalidOperationException("Network rates");}

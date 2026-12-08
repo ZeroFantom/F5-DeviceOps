@@ -1,0 +1,84 @@
+using Microsoft.Data.Sqlite;
+using F5.Shared;
+sealed class ClubAnalytics {
+    readonly Database db;
+    const int Retention=90;
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground);
+    public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
+    public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
+    public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
+    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations);
+    internal ClubAnalytics(Database database){
+        db=database;using var c=db.Open();using var t=c.BeginTransaction();
+        Database.Execute(c,t,"""
+        CREATE TABLE IF NOT EXISTS analytics_usage(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,running INTEGER NOT NULL,active INTEGER NOT NULL,starts INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS analytics_usage_state(id TEXT PRIMARY KEY NOT NULL,payload TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS analytics_traffic(day INTEGER NOT NULL,id TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,peak_rx REAL NOT NULL,peak_tx REAL NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(day,id)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS analytics_network_points(id TEXT NOT NULL,at INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,at)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ix_analytics_network_at ON analytics_network_points(at);
+        """);t.Commit();
+    }
+    static long Day(DateTimeOffset now)=>now.ToUnixTimeSeconds()/86400;
+    static string[] Names(UsageSample s)=>s.Running.Where(UsageCatalog.Include).Select(UsageCatalog.Key).Distinct(StringComparer.Ordinal).ToArray();
+    internal void Observe(string id,UsageSample sample,DateTimeOffset now){
+        if(!UsageCatalog.Valid(sample))return;
+        using var c=db.Open();using var t=c.BeginTransaction();
+        Previous? old;using(var cmd=Database.Command(c,t,"SELECT payload FROM analytics_usage_state WHERE id=$id",("$id",id)))old=cmd.ExecuteScalar() is string json?Database.Decode<Previous>(json):null;
+        if(old!=null&&(now<=old.At||old.RunId==sample.RunId&&sample.Sequence<=old.Sequence||old.RunId==sample.RunId&&now-old.At<TimeSpan.FromSeconds(5)))return;
+        var names=Names(sample);var foreground=!sample.Idle&&sample.Foreground is {} fg&&UsageCatalog.Include(fg)?UsageCatalog.Key(fg):null;
+        var continuous=old!=null&&old.RunId==sample.RunId&&sample.Sequence==old.Sequence+1&&now-old.At<=TimeSpan.FromSeconds(25);
+        var seconds=continuous?(long)Math.Floor((now-old!.At).TotalSeconds):0L;
+        foreach(var n in names){
+            var before=old!=null&&old.RunId==sample.RunId&&old.Running.Contains(n,StringComparer.Ordinal);
+            var start=before?0:1;var running=before?seconds:0;var active=before&&foreground==n&&old!.Foreground==n?seconds:0;
+            if(start!=0||running!=0)Database.Execute(c,t,"""
+            INSERT INTO analytics_usage(day,id,app,running,active,starts) VALUES($day,$id,$app,$r,$a,$s)
+            ON CONFLICT(day,id,app) DO UPDATE SET running=running+excluded.running,active=active+excluded.active,starts=starts+excluded.starts
+            """,("$day",Day(now)),("$id",id),("$app",n),("$r",running),("$a",active),("$s",start));
+        }
+        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground))));t.Commit();
+    }
+    internal void Network(string id,NetworkSample sample,NetworkTrafficStore.Point point){
+        using var c=db.Open();using var t=c.BeginTransaction();var now=point.At;
+        Database.Execute(c,t,"INSERT OR IGNORE INTO analytics_network_points(id,at,payload) VALUES($id,$at,$p)",("$id",id),("$at",Database.Time(now)),("$p",Database.Json(point)));
+        if(sample.DownloadBytes is {} rx&&sample.UploadBytes is {} tx&&sample.IntervalSeconds is {} duration&&sample.DownloadMbps is {} prx&&sample.UploadMbps is {} ptx){
+            Database.Execute(c,t,"""
+            INSERT INTO analytics_traffic(day,id,rx,tx,peak_rx,peak_tx,seconds) VALUES($day,$id,$rx,$tx,$prx,$ptx,$s)
+            ON CONFLICT(day,id) DO UPDATE SET rx=rx+excluded.rx,tx=tx+excluded.tx,peak_rx=MAX(peak_rx,excluded.peak_rx),peak_tx=MAX(peak_tx,excluded.peak_tx),seconds=seconds+excluded.seconds
+            """,("$day",Day(now)),("$id",id),("$rx",rx),("$tx",tx),("$prx",prx),("$ptx",ptx),("$s",(long)Math.Round(duration)));
+        }
+        t.Commit();
+    }
+    internal NetworkTrafficStore.Point[] History(string id,DateTimeOffset now){
+        using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM (SELECT at,payload FROM analytics_network_points WHERE id=$id AND at>=$at ORDER BY at DESC LIMIT 1440) ORDER BY at",("$id",id),("$at",Database.Time(now.AddHours(-4))));
+        using var r=cmd.ExecuteReader();var points=new List<NetworkTrafficStore.Point>();while(r.Read())points.Add(Database.Decode<NetworkTrafficStore.Point>(r.GetString(0)));return points.ToArray();
+    }
+    internal Report Read(AgentView[] stations,int days,DateTimeOffset now){
+        days=Math.Clamp(days,1,Retention);var from=DateTimeOffset.FromUnixTimeSeconds((Day(now)-days+1)*86400);
+        var ids=stations.ToDictionary(a=>a.Id,a=>a.Name,StringComparer.Ordinal);
+        using var c=db.Open();
+        var rows=new List<(string Id,string App,long Running,long Active,long Starts)>();
+        using(var cmd=Database.Command(c,null,"SELECT id,app,SUM(running),SUM(active),SUM(starts) FROM analytics_usage WHERE day>=$d GROUP BY id,app",("$d",Day(from))))using(var r=cmd.ExecuteReader())while(r.Read()){var id=r.GetString(0);if(ids.ContainsKey(id))rows.Add((id,r.GetString(1),r.GetInt64(2),r.GetInt64(3),r.GetInt64(4)));}
+        var ranks=rows.GroupBy(x=>x.App).Select(g=>new UsageRank(g.Key[(g.Key.IndexOf(':')+1)..],g.Key.StartsWith("game:",StringComparison.Ordinal),g.Sum(x=>x.Running),g.Sum(x=>x.Active),g.Sum(x=>x.Starts),g.Select(x=>x.Id).Distinct().Count())).ToArray();
+        // Keep separate rankings by active time, running time and observed starts available to the UI.
+        UsageRank[] Top(bool game)=>ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.ActiveSeconds).Take(100).Concat(ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.RunningSeconds).Take(100)).Concat(ranks.Where(x=>x.Game==game).OrderByDescending(x=>x.ObservedStarts).Take(100)).Distinct().ToArray();
+        var traffic=new List<TrafficRank>();using(var cmd=Database.Command(c,null,"SELECT id,SUM(rx),SUM(tx),MAX(peak_rx),MAX(peak_tx),SUM(seconds) FROM analytics_traffic WHERE day>=$d GROUP BY id",("$d",Day(from))))using(var r=cmd.ExecuteReader())while(r.Read()){var id=r.GetString(0);if(ids.TryGetValue(id,out var name))traffic.Add(new(id,name,r.GetInt64(1),r.GetInt64(2),r.GetDouble(3),r.GetDouble(4),r.GetInt64(5)));}
+        var activity=rows.GroupBy(x=>x.Id).Select(g=>new StationActivity(g.Key,ids[g.Key],g.Sum(x=>x.Active),g.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).Sum(x=>x.Active))).OrderByDescending(x=>x.ActiveSeconds).ToArray();
+        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ToArray(),activity,ids.Count);
+    }
+    internal static void SelfTest(){
+        var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
+            var db=new Database(dir);var a=new ClubAnalytics(db);var now=DateTimeOffset.UtcNow;var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
+            var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
+            a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false),now);
+            a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false),now.AddSeconds(10));
+            a.Observe(id,new(run,2,["cs2"],"cs2",false),now.AddSeconds(11));
+            a.Observe(id,new(run,3,["cs2"],null,true),now.AddSeconds(20));
+            a.Observe(id,new(run,4,["cs2"],"cs2",false),now.AddMinutes(2));
+            a.Network(id,new([],8,4,[],"unavailable",DownloadBytes:10000000,UploadBytes:5000000,IntervalSeconds:10),new(now,8,4));
+            a=new ClubAnalytics(new Database(dir));var result=a.Read([station],7,now.AddMinutes(3));var g=result.Games.Single();
+            if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
+            Console.WriteLine("PASS: analytics server persistence, interval accounting, gaps, duplicate and idle handling");
+        }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
+    }
+}
