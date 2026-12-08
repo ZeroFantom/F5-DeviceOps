@@ -178,7 +178,17 @@ sealed class TelegramClub
         var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
         return HealthAlerts.SelfTest() && MaintenanceJobs.SupportsFullscreen("0.9.2") && !MaintenanceJobs.SupportsFullscreen("0.9.1") && !MaintenanceJobs.Privileged("agent-fullscreen") && ValidEmployees([Administrator(123)]) && AllPermissions.All(p=>Allowed(Administrator(123),p)) && !Allowed(Administrator(123),"unknown") && ProcessLeaseId("club",123,"a")!=ProcessLeaseId("club",124,"a") && !ValidEmployees([Administrator(123),Administrator(123)]) && Validate(init,token,now)==123456789 && Validate(init,token+"x",now)==null && Validate(init.Replace("123456789","987654321"),token,now)==null && Validate(init+"&auth_date=1800000000",token,now)==null && Validate(init,token,now.AddHours(2))==null && Validate(init,token,now.AddMinutes(6),TimeSpan.FromMinutes(5))==null;
     }
-    internal bool IsInvited(long id){lock(gate)return records.Any(s=>Employees(s).Any(e=>e.UserId==id));}
+    internal async Task<IResult> UnlinkAccount(string id,AdminSessions sessions,CancellationToken ct){
+        await writes.WaitAsync(ct);
+        try{
+            var account=accounts.FindActive(id);
+            if(account?.TelegramId is not long oldId)return Results.NotFound();
+            lock(gate)if(records.Any(s=>Employees(s).Any(e=>e.UserId==oldId)))return Results.Conflict(new{error="Сначала удалите старый Telegram ID из списка приглашений."});
+            if(!accounts.UnlinkTelegram(id,oldId))return Results.Conflict();
+            sessions.RevokeAccount(id);
+            return Results.NoContent();
+        }finally{writes.Release();}
+    }
     (Saved Club,long User)? Invited(HttpContext ctx,string id,TimeSpan? maxAge=null){
         var s=Find(id);if(s==null)return null;
         try{
@@ -190,13 +200,70 @@ sealed class TelegramClub
         if(Invited(ctx,id) is not {} a||accounts.FindTelegram(a.User) is not {} account)return null;
         return (a.Club.Club,a.User,Administrator(a.User,account.Name));
     }
-    IResult AccountAction(HttpContext ctx,string id,AdminAccounts.Credentials req,bool register,EventStore events){
-        if(!AdminSessions.SameOrigin(ctx)||Invited(ctx,id,TimeSpan.FromMinutes(5)) is not {} a)return Results.Unauthorized();
+    async Task<IResult> AccountAction(HttpContext ctx,string id,AdminAccounts.Credentials req,bool register,EventStore events){
+        if(!AdminSessions.SameOrigin(ctx)||Invited(ctx,id,TimeSpan.FromMinutes(5))==null)return Results.Unauthorized();
         if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
-        var account=register?accounts.Create(req,a.User):accounts.Link(req,a.User);
-        if(account==null)return Results.BadRequest(new{error="Не удалось создать или привязать аккаунт. Проверьте данные и уникальность привязки."});
-        events.Audit("telegram account "+(register?"registered":"linked")+" actor="+account.Id+" telegram="+a.User);
-        return Results.Ok(new{account.Id,account.Login,account.Name,role="admin"});
+        await writes.WaitAsync(ctx.RequestAborted);
+        try{
+            // Revalidate after taking the same lock as invitation updates and unlink.
+            if(Invited(ctx,id,TimeSpan.FromMinutes(5)) is not {} a)return Results.Unauthorized();
+            var account=register?accounts.Create(req,a.User):accounts.Link(req,a.User);
+            if(account==null)return Results.BadRequest(new{error="Не удалось создать или привязать аккаунт. Проверьте данные и уникальность привязки."});
+            events.Audit("telegram account "+(register?"registered":"linked")+" telegram="+a.User+" actor="+account.Id);
+            return Results.Ok(new{account.Id,account.Login,account.Name,role="admin"});
+        }finally{writes.Release();}
+    }
+    public static async Task AccountsSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-admin-test-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try{
+            const string token="123456:TEST_TOKEN_EXAMPLE_1234567890",clubId="test-club";
+            var accounts=new AdminAccounts(root);
+            var provider=new EphemeralDataProtectionProvider();
+            var tg=new TelegramClub(root,provider,accounts);
+            var events=new EventStore(new Database(root));
+            var sessions=new AdminSessions("test-only-server-key-not-used-in-auth",accounts);
+            var saved=new Saved(clubId,"Test club",tg.protector.Protect(token),"https://example.invalid",[101,102,103],123456,"test_bot");
+            tg.Save([saved]);
+            static void Check(bool value,string label){if(!value)throw new InvalidOperationException("Telegram accounts: "+label);}
+            DefaultHttpContext Context(long user,DateTimeOffset? at=null){
+                var date=(at??DateTimeOffset.UtcNow).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var userJson=JsonSerializer.Serialize(new{id=user});
+                var data="auth_date="+date+"\nuser="+userJson;
+                var secret=HMACSHA256.HashData(Encoding.UTF8.GetBytes("WebAppData"),Encoding.UTF8.GetBytes(token));
+                var hash=Convert.ToHexString(HMACSHA256.HashData(secret,Encoding.UTF8.GetBytes(data))).ToLowerInvariant();
+                var ctx=new DefaultHttpContext();
+                ctx.Request.Headers["X-Telegram-Init-Data"]="auth_date="+date+"&user="+Uri.EscapeDataString(userJson)+"&hash="+hash;
+                return ctx;
+            }
+            static int Status(IResult result)=>(result as IStatusCodeHttpResult)?.StatusCode??0;
+            var first=new AdminAccounts.Credentials("first","First-password-123","Первый");
+            var second=new AdminAccounts.Credentials("second","Second-password-123","Второй");
+            Check(tg.Auth(Context(101),clubId)==null,"invitation alone cannot authorize");
+            Check(Status(await tg.AccountAction(Context(999),clubId,first,true,events))==401,"outsider cannot register");
+            Check(Status(await tg.AccountAction(Context(101,DateTimeOffset.UtcNow.AddMinutes(-10)),clubId,first,true,events))==401,"expired registration data");
+            var forged=Context(101);forged.Request.Headers["X-Telegram-Init-Data"]=forged.Request.Headers["X-Telegram-Init-Data"].ToString().Replace("101","999");
+            Check(Status(await tg.AccountAction(forged,clubId,first,true,events))==401,"forged registration");
+            Check(Status(await tg.AccountAction(Context(101),clubId,first,true,events))==200,"register");
+            Check(tg.Auth(Context(101),clubId) is {} a&&a.Employee.Role=="admin"&&AllPermissions.All(p=>Allowed(a.Employee,p)),"full rights");
+            Check(Status(await tg.AccountAction(Context(101),clubId,second,true,events))==400,"duplicate Telegram ID");
+            var web=accounts.Create(second);Check(web!=null,"create existing web account");
+            Check(Status(await tg.AccountAction(Context(102),clubId,second,false,events))==200,"link existing account");
+            Check(Status(await tg.AccountAction(Context(103),clubId,second,false,events))==400,"cannot overwrite existing link");
+            Check(tg.Auth(Context(102),clubId)!=null,"linked login");
+            Check(accounts.SetEnabled(web!.Id,false)&&tg.Auth(Context(102),clubId)==null,"block Telegram login");
+            Check(accounts.SetEnabled(web.Id,true)&&tg.Auth(Context(102),clubId)!=null,"restore Telegram login");
+            Check(Status(await tg.UnlinkAccount(web.Id,sessions,default))==409,"must revoke invitation before unlink");
+            await tg.SetEmployees(clubId,[Administrator(101),Administrator(103)],default);
+            Check(tg.Auth(Context(102),clubId)==null,"invitation revoked");
+            Check(Status(await tg.UnlinkAccount(web.Id,sessions,default))==204,"unlink");
+            Check(Status(await tg.AccountAction(Context(102),clubId,second,false,events))==401,"old ID denied");
+            Check(Status(await tg.AccountAction(Context(103),clubId,second,false,events))==200,"new ID linked");
+            var restored=new AdminAccounts(root);
+            Check(restored.FindTelegram(102)==null&&restored.FindTelegram(103)?.Id==web.Id,"persisted binding");
+            Check(new TelegramClub(root,provider,restored).Auth(Context(103),clubId)!=null,"restart authorization");
+            Console.WriteLine("PASS: Telegram admin registration, linking, blocking, revocation and restart");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }
     public static void Map(RouteGroupBuilder admin,WebApplication app,TelegramClub tg,Store store,SoftwareStore software,VendorCatalog vendors,HardwareStore hardware,EventStore events,Releases releases,LiveProcesses live,NetworkTrafficStore traffic,RouterTrafficLimits trafficLimits){
         admin.MapGet("/telegram",()=>tg.List());
