@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-if(args is ["--network-package-self-test"]){F5.Network.ZapretPackageStage.SelfTest();return;}
+if(args is ["--network-package-self-test"]){F5.Network.ZapretPackageStage.SelfTest();SshManagement.SelfTest();return;}
 var builder=Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o=>o.ServiceName="F5DeviceOpsService");
 builder.Services.AddHostedService<Worker>();
@@ -36,6 +36,14 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var softwareMonitoring=SoftwareMonitor();
         async Task ComponentLogs(){while(!stoppingToken.IsCancellationRequested){try{await Task.Delay(TimeSpan.FromSeconds(30+Random.Shared.Next(0,10)),stoppingToken);foreach(var source in new[]{"worker","updater"})await ComponentEventSpool.Flush(Operations.Root,source,cfg.Id,batch=>Post("component-events/"+source,batch));}catch(OperationCanceledException){break;}}}
         var componentLogging=ComponentLogs();
+        async Task RefreshSsh(){
+            while(!stoppingToken.IsCancellationRequested){
+                try{await Task.Delay(TimeSpan.FromMinutes(1),stoppingToken);if(!File.Exists(Path.Combine(Operations.Root,"managed-ssh.json")))continue;var ip=await SshManagement.Discover(u,cfg.Id,cfg.Token,stoppingToken);if(ip!=null)await ManagedSsh.Run(Operations.Root,"refresh",ip,null,stoppingToken);}
+                catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+                catch(Exception){log.LogWarning("Managed SSH address refresh was not confirmed.");}
+            }
+        }
+        var sshRefresh=RefreshSsh();
         Job? active=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;
         while(!stoppingToken.IsCancellationRequested){
             try {
@@ -62,6 +70,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await monitoring;
         await softwareMonitoring;
         await componentLogging;
+        await sshRefresh;
         // A running installer is not killed deliberately. The durable journal prevents automatic replay.
     }
 }

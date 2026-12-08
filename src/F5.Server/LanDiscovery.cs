@@ -17,7 +17,7 @@ sealed class LanDiscovery : BackgroundService {
     readonly bool enabled; readonly SemaphoreSlim scanRequest=new(0,1);
     internal bool RequestScan(){if(!enabled)return false;try{scanRequest.Release();}catch(SemaphoreFullException){}return true;}
     string[] networks=[]; DateTimeOffset? lastCycle; string state="Ожидание";
-    static readonly (int Port,string Name)[] protocols=[(445,"SMB"),(5985,"WinRM HTTP"),(5986,"WinRM HTTPS"),(3389,"RDP")];
+    static readonly (int Port,string Name)[] protocols=[(22,"SSH"),(445,"SMB"),(5985,"WinRM HTTP"),(5986,"WinRM HTTPS"),(3389,"RDP")];
     public LanDiscovery(string dir,bool enabled){this.enabled=enabled;approvalFile=Path.Combine(dir,"lan-approvals.json");approvals=File.Exists(approvalFile)?JsonSerializer.Deserialize<List<DeploymentApproval>>(File.ReadAllText(approvalFile))??[]:[];for(int i=0;i<approvals.Count;i++)if(approvals[i].State=="running")approvals[i]=approvals[i] with{State="review",Detail="Сервер перезапущен во время установки; проверьте ПК."};if(File.Exists(approvalFile))Save();}
     static uint Number(IPAddress a){var b=a.GetAddressBytes();return ((uint)b[0]<<24)|((uint)b[1]<<16)|((uint)b[2]<<8)|b[3];}
     static IPAddress Address(uint n)=>new(new byte[]{(byte)(n>>24),(byte)(n>>16),(byte)(n>>8),(byte)n});
