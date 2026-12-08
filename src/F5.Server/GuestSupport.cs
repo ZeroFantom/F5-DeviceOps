@@ -1,0 +1,81 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+sealed class GuestSupport {
+    readonly object gate=new();
+    readonly string configPath,knowledgePath;
+    readonly HashSet<string> enabled;
+    readonly Dictionary<string,List<GuestNotice>> queues=new();
+    readonly Dictionary<string,DateTimeOffset> centerSent=new();
+    readonly SemaphoreSlim refreshing=new(1,1);
+    GuestKnowledge knowledge;
+    static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(20)};
+    record Config(string[] AgentIds,bool Enabled,bool Confirmed);
+    record NoticeRequest(string[] AgentIds,string Kind,string Text,bool Confirmed);
+    public GuestSupport(string root){
+        configPath=Path.Combine(root,"guest-support.json");knowledgePath=Path.Combine(root,"guest-knowledge.json");
+        enabled=new HashSet<string>(Read<string[]>(configPath)??[],StringComparer.Ordinal);
+        knowledge=Read<GuestKnowledge>(knowledgePath)??new([]);
+    }
+    static T? Read<T>(string path) where T:class {try{return File.Exists(path)?JsonSerializer.Deserialize<T>(File.ReadAllText(path),Json):null;}catch{return null;}}
+    static void Save<T>(string path,T value){var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(value,Json));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
+    bool Enabled(string id){lock(gate)return enabled.Contains(id);}
+    void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in queues.Keys.ToArray()){queues[id].RemoveAll(n=>n.Expires<=now);if(queues[id].Count==0)queues.Remove(id);}foreach(var id in centerSent.Where(x=>now-x.Value>TimeSpan.FromMinutes(2)).Select(x=>x.Key).ToArray())centerSent.Remove(id);}
+    public GuestState State(string id){lock(gate){Prune();return new(enabled.Contains(id),queues.TryGetValue(id,out var q)?q.ToArray():[]);}}
+    void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
+    static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
+    public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer){
+        admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),sources=Sources()}):Results.NotFound());
+        admin.MapPost("/guest-support/config",(Config req)=>{
+            try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
+                lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
+                foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
+            }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
+        admin.MapPost("/guest-support/notice",(NoticeRequest req)=>{
+            try{var ids=Targets(req.AgentIds,store);var text=req.Text?.Trim();if(!req.Confirmed||req.Kind is not ("center" or "toast")||string.IsNullOrWhiteSpace(text)||text.Length>1000||text.Any(c=>char.IsControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))return Results.BadRequest(new{error="Подтвердите сообщение длиной 1–1000 символов и выберите тип."});
+                var result=new List<object>();var online=store.Views().Where(a=>a.Online).Select(a=>a.Id).ToHashSet();
+                lock(gate){Prune();var now=DateTimeOffset.UtcNow;foreach(var id in ids){
+                    if(!online.Contains(id)){result.Add(new{id,status="offline"});continue;}
+                    if(req.Kind=="center"&&centerSent.TryGetValue(id,out var last)&&now-last<TimeSpan.FromMinutes(1)){result.Add(new{id,status="cooldown"});continue;}
+                    if(!queues.TryGetValue(id,out var q))queues[id]=q=[];
+                    if(q.Count>=3){result.Add(new{id,status="busy"});continue;}
+                    q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,now.AddMinutes(2)));if(req.Kind=="center")centerSent[id]=now;result.Add(new{id,status="queued"});signals.Wake(id,false);
+                }}return Results.Ok(result);
+            }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
+        admin.MapPost("/guest-support/knowledge/refresh",async (HttpContext ctx)=>{await Refresh(ctx.RequestAborted);return Results.Ok(Sources());});
+        agent.MapGet("/guest-knowledge",(HttpContext ctx,string id)=>{if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!Enabled(id))return Results.StatusCode(403);lock(gate)return Results.Ok(knowledge);});
+        agent.MapPost("/guest-notice/ack",(HttpContext ctx,string id,GuestNoticeAck ack)=>{if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!Guid.TryParseExact(ack.Id,"N",out _))return Results.BadRequest();Ack(id,ack.Id);return Results.NoContent();});
+    }
+    object[] Sources(){lock(gate)return new[]{GuestSources.Rules,GuestSources.Langame}.Select(url=>{var s=knowledge.Sources.FirstOrDefault(x=>x.Url==url);return (object)new{url,fetched=s?.Fetched,fresh=s!=null&&DateTimeOffset.UtcNow-s.Fetched<TimeSpan.FromHours(24)};}).ToArray();}
+    public async Task Run(CancellationToken ct){while(!ct.IsCancellationRequested){bool needed;lock(gate)needed=enabled.Count>0&&(knowledge.Sources.Length!=2||knowledge.Sources.Any(x=>DateTimeOffset.UtcNow-x.Fetched>TimeSpan.FromHours(6)));if(needed)await Refresh(ct);await Task.Delay(TimeSpan.FromMinutes(10),ct);}}
+    public async Task Refresh(CancellationToken ct){
+        if(!await refreshing.WaitAsync(0,ct))return;
+        try{foreach(var url in new[]{GuestSources.Rules,GuestSources.Langame}){try{
+            using var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,ct);response.EnsureSuccessStatusCode();if(response.Content.Headers.ContentLength>2*1024*1024)throw new IOException("Source size");
+            await using var stream=await response.Content.ReadAsStreamAsync(ct);using var bytes=new MemoryStream();var buffer=new byte[16384];int n;while((n=await stream.ReadAsync(buffer,ct))>0){if(bytes.Length+n>2*1024*1024)throw new IOException("Source size");bytes.Write(buffer,0,n);}
+            var plain=Extract(Encoding.UTF8.GetString(bytes.ToArray()),url);if(plain==null)continue;
+            lock(gate){var next=new GuestKnowledge(knowledge.Sources.Where(x=>x.Url!=url).Append(new GuestSource(url,plain,DateTimeOffset.UtcNow)).ToArray());Save(knowledgePath,next);knowledge=next;}
+        }catch(Exception) when(!ct.IsCancellationRequested){/* Preserve last successful snapshot. */}}}finally{refreshing.Release();}
+    }
+    internal static string? Extract(string html,string url){
+        // Fixed public pages only. Strip executable/hidden markup, retain paragraph boundaries.
+        var opts=RegexOptions.IgnoreCase|RegexOptions.Singleline;var timeout=TimeSpan.FromSeconds(2);
+        var text=Regex.Replace(html,@"<(script|style|noscript|svg|iframe)\b[^>]*>.*?</\1\s*>","",opts,timeout);
+        text=Regex.Replace(text,@"<!--.*?-->","",opts,timeout);
+        text=Regex.Replace(text,@"</?(?:p|h[1-6]|li|div|br|tr|td|section|article)\b[^>]*>","\n",opts,timeout);
+        text=WebUtility.HtmlDecode(Regex.Replace(text,@"<[^>]+>","",opts,timeout));
+        text=string.Join("\n",text.Split('\n').Select(x=>Regex.Replace(x,@"\s+"," ").Trim()).Where(x=>x.Length>0));
+        var start=url==GuestSources.Rules?"ОФИЦИАЛЬНОЕ УВЕДОМЛЕНИЕ":"Профиль ЛК гостя используется";
+        var end=url==GuestSources.Rules?"Спать на территории центра":"передайте данные в техническую поддержку.";
+        var i=text.IndexOf(start,StringComparison.OrdinalIgnoreCase);if(i<0)return null;
+        var j=text.IndexOf(end,i,StringComparison.OrdinalIgnoreCase);if(j<0)return null;
+        var lineEnd=text.IndexOf('\n',j);if(lineEnd<0)lineEnd=text.Length;
+        var result=text[i..lineEnd];return result.Length is >=500 and <=65000?result:null;
+    }
+}

@@ -151,11 +151,14 @@ admin.MapPost("/jobs/batch", (BatchJob req) => {
 });
 admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
+var guestSupport=new GuestSupport(dataDir);
+guestSupport.Map(admin,agent,store,signals,Bearer);
+app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await guestSupport.Run(app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("guest knowledge refresh stopped");}});});
 agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():events.Append(id,"agent",batch)?Results.NoContent():Results.BadRequest());
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
     if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null))) return Results.BadRequest();
-    return Results.Ok(new PollResponse(store.Poll(id, req.Snapshot, false, pause:releases.Target(id)?.State=="applying"), releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id)));
+    return Results.Ok(new PollResponse(store.Poll(id, req.Snapshot, false, pause:releases.Target(id)?.State=="applying"), releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id)));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():Results.Ok(software.Read(id,vendorCatalog.View())));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());

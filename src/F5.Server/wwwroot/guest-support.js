@@ -1,0 +1,11 @@
+'use strict';
+(()=>{let current=null;const by=id=>document.getElementById(id);
+function target(){return [...picked].length?[...picked]:selected?[selected]:[];}
+function displaySources(s){by('guestSources').textContent=(s||[]).map(x=>(x.url.includes('f5center')?'F5':'LANGAME')+': '+(x.fetched?new Date(x.fetched).toLocaleString('ru-RU')+(x.fresh?'':' · требуется обновление'):'нет данных')).join(' / ');}
+async function read(id){if(!id)return;try{const s=await api('/guest-support/'+id);if(id!==selected)return;by('guestSupportStatus').textContent=s.enabled?'Поддержка включена · локальная модель на ПК':'Поддержка выключена';displaySources(s.sources);}catch(e){if(id===selected)by('guestSupportStatus').textContent=e.message;}}
+window.guestSelection=id=>{if(id===current)return;current=id;read(id);};
+async function configure(enabled){const ids=target();if(!ids.length||!confirm((enabled?'Включить поддержку и разрешить установку LM Studio на свободных ПК?':'Выключить поддержку и выгрузить модель?')+' ПК: '+ids.length))return;try{await api('/guest-support/config','POST',{agentIds:ids,enabled,confirmed:true});by('guestResult').textContent='Настройка сохранена. Дождитесь связи с агентом.';await read(selected);}catch(e){by('guestResult').textContent=e.message;}}
+by('guestEnable').onclick=()=>configure(true);by('guestDisable').onclick=()=>configure(false);
+by('guestRefresh').onclick=async()=>{try{displaySources(await api('/guest-support/knowledge/refresh','POST'));by('guestResult').textContent='Источники проверены. Смотрите время последней успешной загрузки.';}catch(e){by('guestResult').textContent=e.message;}};
+by('guestSend').onclick=async()=>{const ids=target(),text=by('guestMessage').value.trim(),kind=by('guestNoticeType').value;if(!ids.length||!text||!confirm('Отправить сообщение от администратора на '+ids.length+' ПК?'+(kind==='center'?' Центр экрана, ограничение взаимодействия с оповещением на 5 секунд.':'')))return;try{const result=await api('/guest-support/notice','POST',{agentIds:ids,text,kind,confirmed:true});by('guestResult').textContent='Поставлено в очередь: '+result.filter(x=>x.status==='queued').length+' из '+ids.length;by('guestMessage').value='';}catch(e){by('guestResult').textContent=e.message;}};
+})();
