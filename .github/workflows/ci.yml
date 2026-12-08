@@ -61,8 +61,8 @@ jobs:
       - name: Validate desktop grid geometry
         shell: pwsh
         run: |
-          & ./out/agent/F5.Agent.exe --desktop-layout-self-test
-          if ($LASTEXITCODE -ne 0) { throw 'Desktop layout geometry failed' }
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --desktop-layout-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Desktop layout geometry failed: $($test.ExitCode)" }
       - name: Validate guest AI resource profiles
         shell: pwsh
         run: |
@@ -108,6 +108,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Independent fixes API smoke failed' }
             node tests/admin_pin.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Administrator PIN API test failed' }
+            node tests/station_tools.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Station tools API test failed' }
             ./scripts/Smoke.ps1
             node tests/realtime_server.mjs
             if ($LASTEXITCODE -ne 0) { throw "Realtime smoke failed" }

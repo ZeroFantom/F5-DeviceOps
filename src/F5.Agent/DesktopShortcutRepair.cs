@@ -19,7 +19,7 @@ internal static class DesktopShortcutRepair {
             try{
                 if(!NoLinks(p)){complete=false;continue;}
                 foreach(var f in Directory.EnumerateFiles(p,name,SearchOption.TopDirectoryOnly))if(Path.GetFileName(f).Equals(name,StringComparison.OrdinalIgnoreCase)&&NoLinks(f))matches.Add(f);
-                foreach(var d in Directory.EnumerateDirectories(p)){if((File.GetAttributes(d)&FileAttributes.ReparsePoint)==0)stack.Push(d);}
+                foreach(var d in Directory.EnumerateDirectories(p)){if((File.GetAttributes(d)&FileAttributes.ReparsePoint)==0&&!new[]{"WindowsApps","ModifiableWindowsApps","WpSystem"}.Contains(Path.GetFileName(d),StringComparer.OrdinalIgnoreCase))stack.Push(d);}
             }catch(UnauthorizedAccessException){complete=false;}catch(IOException){complete=false;}
         }
         return(matches.ToArray(),complete);
