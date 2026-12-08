@@ -18,5 +18,14 @@ try{
  await call(s+'/jobs/'+job.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture',findings:[{key:'arbitrary',state:'ok'}]},404);
  await call(s+'/jobs/'+job.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture',findings:[{key:'filesystem',state:'attention'},{key:'update-services',state:'ok'},{key:'profile-markers',state:'ok'}]});
  d=await call(path);assert.equal(d.health.coverage,75);assert.equal(d.health.factors.find(f=>f.key==='windows').score,35);assert(d.health.score<100);assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).health.score,d.health.score);assert.equal(d.history.at(-1).healthScore,100);
+ const eventPc=await call('admin/agents','POST',key,{name:'EVENT-MOCK-'+Date.now(),club:'LAB'});
+ try{
+  const path2='admin/agents/'+eventPc.id+'/hardware',s2='service/'+eventPc.id;
+  const report={at:stamp,oldest:new Date(Date.parse(stamp)-8*86400000).toISOString(),groups:['whea','display','storage','controller','restart'].map(k=>({key:k,count24h:k==='whea'?3:0,count7d:k==='whea'?3:0,latest:k==='whea'?stamp:null,capped:false}))};
+  await call(s2+'/hardware','POST',eventPc.serviceToken,{...sample,eventHealth:{...report,groups:report.groups.map(g=>g.key==='whea'?{...g,count24h:4}:g)}},400);
+  await call(s2+'/hardware','POST',eventPc.serviceToken,{...sample,eventHealth:report},204);
+  const eventData=await call(path2);assert.equal(eventData.health.factors.find(f=>f.key==='events').score,25);assert.equal(eventData.health.coverage,72);assert(eventData.health.score<100);assert.equal(eventData.latest.sample.eventHealth.groups[0].count24h,3);assert.equal(eventData.history.at(-1).healthScore,eventData.health.score);
+  await call(path2,'GET',pc.token,undefined,401);
+ }finally{await call('admin/agents/'+eventPc.id,'DELETE',key,undefined,204);}
  console.log('PASS: display modes, EDID, peripherals, health coverage, gaming load and API role isolation');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}
