@@ -41,7 +41,9 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
         Assert(Select(false,AiResourceProfiles.Enhanced).Model==AiResourceProfiles.Enhanced.Model&&Select(false,AiResourceProfiles.Enhanced).Context==8192&&Select(true,AiResourceProfiles.Enhanced)==Game);
         Assert(Select(false,AiResourceProfiles.Balanced)==Desktop);
         Assert(Select(false,AiResourceProfiles.Economy).Output==128&&Select(false,AiResourceProfiles.Economy with{Context=99999})==Desktop);
-        GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestPlanner.SelfTest();GuestAudio.SelfTest();GuestDisplay.SelfTest();GuestDisplayPreview.SelfTest();GuestPeripheral.SelfTest();GuestWindowExplorer.SelfTest();GuestMcp.SelfTest().GetAwaiter().GetResult();
+        GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestPlanner.SelfTest();GuestAudio.SelfTest();GuestDisplay.SelfTest();GuestDisplayPreview.SelfTest();GuestPeripheral.SelfTest();GuestWindowExplorer.SelfTest();GuestTimer.SelfTest();
+        if(!GuestExperience.NoticeAllowed("center",false)||GuestExperience.NoticeAllowed("toast",false)||!GuestExperience.NoticeAllowed("toast",true)||GuestExperience.NoticeAllowed("unknown",true))throw new InvalidOperationException("Guest notification display policy failed");
+        GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");
         Console.WriteLine("PASS: guest profile switching, RAM/VRAM thresholds, output and context budget");return 0;
     }
