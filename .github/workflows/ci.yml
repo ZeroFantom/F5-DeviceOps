@@ -198,7 +198,15 @@ jobs:
           python -m pip install playwright beautifulsoup4
           python -m playwright install --with-deps chromium
       - name: Verify independent web pages and responsive navigation
+        env:
+          F5_SCREENSHOT_DIR: ui-screenshots
         run: python tests/navigation_ui.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F5-web-design-mock
+          path: ui-screenshots/
+          if-no-files-found: ignore
       - name: Verify Telegram employee editing
         run: python tests/telegram_staff_ui.py
       - name: Verify 24-hour smooth chart rendering

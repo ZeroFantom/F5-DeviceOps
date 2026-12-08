@@ -19,6 +19,12 @@ try:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page(viewport={'width':1440,'height':900})
         errors=[]
+        screenshot_dir=os.environ.get('F5_SCREENSHOT_DIR')
+        def capture(name):
+            if screenshot_dir:
+                target=Path(screenshot_dir)
+                target.mkdir(parents=True,exist_ok=True)
+                page.screenshot(path=str(target/(name+'.png')),full_page=True,animations='disabled')
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.route('**/realtime.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         page.route('**/guest-support.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
@@ -120,6 +126,7 @@ try:
         assert 'Нет совпадений' in rank_tools.inner_text()
         page.locator('[data-list="analyticsGames"]').get_by_role('button',name='Сбросить').click()
         assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==10
+        capture('analytics-desktop')
         page.locator('#navTraffic').click();page.locator('#trafficPanel').wait_for()
         page.wait_for_function("document.getElementById('trafficCount').textContent==='0 / 0'")
         page.locator('#navWebRules').click()
@@ -137,6 +144,25 @@ try:
         # Three stations in one club; group only the first two.
         from datetime import datetime,timezone
         now=datetime.now(timezone.utc).isoformat()
+        # Real filtered fleet (not injected table rows): all pages must remain selectable.
+        data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':i%2==0,'serviceOnline':i%2==0} for i in range(1,33)]
+        page.locator('#navFleet').click()
+        page.locator('#refresh').click()
+        page.wait_for_function("document.getElementById('total').textContent==='32'")
+        page.locator('#stationStatus').select_option('offline')
+        page.locator('#healthSort').select_option('name-desc')
+        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===16")
+        assert 'PC-31' in page.locator('#rows tr:not(.page-off)').first.inner_text()
+        page.locator('#selectVisible').click()
+        assert page.locator('#picked').inner_text()=='16 ПК'
+        page.locator('#clearSelection').click()
+        page.locator('#stationStatus').select_option('')
+        page.locator('#healthSort').select_option('name')
+        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
+        page.locator('#selectVisible').click()
+        assert page.locator('#picked').inner_text()=='32 ПК'
+        page.locator('#clearSelection').click()
+        capture('stations-desktop')
         data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
         page.locator('#navFleet').click()
         page.locator('#refresh').click()
@@ -163,6 +189,10 @@ try:
         page.locator('#webRulesGroup').select_option(label='VIP');page.locator('#webRulesAddGroup').click()
         page.once('dialog',lambda d:d.accept());page.locator('#webRulesSave').click();page.locator('#webRulesDialog').wait_for(state='hidden')
         rule=next(x for x in data['website-rules']['categories'] if x['name']=='Учебный список');assert rule['agentIds']==[f'{i:032x}' for i in (1,2)] and rule['enabled']
+        page.locator('#webRulesList-filter').fill('example.net')
+        assert page.locator('#webRulesList .item:not(.page-off)').count()==1
+        capture('website-rules-desktop')
+        page.locator('#webRulesList-filter').fill('')
         entry=page.locator('#webRulesList .item').filter(has_text='Учебный список')
         page.once('dialog',lambda d:d.accept());entry.get_by_role('button',name='Выключить',exact=True).click();entry.get_by_role('button',name='Включить',exact=True).wait_for()
         assert not next(x for x in data['website-rules']['categories'] if x['name']=='Учебный список')['enabled']
@@ -201,6 +231,13 @@ try:
         page.locator('#navNetwork').click();page.locator('#lanPanel').wait_for()
         assert page.locator('#navToggle').get_attribute('aria-expanded')=='false'
         assert page.locator('#mainNav').is_hidden()
+        capture('network-mobile')
+        page.locator('#navToggle').click()
+        page.locator('#navAnalytics').click()
+        page.locator('#analyticsPanel').wait_for()
+        page.locator('#analyticsGames .analytics-rank').first.wait_for()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
+        capture('analytics-mobile')
         if os.environ.get('F5_NAV_SCREENSHOT'):
             page.screenshot(path=os.environ['F5_NAV_SCREENSHOT'],full_page=True)
         page.locator('#logout').click()
