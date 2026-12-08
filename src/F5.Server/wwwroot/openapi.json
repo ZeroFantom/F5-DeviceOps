@@ -1,0 +1,2446 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "F5 DeviceOps",
+    "version": "0.9.9"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Проверка состояния сервера",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents": {
+      "get": {
+        "summary": "Список агентов, инвентаризация и история",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Регистрация агента и выдача токена",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "club": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "club"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/jobs/{kind}": {
+      "post": {
+        "summary": "Поставить задание в очередь",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "inventory",
+                "device-test",
+                "agent-fullscreen"
+              ]
+            }
+          }
+        ],
+        "description": "device-test автоматически открывает четыре фиксированные страницы CheckDevice в пользовательском сеансе агента 0.3.1. Для недоступного или старого агента возвращается 409. agent-fullscreen: раскрытие уже работающего агента 0.9.2+ в пользовательском сеансе."
+      }
+    },
+    "/api/v1/admin/agents/{id}": {
+      "delete": {
+        "summary": "Удалить агента и отозвать токен",
+        "responses": {
+          "204": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/agent/{id}/heartbeat": {
+      "post": {
+        "summary": "Heartbeat, инвентаризация, получение задания",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "snapshot": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "machine": {
+                        "type": "string"
+                      },
+                      "os": {
+                        "type": "string"
+                      },
+                      "devices": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "class": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "inventoryError": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "required": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/jobs/{jobId}/result": {
+      "post": {
+        "summary": "Записать результат задания",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "completed",
+                      "failed",
+                      "declined"
+                    ]
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "summary"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/jobs/batch": {
+      "post": {
+        "summary": "Массовое обслуживание выбранных онлайн-ПК",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentIds",
+                  "kind"
+                ],
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "inventory",
+                      "device-test",
+                      "rgb-pc",
+                      "rgb-mouse",
+                      "browser-normal",
+                      "browser-private",
+                      "browser-no-private",
+                      "update-ghub",
+                      "update-nvidia-app",
+                      "update-nvidia-driver",
+                      "update-steam",
+                      "restart-pc",
+                      "update-software-scan",
+                      "update-nvidia-check",
+                      "agent-fullscreen"
+                    ]
+                  },
+                  "color": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^#[0-9A-Fa-f]{6}$"
+                  },
+                  "confirmInstallation": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "confirmRestart": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Массив результатов для каждого ПК: queued/busy/offline/not-found/old-agent/not-ready/admin-required"
+          },
+          "400": {
+            "description": "Некорректная команда"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          }
+        },
+        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Обновления NVIDIA/G HUB выполняются существующим FlaUI Worker. update-steam: экспериментальная установка по утверждённому сценарию, требует confirmInstallation=true и службу 0.8.3+."
+      }
+    },
+    "/api/v1/service/{id}/heartbeat": {
+      "post": {
+        "summary": "Служба: Heartbeat, инвентаризация, получение задания",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "description": "Тело: {version, jobId, progress}; версия службы и текущий этап операции. Авторизация отдельным токеном службы."
+      }
+    },
+    "/api/v1/service/{id}/jobs/{jobId}/result": {
+      "post": {
+        "summary": "Служба: Записать результат задания",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "400": {
+            "description": "Неверный запрос"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "completed",
+                      "failed",
+                      "declined"
+                    ]
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "summary"
+                ]
+              }
+            }
+          }
+        },
+        "description": "Только отдельный токен службы; задания browser-* и update-*."
+      }
+    },
+    "/api/v1/admin/assets": {
+      "get": {
+        "summary": "Статистика центрального кеша и сценариев",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Неверный токен"
+          },
+          "404": {
+            "description": "Нет задания или сценария"
+          },
+          "400": {
+            "description": "Неверный формат"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/scenarios": {
+      "get": {
+        "summary": "Просмотр утверждённых сценариев",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Неверный токен"
+          },
+          "404": {
+            "description": "Нет задания или сценария"
+          },
+          "400": {
+            "description": "Неверный формат"
+          }
+        }
+      },
+      "post": {
+        "summary": "Публикация сценария для точного SHA-256",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Неверный токен"
+          },
+          "404": {
+            "description": "Нет задания или сценария"
+          },
+          "400": {
+            "description": "Неверный формат"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "schema",
+                  "kind",
+                  "sha256",
+                  "steps"
+                ],
+                "properties": {
+                  "schema": {
+                    "const": 1
+                  },
+                  "kind": {
+                    "enum": [
+                      "update-ghub",
+                      "update-nvidia-app",
+                      "update-nvidia-driver"
+                    ]
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{64}$"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 40,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "window",
+                        "name",
+                        "automationId"
+                      ],
+                      "properties": {
+                        "window": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "automationId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/scenarios/{kind}/{sha}": {
+      "delete": {
+        "summary": "Отзыв центрального сценария",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Неверный токен"
+          },
+          "404": {
+            "description": "Нет задания или сценария"
+          },
+          "400": {
+            "description": "Неверный формат"
+          }
+        },
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/service/{id}/jobs/{jobId}/package": {
+      "post": {
+        "summary": "Получение официального пакета через кеш для активного задания",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "headers": {
+              "X-F5-SHA256": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-F5-Cache": {
+                "schema": {
+                  "enum": [
+                    "HIT",
+                    "MISS"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Неверный токен"
+          },
+          "404": {
+            "description": "Нет задания или сценария"
+          },
+          "400": {
+            "description": "Неверный формат"
+          },
+          "502": {
+            "description": "Кеш или источник недоступен"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "url"
+                ],
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/service/{id}/jobs/{jobId}/scenario/{sha}": {
+      "get": {
+        "summary": "Утверждённый сценарий по SHA-256 для активного задания",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Неверный токен"
+          },
+          "404": {
+            "description": "Нет задания или сценария"
+          },
+          "400": {
+            "description": "Неверный формат"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/releases": {
+      "get": {
+        "summary": "Каталог релизов и состояния",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "parameters": []
+      }
+    },
+    "/api/v1/admin/releases/assign": {
+      "post": {
+        "summary": "Назначение релиза выбранным ПК",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "agentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "agentIds"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/targets/{id}": {
+      "delete": {
+        "summary": "Отмена назначения до установки",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/service/{id}/release": {
+      "get": {
+        "summary": "Получение назначенного релиза",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/service/{id}/release/{version}/{name}": {
+      "get": {
+        "summary": "Получение подписанного файла релиза",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/service/{id}/release/report": {
+      "post": {
+        "summary": "Отчёт Updater",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "state",
+                  "detail"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/hardware": {
+      "get": {
+        "summary": "Последнее измерение и история оборудования за 24 часа",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HardwareView (latest, history)"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Unknown station"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/hardware": {
+      "post": {
+        "summary": "Приём телеметрии от службы (не чаще 45 секунд)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "description": "Invalid sample"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deployment/enroll": {
+      "post": {
+        "summary": "Массовая регистрация 1–100 ПК с однократной выдачей токенов",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "machine",
+                    "name",
+                    "club"
+                  ],
+                  "properties": {
+                    "machine": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "club": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Созданы записи; отдельные токены агента и службы"
+          },
+          "400": {
+            "description": "Некорректные данные"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "Повторяющаяся запись"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lan": {
+      "get": {
+        "summary": "Состояние локального обнаружения и одобренные планы",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Наблюдения"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lan/approvals": {
+      "post": {
+        "summary": "Одобрить план развёртывания (без запуска)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ip",
+                  "machine",
+                  "club",
+                  "channel"
+                ],
+                "properties": {
+                  "ip": {
+                    "type": "string"
+                  },
+                  "machine": {
+                    "type": "string"
+                  },
+                  "club": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "План одобрен"
+          },
+          "400": {
+            "description": "Некорректный план"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lan/approvals/{id}": {
+      "delete": {
+        "summary": "Отозвать одобрение",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Отозвано"
+          },
+          "404": {
+            "description": "Не найдено"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/software": {
+      "get": {
+        "summary": "Инвентаризация ПО, игр, лаунчеров и официальный каталог",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/software/baselines": {
+      "get": {
+        "summary": "Эталонные версии ПО",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить эталонные версии",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/process-view": {
+      "post": {
+        "summary": "Открыть или продлить просмотр процессов",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/process-view/stop": {
+      "post": {
+        "summary": "Закрыть просмотр процессов",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/process-view/close": {
+      "post": {
+        "summary": "Запросить штатное закрытие окна",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/process-view": {
+      "post": {
+        "summary": "Снимок процессов текущего сеанса",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/software": {
+      "post": {
+        "summary": "Инвентаризация ПО, игр и лаунчеров от службы",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/storage": {
+      "get": {
+        "summary": "Список настроенных ресурсов SMB без паролей",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      },
+      "post": {
+        "summary": "Инициализация SMB и защищённое сохранение учётных данных",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/storage/files": {
+      "get": {
+        "summary": "Просмотр каталога SMB",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/storage/folder": {
+      "post": {
+        "summary": "Создание папки",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/storage/upload": {
+      "post": {
+        "summary": "Загрузка файла без перезаписи",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/storage/download": {
+      "get": {
+        "summary": "Скачивание файла",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/operations/{id}": {
+      "get": {
+        "summary": "Прогресс операции хранилища",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/events": {
+      "get": {
+        "summary": "Журнал сервера",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/events": {
+      "get": {
+        "summary": "Журнал компьютера",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/events": {
+      "post": {
+        "summary": "Пакет событий агента",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/events": {
+      "post": {
+        "summary": "Пакет событий службы",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/launcher-review/{launcher}": {
+      "post": {
+        "summary": "Подтверждённое открытие официальной страницы лаунчера на ПК (без установки)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "launcher",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "steam",
+                "epic",
+                "riot",
+                "battlenet",
+                "tlauncher"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Задание в очереди"
+          },
+          "400": {
+            "description": "Неизвестный лаунчер"
+          },
+          "409": {
+            "description": "ПК занят, не в сети или несовместим"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deployment/remote": {
+      "get": {
+        "summary": "Готовность доверенного локального комплекта WinRM HTTPS",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Готовность и версия"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lan/approvals/{id}/execute": {
+      "post": {
+        "summary": "Исполнить одобренный план WinRM HTTPS (одноразово, отдельное подтверждение)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "hostname",
+                  "confirmed"
+                ],
+                "properties": {
+                  "hostname": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true,
+                    "maxLength": 1024
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат операции"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "План недействителен или канал недоступен"
+          }
+        },
+        "description": " Необязательное поле agentUser: существующая локальная учётная запись Windows (без домена), для которой будет подготовлен автозапуск агента при следующем входе."
+      }
+    },
+    "/api/v1/admin/lan/approvals/{id}/reviewed": {
+      "post": {
+        "summary": "Подтвердить ручную проверку неопределённой установки",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Проверка отмечена"
+          },
+          "409": {
+            "description": "Нет ожидающего проверки плана"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lan/approvals/{id}/agent-enrollment": {
+      "post": {
+        "summary": "Выдать новый токен первого подключения агента при подтверждённом heartbeat службы",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Результат операции"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "План недействителен или канал недоступен"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/component-events/{source}": {
+      "post": {
+        "summary": "Пакет структурированных событий Worker или Updater через службу",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "worker",
+                "updater"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Принято"
+          },
+          "400": {
+            "description": "Некорректный источник или пакет"
+          },
+          "401": {
+            "description": "Требуется токен службы"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/software-review/{component}": {
+      "post": {
+        "summary": "Открыть официальный источник ПО на игровом ПК",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "component",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "msi",
+                "warp",
+                "fixnet"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Задание в очереди"
+          },
+          "400": {
+            "description": "Неизвестный компонент"
+          },
+          "409": {
+            "description": "ПК занят, не в сети или несовместим"
+          }
+        },
+        "description": "Только MSI Center, WARP и Fixnet; агент 0.8.3+. Не запускает установку."
+      }
+    },
+    "/api/v1/admin/telegram": {
+      "get": {
+        "summary": "Конфигурации ботов без токенов",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Нет доступа"
+          }
+        },
+        "parameters": []
+      },
+      "post": {
+        "summary": "Проверить токен и настроить меню бота клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Нет доступа"
+          }
+        },
+        "parameters": []
+      }
+    },
+    "/api/v1/admin/telegram/{id}": {
+      "delete": {
+        "summary": "Отключить бота клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Нет доступа"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/{clubId}/fleet": {
+      "get": {
+        "summary": "Парк ПК клуба Mini App",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Нет доступа"
+          }
+        },
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/{clubId}/pc/{id}/{section}": {
+      "get": {
+        "summary": "Инспектор ПК клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "403": {
+            "description": "Недостаточно прав сотрудника"
+          }
+        },
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "section",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/{clubId}/jobs": {
+      "post": {
+        "summary": "Подтверждённое задание на ПК клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "403": {
+            "description": "Недостаточно прав сотрудника"
+          }
+        },
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentIds",
+                  "kind",
+                  "confirmed"
+                ],
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "color": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  },
+                  "notify": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/telegram/{id}/employees": {
+      "post": {
+        "summary": "Управление сотрудниками Telegram и их индивидуальными разрешениями",
+        "description": "Только администратор F5. Полная замена списка сотрудников конкретного бота. Пустой список отзывает все доступы.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "employees"
+                ],
+                "properties": {
+                  "employees": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "userId",
+                        "name",
+                        "role",
+                        "permissions"
+                      ],
+                      "properties": {
+                        "userId": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "permissions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Сохранено"
+          },
+          "400": {
+            "description": "Некорректный список"
+          },
+          "404": {
+            "description": "Бот не найден"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/{clubId}/pc/{id}/process-view": {
+      "post": {
+        "summary": "Получение снимка и продление сессии просмотра на 15 секунд",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "leaseId"
+                ],
+                "properties": {
+                  "leaseId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт сессии или устаревший снимок"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "ПК не найден в клубе"
+          }
+        },
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/{clubId}/pc/{id}/process-view/stop": {
+      "post": {
+        "summary": "Завершение сессии просмотра",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "leaseId"
+                ],
+                "properties": {
+                  "leaseId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт сессии или устаревший снимок"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "ПК не найден в клубе"
+          }
+        },
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ]
+      }
+    },
+    "/api/v1/telegram/{clubId}/pc/{id}/process-view/close": {
+      "post": {
+        "summary": "Подтверждённое штатное закрытие окна процесса",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "leaseId",
+                  "pid",
+                  "startedUtcTicks",
+                  "confirmed"
+                ],
+                "properties": {
+                  "leaseId": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "startedUtcTicks": {
+                    "type": "string"
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт сессии или устаревший снимок"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "ПК не найден в клубе"
+          }
+        },
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ]
+      }
+    },
+    "/api/v1/agent/{id}/software": {
+      "get": {
+        "summary": "Инвентаризация ПО и игр только собственного ПК (токен агента)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/local-job": {
+      "post": {
+        "summary": "Поставить задание текущему ПК через службу",
+        "description": "Только токен службы соответствующей станции. Локальный IPC проверяет административную учётную запись Windows.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Статус постановки задания"
+          },
+          "400": {
+            "description": "Некорректная команда"
+          },
+          "401": {
+            "description": "Неверный токен"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "TelegramInitData": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Telegram-Init-Data"
+      }
+    }
+  }
+}

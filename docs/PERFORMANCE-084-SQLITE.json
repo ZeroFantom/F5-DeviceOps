@@ -1,0 +1,20 @@
+{
+  "pcs": 100,
+  "cycles": 4,
+  "sqlite": "3.46.1",
+  "result": {
+    "before": {
+      "transactions": 400,
+      "total_ms": 364.41,
+      "median_ms": 0.789,
+      "p95_ms": 1.262
+    },
+    "after": {
+      "transactions": 400,
+      "total_ms": 270.38,
+      "median_ms": 0.463,
+      "p95_ms": 1.36
+    }
+  },
+  "same_retention": true
+}

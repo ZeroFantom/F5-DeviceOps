@@ -1,0 +1,130 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+// A fixed installation workflow, not a remote shell API. Only a trusted local build
+// can be delivered. Windows administration credentials are never stored by F5.
+sealed record RemoteDeployRequest(string Hostname,string? Username,string? Password,bool Confirmed,string? AgentUser=null);
+sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events) {
+    static readonly string[] Parts=["agent","service","updater"];
+    static readonly string Kit=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
+    readonly SemaphoreSlim single=new(1,1);
+    static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    static bool HostValid(string? host,string machine)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&host.Split('.')[0].Equals(machine,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(host,@"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z");
+    static bool Ready(){try{return OperatingSystem.IsWindows()&&Parts.All(p=>File.Exists(Path.Combine(Kit,p,"F5."+p+".exe"))&&AssemblyName.GetAssemblyName(Path.Combine(Kit,p,"F5.Shared.dll")).Version?.ToString(3)==ReleaseVersion.Current);}catch{return false;}}
+    static string Origin(HttpContext ctx){var origin=$"https://{ctx.Request.Host}/";if(!ctx.Request.IsHttps||!Uri.TryCreate(origin,UriKind.Absolute,out var u)||u.IsLoopback||u.UserInfo.Length!=0||u.AbsolutePath!="/"||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Откройте веб-панель по доверенному сетевому HTTPS-адресу сервера.");return origin;}
+    static void AddTree(ZipArchive z,string path,string prefix,ref long size,ref int count){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");foreach(var f in Directory.EnumerateFiles(path)){if((File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");size+=new FileInfo(f).Length;if(size>1_073_741_824||++count>20000)throw new InvalidDataException("Комплект слишком большой");z.CreateEntryFromFile(f,prefix+"/"+Path.GetFileName(f),CompressionLevel.Fastest);}foreach(var d in Directory.EnumerateDirectories(path))AddTree(z,d,prefix+"/"+Path.GetFileName(d),ref size,ref count);}
+    static string Package(string path){long bytes=0;int count=0;using(var z=ZipFile.Open(path,ZipArchiveMode.Create)){foreach(var part in Parts)AddTree(z,Path.Combine(Kit,part),part,ref bytes,ref count);}using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));}
+    public static void Map(RouteGroupBuilder admin,RemoteDeployment self){
+        admin.MapGet("/deployment/remote",()=>Results.Ok(new{ready=Ready(),version=ReleaseVersion.Current,channel="WinRM HTTPS"}));
+        admin.MapPost("/lan/approvals/{id}/execute",(HttpContext ctx,string id,RemoteDeployRequest req)=>self.Execute(ctx,id,req));
+        admin.MapPost("/lan/approvals/{id}/reviewed",(string id)=>self.discovery.Acknowledge(id)?Results.NoContent():Results.Conflict());
+        admin.MapPost("/lan/approvals/{id}/agent-enrollment",(HttpContext ctx,string id)=>self.AgentEnrollment(ctx,id));
+    }
+    IResult AgentEnrollment(HttpContext ctx,string id){try{var a=discovery.Find(id);if(a is not {State:"completed" or "reviewed",AgentId:not null}||!store.PcServiceOnline(a.AgentId))return Results.Conflict(new{error="Сначала подтвердите связь службы на этом ПК."});var origin=Origin(ctx);var token=store.ReissueInitialAgentToken(a.AgentId);if(token==null)return Results.Conflict(new{error="Агент уже подключался; новый токен автоматически не выдаётся."});return Results.Ok(new{schema=1,role="agent",machine=a.Machine,server=origin,id=a.AgentId,token,allowInsecureLab=false});}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}}
+    async Task<IResult> Execute(HttpContext ctx,string id,RemoteDeployRequest req){
+        string origin;try{origin=Origin(ctx);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        var proposed=discovery.Find(id);if(proposed==null)return Results.NotFound();
+        if(req==null||!req.Confirmed||(req.AgentUser!=null&&!Regex.IsMatch(req.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z"))||!HostValid(req.Hostname,proposed.Machine)||req.Username?.Length>256||req.Password?.Length>1024||string.IsNullOrEmpty(req.Username)!=string.IsNullOrEmpty(req.Password))return Results.BadRequest(new{error="Подтвердите установку, укажите проверенное DNS-имя ПК и, при необходимости, отдельные реквизиты Windows."});
+        if(!Ready())return Results.Conflict(new{error="Нужен Windows-сервер с доверенным комплектом текущей версии рядом с F5.Server."});
+        if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется развёртывание другого ПК."});
+        var claimed=false;string? stage=null;string? agentId=null;bool done=false;string detail="Не подтверждено";
+        try{
+            // No DNS aliases, multi-address names or fallback to an IP without TLS validation.
+            var addresses=await Dns.GetHostAddressesAsync(req.Hostname).WaitAsync(TimeSpan.FromSeconds(5));
+            if(addresses.Length==0||addresses.Any(x=>x.ToString()!=proposed.Ip))throw new InvalidDataException("DNS должен однозначно соответствовать одобренному IPv4. Проверьте имя и сертификат ПК.");
+            var plan=discovery.Claim(id);claimed=true;
+            if(!operations.Start(id,"remote-deployment"))throw new InvalidDataException("Не удалось создать журнал операции");
+            operations.Update(id,"Проверка локального комплекта",5);
+            stage=Path.Combine(dataDir,"deployment-stage",id);Directory.CreateDirectory(stage);var archive=Path.Combine(stage,"kit.zip");var sha=await Task.Run(()=>Package(archive));
+            operations.Update(id,"Регистрация индивидуальных токенов",15);
+            var r=store.CreateBatch([new(plan.Machine,plan.Machine,plan.Club)])[0];agentId=r.Id;discovery.Associate(id,r.Id);
+            var enrollment=JsonSerializer.Serialize(new{schema=1,role="service",machine=plan.Machine,server=origin,id=r.Id,token=r.ServiceToken,allowInsecureLab=false,agentUser=req.AgentUser,agentToken=req.AgentUser==null?null:r.Token},Json);
+            var input=JsonSerializer.Serialize(new{hostname=req.Hostname,ip=plan.Ip,machine=plan.Machine,username=req.Username,password=req.Password,archive,sha,operation=id,enrollment},Json);
+            operations.Update(id,"Подключение WinRM HTTPS",20);
+            var exit=await RunBridge(input,id);
+            if(exit!=0)throw new IOException("Графический комплект не подтвердил установку");
+            operations.Update(id,"Проверка heartbeat на сервере",90);
+            for(int i=0;i<30;i++){if(store.PcServiceOnline(r.Id,ReleaseVersion.Current)){done=true;detail=req.AgentUser==null?"Служба в сети; подключите агент в пользовательском сеансе.":"Служба в сети; автозапуск агента подготовлен для указанного пользователя. Ожидается его вход и отдельный heartbeat.";break;}await Task.Delay(2000);}
+            if(!done)detail="Установщик завершился, но heartbeat не подтверждён; требуется ручная проверка.";
+        }catch(InvalidDataException e){detail=e.Message;if(!claimed)return Results.Conflict(new{error=detail});}
+        catch(Exception){detail="Развёртывание не подтверждено. Этап: "+(operations.Get(id)?.Stage??"Подготовка")+". Проверьте WinRM, журнал Windows и состояние ПК. Автоматический повтор запрещён.";if(!claimed)return Results.Conflict(new{error=detail});}
+        finally{
+            try{if(stage!=null&&Directory.Exists(stage))Directory.Delete(stage,true);}catch{try{events.Audit("remote-deployment "+id+": local staging cleanup failed");}catch{}}
+            try{if(claimed){discovery.Finish(id,done?"completed":"review",detail);operations.End(id,done);}}finally{single.Release();}
+        }
+        return Results.Ok(new{id,state=done?"completed":"review",detail,agentId});
+    }
+    async Task<int> RunBridge(string input,string operation){
+        var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
+        var p=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Bridge))})p.ArgumentList.Add(a);
+        using var proc=Process.Start(p)??throw new IOException("WinRM bridge unavailable");using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(20));
+        async Task Read(){while(await proc.StandardOutput.ReadLineAsync(timeout.Token) is {} line){switch(line.Trim()){case "F5:IDENTITY":operations.Update(operation,"Имя Windows и IP подтверждены",30);break;case "F5:COPY":operations.Update(operation,"Передача доверенного комплекта",45);break;case "F5:VERIFY":operations.Update(operation,"Проверка SHA-256 и распаковка",65);break;case "F5:INSTALL":operations.Update(operation,"Установка службы и клиентских файлов",75);break;case "F5:CLEANUP":operations.Update(operation,"Очистка временного каталога",85);break;}}}
+        var output=Read();var errors=proc.StandardError.ReadToEndAsync(timeout.Token); // Never forward raw remoting output: it may contain sensitive details.
+        try{await proc.StandardInput.WriteAsync(Convert.ToBase64String(Encoding.UTF8.GetBytes(input)).AsMemory(),timeout.Token);proc.StandardInput.Close();await proc.WaitForExitAsync(timeout.Token);await output;await errors;return proc.ExitCode;}catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}throw;}
+    }
+    // All dynamic data is deserialized from stdin, never interpolated into script or command arguments.
+    const string Bridge="""
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$s=$null; $stage=$null; $rc=1
+try {
+  $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())) | ConvertFrom-Json
+  $params=@{ComputerName=$r.hostname;Port=5986;UseSSL=$true;Authentication='Kerberos';SessionOption=(New-PSSessionOption -OpenTimeout 20000 -OperationTimeout 1800000 -MaximumRedirection 0)}
+  if($r.username){$params.Authentication='Negotiate';$params.Credential=[pscredential]::new($r.username,(ConvertTo-SecureString $r.password -AsPlainText -Force))}
+  $s=New-PSSession @params
+  Invoke-Command -Session $s -ScriptBlock {
+    param($machine,$ip)
+    if($env:COMPUTERNAME -ine $machine){throw 'machine mismatch'}
+    if(-not (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object IPAddress -eq $ip)){throw 'address mismatch'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'administrator required'}
+    if((Get-Service -Name F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'existing installation'}
+  } -ArgumentList $r.machine,$r.ip
+  [Console]::WriteLine('F5:IDENTITY')
+  $stage=Invoke-Command -Session $s -ScriptBlock {
+    param($id)
+    if($id -notmatch '^[a-f0-9]{32}$'){throw 'invalid operation'}
+    $p=Join-Path $env:ProgramFiles ('F5-Deployment-'+$id)
+    if(Test-Path -LiteralPath $p){throw 'existing stage'}
+    New-Item -Path $p -ItemType Directory | Out-Null
+    $acl=Get-Acl -LiteralPath $p
+    $acl.SetAccessRuleProtection($true,$false)
+    foreach($rule in @($acl.Access)){[void]$acl.RemoveAccessRuleSpecific($rule)}
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$rule=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow');$acl.AddAccessRule($rule)}
+    Set-Acl -LiteralPath $p -AclObject $acl
+    $p
+  } -ArgumentList $r.operation
+  [Console]::WriteLine('F5:COPY')
+  Copy-Item -LiteralPath $r.archive -Destination (Join-Path $stage 'kit.zip') -ToSession $s -ErrorAction Stop
+  [Console]::WriteLine('F5:VERIFY')
+  Invoke-Command -Session $s -ScriptBlock {
+    param($stage,$sha,$enrollment)
+    $zip=Join-Path $stage 'kit.zip'
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $sha){throw 'hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [IO.File]::WriteAllText((Join-Path $stage 'enrollment.json'),$enrollment,[Text.UTF8Encoding]::new($false))
+  } -ArgumentList $stage,$r.sha,$r.enrollment
+  [Console]::WriteLine('F5:INSTALL')
+  $rc=Invoke-Command -Session $s -ScriptBlock {
+    param($stage)
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    $enrollment=Join-Path $stage 'enrollment.json'
+    $p=Start-Process -FilePath $setup -ArgumentList @('--managed-install',('"'+$enrollment+'"')) -Wait -PassThru
+    $p.ExitCode
+  } -ArgumentList $stage
+} catch { $rc=1 } finally {
+  if($s){
+    if($stage){if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')};try{Invoke-Command -Session $s -ScriptBlock {param($p) Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop} -ArgumentList $stage}catch{$rc=1}}
+    Remove-PSSession $s -ErrorAction SilentlyContinue
+  }
+}
+exit ([int]$rc)
+""";
+}

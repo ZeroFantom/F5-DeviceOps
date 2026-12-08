@@ -1,0 +1,54 @@
+namespace F5.Shared;
+public record Device(string Class, string Name, string Status);
+public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false);
+public record Heartbeat(Snapshot? Snapshot);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null);
+public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null);
+public record JobResult(string State, string Summary);
+public record RegisterAgent(string Name, string Club);
+public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false);
+public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false);
+public static class DeviceTests
+{
+    public const string AutoLaunchAgentVersion = "0.3.1";
+    public static bool Supports(string? v)=>v==AutoLaunchAgentVersion||ReleaseVersion.ServiceCompatible(v);
+    public static readonly string[] Names = ["Наушники", "Микрофон", "Клавиатура", "Мышь"];
+    public static readonly string[] Urls = ["https://checkdevice.online/ru/audio/headphones/", "https://checkdevice.online/ru/mic/", "https://checkdevice.online/ru/keyboard/", "https://checkdevice.online/ru/mouse/"];
+}
+
+public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false);
+public static class MaintenanceJobs {
+    public static bool SupportsFullscreen(string? v) => Version.TryParse(v,out var n) && n.Major==0 && n.Minor==9 && n.Build>=2;
+    public static bool SupportsSoftwareRefresh(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=9);
+    public static bool SupportsRestart(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=6);
+    public static bool SupportsSteamUpdate(string? v) => Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 && n.Build>=3);
+    public static bool NeedsAutomation(string kind) => CentralAssets.KindValid(kind);
+    public static bool Privileged(string kind) => kind == "restart-pc" || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool Valid(string? kind, string? color) => kind switch {
+        "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),
+        "inventory" or "device-test" or "agent-fullscreen" or "restart-pc" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
+        _ => false
+    };
+}
+
+public static class ReleaseVersion {
+    public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
+    // 0.5.x–0.9.x releases retain v1 protocol; for later minors upgrade server first.
+    public static bool ServiceCompatible(string? v)=>v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
+}
+
+public static class LauncherReview {
+    public static bool Supports(string? v)=>Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==9||n.Minor==8||n.Minor==7&&n.Build>=4);
+    public static bool SupportsKind(string kind,string? v)=>kind.StartsWith("software-review-",StringComparison.Ordinal)?MaintenanceJobs.SupportsSteamUpdate(v):Supports(v);
+    public static string? Url(string kind)=>kind switch {
+        "software-review-msi"=>"https://www.msi.com/support/technical_details/MB_SW_MSI_Center",
+        "software-review-warp"=>"https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/download/",
+        "software-review-fixnet"=>"https://fixnet.gg/",
+        "launcher-review-steam"=>"https://store.steampowered.com/about/",
+        "launcher-review-epic"=>"https://www.epicgames.com/help/c-32735058/c-36403860/epic-games-launcher-a12304262",
+        "launcher-review-riot"=>"https://support.riotgames.com/en-us/riot/client/riot-client-faq",
+        "launcher-review-battlenet"=>"https://download.battle.net/en-us/desktop",
+        "launcher-review-tlauncher"=>"https://tlauncher.org/en/news_26/",
+        _=>null};
+    public static bool Valid(string kind)=>Url(kind)!=null;
+}

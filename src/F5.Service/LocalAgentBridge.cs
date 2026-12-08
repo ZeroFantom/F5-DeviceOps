@@ -1,0 +1,37 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using F5.Shared;
+// The only server connection belongs to the service. Agent tokens are scoped to this PC.
+// Local interactive Windows users can use the relay, never receive the service token.
+internal sealed class LocalWake {
+    readonly object gate=new();long version=DateTime.UtcNow.Ticks;TaskCompletionSource<long> changed=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal void Pulse(){lock(gate){version++;changed.TrySetResult(version);changed=new(TaskCreationOptions.RunContinuationsAsynchronously);}}
+    internal async Task<long> Wait(long previous,CancellationToken ct){Task<long> pending;lock(gate){if(previous!=version)return version;pending=changed.Task;}try{return await pending.WaitAsync(TimeSpan.FromSeconds(10),ct);}catch(TimeoutException){lock(gate)return version;}}
+}
+internal static class LocalAgentBridge {
+    internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop){
+        var acl=new PipeSecurity();acl.SetAccessRuleProtection(true,false);
+        acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"),PipeAccessRights.FullControl,AccessControlType.Deny));
+        foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.FullControl,AccessControlType.Allow));
+        acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-4"),PipeAccessRights.ReadWrite,AccessControlType.Allow));
+        async Task Listen(){while(!stop.IsCancellationRequested){try{
+            await using var pipe=NamedPipeServerStreamAcl.Create(LocalTransport.PipeName,PipeDirection.InOut,4,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,65536,65536,acl);
+            await pipe.WaitForConnectionAsync(stop);using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(TimeSpan.FromSeconds(15));var ct=timeout.Token;
+            var request=await LocalTransport.Read<LocalAgentRequest>(pipe,ct);
+            // Privileged local actions are limited to the current station and require an elevated Windows identity.
+            if(request.Method=="LOCAL"){
+                if(File.Exists(Path.Combine(Operations.Root,"migration.json"))){await LocalTransport.Write(pipe,new LocalAgentReply(409,null),ct);continue;}
+                bool elevated=false;try{pipe.RunAsClient(()=>{using var identity=WindowsIdentity.GetCurrent(true);elevated=identity!=null&&new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);});}catch{}
+                if(!elevated||request.Id!=""||request.Token!=""||request.Body!=null||!MaintenanceJobs.Privileged(request.Path)||!MaintenanceJobs.Valid(request.Path,null)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
+                using var operation=new HttpRequestMessage(HttpMethod.Post,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/local-job");operation.Headers.Authorization=new("Bearer",serviceToken);operation.Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{kind=request.Path}),Encoding.UTF8,"application/json");using var result=await http.SendAsync(operation,ct);await LocalTransport.Write(pipe,new LocalAgentReply((int)result.StatusCode,await result.Content.ReadAsStringAsync(ct)),ct);continue;
+            }
+            if(request.Id!=id||!LocalTransport.Valid(request)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
+            if(request.Method=="WAIT"){var version=await wake.Wait(long.Parse(request.Body!),ct);await LocalTransport.Write(pipe,new LocalAgentReply(200,version.ToString(System.Globalization.CultureInfo.InvariantCulture)),ct);continue;}
+            using var msg=new HttpRequestMessage(new HttpMethod(request.Method),$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/agent/{id}/{request.Path}");msg.Headers.Authorization=new("Bearer",request.Token);if(request.Body!=null)msg.Content=new StringContent(request.Body,Encoding.UTF8,"application/json");
+            using var response=await http.SendAsync(msg,ct);var body=await response.Content.ReadAsStringAsync(ct);await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body),ct);
+        }catch(OperationCanceledException) when(stop.IsCancellationRequested){break;}catch{try{await Task.Delay(500,stop);}catch(OperationCanceledException){break;}}}}
+        await Task.WhenAll(Listen(),Listen(),Listen(),Listen());
+    }
+}

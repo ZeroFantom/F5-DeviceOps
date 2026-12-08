@@ -1,0 +1,63 @@
+# Engineering/CI only. Operators receive the graphical EXE or portable ZIP.
+param([switch]$VerifyOnly)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$root = Split-Path $PSScriptRoot -Parent
+$version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+if ($version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$') { throw 'Invalid version' }
+$out = Join-Path $root 'out'
+$dist = Join-Path $root 'dist'
+$parts = @('Server','Agent','Service','Updater')
+function Assert-PE64([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $reader = [IO.BinaryReader]::new($stream)
+        if ($reader.ReadUInt16() -ne 0x5a4d) { throw "Not a PE executable: $path" }
+        $stream.Position = 0x3c
+        $offset = $reader.ReadInt32()
+        if ($offset -lt 64 -or $offset -gt ($stream.Length - 6)) { throw "Invalid PE header: $path" }
+        $stream.Position = $offset
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "Not a Windows x64 executable: $path" }
+    } finally { $stream.Dispose() }
+}
+foreach ($part in $parts) {
+    $dir = Join-Path $out $part.ToLowerInvariant()
+    $name = "F5.$part"
+    foreach ($file in @("$name.exe","$name.dll","$name.deps.json","$name.runtimeconfig.json",'F5.Shared.dll','coreclr.dll','hostfxr.dll','hostpolicy.dll')) {
+        if (-not (Test-Path (Join-Path $dir $file) -PathType Leaf)) { throw "Missing $part/$file (build self-contained)" }
+    }
+    Assert-PE64 (Join-Path $dir "$name.exe")
+    foreach ($dll in @("$name.dll",'F5.Shared.dll')) {
+        $actual = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $dir $dll)).Version.ToString(3)
+        if ($actual -ne $version) { throw "Wrong version $part/$dll : $actual != $version" }
+    }
+}
+foreach ($file in @('index.html','app.js','style.css','realtime.js','openapi.json','telegram-admin.js','telegram/index.html','telegram/mini.css','telegram/mini.js')) {
+    if (-not (Test-Path (Join-Path $out "server/wwwroot/$file") -PathType Leaf)) { throw "Missing web asset: $file" }
+}
+if ((Get-Content (Join-Path $out 'server/wwwroot/openapi.json') -Raw | ConvertFrom-Json).info.version -ne $version) { throw 'OpenAPI version mismatch' }
+if (-not (Select-String -LiteralPath (Join-Path $out 'server/wwwroot/index.html') -SimpleMatch "data-release=`"$version`"" -Quiet)) { throw 'Web release mismatch' }
+# Refuse unexpected content (runtime settings, secrets, nested links, stale component folders).
+$expected = $parts | ForEach-Object { $_.ToLowerInvariant() }
+foreach ($d in Get-ChildItem -LiteralPath $out -Directory) { if ($d.Name -notin $expected) { throw "Unexpected output directory: $($d.Name)" } }
+$unsafe = @(Get-ChildItem -LiteralPath $out -Recurse -Force | Where-Object {
+    ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    $_.Name -match '^(admin\.key|agents\.json|settings\.json|release-private.*|.*\.enrollment\.json|.*\.sqlite3(-wal|-shm)?|.*\.pfx|.*\.key|\.env)$'
+})
+if ($unsafe.Count) { throw 'Unexpected runtime data or link in output' }
+Write-Host "Validated four x64 self-contained components, version $version"
+if ($VerifyOnly) { return }
+$null = New-Item -ItemType Directory -Force -Path $dist
+Copy-Item -LiteralPath (Join-Path $root 'installer/START-WINDOWS.txt') -Destination (Join-Path $out 'START-WINDOWS.txt') -Force
+$base = "F5-DeviceOps-$version-win-x64"
+$zip = Join-Path $dist "$base-portable.zip"
+$exe = Join-Path $dist "$base-Setup.exe"
+foreach ($path in @($zip,$exe,(Join-Path $dist 'SHA256SUMS.txt'))) { if (Test-Path $path) { Remove-Item -LiteralPath $path -Force } }
+[IO.Compression.ZipFile]::CreateFromDirectory($out,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
+$command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+if ($command) { $iscc = $command.Source } else { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+if (-not (Test-Path $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found' }
+& $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.DeviceOps.iss')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe -PathType Leaf)) { throw 'Inno Setup compilation failed' }
+@($zip,$exe) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+Write-Host "Release artifacts ready in $dist (unsigned EXE, verify provenance)."

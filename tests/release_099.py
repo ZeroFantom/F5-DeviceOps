@@ -1,0 +1,20 @@
+"""Static check of release gating. Does NOT run the Windows service or compile C#."""
+from pathlib import Path
+import xml.etree.ElementTree as ET
+import json
+p=Path(__file__).resolve().parents[1]
+v=ET.parse(p/'Directory.Build.props').findtext('./PropertyGroup/Version')
+assert json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['info']['version']==v
+assert f'data-release="{v}"' in (p/'src/F5.Server/wwwroot/index.html').read_text()
+assert 'or "0.9.8" || v==ReleaseVersion.Current' in (p/'src/F5.Agent/Setup/Upgrade.cs').read_text()
+ci=(p/'.github/workflows/ci.yml').read_text()
+order=['./scripts/Build.ps1 -SelfContained','./scripts/Smoke.ps1','./scripts/Test-WindowsService.ps1','./scripts/Package-Windows.ps1','./scripts/Test-WindowsInstaller.ps1','name: F5-DeviceOps-win-x64']
+assert all(ci.index(a)<ci.index(b) for a,b in zip(order,order[1:]))
+t=(p/'scripts/Test-WindowsService.ps1').read_text()
+for marker in ['github-hosted','Existing F5 installation','New-Service','Start-Service','Stop-Service','sc.exe delete','serviceOnline','127.0.0.1','-eq 200','-eq 401','-eq 403','F5DeviceOpsServer','Remove-Item Env:F5_ADMIN_KEY']:
+    assert marker in t,marker
+assert 'local-job' not in t and 'jobs/batch' not in t
+entry=(p/'src/F5.Agent/EntryPoint.cs').read_text()
+assert 'if(!first){if(!Tray)signal.Set();return 0;}' in entry and 'Dispatcher.UIThread.Post(window.Reveal)' in entry
+assert 'internal void Reveal()' in (p/'src/F5.Agent/LocalWindow.cs').read_text()
+print('PASS: release version alignment, CI gate, non-destructive Windows service/IPC test contract and single-instance reveal source contract')

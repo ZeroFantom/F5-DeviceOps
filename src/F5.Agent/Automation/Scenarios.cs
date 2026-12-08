@@ -1,0 +1,94 @@
+using Avalonia.Controls;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using F5.Shared;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
+using FlaUI.UIA3;
+
+namespace F5.AgentInternal.Automation;
+
+internal static partial class Program {
+    static string ScenarioDir => Path.Combine(Root,"scenarios");
+    static string ScenarioPath(string kind,string sha) => Path.Combine(ScenarioDir,kind+"-"+sha.ToUpperInvariant()+".json");
+    static bool ValidKind(string kind) => CentralAssets.KindValid(kind);
+    static bool SafeText(string? s,int max,bool empty=false) => s!=null && s.Length<=max && (empty||!string.IsNullOrWhiteSpace(s)) && !s.Any(char.IsControl);
+    static bool Forbidden(string s) => new[]{"restart","reboot","перезагруз","uninstall","удалить","remove","clean install","чистая установка","reset","сброс"}.Any(x=>s.Contains(x,StringComparison.OrdinalIgnoreCase));
+    static void ValidateScenario(RecordedScenario s)=>CentralAssets.ValidateScenario(s);
+    static RecordedScenario? LoadScenario(string kind,string sha,string jobId,out bool fromCentral){
+        fromCentral=false;var path=ScenarioPath(kind,sha);
+        if(!File.Exists(path)){
+            if(!File.Exists(Path.Combine(Root,"allow-central-scenarios")))return null;
+            path=Path.Combine(Root,"packages",jobId,"central-scenario.json");if(!File.Exists(path))return null;fromCentral=true;
+        }
+        if(new FileInfo(path).Length>65536)throw new InvalidDataException("Scenario too large");
+        var s=InstallerProtocol.Read<RecordedScenario>(path);ValidateScenario(s);
+        if(s.Kind!=kind||!s.Sha256.Equals(sha,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Scenario package mismatch");return s;
+    }
+    static RecordedScenario ReadExternal(string path){if(new FileInfo(path).Length>65536)throw new InvalidDataException("Scenario too large");var s=InstallerProtocol.Read<RecordedScenario>(path);ValidateScenario(s);return s;}
+    static int ScenarioSelfTest(){
+        var valid=new RecordedScenario(1,"update-ghub",new string('A',64),[new("G HUB Installer","Install","install")]);
+        ValidateScenario(valid);
+        void Reject(RecordedScenario s){try{ValidateScenario(s);}catch(InvalidDataException){return;}throw new Exception("Invalid scenario accepted");}
+        Reject(valid with {Schema=2});Reject(valid with {Kind="cmd"});Reject(valid with {Sha256="bad"});Reject(valid with {Steps=[]});
+        Reject(valid with {Steps=[new("Other window","Install","")]});Reject(valid with {Steps=[new("G HUB Installer","Restart now","")]});
+        Reject(valid with {Steps=[new("G HUB Installer","Install","a\nb")]});
+        ValidateScenario(new(1,"update-steam",new string('B',64),[new("Steam Setup","Next","")]));
+        Reject(new(1,"update-steam",new string('B',64),[new("Other window","Next","")]));
+        if(!CentralAssets.AllowedUrl("update-steam",new Uri("https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe"))||CentralAssets.AllowedUrl("update-steam",new Uri("https://example.com/SteamSetup.exe")))throw new Exception("Steam package URL validation failed");
+        Console.WriteLine("PASS: scenario schema, allowlisted vendor/window, SHA-256, button restrictions");return 0;
+    }
+    static List<(RecordedStep Selector,AutomationElement Button)> Buttons(UIA3Automation automation,HashSet<int> living,string kind){
+        var result=new List<(RecordedStep,AutomationElement)>();
+        foreach(var w in automation.GetDesktop().FindAllChildren(cf=>cf.ByControlType(ControlType.Window)).Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&AllowedTitle(kind,w.Name))){
+            foreach(var b in w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))){
+                if(!living.Contains(b.Properties.ProcessId.ValueOrDefault)||!b.IsEnabled||b.IsOffscreen||!b.Patterns.Invoke.IsSupported)continue;
+                var selector=new RecordedStep(w.Name,b.Name??"",b.AutomationId??"");if(!SafeText(selector.Name,160)||!SafeText(selector.AutomationId,256,true)||Forbidden(selector.Name)||Forbidden(selector.AutomationId))continue;
+                result.Add((selector,b));
+            }
+        }return result;
+    }
+    static (RecordedStep Selector,AutomationElement Button)[] Match(List<(RecordedStep Selector,AutomationElement Button)> candidates,RecordedStep x)=>candidates.Where(b=>b.Selector.Window.Equals(x.Window,StringComparison.OrdinalIgnoreCase)&&b.Selector.Name.Equals(x.Name,StringComparison.OrdinalIgnoreCase)&&(x.AutomationId.Length==0||b.Selector.AutomationId==x.AutomationId)).ToArray();
+    static async Task<RecordedScenario?> Record(Window owner,string kind,string source){
+        if(!DesktopReady()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||File.Exists(Path.Combine(Queue,"studio.claim")))throw new InvalidOperationException("Finish existing maintenance and resolve claims first.");
+        if(!Path.GetExtension(source).Equals(".exe",StringComparison.OrdinalIgnoreCase)||new FileInfo(source).Length is <=0 or >2147483648L)throw new InvalidDataException("Invalid installer file");
+        var id=Guid.NewGuid().ToString("N");var dir=Path.Combine(Root,"packages",id);Directory.CreateDirectory(dir);var file=Path.Combine(dir,"installer.exe");File.Copy(source,file);
+        string sha;using(var input=File.OpenRead(file))sha=Convert.ToHexString(SHA256.HashData(input));
+        Verify(file,new InstallerRequest(id,kind,sha,DateTimeOffset.UtcNow.AddMinutes(2)));
+        if(!await Ui.Confirm(owner,"Запустить подписанный установщик на свободном административном ПК? Установка будет реальной.")){Directory.Delete(dir,true);return null;}
+        var claim=Path.Combine(Queue,"studio.claim");
+        using(var gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+            if(!DesktopReady()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||File.Exists(claim))throw new InvalidOperationException("Есть активная операция. Повторите позже.");
+            InstallerProtocol.Write(claim,new {id,kind,sha});
+        }
+        ComponentEventSpool.Add(Root,"worker","studio-started");
+        using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=dir})??throw new IOException("Installer failed to launch");
+        using var automation=new UIA3Automation();var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var steps=new List<RecordedStep>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;
+        while(DateTime.UtcNow<until){
+            if(!DesktopReady())throw new InvalidOperationException("Desktop locked. Manual review required.");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
+            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20)){
+                if(!root.HasExited||root.ExitCode is not (0 or 3010)||steps.Count==0)throw new InvalidOperationException("Installer completion not confirmed; review manually.");
+                File.Delete(claim);ComponentEventSpool.Add(Root,"worker","studio-completed");return new(1,kind,sha,steps.ToArray());
+            }
+            var candidates=Buttons(automation,living,kind).Select(x=>x.Selector).Distinct().Take(100).ToArray();
+            var n=await ChooseButton(owner,candidates,steps.Count,()=>{
+                if(!DesktopReady()||DateTime.UtcNow>=until)return -1;
+                living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
+                return living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20)?0:1;
+            });
+            if(n<0){ComponentEventSpool.Add(Root,"worker","worker-review");throw new InvalidOperationException("Запись прервана. Проверьте установщик вручную.");}
+            if(n==0||n>candidates.Length)continue;
+            if(steps.Count>=40)throw new InvalidOperationException("Step limit reached");var x=candidates[n-1];var matches=Match(Buttons(automation,ProcessTree.Update(tracked),kind),x);if(matches.Length!=1){await Ui.Notice(owner,"Кнопка больше не доступна однозначно. Обновите список.");continue;}
+            if(!DesktopReady())throw new InvalidOperationException("Desktop locked");matches[0].Button.Patterns.Invoke.Pattern.Invoke();steps.Add(x);ComponentEventSpool.Add(Root,"worker","worker-step-"+steps.Count);await Task.Delay(750);
+        }throw new TimeoutException("Recording timed out; review manually.");
+    }
+    static bool Replay(string file,RecordedScenario scenario,Action<string> progress){
+        using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
+        using var automation=new UIA3Automation();var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastStep=DateTime.UtcNow;int i=0;
+        while(DateTime.UtcNow<until){if(!DesktopReady())throw new InvalidOperationException("Desktop locked");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
+            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return i==scenario.Steps.Length&&root.HasExited&&(root.ExitCode is 0 or 3010);
+            if(i<scenario.Steps.Length){if(DateTime.UtcNow-lastStep>TimeSpan.FromMinutes(8))throw new TimeoutException("Recorded step did not appear: "+(i+1));var match=Match(Buttons(automation,living,scenario.Kind),scenario.Steps[i]);if(match.Length==1&&DesktopReady()){match[0].Button.Patterns.Invoke.Pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI scenario: {i}/{scenario.Steps.Length}");Thread.Sleep(2000);}}
+            Thread.Sleep(500);
+        }return false;
+    }
+}

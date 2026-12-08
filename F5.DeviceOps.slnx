@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/F5.Shared/F5.Shared.csproj" />
+  <Project Path="src/F5.Server/F5.Server.csproj" />
+  <Project Path="src/F5.Agent/F5.Agent.csproj" />
+  <Project Path="src/F5.Service/F5.Service.csproj" />
+  <Project Path="src/F5.Updater/F5.Updater.csproj" />
+</Solution>

@@ -1,0 +1,35 @@
+digraph F5 {
+  graph [rankdir=TB, bgcolor="#10101a", fontname="DejaVu Sans", fontcolor="#f4f1ff", fontsize=22, label="F5 DeviceOps  /  архитектура v0.9.4\n", labelloc=t, nodesep=0.36, ranksep=0.65, pad=0.32, splines=polyline, compound=true];
+  node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=12, color="#54476e", fillcolor="#211d30", fontcolor="#f4f1ff", margin="0.16,0.12", penwidth=1.2];
+  edge [fontname="DejaVu Sans", fontsize=9, color="#aaa0c4", fontcolor="#d1c9e6", arrowsize=0.65];
+  subgraph cluster_control { label="ИНТЕРФЕЙСЫ АДМИНИСТРИРОВАНИЯ"; color="#4a405f"; fontname="DejaVu Sans"; fontcolor="#b3a0ff"; fontsize=12; style=rounded;
+    web [label="Веб-панель\nВесь парк ПК"]; aval [label="Control Center · Avalonia\nАдминистративный клиент"]; tg [label="Telegram Mini App\nБот клуба · права сотрудников"]; setup [label="Setup Center\nУстановка · настройка"];
+    {rank=same; web;aval;tg;setup;}
+  }
+  server [label="F5 SERVER  /  ASP.NET Core\nREST API · SignalR · очередь заданий\nКлубы · статусы · прогресс · журналы", fillcolor="#372747",color="#b3a0ff",penwidth=2,fontsize=15];
+  web -> server [dir=both,label="REST + SignalR"]; aval -> server [dir=both,label="REST"]; tg -> server [dir=both,label="HTTPS · права"]; setup -> server [dir=both,label="Конфигурация"];
+  sqlite [label="SQLite WAL\nПК · задания · история",fillcolor="#172e2c",color="#518f7d"]; nas [label="TrueNAS / SMB\nПакеты · файлы клуба",fillcolor="#172e2c",color="#518f7d"]; cdn [label="Официальные источники\nNVIDIA · Logitech · Valve",fillcolor="#172e2c",color="#518f7d"]; bot [label="Telegram Bot API\nНастройка · уведомления",fillcolor="#172e2c",color="#518f7d"];
+  {rank=same;sqlite;nas;server;cdn;bot;}
+  server -> sqlite [dir=both,color="#65ddae",label="Данные"]; server -> nas [dir=both,color="#65ddae",label="SMB"]; server -> cdn [dir=both,color="#65ddae",label="Пакеты / версии"]; server -> bot [dir=both,color="#65ddae",label="Bot API"];
+  subgraph cluster_pc { label="ИГРОВОЙ ПК  /  один экземпляр на каждой станции"; color="#6e5367"; fontcolor="#ffab9d"; fontsize=12; style=rounded;
+    agent [label="F5 AGENT\nЛокальный UI · трей\nБез входа · один ПК",fillcolor="#34243e",color="#b3a0ff",penwidth=1.8];
+    service [label="F5 SERVICE\nWindows-служба\nАвтозапуск с Windows",fillcolor="#352522",color="#ff654f",penwidth=1.8];
+    updater [label="F5 Updater\nПланировщик\nОбновление F5 / откат"];
+    {rank=same;agent;service;updater;}
+    devices [label="Периферия · RGB\nMSI Center · G HUB\nПроверка устройств\nОкна процессов"];
+    sys [label="Windows · оборудование\nПО / игры · браузерные\nполитики · перезагрузка"];
+    worker [label="FlaUI Worker + Studio\nСценарии установщиков\nСеанс администратора"];
+    {rank=same;devices;sys;worker;}
+    agent -> devices [dir=both,label="Локальные действия"];
+    service -> sys [dir=both,label="Сбор и обслуживание"];
+    service -> worker [dir=both,label="Локальная очередь",style=dashed];
+    updater -> service [label="Версии / перезапуск",style=dashed,constraint=false];
+    worker -> sys [label="Установка ПО",style=dashed,constraint=false];
+  }
+  server -> agent [dir=both,label="Свой токен\nREST + SignalR\nЗадания / результаты",color="#b3a0ff",penwidth=1.6];
+  server -> service [dir=both,label="Свой токен\nREST + SignalR\nТелеметрия / журнал",color="#ff927d",penwidth=1.6];
+  server -> updater [dir=both,label="Назначенный\nподписанный релиз"];
+  server -> service [style=dashed,label="WinRM HTTPS\nпосле одобрения",color="#ffab9d",constraint=false];
+  legend [shape=plaintext,style="",fontcolor="#c4bdd4",fontsize=10,label="Сплошные линии — связи в коде. Пунктир — условный режим (настройка / административный сеанс).\nСхема исходников: Windows-сборка и реальные интеграции ещё не проверены."];
+  devices -> legend [style=invis]; sys -> legend [style=invis]; worker -> legend [style=invis];
+}

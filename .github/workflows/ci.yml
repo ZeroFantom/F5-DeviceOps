@@ -1,0 +1,118 @@
+name: Build and smoke test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify unified architecture
+        run: |
+          python tests/architecture_095.py
+          python tests/architecture_096.py
+          python tests/architecture_097.py
+          python tests/release_099.py
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { throw ("PowerShell parse failed: " + $_.Name + " " + ($errors -join '; ')) }
+          }
+      - name: Publish four applications
+        shell: pwsh
+        run: ./scripts/Build.ps1 -SelfContained
+      - name: Validate Telegram signature contract
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --telegram-self-test
+          if ($LASTEXITCODE -ne 0) { throw "Telegram signature validation failed" }
+      - name: Validate shared software assessment
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --software-status-self-test
+          if ($LASTEXITCODE -ne 0) { throw "Software assessment failed" }
+      - name: Validate scenario restrictions
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --scenario-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Scenario validation failed" }
+      - name: Validate directory migration recovery
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --migration-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Migration recovery failed" }
+      - name: Validate updater package restrictions
+        shell: pwsh
+        run: |
+          & ./out/updater/F5.Updater.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Updater validation failed" }
+      - name: Check browser JavaScript
+        run: |
+          node --check src/F5.Server/wwwroot/app.js
+          node --check src/F5.Server/wwwroot/realtime.js
+          node --check src/F5.Server/wwwroot/telegram-admin.js
+          node --check src/F5.Server/wwwroot/telegram/mini.js
+          node tests/realtime_client.cjs
+      - name: API smoke test
+        shell: pwsh
+        run: |
+          $env:F5_LAN_DISCOVERY = "false"
+          $env:F5_VENDOR_CATALOG = "false"
+          $env:F5_ADMIN_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+          $env:F5_DATA_DIR = Join-Path $env:RUNNER_TEMP 'f5-smoke'
+          $p = Start-Process -FilePath "$PWD/out/server/F5.Server.exe" -WorkingDirectory "$PWD/out/server" -ArgumentList '--urls','http://127.0.0.1:5275' -PassThru
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 30; $i++) {
+              try { if ((Invoke-RestMethod 'http://127.0.0.1:5275/api/health').status -eq 'ok') { $ready=$true; break } } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $ready) { throw 'Server did not start' }
+            ./scripts/Smoke.ps1
+            node tests/realtime_server.mjs
+            if ($LASTEXITCODE -ne 0) { throw "Realtime smoke failed" }
+          } finally { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue }
+      - name: SQLite migration and restart test
+        run: node tests/database_migration.mjs out/server/F5.Server.exe
+      - name: Synthetic fleet API load test (100 PCs)
+        run: node tests/api_load.mjs out/server/F5.Server.exe
+      - name: Real Windows client service and IPC smoke
+        shell: pwsh
+        run: ./scripts/Test-WindowsService.ps1
+      - name: Ensure installer compiler is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+      - name: Validate binaries and build installer / portable ZIP
+        shell: pwsh
+        run: ./scripts/Package-Windows.ps1
+      - name: Test installation and removal on clean Windows runner
+        shell: pwsh
+        run: ./scripts/Test-WindowsInstaller.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F5-installer-test-logs
+          path: ${{ runner.temp }}/f5-kit-*/**/*.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F5-DeviceOps-win-x64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0

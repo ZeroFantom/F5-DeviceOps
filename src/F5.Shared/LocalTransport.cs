@@ -1,0 +1,20 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+namespace F5.Shared;
+// One local request per pipe connection; bounded frames, no arbitrary network destinations.
+public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body);
+public record LocalAgentReply(int Status,string? Body);
+public static class LocalTransport {
+    public const string PipeName="F5.DeviceOps.Agent.v1";
+    const int MaxFrame=2*1024*1024;
+    public static bool Valid(LocalAgentRequest r)=>Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&(r.Method switch {
+        "GET"=>r.Path=="software"&&r.Body==null,
+        "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
+        "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "heartbeat" or "events" or "process-view" || ResultPath(r.Path)),
+        _=>false});
+    static bool ResultPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="jobs"&&Guid.TryParseExact(parts[1],"N",out _)&&parts[2]=="result";}
+    public static async Task Write<T>(Stream stream,T value,CancellationToken ct){var bytes=JsonSerializer.SerializeToUtf8Bytes(value);if(bytes.Length>MaxFrame)throw new InvalidDataException("Local IPC frame too large");var size=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);await stream.WriteAsync(size,ct);await stream.WriteAsync(bytes,ct);await stream.FlushAsync(ct);}
+    public static async Task<T> Read<T>(Stream stream,CancellationToken ct){var size=new byte[4];await stream.ReadExactlyAsync(size,ct);var n=BinaryPrimitives.ReadInt32LittleEndian(size);if(n<=0||n>MaxFrame)throw new InvalidDataException("Invalid local IPC frame");var bytes=new byte[n];await stream.ReadExactlyAsync(bytes,ct);return JsonSerializer.Deserialize<T>(bytes)??throw new InvalidDataException("Invalid local IPC message");}
+}
+
+public record LocalJobRequest(string Kind);

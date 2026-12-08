@@ -1,0 +1,13 @@
+sealed class DatabaseMaintenance(Database database,ILogger<DatabaseMaintenance> log):BackgroundService {
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken){
+        using var timer=new PeriodicTimer(TimeSpan.FromMinutes(15));
+        while(await timer.WaitForNextTickAsync(stoppingToken)){
+            try{using var c=database.Open();using(var t=c.BeginTransaction()){
+                var now=DateTimeOffset.UtcNow;
+                Database.Execute(c,t,"DELETE FROM hardware_points WHERE at<$cut",("$cut",Database.Time(now.AddHours(-24))));
+                Database.Execute(c,t,"DELETE FROM events WHERE received<$cut",("$cut",Database.Time(now.AddDays(-7))));t.Commit();}
+                using var cmd=Database.Command(c,null,"PRAGMA wal_checkpoint(PASSIVE)");using var r=cmd.ExecuteReader();while(r.Read()){};
+            }catch(Exception e){log.LogWarning("Database maintenance failed: {Type}",e.GetType().Name);}
+        }
+    }
+}

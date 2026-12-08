@@ -1,0 +1,37 @@
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Styling;
+using Avalonia.Themes.Fluent;
+
+namespace F5.AgentInternal;
+internal static class EntryPoint {
+    internal static bool Tray, Managed;
+    internal static EventWaitHandle? RevealSignal;
+    internal static Func<Avalonia.Controls.Window>? WindowFactory;
+    internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=factory;return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
+    [STAThread] public static int Main(string[] args){
+        if(args is ["--migration-self-test"]){F5.Shared.DirectorySwap.SelfTest();return 0;}
+        if(args is ["--scenario-self-test"])return Automation.Program.RunMode(["--self-test"]);
+        if(args is ["--worker"])return Automation.Program.RunMode([]);
+        if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
+        if(args is ["--local-operation",var kind])return LocalAdmin.Run(kind).GetAwaiter().GetResult();
+        if(args is ["--setup"])return Setup.Program.RunMode([]);
+        if(args is ["--managed-install",_])return Setup.Program.RunMode(args);
+        if(args.Any(x=>x is not ("--tray" or "--managed")))return 2;
+        Tray=args.Contains("--tray");Managed=args.Contains("--managed");
+        using var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\F5DeviceOpsAgent.Reveal");
+        using var mutex=new Mutex(true,"F5DeviceOpsAgent",out var first);
+        if(!first){if(!Tray)signal.Set();return 0;}
+        RevealSignal=signal;
+        try{return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);}
+        finally{RevealSignal=null;}
+    }
+}
+public sealed class AgentApplication : Avalonia.Application {
+    RegisteredWaitHandle? revealWait;
+    public override void Initialize(){RequestedThemeVariant=ThemeVariant.Dark;Styles.Add(new FluentTheme());}
+    public override void OnFrameworkInitializationCompleted(){
+        if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){if(EntryPoint.WindowFactory!=null){desktop.MainWindow=EntryPoint.WindowFactory();}else{var window=new LocalWindow(desktop);desktop.MainWindow=window;window.InitTray();if(EntryPoint.RevealSignal is {} signal){revealWait=ThreadPool.RegisterWaitForSingleObject(signal,(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(window.Reveal),null,Timeout.Infinite,false);desktop.Exit+=(_,_)=>revealWait?.Unregister(null);}if(EntryPoint.Tray&&window.HasTray)window.Opened+=(_,_)=>window.Hide();}}
+        base.OnFrameworkInitializationCompleted();
+    }
+}

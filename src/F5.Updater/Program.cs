@@ -1,0 +1,89 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using F5.Shared;
+
+internal static class Program {
+    static async Task<int> Main(string[] args) {
+        if(args.SequenceEqual(new[]{"--self-test"})) { Package.SelfTest(); Console.WriteLine("Updater self-test OK"); return 0; }
+        if(args.Length!=0)return 2;
+        using var id=WindowsIdentity.GetCurrent();
+        if(!new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator))return 3;
+        try { await new Updater().Run(); return 0; }
+        catch(Exception e) { ComponentEventSpool.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),"updater","updater-failed");Console.Error.WriteLine(e.GetType().Name+": "+e.Message); return 1; }
+    }
+}
+record Config(string Server,string Id,string Token,bool AllowInsecureLab);
+record Target(string Version,string State,bool Busy);
+record Manifest(int Schema,string Version,string Architecture,long Size,string Sha256,string[] Components);
+record Transaction(string Version,string Previous);
+record Report(string Version,string State,string Detail);
+static class Package {
+    internal static readonly string[] Parts=["agent","service"];
+    internal static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    internal const long MaxArchive=1073741824, MaxExpanded=3221225472;
+    internal static bool ValidVersion(string? value)=>value!=null&&Regex.IsMatch(value,@"\A0\.9\.\d{1,5}\z")&&Version.TryParse(value,out var v)&&v>=new Version(0,9,5);
+    internal static T Read<T>(string p)=>JsonSerializer.Deserialize<T>(File.ReadAllText(p),Json)??throw new InvalidDataException("Invalid JSON");
+    internal static Manifest Verify(byte[] manifest,byte[] sig,string publicKey,string version){
+        using var rsa=RSA.Create();rsa.FromXmlString(publicKey);
+        if(rsa.KeySize<3072||!rsa.VerifyData(manifest,sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))throw new InvalidDataException("Release signature invalid");
+        var m=JsonSerializer.Deserialize<Manifest>(manifest,Json)??throw new InvalidDataException("Missing manifest");
+        if(m.Schema!=1||m.Version!=version||!ValidVersion(version)||m.Architecture!="win-x64"||m.Size<=0||m.Size>MaxArchive||m.Sha256 is not {Length:64}||!m.Sha256.All(Uri.IsHexDigit)||m.Components==null||!m.Components.SequenceEqual(Parts))throw new InvalidDataException("Invalid signed manifest");return m;
+    }
+    internal static string EntryPath(string root,string name){
+        var n=name.Replace('\\','/');var s=n.TrimEnd('/').Split('/');
+        if(n.StartsWith('/')||s.Length<2||!Parts.Contains(s[0],StringComparer.Ordinal)||s.Any(x=>x.Length==0||x is "." or ".."||x.EndsWith('.')||x.EndsWith(' ')||x.Any(c=>c<32||":*?\"<>|".Contains(c))||Regex.IsMatch(x.Split('.')[0],@"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\z",RegexOptions.IgnoreCase)))throw new InvalidDataException("Invalid ZIP entry");
+        var path=Path.GetFullPath(Path.Combine(root,Path.Combine(s)));if(!path.StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("ZIP traversal");return path;
+    }
+    internal static void Extract(string archive,string root,string version){
+        Directory.CreateDirectory(root);using var z=ZipFile.OpenRead(archive);long total=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if(z.Entries.Count>30000)throw new InvalidDataException("Too many ZIP entries");
+        foreach(var e in z.Entries){var path=EntryPath(root,e.FullName);if(!seen.Add(path)||((e.ExternalAttributes>>16)&0xF000)==0xA000||((e.ExternalAttributes&0x400)!=0))throw new InvalidDataException("Duplicate or linked ZIP entry");checked{total+=e.Length;}if(total>MaxExpanded)throw new InvalidDataException("Expanded archive exceeds limit");if(e.FullName.EndsWith('/')||e.FullName.EndsWith('\\')){Directory.CreateDirectory(path);continue;}Directory.CreateDirectory(Path.GetDirectoryName(path)!);e.ExtractToFile(path,false);}
+        foreach(var part in Parts){var p=Path.Combine(root,part);if(!File.Exists(Path.Combine(p,"F5."+part+".exe"))||System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(p,"F5.Shared.dll")).Version?.ToString(3)!=version)throw new InvalidDataException("Incomplete bundle/version mismatch");}
+    }
+    internal static void SelfTest(){var root=Path.Combine(Path.GetTempPath(),"F5-updater-test");_ = EntryPath(root,"agent/F5.Agent.exe");foreach(var bad in new[]{"agent/../bad.exe","/agent/a","service/a:stream","agent/CON.exe","agent/a. ","agent//a","updater/x"}){try{EntryPath(root,bad);throw new Exception("Accepted unsafe path: "+bad);}catch(InvalidDataException){}}using var rsa=RSA.Create(3072);var data=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"0.9.5","win-x64",1,new string('A',64),Parts),Json);var sig=rsa.SignData(data,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);Verify(data,sig,rsa.ToXmlString(false),"0.9.5");sig[0]^=1;try{Verify(data,sig,rsa.ToXmlString(false),"0.9.5");throw new Exception("Accepted invalid signature");}catch(InvalidDataException){}}
+}
+sealed class Updater {
+    static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
+    static readonly string Agent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent");
+    static readonly string Up=Path.Combine(Root,"updater"), Stage=Path.Combine(Up,"stage"), Backup=Path.Combine(Up,"backup"), Tx=Path.Combine(Up,"transaction.json"), Current=Path.Combine(Up,"version.txt"), Result=Path.Combine(Up,"result.json");
+    static readonly (string Name,string Live)[] Parts=[("service",Path.Combine(Root,"bin")),("agent",Agent)];
+    static void CheckTree(string path){if(!Directory.Exists(path))return;if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Reparse point: "+Path.GetFileName(path));foreach(var f in Directory.EnumerateFiles(path))if((File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0)throw new IOException("Reparse file");foreach(var d in Directory.EnumerateDirectories(path))CheckTree(d);}
+    static void DeleteTree(string path){if(Directory.Exists(path)){CheckTree(path);Directory.Delete(path,true);}}
+    static void Atomic(string path,string content){var temp=path+".tmp";using(var f=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){var b=System.Text.Encoding.UTF8.GetBytes(content);f.Write(b);f.Flush(true);}File.Move(temp,path,true);}
+    static void Save<T>(string path,T value)=>Atomic(path,JsonSerializer.Serialize(value,Package.Json));
+    static FileStream Lock(string path)=>new(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+    static bool Busy()=>Process.GetProcessesByName("F5.Agent").Length+Process.GetProcessesByName("F5.Automation").Length>0||Directory.Exists(Path.Combine(Root,"automation"))&&Directory.EnumerateFiles(Path.Combine(Root,"automation")).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");
+    static void Service(bool start){using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();var desired=start?ServiceControllerStatus.Running:ServiceControllerStatus.Stopped;if(sc.Status==desired)return;if(start){if(sc.Status!=ServiceControllerStatus.Stopped)sc.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30));sc.Start();}else if(sc.Status!=ServiceControllerStatus.StopPending)sc.Stop();sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));}
+    static void AgentAcl(){var acl=new DirectorySecurity();acl.SetAccessRuleProtection(true,false);foreach(var (sid,rights) in new[]{("S-1-5-18",FileSystemRights.FullControl),("S-1-5-32-544",FileSystemRights.FullControl),("S-1-5-32-545",FileSystemRights.ReadAndExecute)})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),rights,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(Agent).SetAccessControl(acl);}
+    static async Task<bool> Health(string version){for(int i=0;i<30;i++){await Task.Delay(2000);try{using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var h=doc.RootElement;if(h.GetProperty("version").GetString()==version&&Math.Abs((DateTimeOffset.UtcNow-h.GetProperty("utc").GetDateTimeOffset()).TotalSeconds)<45)return true;}catch(IOException){}catch(JsonException){}}return false;}
+    static void Rollback(Transaction t){if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Busy())throw new IOException("Recovery requires idle PC and valid transaction");using var gate=Lock(Path.Combine(Root,"operation.lock"));Service(false);foreach(var p in Parts){var old=Path.Combine(Backup,p.Name);if(Directory.Exists(old)){DeleteTree(p.Live);Directory.Move(old,p.Live);}}AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();Service(true);}
+    internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
+        if(File.Exists(Path.Combine(Root,"migration.json")))return;
+        // Recovery is local and must not depend on network availability.
+        if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);Rollback(t);if(!await Health(t.Previous))throw new IOException("Rollback heartbeat not confirmed; recovery journal retained");Save(Result,new Report(t.Version,"rolled-back","Recovered previous binaries"));File.Delete(Tx);}
+        var cfg=Package.Read<Config>(Path.Combine(Root,"settings.json"));if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var uri)||uri.Scheme is not ("https" or "http")||(uri.Scheme!="https"&&!(uri.IsLoopback&&cfg.AllowInsecureLab))||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid service settings");
+        using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);
+        async Task<bool> Fetch(string path,string file,long limit){using var cts=new CancellationTokenSource(TimeSpan.FromMinutes(15));using var r=await http.GetAsync(path,HttpCompletionOption.ResponseHeadersRead,cts.Token);if(r.StatusCode==HttpStatusCode.NoContent)return false;r.EnsureSuccessStatusCode();if(r.Content.Headers.ContentLength>limit)throw new IOException("Download exceeds limit");await using var src=await r.Content.ReadAsStreamAsync(cts.Token);await using var dst=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);var buf=new byte[131072];long n=0;int count;while((count=await src.ReadAsync(buf,cts.Token))>0){n+=count;if(n>limit)throw new IOException("Download exceeds limit");await dst.WriteAsync(buf.AsMemory(0,count),cts.Token);}return true;}
+        async Task Send(Report r,bool terminal=false){ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",r,Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
+        async Task Flush(){if(!File.Exists(Result))return;await Send(Package.Read<Report>(Result),true);File.Delete(Result);}
+        await Flush();DeleteTree(Stage);Directory.CreateDirectory(Stage);var targetPath=Path.Combine(Stage,"target.json");if(!await Fetch("../release",targetPath,8192))return;var target=Package.Read<Target>(targetPath);var v=target.Version;if(!Package.ValidVersion(v))throw new InvalidDataException("Invalid target version");var previous=File.ReadAllText(Current).Trim();if(!Package.ValidVersion(previous))throw new InvalidDataException("Invalid installed version");
+        async Task Finish(string state,string detail){Save(Result,new Report(v,state,detail.Length>1000?detail[..1000]:detail));await Flush();}
+        if(Version.Parse(v)<Version.Parse(previous)){await Finish("failed","Downgrades are not accepted");return;}if(v==previous){await Finish("completed","Already installed");return;}if(target.State=="applying")throw new IOException("Interrupted rollout requires review");
+        if(target.Busy||Busy()){await Send(new(v,"waiting","Close Agent and Worker on an idle PC"));return;}
+        FileStream? gate=null;bool committed=false;try{
+            await Send(new(v,"downloading","Downloading signed release"));var mp=Path.Combine(Stage,"manifest.json");var sp=Path.Combine(Stage,"manifest.sig");var zip=Path.Combine(Stage,"bundle.zip");if(!await Fetch(v+"/manifest.json",mp,16384)||!await Fetch(v+"/manifest.sig",sp,1024))throw new IOException("Missing manifest");var m=Package.Verify(File.ReadAllBytes(mp),File.ReadAllBytes(sp),File.ReadAllText(Path.Combine(Up,"release-public.xml")),v);
+            if(!await Fetch(v+"/bundle.zip",zip,m.Size)||new FileInfo(zip).Length!=m.Size)throw new IOException("Size mismatch");using(var f=File.OpenRead(zip))if(!Convert.ToHexString(SHA256.HashData(f)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Hash mismatch");var files=Path.Combine(Stage,"files");Package.Extract(zip,files,v);
+            try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy"));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active"));return;}
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous));await Send(new(v,"applying","Replacing binaries"));Service(false);foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
+        }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);Rollback(t);if(!await Health(t.Previous))throw new IOException("Rollback heartbeat not confirmed; recovery journal retained",e);Save(Result,new Report(v,"rolled-back","Previous binaries restored: "+e.GetType().Name));File.Delete(Tx);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();}
+    }
+}

@@ -1,0 +1,10 @@
+namespace F5.Shared;
+public record GpuMetric(string Name,string Driver,string? Bus,double? Temperature,double? Load,double? UsedMiB,double? TotalMiB);
+public record DiskMetric(string Name,string Health,double? Temperature,double? Wear);
+public record VolumeMetric(string Name,long Total,long Free);
+public record SoftwareMetric(string Name,string? Version);
+public record ProcessMetric(string Name,int Count);
+public record HardwareSample(string? Cpu,double? CpuLoad,double? CpuTemperature,long? RamTotal,long? RamFree,string? Board,string? Bios,string? Windows,GpuMetric[] Gpus,DiskMetric[] Disks,VolumeMetric[] Volumes,string[] Warnings,SoftwareMetric[]? Software=null,ProcessMetric[]? Processes=null,DateTimeOffset? DetailedAt=null,bool? FreshDetail=null);
+public record HardwarePoint(DateTimeOffset At,double? CpuLoad,double? CpuTemperature,double? RamLoad,double? GpuLoad,double? GpuTemperature);
+public record HardwareReading(DateTimeOffset At,HardwareSample Sample);
+public record HardwareView(HardwareReading? Latest,HardwarePoint[] History);
