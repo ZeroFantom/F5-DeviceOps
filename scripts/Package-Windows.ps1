@@ -52,12 +52,15 @@ Copy-Item -LiteralPath (Join-Path $root 'installer/START-WINDOWS.txt') -Destinat
 $base = "F5-DeviceOps-$version-win-x64"
 $zip = Join-Path $dist "$base-portable.zip"
 $exe = Join-Path $dist "$base-Setup.exe"
-foreach ($path in @($zip,$exe,(Join-Path $dist 'SHA256SUMS.txt'))) { if (Test-Path $path) { Remove-Item -LiteralPath $path -Force } }
+$bootstrap = Join-Path $dist "$base-Updater.exe"
+foreach ($path in @($zip,$exe,$bootstrap,(Join-Path $dist 'SHA256SUMS.txt'))) { if (Test-Path $path) { Remove-Item -LiteralPath $path -Force } }
 [IO.Compression.ZipFile]::CreateFromDirectory($out,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)
 $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($command) { $iscc = $command.Source } else { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
 if (-not (Test-Path $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found' }
 & $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.DeviceOps.iss')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe -PathType Leaf)) { throw 'Inno Setup compilation failed' }
-@($zip,$exe) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+& $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.Bootstrap.iss')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $bootstrap -PathType Leaf)) { throw 'Bootstrap compilation failed' }
+@($zip,$exe,$bootstrap) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
 Write-Host "Release artifacts ready in $dist (unsigned EXE, verify provenance)."

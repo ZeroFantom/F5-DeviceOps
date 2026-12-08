@@ -10,15 +10,15 @@ using F5.Shared;
 
 internal static class FirstRun {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    static async Task<Uri[]> Discover(CancellationToken ct){
+    static async Task<(Uri Origin,IPAddress Address)[]> Discover(CancellationToken ct){
         using var udp=new UdpClient(AddressFamily.InterNetwork){EnableBroadcast=true};
         var bytes=Encoding.ASCII.GetBytes(BootstrapPairing.Query);
         await udp.SendAsync(bytes,new IPEndPoint(IPAddress.Broadcast,BootstrapPairing.Port),ct);
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(5));var results=new HashSet<Uri>();
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(5));var results=new HashSet<(Uri,IPAddress)>();
         try{while(results.Count<8){
             var p=await udp.ReceiveAsync(timeout.Token);if(p.Buffer.Length>512||!SshManagement.OnLink(p.RemoteEndPoint.Address.ToString()))continue;
             var u=BootstrapPairing.Origin(Encoding.UTF8.GetString(p.Buffer));if(u==null)continue;
-            var addresses=await Dns.GetHostAddressesAsync(u.DnsSafeHost,timeout.Token);if(addresses.Length>0&&addresses.All(a=>a.Equals(p.RemoteEndPoint.Address)))results.Add(u);
+            var addresses=await Dns.GetHostAddressesAsync(u.DnsSafeHost,timeout.Token);if(addresses.Length>0&&addresses.All(a=>a.Equals(p.RemoteEndPoint.Address)))results.Add((u,p.RemoteEndPoint.Address));
         }}catch(OperationCanceledException) when(!ct.IsCancellationRequested){}
         return results.ToArray();
     }
@@ -29,14 +29,16 @@ internal static class FirstRun {
         var code=BootstrapPairing.NewCode();var id=BootstrapPairing.Id(code);var hello=new BootstrapHello(id,Environment.MachineName,ReleaseVersion.Current);
         Console.WriteLine("F5: поиск локального сервера...");
         var servers=await Discover(ct.Token);if(servers.Length==0){Console.Error.WriteLine("Сервер не найден. Проверьте HTTPS, DNS и UDP 5276.");return 4;}
-        using var http=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(5)};
         Console.WriteLine("Имя ПК: "+hello.Machine);
         Console.WriteLine("Код подтверждения (введите в веб-панели F5): "+code);
         Console.WriteLine("Ожидание разрешения администратора...");
         BootstrapGrant? grant=null;
         while(!ct.IsCancellationRequested&&grant==null){
-            foreach(var u in servers){
+            foreach(var server in servers){
+                var u=server.Origin;
                 try{
+                    using var handler=new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,ConnectCallback=async(ctx,cancel)=>{var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);try{await socket.ConnectAsync(server.Address,ctx.DnsEndPoint.Port,cancel);return new NetworkStream(socket,true);}catch{socket.Dispose();throw;}}};
+                    using var http=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(5)};
                     using var response=await http.PostAsJsonAsync(new Uri(u,"/api/bootstrap/hello"),hello,ct.Token);
                     if(!response.IsSuccessStatusCode)continue;var reply=await response.Content.ReadFromJsonAsync<BootstrapReply>(cancellationToken:ct.Token);
                     if(reply is {State:"approved",Envelope:not null}){
