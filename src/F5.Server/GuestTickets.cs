@@ -7,7 +7,8 @@ sealed class GuestTickets {
     internal record Change(string Expected,string Status,bool Confirmed);
     public record AdminRow(string AgentId,string Name,GuestTicketState Ticket,string? Assignee=null);
     internal record Actor(string Key,string Name);
-    internal static bool MayChange(string? owner,Actor? actor)=>actor==null||owner==null||owner==actor.Key;
+    // Assignment is informational: every authenticated administrator may finish the request.
+    internal static bool MayChange(string? owner,Actor? actor)=>true;
     internal static string CleanName(string? name)=>new string((name??"").Where(c=>!char.IsControl(c)&&!char.IsSurrogate(c)&&char.GetUnicodeCategory(c)!=System.Globalization.UnicodeCategory.Format).Take(80).ToArray()).Trim();
     internal GuestTickets(Database database,EventStore events){
         this.database=database;this.events=events;
@@ -67,12 +68,12 @@ sealed class GuestTickets {
                 var assigned=actor??new Actor("web","Администратор веб-панели");
                 Database.Execute(c,t,"INSERT INTO guest_ticket_owners(ticket,actor,name) VALUES($id,$actor,$name) ON CONFLICT(ticket) DO NOTHING",("$id",id),("$actor",assigned.Key),("$name",assigned.Name));
             }
-            t.Commit();Audit("guest ticket "+req.Status+" "+id+(actor==null?" via web":" via telegram"));return Results.NoContent();
+            t.Commit();Audit("guest ticket "+req.Status+" "+id+(actor==null?" via recovery":" actor="+actor.Key));return Results.NoContent();
         }
     }
     internal static void SelfTest(){
         var a=new Actor("tg:one:1","A");var b=new Actor("tg:one:2","B");
-        if(!MayChange(null,a)||!MayChange(a.Key,a)||MayChange(a.Key,b)||!MayChange(a.Key,null)||CleanName("A\nB")!="AB")throw new InvalidOperationException("Guest ticket ownership failed");
+        if(!MayChange(null,a)||!MayChange(a.Key,a)||!MayChange(a.Key,b)||!MayChange(a.Key,null)||CleanName("A\nB")!="AB")throw new InvalidOperationException("Guest ticket ownership failed");
         Console.WriteLine("PASS: ticket ownership, web override, safe employee caption");
     }
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
@@ -88,6 +89,6 @@ sealed class GuestTickets {
             using var c=database.Open();var row=Latest(c,null,id);return row==null?Results.NoContent():Results.Ok(row);
         });
         admin.MapGet("/guest-tickets",(string? status)=>List(store,status));
-        admin.MapPost("/guest-tickets/{id}/status",(HttpContext ctx,string id,Change req)=>Update(id,req,ctx.Items["f5-staff"] is StaffAccounts.Account staff?new Actor("web:"+staff.Id,staff.Name):null));
+        admin.MapPost("/guest-tickets/{id}/status",(HttpContext ctx,string id,Change req)=>Update(id,req,ctx.Items["f5-admin-account"] is AdminAccounts.Account member?new Actor(member.Id,member.Name):null));
     }
 }

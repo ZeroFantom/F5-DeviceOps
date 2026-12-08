@@ -9,7 +9,7 @@ using F5.Shared;
 
 if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){LanIdentity.SelfTest();SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();return;}
-if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
+if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
 if(args is ["--backup-data"] or ["--backup-data","--interactive"]){try{Console.WriteLine("Резервная копия: "+ServerDataSafety.Backup(ServerDataSafety.DataDirectory()));}catch(Exception e){Console.Error.WriteLine("Резервная копия не создана: "+e.Message);Environment.ExitCode=1;}if(args.Length==2&&!Console.IsInputRedirected){Console.WriteLine("Нажмите Enter, чтобы закрыть окно.");Console.ReadLine();}return;}
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -39,8 +39,8 @@ var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
 builder.Services.AddHostedService<DatabaseMaintenance>();
 var store = new Store(database);
-var staffAccounts=new StaffAccounts(database);
-var adminSessions=new AdminSessions(key!,staffAccounts);
+var accounts=new AdminAccounts(dataDir,database);
+var adminSessions=new AdminSessions(key!,accounts);
 var signals = new RealtimeSignals(store,key!,adminSessions);
 store.Changed=signals.Fleet;store.Queued=signals.Wake;
 builder.Services.AddSingleton(signals);
@@ -87,27 +87,16 @@ app.Use(async (ctx, next) => {
         ctx.Response.Headers["Content-Security-Policy"]="default-src 'self'; style-src 'self'; script-src 'self' https://telegram.org; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'none'";
     } else ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     if (ctx.Request.Path.StartsWithSegments("/api")) ctx.Response.Headers.CacheControl = "no-store";
-    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin")){
-        var path=ctx.Request.Path.Value??"";var method=ctx.Request.Method;
-        bool login=(path=="/api/v1/admin/session"&&method=="GET")||(path=="/api/v1/admin/session/staff"&&method=="POST");
-        if(!login){
-            var bearer=Bearer(ctx);
-            if(!adminSessions.Authorize(ctx,bearer)){ctx.Response.StatusCode=401;return;}
-            var session=bearer.StartsWith("f5-session:",StringComparison.Ordinal)?adminSessions.Find(ctx,bearer):null;
-            if(bearer.StartsWith("f5-session:",StringComparison.Ordinal)&&session==null){ctx.Response.StatusCode=401;return;}
-            if(session?.Staff is {} member){
-                if(!AdminSessions.StaffRoute(method,path,member.Role)){ctx.Response.StatusCode=403;return;}
-                ctx.Items["f5-staff"]=member;
-            }
-        }
-    }
+    if (ctx.Request.Path.StartsWithSegments("/api/v1/admin") && !(ctx.Request.Path=="/api/v1/admin/session"&&HttpMethods.IsGet(ctx.Request.Method)) && !adminSessions.Authorize(ctx,Bearer(ctx))) { ctx.Response.StatusCode = 401; return; }
+    var auditActor=ctx.Request.Path.StartsWithSegments("/api/v1/admin")?adminSessions.Find(ctx,Bearer(ctx))?.AccountId:null;
+    if(auditActor!=null&&accounts.FindActive(auditActor) is {} member)ctx.Items["f5-admin-account"]=member;
     await next();
     if(ctx.Response.StatusCode is >=200 and <300 && ctx.Request.Method!="GET"){
         var path=ctx.Request.Path.Value??"";
         if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
         else if((path.StartsWith("/api/v1/service/",StringComparison.Ordinal)||path.StartsWith("/api/v1/agent/",StringComparison.Ordinal)) && (path.EndsWith("/events",StringComparison.Ordinal)||path.Contains("/component-events/",StringComparison.Ordinal)))signals.Events();
     }
-    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+(ctx.Items["f5-staff"] is StaffAccounts.Account member?" staff="+member.Id:""));}catch{}}
+    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch{}}
 });
 app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
@@ -116,17 +105,69 @@ var admin = app.MapGroup("/api/v1/admin");
 admin.MapGet("/session",(HttpContext ctx)=>adminSessions.Restore(ctx));
 admin.MapPost("/session",(HttpContext ctx)=>adminSessions.Login(ctx,Bearer(ctx)));
 admin.MapDelete("/session",(HttpContext ctx)=>adminSessions.Logout(ctx,Bearer(ctx)));
-admin.MapPost("/session/staff",(HttpContext ctx,StaffAccounts.LoginRequest req)=>adminSessions.LoginStaff(ctx,req)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
-admin.MapGet("/staff-accounts",()=>adminSessions.StaffList());
-admin.MapPost("/staff-accounts",(StaffAccounts.CreateRequest req)=>adminSessions.StaffCreate(req)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
-admin.MapPost("/staff-accounts/{id}",(string id,StaffAccounts.UpdateRequest req)=>adminSessions.StaffUpdate(id,req)).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4096));
+app.MapPost("/api/v1/auth/session",(HttpContext ctx,AdminAccounts.Credentials req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
+    var account=accounts.Authenticate(req);
+    if(account==null)return Results.Unauthorized();
+    events.Audit("admin account login actor="+account.Id);
+    return adminSessions.LoginAccount(ctx,account);
+});
+admin.MapGet("/accounts",()=>accounts.List());
+admin.MapGet("/accounts/me",(HttpContext ctx)=>{
+    var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
+    var a=id==null?null:accounts.FindActive(id);
+    return a==null?Results.Ok(new{personal=false}):Results.Ok(new{personal=true,a.Id,a.Login,a.Name,a.TelegramId,role="admin"});
+});
+admin.MapGet("/accounts/me/events",(HttpContext ctx)=>{
+    var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
+    if(id==null)return Results.Unauthorized();
+    return Results.Ok(events.View("server",2000).Where(x=>x.Code.EndsWith("actor="+id,StringComparison.Ordinal)).Take(100).ToArray());
+});
+admin.MapPost("/accounts/me/password",(HttpContext ctx,AdminAccounts.PasswordChange req)=>{
+    var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
+    if(id==null||!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
+    if(!accounts.ChangePassword(id,req))return Results.BadRequest(new{error="Проверьте текущий пароль и новый пароль (12–128 символов)."});
+    adminSessions.RevokeAccount(id);
+    return Results.NoContent();
+});
+admin.MapPost("/accounts/{id}/reset-password",(HttpContext ctx,string id,AdminAccounts.PasswordReset req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
+    if(!accounts.ResetPassword(id,req))return Results.BadRequest(new{error="Проверьте аккаунт, подтверждение и новый пароль (12–128 символов)."});
+    adminSessions.RevokeAccount(id);
+    events.Audit("admin password reset target="+id+" actor="+(adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
+    return Results.NoContent();
+});
+admin.MapDelete("/accounts/{id}",(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.SetEnabled(id,false))return Results.NotFound();
+    adminSessions.RevokeAccount(id);
+    return Results.NoContent();
+});
+admin.MapPost("/accounts/{id}/enable",(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    return accounts.SetEnabled(id,true)?Results.NoContent():Results.NotFound();
+});
+admin.MapPost("/accounts",(HttpContext ctx,AdminAccounts.Credentials req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
+    var account=accounts.Create(req);
+    if(account==null)return Results.BadRequest(new{error="Проверьте имя, уникальный логин (3–48 латинских символов), пароль от 12 символов."});
+    return Results.Ok(new{account.Id,account.Login,account.Name,role="admin"});
+});
 bootstrap.Map(app,admin);
 admin.MapGet("/network-setup",(HttpContext ctx,Microsoft.AspNetCore.Hosting.Server.IServer server)=>Results.Ok(SetupNetwork.Read(ctx,server,hosted?.Origin??Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN"))));
 var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
 assets.Nas=clubStorage;assets.Audit=events.Audit;
 ClubStorage.Map(admin,clubStorage,operations,store);
-var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
+var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>(),accounts);
 TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic,trafficLimits,guestTickets);
+admin.MapPost("/accounts/{id}/unlink-telegram",async Task<IResult>(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    return await telegram.UnlinkAccount(id,adminSessions,ctx.RequestAborted);
+});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverHealthAlerts(store,hardware,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram health worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverGuestAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram guest ticket worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverEquipmentAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram equipment worker stopped");}});});
