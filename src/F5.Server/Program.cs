@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--software-status-self-test"]){Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
-if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();return;}
+if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();return;}
 if(args is ["--telegram-self-test"]){Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -130,7 +130,7 @@ admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{
 admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View())):Results.NotFound());
 admin.MapGet("/software/baselines", ()=>software.Baselines());
 admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
-admin.MapGet("/agents/{id}/hardware", (string id) => store.Exists(id) ? Results.Ok(hardware.Read(id)) : Results.NotFound());
+admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
 admin.MapPost("/agents", (RegisterAgent req) => {
     if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Length > 80 || string.IsNullOrWhiteSpace(req.Club) || req.Club.Length > 80) return Results.BadRequest(new { error = "Укажите название ПК и клуба (до 80 символов)." });
     return Results.Ok(store.Create(req));
@@ -180,7 +180,7 @@ app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await g
 agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():events.Append(id,"agent",batch)?Results.NoContent():Results.BadRequest());
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
-    if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null))) return Results.BadRequest();
+    if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null || d.Name.Length>512 || d.Class.Length>128 || d.Status.Length>128) || s.Displays is {Length:>16} || s.Displays?.Any(d=>d==null||d.Name==null||d.Name.Length>256||d.Code?.Length>128||d.Width is <1 or >32768||d.Height is <1 or >32768||d.Hertz is <2 or >1000)==true || s.InventoryAt>DateTimeOffset.UtcNow.AddMinutes(2))) return Results.BadRequest();
     return Results.Ok(new PollResponse(store.Poll(id, req.Snapshot, false, pause:releases.Target(id)?.State=="applying",adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools), releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id)));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View())));
@@ -249,7 +249,7 @@ sealed class Store {
     readonly Dictionary<string,PinGrant> pinGrants=new(StringComparer.Ordinal);
     public Action? Changed {get;set;}
     public Action<string,bool>? Queued {get;set;}
-    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices);
+    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
     public string OnlineSignature(){lock(gate){var now=DateTimeOffset.UtcNow;return string.Join(";",records.Select(a=>a.Id+":"+(a.LastSeen is {} t&&now-t<TimeSpan.FromSeconds(45)?"1":"0")+(ServiceOnline(a)?"1":"0")));}}
     public Store(Database database) { this.database=database; using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM agents ORDER BY rowid");using var r=cmd.ExecuteReader();records=[];while(r.Read())records.Add(Database.Decode<AgentRecord>(r.GetString(0))); }
     void Save(AgentRecord a){SaveMany([a]);var i=records.FindIndex(x=>x.Id==a.Id);if(i>=0)records[i]=a;}

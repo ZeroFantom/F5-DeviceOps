@@ -4,7 +4,12 @@ public record DiskMetric(string Name,string Health,double? Temperature,double? W
 public record VolumeMetric(string Name,long Total,long Free);
 public record SoftwareMetric(string Name,string? Version);
 public record ProcessMetric(string Name,int Count);
-public record HardwareSample(string? Cpu,double? CpuLoad,double? CpuTemperature,long? RamTotal,long? RamFree,string? Board,string? Bios,string? Windows,GpuMetric[] Gpus,DiskMetric[] Disks,VolumeMetric[] Volumes,string[] Warnings,SoftwareMetric[]? Software=null,ProcessMetric[]? Processes=null,DateTimeOffset? DetailedAt=null,bool? FreshDetail=null);
+public record HardwareSample(string? Cpu,double? CpuLoad,double? CpuTemperature,long? RamTotal,long? RamFree,string? Board,string? Bios,string? Windows,GpuMetric[] Gpus,DiskMetric[] Disks,VolumeMetric[] Volumes,string[] Warnings,SoftwareMetric[]? Software=null,ProcessMetric[]? Processes=null,DateTimeOffset? DetailedAt=null,bool? FreshDetail=null,MonitorIdentity[]? Monitors=null);
 public record HardwarePoint(DateTimeOffset At,double? CpuLoad,double? CpuTemperature,double? RamLoad,double? GpuLoad,double? GpuTemperature);
 public record HardwareReading(DateTimeOffset At,HardwareSample Sample);
-public record HardwareView(HardwareReading? Latest,HardwarePoint[] History);
+public record MonitorIdentity(string Model,string Code);
+public record DisplayMode(string Name,string? Code,int Width,int Height,int? Hertz,bool Primary);
+public record StationInventory(DateTimeOffset? At,Device[] Devices,DisplayMode[] Displays,bool Online,string? Error);
+public record HealthFactor(string Key,string Label,int Weight,int? Score,int Coverage,string Detail);
+public record StationHealth(int? Score,int Coverage,string State,HealthFactor[] Factors);
+public record HardwareView(HardwareReading? Latest,HardwarePoint[] History,StationInventory? Inventory=null,StationHealth? Health=null);

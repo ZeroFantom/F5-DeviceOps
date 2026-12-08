@@ -1,0 +1,42 @@
+using F5.Shared;
+internal static class HealthAssessment {
+    internal static StationHealth Evaluate(HardwareReading? reading,StationInventory? inv,DateTimeOffset now){
+        var f=new List<HealthFactor>();
+        void Add(string key,string label,int weight,IEnumerable<int?> values,string detail){
+            var v=values.ToArray();var known=v.Where(x=>x.HasValue).Select(x=>x!.Value).ToArray();
+            f.Add(new(key,label,weight,known.Length==0?null:known.Min(),v.Length==0?0:(int)Math.Round(100.0*known.Length/v.Length),detail));
+        }
+        static int? Thermal(double? v,int warn,int bad)=>v==null?null:v>=bad?25:v>=warn?65:100;
+        static int? Disk(string? s)=>s?.ToLowerInvariant() switch{"healthy"=>100,"warning"=>50,"unhealthy"=>0,_=>null};
+        static int? Wear(double? w)=>w==null?null:w>=95?20:w>=80?60:100;
+        static int? Free(long? total,long? free)=>total is >0&&free is >=0&&free<=total?free<5L*1024*1024*1024||free/(double)total<.03?20:free<10L*1024*1024*1024||free/(double)total<.1?65:100:null;
+        static int? Ram(long? total,long? free)=>total is >0&&free is >=0&&free<=total?free/(double)total<.03?40:free/(double)total<.1?75:100:null;
+        var fresh=reading!=null&&reading.At<=now.AddMinutes(1)&&now-reading.At<=TimeSpan.FromMinutes(3);
+        var s=fresh?reading!.Sample:null;
+        var detail=s?.DetailedAt is {} at&&at<=now.AddMinutes(1)&&now-at<=TimeSpan.FromMinutes(15);
+        Add("cpu-temp","Температура CPU",20,[detail?Thermal(s!.CpuTemperature,85,95):null],"Ориентировочные пороги 85/95 °C; не паспортный предел конкретного CPU.");
+        Add("gpu-temp","Температура GPU",20,s?.Gpus.Select(g=>Thermal(g.Temperature,85,95))??[],"Ориентировочные пороги 85/95 °C.");
+        Add("disk","Состояние накопителей",20,detail?s!.Disks.Select(d=>Disk(d.Health)):[],"Статус провайдера Windows; не гарантирует отсутствие ошибок.");
+        Add("wear","Износ накопителей",10,detail?s!.Disks.Select(d=>Wear(d.Wear)):[],"Износ 80% и 95% — предупреждение и высокий риск по эвристике.");
+        Add("space","Свободное место",15,s?.Volumes.Select(v=>Free(v.Total,v.Free))??[],"Минимальный результат по локальным томам.");
+        Add("ram","Свободная память",10,[Ram(s?.RamTotal,s?.RamFree)],"Текущая нехватка памяти, не дефект RAM.");
+        var peripherals=inv is {Online:true,Error:null,At:{ } stamp}&&stamp<=now.AddMinutes(1)&&now-stamp<=TimeSpan.FromMinutes(15)?inv.Devices.Where(d=>d.Class is "Keyboard" or "Mouse" or "Monitor" or "Display" or "AudioEndpoint").Select(d=>d.Status.ToUpperInvariant() switch{"OK"=>(int?)100,"ERROR" or "DEGRADED"=>25,_=>null}):[];
+        Add("peripheral","Состояние устройств Windows",5,peripherals,"PnP-статус; не проверяет физические кнопки, пиксели или звук.");
+        double knownWeight=f.Sum(x=>x.Weight*x.Coverage/100.0);
+        int coverage=(int)Math.Round(knownWeight);
+        int? score=knownWeight>=40&&fresh?(int)Math.Round(f.Sum(x=>x.Weight*x.Coverage/100.0*(x.Score??0))/knownWeight):null;
+        // A known failing disk must not disappear in a good aggregate score.
+        if(score!=null&&f.Any(x=>x.Key=="disk"&&x.Score==0))score=Math.Min(score.Value,39);
+        return new(score,coverage,score==null?"insufficient":score>=85?"good":score>=60?"attention":"poor",f.ToArray());
+    }
+    internal static void SelfTest(){
+        var now=DateTimeOffset.UtcNow;
+        var sample=new HardwareSample("CPU",100,70,100,50,null,null,null,[new("GPU","",null,70,100,null,null)],[new("Disk","Healthy",40,10)],[new("C:",100L*1073741824,50L*1073741824)],[],DetailedAt:now);
+        var a=Evaluate(new(now,sample),null,now);
+        if(a.Score!=100||a.Coverage!=95)throw new Exception("Health score / normal gaming load failed");
+        var b=Evaluate(new(now,sample with{Disks=[new("Disk","Unhealthy",40,10)]}),null,now);
+        if(b.Score>39||b.State!="poor")throw new Exception("Disk failure masked");
+        if(Evaluate(new(now.AddMinutes(-4),sample),null,now).Score!=null||Evaluate(null,null,now).Coverage!=0)throw new Exception("Stale data accepted");
+        Console.WriteLine("PASS: weighted health score, coverage, stale data and failing disk override");
+    }
+}
