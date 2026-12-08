@@ -27,11 +27,12 @@ internal sealed class AdminSessions(string adminKey,AdminAccounts? accounts=null
         if(!SameOrigin(ctx)||!KeyValid(bearer))return Results.Unauthorized();
         return Issue(ctx,null);
     }
-    internal IResult LoginAccount(HttpContext ctx,AdminAccounts.Account account)=>SameOrigin(ctx)?Issue(ctx,account.Id):Results.Unauthorized();
-    IResult Issue(HttpContext ctx,string? accountId){
+    internal IResult LoginAccount(HttpContext ctx,AdminAccounts.Account account)=>SameOrigin(ctx)?Issue(ctx,account):Results.Unauthorized();
+    IResult Issue(HttpContext ctx,AdminAccounts.Account? account){
+        var accountId=account?.Id;
         Entry s;string token;
         lock(gate){
-            if(accountId!=null&&accounts?.IsActive(accountId)!=true)return Results.Unauthorized();
+            if(account!=null&&accounts?.IsCurrent(account)!=true)return Results.Unauthorized();
             foreach(var k in entries.Where(x=>x.Value.ExpiresAt<=DateTimeOffset.UtcNow||x.Value.End.IsCancellationRequested).Select(x=>x.Key).ToArray()){entries[k].End.Dispose();entries.Remove(k);}
             var previous=CookieHash(ctx);if(previous!=null&&entries.Remove(previous,out var prior)){prior.End.Cancel();prior.End.Dispose();}
             if(entries.Count>=128)return Results.StatusCode(429);

@@ -178,6 +178,7 @@ sealed class TelegramClub
         var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
         return HealthAlerts.SelfTest() && MaintenanceJobs.SupportsFullscreen("0.9.2") && !MaintenanceJobs.SupportsFullscreen("0.9.1") && !MaintenanceJobs.Privileged("agent-fullscreen") && ValidEmployees([Administrator(123)]) && AllPermissions.All(p=>Allowed(Administrator(123),p)) && !Allowed(Administrator(123),"unknown") && ProcessLeaseId("club",123,"a")!=ProcessLeaseId("club",124,"a") && !ValidEmployees([Administrator(123),Administrator(123)]) && Validate(init,token,now)==123456789 && Validate(init,token+"x",now)==null && Validate(init.Replace("123456789","987654321"),token,now)==null && Validate(init+"&auth_date=1800000000",token,now)==null && Validate(init,token,now.AddHours(2))==null && Validate(init,token,now.AddMinutes(6),TimeSpan.FromMinutes(5))==null;
     }
+    internal bool IsInvited(long id){lock(gate)return records.Any(s=>Employees(s).Any(e=>e.UserId==id));}
     (Saved Club,long User)? Invited(HttpContext ctx,string id,TimeSpan? maxAge=null){
         var s=Find(id);if(s==null)return null;
         try{

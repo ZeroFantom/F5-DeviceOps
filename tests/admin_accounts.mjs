@@ -32,6 +32,18 @@ try{
  await req('/admin/accounts/'+id+'/enable','POST',204,admin);
  await req('/admin/accounts','GET',401,auth);
  const next=await req('/auth/session','POST',200,{},creds);
- assert.equal((await next.json()).accountId,id);
+ const nextSession=await next.json();assert.equal(nextSession.accountId,id);
+ const nextAuth={Cookie:next.headers.get('set-cookie').split(';')[0],Authorization:'Bearer '+nextSession.token};
+ const profile=await (await req('/admin/accounts/me','GET',200,nextAuth)).json();assert.equal(profile.login,login);
+ const newPassword='New-'+randomUUID();
+ await req('/admin/accounts/me/password','POST',400,nextAuth,{currentPassword:'Wrong-password-123',newPassword});
+ await req('/admin/accounts/me/password','POST',204,nextAuth,{currentPassword:password,newPassword});
+ await req('/admin/accounts/me','GET',401,nextAuth);
+ await req('/auth/session','POST',401,{},creds);
+ const changed=await req('/auth/session','POST',200,{}, {...creds,password:newPassword});
+ const changedSession=await changed.json();
+ const changedAuth={Cookie:changed.headers.get('set-cookie').split(';')[0],Authorization:'Bearer '+changedSession.token};
+ await req('/admin/accounts/'+id+'/reset-password','POST',204,admin,{newPassword:'Reset-'+randomUUID(),confirm:true});
+ await req('/admin/accounts/me','GET',401,changedAuth);
 }finally{await req('/admin/accounts/'+id,'DELETE',204,admin);}
 console.log('PASS: personal account, admin role, credential privacy, revocation and reactivation');

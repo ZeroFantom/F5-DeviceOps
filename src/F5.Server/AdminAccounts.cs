@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 internal sealed class AdminAccounts {
     internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId,bool Disabled=false);
     internal sealed record Credentials(string Login,string Password,string? Name=null);
+    internal sealed record PasswordChange(string CurrentPassword,string NewPassword);
+    internal sealed record PasswordReset(string NewPassword,bool Confirm);
     readonly object gate=new();
     readonly string file;
     Account[] rows;
@@ -57,10 +59,34 @@ internal sealed class AdminAccounts {
         var account=Authenticate(input);if(account==null)return null;
         lock(gate){
             var current=rows.FirstOrDefault(x=>x.Id==account.Id);
-            if(current==null||current.Disabled||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.TelegramId==telegramId&&x.Id!=current.Id))return null;
+            if(current==null||current.Disabled||current.Hash!=account.Hash||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.TelegramId==telegramId&&x.Id!=current.Id))return null;
             if(current.TelegramId==telegramId)return current;
             var linked=current with{TelegramId=telegramId};
             Save(rows.Select(x=>x.Id==linked.Id?linked:x).ToArray());return linked;
+        }
+    }
+    internal Account? FindActive(string id){lock(gate)return rows.FirstOrDefault(x=>x.Id==id&&!x.Disabled);}
+    internal bool IsCurrent(Account account){lock(gate)return rows.Any(x=>x.Id==account.Id&&!x.Disabled&&x.Hash==account.Hash);}
+    internal bool ChangePassword(string id,PasswordChange? req){
+        var current=FindActive(id);
+        if(current==null||req==null||!ValidPassword(req.NewPassword)||!ValidPassword(req.CurrentPassword))return false;
+        if(!CryptographicOperations.FixedTimeEquals(Hash(req.CurrentPassword,Convert.FromHexString(current.Salt)),Convert.FromHexString(current.Hash)))return false;
+        return WritePassword(id,req.NewPassword,current.Hash);
+    }
+    internal bool ResetPassword(string id,PasswordReset? req)=>req!=null&&req.Confirm&&ValidPassword(req.NewPassword)&&WritePassword(id,req.NewPassword,null);
+    bool WritePassword(string id,string password,string? expectedHash){
+        var salt=RandomNumberGenerator.GetBytes(32);var hash=Convert.ToHexString(Hash(password,salt));
+        lock(gate){
+            var current=rows.FirstOrDefault(x=>x.Id==id);
+            if(current==null||expectedHash!=null&&(current.Disabled||current.Hash!=expectedHash))return false;
+            Save(rows.Select(x=>x.Id==id?x with{Salt=Convert.ToHexString(salt),Hash=hash}:x).ToArray());return true;
+        }
+    }
+    internal bool UnlinkTelegram(string id,long oldId){
+        lock(gate){
+            var current=rows.FirstOrDefault(x=>x.Id==id);
+            if(current==null||current.TelegramId!=oldId)return false;
+            Save(rows.Select(x=>x.Id==id?x with{TelegramId=null}:x).ToArray());return true;
         }
     }
     internal bool IsActive(string id){lock(gate)return rows.Any(x=>x.Id==id&&!x.Disabled);}

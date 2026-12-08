@@ -87,13 +87,14 @@ app.Use(async (ctx, next) => {
     } else ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     if (ctx.Request.Path.StartsWithSegments("/api")) ctx.Response.Headers.CacheControl = "no-store";
     if (ctx.Request.Path.StartsWithSegments("/api/v1/admin") && !(ctx.Request.Path=="/api/v1/admin/session"&&HttpMethods.IsGet(ctx.Request.Method)) && !adminSessions.Authorize(ctx,Bearer(ctx))) { ctx.Response.StatusCode = 401; return; }
+    var auditActor=ctx.Request.Path.StartsWithSegments("/api/v1/admin")?adminSessions.Find(ctx,Bearer(ctx))?.AccountId:null;
     await next();
     if(ctx.Response.StatusCode is >=200 and <300 && ctx.Request.Method!="GET"){
         var path=ctx.Request.Path.Value??"";
         if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
         else if((path.StartsWith("/api/v1/service/",StringComparison.Ordinal)||path.StartsWith("/api/v1/agent/",StringComparison.Ordinal)) && (path.EndsWith("/events",StringComparison.Ordinal)||path.Contains("/component-events/",StringComparison.Ordinal)))signals.Events();
     }
-    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));}catch{}}
+    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch{}}
 });
 app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
@@ -111,6 +112,32 @@ app.MapPost("/api/v1/auth/session",(HttpContext ctx,AdminAccounts.Credentials re
     return adminSessions.LoginAccount(ctx,account);
 });
 admin.MapGet("/accounts",()=>accounts.List());
+admin.MapGet("/accounts/me",(HttpContext ctx)=>{
+    var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
+    var a=id==null?null:accounts.FindActive(id);
+    return a==null?Results.Ok(new{personal=false}):Results.Ok(new{personal=true,a.Id,a.Login,a.Name,a.TelegramId,role="admin"});
+});
+admin.MapGet("/accounts/me/events",(HttpContext ctx)=>{
+    var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
+    if(id==null)return Results.Unauthorized();
+    return Results.Ok(events.View("server",2000).Where(x=>x.Code.EndsWith("actor="+id,StringComparison.Ordinal)).Take(100).ToArray());
+});
+admin.MapPost("/accounts/me/password",(HttpContext ctx,AdminAccounts.PasswordChange req)=>{
+    var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
+    if(id==null||!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
+    if(!accounts.ChangePassword(id,req))return Results.BadRequest(new{error="Проверьте текущий пароль и новый пароль (12–128 символов)."});
+    adminSessions.RevokeAccount(id);
+    return Results.NoContent();
+});
+admin.MapPost("/accounts/{id}/reset-password",(HttpContext ctx,string id,AdminAccounts.PasswordReset req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
+    if(!accounts.ResetPassword(id,req))return Results.BadRequest(new{error="Проверьте аккаунт, подтверждение и новый пароль (12–128 символов)."});
+    adminSessions.RevokeAccount(id);
+    events.Audit("admin password reset target="+id+" actor="+(adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
+    return Results.NoContent();
+});
 admin.MapDelete("/accounts/{id}",(HttpContext ctx,string id)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!accounts.SetEnabled(id,false))return Results.NotFound();
@@ -135,6 +162,15 @@ assets.Nas=clubStorage;assets.Audit=events.Audit;
 ClubStorage.Map(admin,clubStorage,operations,store);
 var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>(),accounts);
 TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic,trafficLimits);
+admin.MapPost("/accounts/{id}/unlink-telegram",(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    var account=accounts.FindActive(id);
+    if(account?.TelegramId is not long oldId)return Results.NotFound();
+    if(telegram.IsInvited(oldId))return Results.Conflict(new{error="Сначала удалите старый Telegram ID из списка приглашений."});
+    if(!accounts.UnlinkTelegram(id,oldId))return Results.Conflict();
+    adminSessions.RevokeAccount(id);
+    return Results.NoContent();
+});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverHealthAlerts(store,hardware,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram health worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverEquipmentAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram equipment worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverNotices(store,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram notification worker stopped");}});});
