@@ -35,5 +35,7 @@ async function load(){if(!authenticated)return;const session=typeof key==='undef
  }catch(e){notice(e.message)}}
 node('tgRefresh').onclick=load;
 node('tgSave').onclick=async()=>{if(busy)return;busy=true;node('tgSave').disabled=true;node('tgProgress').hidden=false;try{const users=node('tgUsers').value.split(/[\s,;]+/).filter(Boolean).map(Number);if(users.some(x=>!Number.isSafeInteger(x)||x<=0))throw Error('Введите числовые Telegram ID');notice('Проверка токена и настройка меню Telegram…');const r=await api('/telegram','POST',{club:typeof serverClub!=='undefined'?serverClub.name||'':node('tgClub').value.trim(),baseUrl:node('tgUrl').value.trim(),token:node('tgToken').value.trim(),userIds:users});notice('Бот @'+r.username+' подключён. Откройте его меню F5 Control.');await load()}catch(e){notice(e.message)}finally{node('tgToken').value='';busy=false;node('tgSave').disabled=false;node('tgProgress').hidden=true}};
-node('logout').addEventListener('click',()=>{closeEmployees();closeHealth();closeEquipment();node('tgToken').value='';node('tgUsers').value='';node('tgList').replaceChildren();node('tgClub').value='';node('tgUrl').value=''});
+function clearTelegramAdmin(){closeEmployees();closeHealth();closeEquipment();node('tgToken').value='';node('tgUsers').value='';node('tgList').replaceChildren();node('tgClub').value='';node('tgUrl').value=''}
+node('logout').addEventListener('click',clearTelegramAdmin);
+document.addEventListener('f5-admin-session-ended',clearTelegramAdmin);
 })();

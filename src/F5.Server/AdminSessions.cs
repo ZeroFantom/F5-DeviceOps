@@ -39,6 +39,6 @@ internal sealed class AdminSessions(string adminKey){
         if(!SameOrigin(ctx))return Results.Unauthorized();
         var hash=CookieHash(ctx);
         lock(gate){if(hash!=null&&entries.TryGetValue(hash,out var s)&&s.Marker==bearer){entries.Remove(hash);s.End.Cancel();s.End.Dispose();}}
-        ctx.Response.Cookies.Delete(Cookie,Options(ctx));return Results.NoContent();
+        var opts=Options(ctx);opts.MaxAge=null;ctx.Response.Cookies.Delete(Cookie,opts);return Results.NoContent();
     }
 }

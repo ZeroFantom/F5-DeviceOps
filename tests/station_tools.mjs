@@ -19,11 +19,11 @@ const work=(p,code=200)=>call('agent/'+p.id+'/desktop/work','GET',p.token,undefi
 const result=(p,body,code=204)=>call('agent/'+p.id+'/desktop/result','POST',p.token,body,code);
 const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfer/'+op,'POST',p.token,{session,...body},code);
 try{
- const a=await create('Layout-A','LAB-STATION'),b=await create('Layout-B','LAB-STATION'),c=await create('Layout-C','LAB-STATION'),d=await create('Layout-D','OTHER-STATION');
+ const a=await create('Layout-A','LAB'),b=await create('Layout-B','LAB'),c=await create('Layout-C','LAB'),d=await create('Layout-D','LAB');
  const palette=p=>'admin/agents/'+p.id+'/rgb-profiles';const initial=await call(palette(a));assert.deepEqual(initial.profiles,[]);
  await call(palette(a),'GET',a.token,undefined,401);await call(palette(a),'POST',key,{confirm:false,revision:0,profiles:[]},400);
  await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'Invalid',color:'red'}]},400);
- const saved=await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'F5',color:'#f54927'}]});assert.equal(saved.profiles[0].color,'#F54927');assert.deepEqual((await call(palette(b))).profiles,saved.profiles);assert.deepEqual((await call(palette(d))).profiles,[]);
+ const saved=await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'F5',color:'#f54927'}]});assert.equal(saved.profiles[0].color,'#F54927');assert.deepEqual((await call(palette(b))).profiles,saved.profiles);assert.deepEqual((await call(palette(d))).profiles,saved.profiles);
  await call(palette(b),'POST',key,{confirm:true,revision:initial.revision,profiles:[]},409);await call(palette(a),'POST',key,{confirm:true,revision:saved.revision,profiles:[]});
  // Software report compatibility: six legacy required keys, three optional keys, no arbitrary names.
  const component=k=>({key:k,state:'installed',version:'1.2.3',available:null,activity:null,evidence:'Synthetic registry fixture'});
@@ -58,6 +58,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true});
  await call('admin/desktop/capture','POST',key,{sourceId:d.id},409);
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
+ const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},204);
  await work(b,204);
@@ -68,7 +69,7 @@ try{
  await result(a,{id:cap.id,success:true,summary:'Mock',grid});
  const dashboard=await call('admin/desktop/layouts');assert.deepEqual(dashboard.profiles.find(p=>p.sourceId===a.id).grid,grid);
  await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id],confirm:false},400);
- await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id,d.id],confirm:true},400);
+ await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id,unknown],confirm:true},400);
  await work(b,204);
  await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id,c.id],confirm:true},204);
  for(const p of [b,c]){const task=await work(p);assert.equal(task.kind,'apply');assert.deepEqual(task.grid,grid);await result(p,{id:task.id,success:true,summary:'Mock only'});}
@@ -76,7 +77,7 @@ try{
  await call('admin/desktop/repair','POST',key,{agentIds:[b.id],confirm:true},204);const repair=await work(b);assert.equal(repair.kind,'repair');await result(b,{id:repair.id,success:true,summary:'Mock only'});
  const bytes=Buffer.from('F5 transfer mock'),sha=createHash('sha256').update(bytes).digest('hex');
  const offer={targetId:b.id,name:'sample.txt',size:bytes.length,sha256:sha};
- await tx(a,'list',{},403,'bad');await tx(a,'offer',{...offer,targetId:d.id},409);
+ await tx(a,'list',{},403,'bad');await tx(a,'offer',{...offer,targetId:unknown},409);
  await tx(a,'offer',{...offer,name:'../sample.txt'},400);await tx(a,'offer',{...offer,name:'CON.txt'},400);await tx(a,'offer',{...offer,size:17*1024*1024},400);
  const t=await tx(a,'offer',offer);assert.equal(t.state,'offered');
  const hint=await call('agent/'+b.id+'/heartbeat','POST',b.token,{snapshot:null,pinProtection:true,stationTools:true});assert.equal(hint.transferPending,true);assert(!JSON.stringify(hint).includes('sample.txt'));

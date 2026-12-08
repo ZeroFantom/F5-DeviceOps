@@ -274,7 +274,7 @@ for(const b of document.querySelectorAll('#mainNav button[data-route]'))b.onclic
 window.addEventListener('hashchange',()=>{const route=location.hash.slice(1)||'stations';if(route!==$('fleet').dataset.page)showPage(route);});
 $('releaseChoose').onclick=()=>navigatePage('stations');
 $('navToggle').onclick=()=>{$('navToggle').setAttribute('aria-expanded',String($('navToggle').getAttribute('aria-expanded')!=='true'));};
-const logoutBase=$('logout').onclick;function clearAdminUi(){clearTimeout(sessionTimer);sessionExpiry=0;authAttempt++;groupEpoch++;groupReady=false;groupState={revision:0,groups:[]};groupDraft=null;if($('groupDialog').open)$('groupDialog').close();$('groupList').replaceChildren();delete $('groupList').dataset.signature;$('groupNotice').textContent='';$('groupFilter').replaceChildren(new Option('Все группы',''),new Option('Без группы','ungrouped'));$('fleetTopology').replaceChildren();delete $('fleetTopology').dataset.signature;logoutBase();serverClub={name:null,conflict:false,existingClubs:[]};syncServerClub();syncClubChoices();mapSignature='';$('pcMap').replaceChildren();navigatePage('stations');}
+const logoutBase=$('logout').onclick;function clearAdminUi(){clearTimeout(sessionTimer);sessionExpiry=0;authAttempt++;groupEpoch++;groupReady=false;groupState={revision:0,groups:[]};groupDraft=null;if($('groupDialog').open)$('groupDialog').close();$('groupList').replaceChildren();delete $('groupList').dataset.signature;$('groupNotice').textContent='';$('groupFilter').replaceChildren(new Option('Все группы',''),new Option('Без группы','ungrouped'));$('fleetTopology').replaceChildren();delete $('fleetTopology').dataset.signature;logoutBase();for(const d of document.querySelectorAll('dialog[open]'))d.close();for(const input of document.querySelectorAll('input[type=password]'))input.value='';$('credentials').textContent='';document.dispatchEvent(new Event('f5-admin-session-ended'));serverClub={name:null,conflict:false,existingClubs:[]};syncServerClub();syncClubChoices();mapSignature='';$('pcMap').replaceChildren();navigatePage('stations');}
 $('logout').onclick=logoutAdminSession;
 showPage(location.hash.slice(1)||'stations',{load:false,scroll:false});
 F5Visuals.init();
@@ -496,7 +496,7 @@ for(const id of [...clubChoiceIds,'groupName'])installChoice(id);
 
 function syncServerClub(){
  const name=serverClub.name||'';
- $('currentClubName').textContent=name||'Клуб не выбран';
+ $('currentClubName').textContent=name||'Клуб не выбран';$('headerClubName').textContent=name?' · '+name:'';
  $('serverClubStatus').textContent=serverClub.conflict?'В старых данных найдены разные клубы: '+serverClub.existingClubs.join(', ')+'. Сохраните резервную копию и разделите данные по отдельным серверам. Ничего не удалено.':'Выберите один клуб для этого сервера.';
  $('serverClubSave').disabled=serverClub.conflict||!!name;
  $('serverClubName').disabled=serverClub.conflict||!!name;

@@ -125,6 +125,7 @@ var stationGroups=new StationGroups(database);
 Dictionary<string,string> GroupClubs()=>store.Views().ToDictionary(a=>a.Id,a=>a.Club,StringComparer.Ordinal);
 admin.MapGet("/station-groups",()=>Results.Ok(stationGroups.Read(GroupClubs())));
 admin.MapPost("/station-groups",(StationGroupUpdate req)=>{
+    try{store.RequireClub();}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
     var clubs=GroupClubs();
     if(!req.Confirm||req.Revision<0||!StationGroups.Valid(req.Groups,clubs))return Results.BadRequest(new{error="Проверьте название, клуб и уникальный состав групп (1–100 ПК)."});
     var next=stationGroups.Replace(req.Revision,req.Groups,clubs);if(next==null)return Results.Conflict(new{error="Группы изменены другим администратором. Обновите список."});
