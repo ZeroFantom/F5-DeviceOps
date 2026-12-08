@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
-if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();return;}
+if(args is ["--ssh-deployment-self-test"]){SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();return;}
 if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -216,7 +216,7 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     var pause=releases.Target(id)?.State=="applying";Job? job=null;
     if(!store.AgentWrite(id,Bearer(ctx),()=>{
         job=store.Poll(id,req.Snapshot,false,pause:pause,adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools);
-        if(req.Snapshot!=null)hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);
+        if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
     }))return Results.Unauthorized();
     return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),guestSupport.State(id) with{AiProfile=aiTuning.Current(id)},store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id)));
 });
@@ -335,7 +335,7 @@ sealed class Store {
     internal (StationInventory? Inventory,Job[] Jobs) HealthContext(string id){lock(gate){var a=records.Find(a=>a.Id==id);if(a==null)return (null,[]);var s=a.Snapshot;return (s==null?null:new(s.InventoryAt,s.Devices,s.Displays??[],a.LastSeen is {} t&&DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45),s.InventoryError),a.Jobs.ToArray());}}
     public bool AgentWrite(string id,string token,Action action){lock(gate){if(!Auth(id,token))return false;action();return true;}}
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}
-    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
+    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiPerformance.Key(id)));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
     public object[] Batch(BatchJob req) { lock(gate) { return req.AgentIds.Distinct().Select(id => {
         var a=records.Find(x=>x.Id==id);
         object Status(string status)=>new {id,status,jobId=(string?)null};

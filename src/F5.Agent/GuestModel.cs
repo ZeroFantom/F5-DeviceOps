@@ -12,6 +12,7 @@ internal sealed class GuestModel {
     bool prepared,mayBeLoaded;
     GuestProfile? loadedProfile;
     AiInference? lastInference;
+    readonly object metricsGate=new();readonly Queue<AiInference> recent=new();
     static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
     internal bool Prepared=>prepared;
     internal bool MayBeLoaded=>mayBeLoaded;
@@ -48,7 +49,7 @@ internal sealed class GuestModel {
         JsonValueKind.Object=>element.EnumerateObject().Any(x=>HasIdentifier(x.Value)),
         _=>false};
     internal async Task<AiRuntime> Observe(bool enabled,bool busy,CancellationToken ct){
-        AiRuntime Report(string state,string? profile=null)=>new(DateTimeOffset.UtcNow,state,profile,Volatile.Read(ref lastInference));
+        AiRuntime Report(string state,string? profile=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray());}
         if(busy||!await gate.WaitAsync(0,ct))return Report("busy");
         try{
             if(!enabled&&!mayBeLoaded)return Report("disabled");
@@ -143,7 +144,7 @@ internal sealed class GuestModel {
             var watch=Stopwatch.StartNew();
             using var result=await Http.PostAsJsonAsync("v1/chat/completions",new{model=Identifier,temperature=0.1,max_tokens=profile.Output,stream=false,messages=new[]{new{role="system",content=GuestPrompt.System},new{role="user",content="Материалы:\n"+context+"\n\nВопрос: "+question}}},ct);
             result.EnsureSuccessStatusCode();using var doc=JsonDocument.Parse(await result.Content.ReadAsStringAsync(ct));var answer=doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
-            Volatile.Write(ref lastInference,Measure(doc.RootElement,ProfileKey(profile),watch.ElapsedMilliseconds,DateTimeOffset.UtcNow));
+            lock(metricsGate){var at=DateTimeOffset.UtcNow;if(lastInference is {} prev&&at<=prev.At)at=prev.At.AddTicks(1);lastInference=Measure(doc.RootElement,ProfileKey(profile),watch.ElapsedMilliseconds,at);recent.Enqueue(lastInference);while(recent.Count>16)recent.Dequeue();}
             return GuestPrompt.CleanAnswer(answer);
         }finally{gate.Release();}
     }

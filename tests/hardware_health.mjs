@@ -73,6 +73,11 @@ try{
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,last:{...runtime.last,completionTokens:-1}}}},400);
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:runtime}});
  const actual=(await call(ai)).runtime;assert.equal(actual.state,'loaded');assert.equal(actual.last.completionTokens,50);assert.equal(actual.last.durationMs,2500);
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:runtime}});
+ const second={...runtime.last,at:new Date(Date.parse(runtime.last.at)+1).toISOString(),durationMs:4000};
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,last:second,recent:[runtime.last,second]}}});
+ const performance=await call(ai);assert.equal(performance.history.length,2);assert.equal(performance.performance[0].samples,2);assert.equal(performance.performance[0].medianMs,3250);
+ await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...runtime,recent:[runtime.last,runtime.last]}}},400);
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{at:new Date().toISOString(),state:'unloaded',last:runtime.last}}});
  assert.equal((await call(ai)).runtime.state,'unloaded');
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{at:new Date(Date.now()-180000).toISOString(),state:'unloaded'}}});

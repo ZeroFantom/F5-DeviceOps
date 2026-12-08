@@ -23,15 +23,21 @@ public sealed record AiTuningRequest(bool Confirm,string? Expected=null,bool? Au
 
 // Aggregate inference metrics only. Never include conversation, prompt, answer or local file paths.
 public sealed record AiInference(DateTimeOffset At,string Profile,int? PromptTokens,int? CompletionTokens,int DurationMs);
-public sealed record AiRuntime(DateTimeOffset At,string State,string? Profile=null,AiInference? Last=null);
+public sealed record AiRuntime(DateTimeOffset At,string State,string? Profile=null,AiInference? Last=null,AiInference[]? Recent=null);
 public static class AiRuntimePolicy {
     public static bool Profile(string? p)=>p is "gaming" or "economy" or "standard" or "enhanced";
     public static bool Valid(AiRuntime? r,DateTimeOffset now){
         if(r==null)return true;
         if(r.At==default||r.At>now.AddMinutes(2)||r.State is not ("disabled" or "unloaded" or "loaded" or "busy" or "unknown"))return false;
         if(r.State=="loaded"?!Profile(r.Profile):r.Profile!=null)return false;
-        return r.Last==null||(r.Last.At!=default&&r.Last.At<=r.At&&Profile(r.Last.Profile)&&r.Last.DurationMs is >=1 and <=180000
-            &&(r.Last.PromptTokens==null||r.Last.PromptTokens is >=0 and <=32768)
-            &&(r.Last.CompletionTokens==null||r.Last.CompletionTokens is >=0 and <=8192));
+        return (r.Last==null||ValidInference(r.Last,r.At))&&(r.Recent==null||r.Recent.Length<=16&&r.Recent.All(x=>x!=null&&ValidInference(x,r.At))&&r.Recent.Select(x=>x.At).Distinct().Count()==r.Recent.Length);
     }
+    static bool ValidInference(AiInference x,DateTimeOffset at)=>x.At!=default&&x.At<=at&&Profile(x.Profile)&&x.DurationMs is >=1 and <=180000
+            &&(x.PromptTokens==null||x.PromptTokens is >=0 and <=32768)
+            &&(x.CompletionTokens==null||x.CompletionTokens is >=0 and <=8192);
+    public static bool Fresh(AiRuntime r,DateTimeOffset now)=>r.At<=now.AddMinutes(1)&&now-r.At<=TimeSpan.FromSeconds(90)&&Valid(r,now);
+    public static bool Collectible(AiInference x,DateTimeOffset now)=>x.At<=now&&now-x.At<=TimeSpan.FromHours(24);
+    public static bool Comparable(AiInference x)=>x.CompletionTokens is >=32&&x.PromptTokens is >=0;
+    public static double Rate(AiInference x)=>1000.0*(x.CompletionTokens??0)/x.DurationMs;
+    public static AiRuntime WithoutBatch(AiRuntime r)=>r with{Recent=null};
 }
