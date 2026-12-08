@@ -72,16 +72,17 @@ internal static class DisplayInventory {
     // Shared transaction for the real driver and fault-injection tests. A callback may throw.
     // The rollback path deliberately ignores permission revocation so it can undo its own action.
     internal static string PreviewTransaction(Func<bool> apply,Func<bool> target,Func<bool> original,Func<bool> restore,Func<bool> allowed,Func<bool> confirm,Action ready){
-        bool kept=false;string result="failed";
+        bool kept=false,attempted=false;string result="failed";
         try{
             if(!allowed())return "cancelled";
+            attempted=true;
             if(apply()&&target()){
                 ready();
                 if(confirm()&&allowed()&&target()){kept=true;result="kept";}
             }
         }catch{/* fall through to rollback */}
         finally{
-            if(!kept){
+            if(!kept&&attempted){
                 try{
                     if(original())result="restored";
                     else if(target()&&restore()&&original())result="restored";
@@ -106,6 +107,7 @@ internal static class DisplayInventory {
         Assert(Run(()=>true)=="kept"&&mode==144&&restores==4);
         mode=60;
         Assert(Run(()=>true,()=>false)=="cancelled"&&mode==60&&applies==5);
+        mode=144;Assert(Run(()=>true,()=>false)=="cancelled"&&mode==144&&restores==4&&applies==5);mode=60;
         Assert(Run(()=>{mode=120;return false;})=="failed"&&mode==120&&restores==4);
         mode=60;
         Assert(PreviewTransaction(()=>{mode=144;return false;},Target,Original,Restore,()=>true,()=>false,()=>{})=="restored"&&mode==60&&restores==5);
