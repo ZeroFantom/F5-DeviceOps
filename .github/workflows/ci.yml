@@ -142,6 +142,10 @@ jobs:
             if (-not $ready) { throw 'Server did not start' }
             node tests/admin_session.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Administrator session contract failed' }
+            node tests/admin_accounts.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Personal administrator account contract failed' }
+            node tests/nas_defaults.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'NAS defaults contract failed' }
             node tests/server_club.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Single club contract failed' }
             node tests/fixes_api.mjs

@@ -3508,16 +3508,19 @@
         }
       }
     },
-    "/api/v1/admin/session/staff": {
+    "/api/v1/auth/session": {
       "post": {
-        "summary": "Вход персонального сотрудника",
-        "security": [],
+        "summary": "Вход администратора по логину и паролю",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
+                "required": [
+                  "login",
+                  "password"
+                ],
                 "properties": {
                   "login": {
                     "type": "string"
@@ -3533,143 +3536,31 @@
         },
         "responses": {
           "200": {
-            "description": "Сессия сотрудника"
+            "description": "Личная сессия"
           },
           "401": {
-            "description": "Неверные данные"
+            "description": "Отказ"
           },
           "429": {
-            "description": "Лимит попыток или сессий"
+            "description": "Слишком много попыток"
           }
         }
       }
     },
-    "/api/v1/admin/staff-accounts": {
+    "/api/v1/admin/accounts": {
       "get": {
-        "summary": "Аккаунты сотрудников (владелец)",
+        "summary": "Список администраторов без секретов",
         "responses": {
           "200": {
-            "description": "Список без хешей"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "403": {
-            "description": "Недостаточно прав"
+            "description": "Аккаунты"
           }
         }
       },
       "post": {
-        "summary": "Создать аккаунт (владелец)",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "login": {
-                    "type": "string"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "operator",
-                      "viewer"
-                    ]
-                  },
-                  "password": {
-                    "type": "string",
-                    "format": "password"
-                  },
-                  "confirmed": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
+        "summary": "Создать администратора",
         "responses": {
           "200": {
-            "description": "Создано"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "403": {
-            "description": "Недостаточно прав"
-          },
-          "409": {
-            "description": "Конфликт"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/staff-accounts/{id}": {
-      "post": {
-        "summary": "Изменить сотрудника и отозвать его сессии",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "operator",
-                      "viewer"
-                    ]
-                  },
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "password": {
-                    "type": "string",
-                    "nullable": true,
-                    "format": "password"
-                  },
-                  "expectedRevision": {
-                    "type": "integer"
-                  },
-                  "confirmed": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Сохранено"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "403": {
-            "description": "Недостаточно прав"
-          },
-          "409": {
-            "description": "Конфликт версии"
+            "description": "Аккаунт создан"
           }
         }
       }
