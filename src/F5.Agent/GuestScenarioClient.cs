@@ -31,6 +31,14 @@ internal static class GuestScenarioClient {
         }
         return result.ToArray();
     }
+    internal const string PlaybackAction="signed_scenario";
+    internal static string? ParseId(string text){
+        const string prefix="Сценарий:";
+        if(!text.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))return null;
+        var id=text[prefix.Length..].Trim();
+        return id.Length is >=3 and <=48&&id[0]!='-'&&id.All(c=>c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-')?id:null;
+    }
+    internal static SignedGuestScenarios.Envelope? Match(SignedGuestScenarios.Envelope[] catalog,string id,string? signature=null)=>catalog.SingleOrDefault(e=>e.Scenario.Id==id&&(signature==null||string.Equals(e.Signature,signature,StringComparison.Ordinal)));
     internal static async Task<SignedGuestScenarios.Envelope[]> Fetch(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,string key,CancellationToken ct){
         ct.ThrowIfCancellationRequested();
         using var response=await send(HttpMethod.Get,"guest-scenario-library",null);
@@ -55,6 +63,7 @@ internal static class GuestScenarioClient {
         Reject("["+text.Replace("sound-preview","sound-modified")+"]",key,now);
         Reject("["+text.Replace("\"schema\":1","\"schema\":1,\"schema\":1")+"]",key,now);
         Reject("{}",key,now);Reject(new string(' ',MaxResponse+1),key,now);
-        Console.WriteLine("PASS: station scenario catalog independent trust, expiry, tamper, duplicate and size rejection");
+        if(ParseId("Сценарий: sound-preview")!=draft.Id||ParseId("Сценарий: sound-preview;cmd")!=null||ParseId("Сценарий: -abc")!=null||Match([signed],draft.Id,signed.Signature)==null||Match([signed],draft.Id,"wrong")!=null||Match([],draft.Id,signed.Signature)!=null)throw new InvalidOperationException("Scenario playback selection failed");
+        Console.WriteLine("PASS: station scenario catalog independent trust, expiry, tamper, duplicate, size and playback selection");
     }
 }
