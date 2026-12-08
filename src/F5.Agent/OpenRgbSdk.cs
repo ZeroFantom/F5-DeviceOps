@@ -1,0 +1,82 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using F5.Shared;
+namespace F5.AgentInternal;
+internal static class OpenRgbSdk {
+    const uint Protocol=4;
+    internal sealed record Device(int Index,string Identity,OpenRgbDevice Public,uint[] Colors);
+    static string Safe(string s)=>new string(s.Where(c=>!char.IsControl(c)).Take(160).ToArray());
+    static uint U32(byte[] a,int i=0)=>BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(i,4));
+    static byte[] Word(uint n){var b=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(b,n);return b;}
+    static async Task Send(Stream stream,uint device,uint packet,byte[] body,CancellationToken ct){
+        var h=new byte[16];"ORGB"u8.CopyTo(h);BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(4),device);BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(8),packet);BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(12),(uint)body.Length);
+        await stream.WriteAsync(h,ct);await stream.WriteAsync(body,ct);
+    }
+    static async Task<byte[]> Query(Stream stream,uint device,uint packet,byte[] request,CancellationToken ct){
+        await Send(stream,device,packet,request,ct);
+        var h=new byte[16];await stream.ReadExactlyAsync(h,ct);
+        if(!h.AsSpan(0,4).SequenceEqual("ORGB"u8)||U32(h,4)!=device||U32(h,8)!=packet||U32(h,12)>1048576)throw new InvalidDataException("OpenRGB: неожиданный ответ или изменение списка устройств");
+        var data=new byte[(int)U32(h,12)];await stream.ReadExactlyAsync(data,ct);return data;
+    }
+    static async Task Init(Stream s,CancellationToken ct){
+        var version=await Query(s,0,40,Word(Protocol),ct);
+        if(version.Length!=4||U32(version)<Protocol||U32(version)>6)throw new InvalidDataException("OpenRGB: неподдерживаемая версия SDK");
+        await Send(s,0,50,Encoding.UTF8.GetBytes("F5 DeviceOps\0"),ct);
+    }
+    static async Task<Device[]> Enumerate(Stream s,CancellationToken ct){
+        var count=await Query(s,0,0,[],ct);if(count.Length!=4||U32(count)>32)throw new InvalidDataException("OpenRGB: лимит устройств");
+        var list=new List<Device>();for(uint i=0;i<U32(count);i++)list.Add(Parse((int)i,await Query(s,i,1,Word(Protocol),ct)));return list.ToArray();
+    }
+    static void Skip(BinaryReader r,int n){if(n<0||n>r.BaseStream.Length-r.BaseStream.Position)throw new InvalidDataException("OpenRGB: повреждённое описание");r.BaseStream.Position+=n;}
+    static string Str(BinaryReader r){int n=r.ReadUInt16();if(n is <1 or >4096)throw new InvalidDataException("OpenRGB: длина строки");var b=r.ReadBytes(n);if(b.Length!=n||b[^1]!=0)throw new InvalidDataException("OpenRGB: строка");return Encoding.UTF8.GetString(b,0,n-1);}
+    static int Count(BinaryReader r,int max){int n=r.ReadUInt16();if(n>max)throw new InvalidDataException("OpenRGB: лимит элементов");return n;}
+    internal static Device Parse(int index,byte[] data){
+        using var r=new BinaryReader(new MemoryStream(data));
+        if(r.ReadUInt32()!=data.Length)throw new InvalidDataException("OpenRGB: размер описания");
+        int type=r.ReadInt32();string name=Str(r),vendor=Str(r);_=Str(r);_=Str(r);string serial=Str(r),location=Str(r);
+        int modes=Count(r,128),active=r.ReadInt32();string mode="";bool direct=false;
+        for(int i=0;i<modes;i++){
+            string m=Str(r);_=r.ReadUInt32();uint flags=r.ReadUInt32();Skip(r,36);uint colorMode=r.ReadUInt32();Skip(r,4*Count(r,4096));
+            if(i==active){mode=m;direct=m.Equals("Direct",StringComparison.OrdinalIgnoreCase)&&(flags&(1u<<5))!=0&&colorMode==1;}
+        }
+        int zones=Count(r,64);var zoneNames=new string[zones];for(int i=0;i<zones;i++){zoneNames[i]=Safe(Str(r));Skip(r,16);Skip(r,r.ReadUInt16());int segments=Count(r,256);for(int j=0;j<segments;j++){_=Str(r);Skip(r,12);}}
+        int leds=Count(r,4096);for(int i=0;i<leds;i++){_=Str(r);Skip(r,4);}
+        int colors=Count(r,4096);var values=new uint[colors];for(int i=0;i<colors;i++)values[i]=r.ReadUInt32();
+        if(r.BaseStream.Position!=r.BaseStream.Length)throw new InvalidDataException("OpenRGB: неожиданный формат описания");
+        // Identity is local only; include stable SDK identifiers but never send them to F5 Server.
+        var id=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new{type,name,vendor,serial,location,leds}))));
+        return new(index,id,new(Safe(name),Safe(vendor),type,leds,Safe(mode),zoneNames,direct&&leds>0&&leds==colors),values);
+    }
+    internal static async Task<Device[]> List(){
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(4));using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(IPAddress.Loopback,6742,timeout.Token);
+        using var s=tcp.GetStream();await Init(s,timeout.Token);return await Enumerate(s,timeout.Token);
+    }
+    static byte[] ColorPacket(int leds,uint rgb){
+        if(leds is <1 or >4096)throw new InvalidDataException("OpenRGB: число LED");
+        var b=new byte[6+4*leds];BinaryPrimitives.WriteUInt32LittleEndian(b,(uint)b.Length);BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(4),(ushort)leds);for(int i=0;i<leds;i++)BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(6+4*i),rgb);return b;
+    }
+    internal static async Task<string> Apply(Device chosen,string hex,Func<bool> permitted){
+        if(!System.Text.RegularExpressions.Regex.IsMatch(hex,@"\A#[0-9a-fA-F]{6}\z")||!chosen.Public.Direct||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: требуется Direct Mode, PIN и отсутствие других контроллеров");
+        uint x=Convert.ToUInt32(hex[1..],16);uint rgb=((x>>16)&255)|(x&0xff00)|((x&255)<<16);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));var ct=timeout.Token;using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(IPAddress.Loopback,6742,ct);using var s=tcp.GetStream();await Init(s,ct);
+        var devices=await Enumerate(s,ct);var matches=devices.Where(d=>d.Identity==chosen.Identity).ToArray();if(matches.Length!=1||!matches[0].Public.Direct||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: устройство или режим изменились");
+        var target=matches[0];await Send(s,(uint)target.Index,1050,ColorPacket(target.Public.Leds,rgb),ct);
+        var read=Parse(target.Index,await Query(s,(uint)target.Index,1,Word(Protocol),ct));
+        if(read.Identity!=target.Identity||!read.Public.Direct||read.Colors.Length!=target.Public.Leds||read.Colors.Any(v=>(v&0xffffff)!=rgb))throw new IOException("OpenRGB: цвет не подтверждён SDK; проверьте визуально");
+        return "OpenRGB: SDK подтвердил цвет "+hex+" · "+target.Public.Name+". Проверьте физическую подсветку.";
+    }
+    internal static void SelfTest(){
+        using var m=new MemoryStream();using var w=new BinaryWriter(m);
+        void S(string v){var b=Encoding.UTF8.GetBytes(v+"\0");w.Write((ushort)b.Length);w.Write(b);}
+        w.Write(0u);w.Write(5);S("Test mouse");S("Vendor");S("");S("");S("private");S("usb");w.Write((ushort)1);w.Write(0);S("Direct");w.Write(0u);w.Write(32u);for(int i=0;i<9;i++)w.Write(0u);w.Write(1u);w.Write((ushort)0);
+        w.Write((ushort)1);S("Zone");for(int i=0;i<4;i++)w.Write(0u);w.Write((ushort)0);w.Write((ushort)0);
+        w.Write((ushort)1);S("LED");w.Write(0u);w.Write((ushort)1);w.Write(0x00332211u);w.Flush();
+        var data=m.ToArray();BinaryPrimitives.WriteUInt32LittleEndian(data,(uint)data.Length);var d=Parse(0,data);var p=ColorPacket(1,0x00332211u);
+        if(!d.Public.Direct||d.Public.Zones.Single()!="Zone"||d.Colors.Single()!=0x00332211u||U32(p)!=10||U32(p,6)!=0x00332211u||d.Public.Name!="Test mouse")throw new Exception("OpenRGB packet fixture");
+        bool rejected=false;try{Parse(0,data[..^1]);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("OpenRGB truncated packet accepted");
+        Console.WriteLine("PASS: OpenRGB protocol 4 descriptor and color packet");
+    }
+}
