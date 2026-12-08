@@ -28,7 +28,7 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
         Assert(Game.Fit("sys","question",Enumerable.Repeat("фрагмент",10)).Length==2);
         Assert(Desktop.Fit("sys","question",Enumerable.Repeat("фрагмент",10)).Length==6);
         Assert(Game.Fit("sys","question",[new string('я',3000)]).Length==0);
-        GuestPrompt.SelfTest();
+        GuestPrompt.SelfTest();GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");
         Console.WriteLine("PASS: guest profile switching, RAM/VRAM thresholds, output and context budget");return 0;
     }
