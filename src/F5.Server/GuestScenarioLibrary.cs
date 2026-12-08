@@ -9,7 +9,7 @@ sealed class GuestScenarioLibrary {
     readonly string path,keyPath;
     readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     internal sealed record Entry(SignedGuestScenarios.Envelope Envelope,string[] Agents,bool Revoked);
-    internal sealed record Assignment(string[] AgentIds,bool Confirmed);
+    internal sealed record Assignment(string[] AgentIds,bool Confirmed,string[]? Expected=null);
     internal sealed record Revocation(bool Confirmed);
     Entry[] entries;
     internal GuestScenarioLibrary(string root,string? trustedKeyPath=null){
@@ -44,10 +44,10 @@ sealed class GuestScenarioLibrary {
             Save([..entries,new Entry(e,[],false)]);return true;
         }
     }
-    internal bool Assign(string id,string[] ids,DateTimeOffset now){
+    internal bool Assign(string id,string[] ids,DateTimeOffset now,string[]? expected=null){
         if(ids==null||ids.Length>100||ids.Any(a=>!Guid.TryParseExact(a,"N",out _))||ids.Distinct().Count()!=ids.Length)return false;
         lock(gate){var entry=entries.FirstOrDefault(e=>e.Envelope.Scenario.Id==id);var key=Key();
-            if(entry==null||entry.Revoked||key==null||!SignedGuestScenarios.Verify(entry.Envelope,key,now))return false;
+            if(entry==null||entry.Revoked||key==null||!SignedGuestScenarios.Verify(entry.Envelope,key,now)||expected!=null&&(expected.Length>100||!entry.Agents.OrderBy(x=>x,StringComparer.Ordinal).SequenceEqual(expected.OrderBy(x=>x,StringComparer.Ordinal))))return false;
             Save(entries.Select(e=>e==entry?e with{Agents=ids.ToArray()}:e).ToArray());return true;
         }
     }
@@ -76,7 +76,7 @@ sealed class GuestScenarioLibrary {
         admin.MapPost("/guest-scenario-library/{id}/assign",(HttpContext ctx,string id,Assignment req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
             if(!req.Confirmed||req.AgentIds==null||req.AgentIds.Length>100||req.AgentIds.Any(a=>!Guid.TryParseExact(a,"N",out _)||!store.Exists(a)))return Results.BadRequest(new{error="Подтвердите список зарегистрированных ПК (до 100)."});
-            return Assign(id,req.AgentIds,DateTimeOffset.UtcNow)?Results.NoContent():Results.Conflict(new{error="Сценарий недоступен или список содержит дубликаты."});
+            return Assign(id,req.AgentIds,DateTimeOffset.UtcNow,req.Expected)?Results.NoContent():Results.Conflict(new{error="Сценарий недоступен, назначение изменилось или список содержит дубликаты. Обновите библиотеку."});
         });
         admin.MapPost("/guest-scenario-library/{id}/revoke",(HttpContext ctx,string id,Revocation req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();if(!req.Confirmed)return Results.BadRequest();
@@ -100,7 +100,7 @@ sealed class GuestScenarioLibrary {
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest scenario library contract failed");}
             var lib=new GuestScenarioLibrary(root);Assert(lib.Fingerprint()==null&&lib.ForAgent(a,now).Length==0);
             File.WriteAllText(key,pub);Assert(lib.Publish(bytes,now)&&!lib.Publish(bytes,now));Assert(lib.ForAgent(a,now).Length==0);
-            Assert(lib.Assign(draft.Id,[a],now));Assert(lib.ForAgent(a,now).Length==1&&lib.ForAgent(b,now).Length==0);
+            Assert(lib.Assign(draft.Id,[a],now,[]));Assert(!lib.Assign(draft.Id,[b],now,[]));Assert(lib.ForAgent(a,now).Length==1&&lib.ForAgent(b,now).Length==0);
             var restored=new GuestScenarioLibrary(root);Assert(restored.ForAgent(a,now).Length==1&&restored.ForAgent(a,now.AddDays(2)).Length==0);
             File.WriteAllText(key,wrong.ToXmlString(false));Assert(restored.ForAgent(a,now).Length==0&&!restored.Assign(draft.Id,[b],now));
             File.WriteAllText(key,pub);Assert(restored.Revoke(draft.Id)&&restored.ForAgent(a,now).Length==0&&!restored.Publish(bytes,now)&&!restored.Assign(draft.Id,[a],now));

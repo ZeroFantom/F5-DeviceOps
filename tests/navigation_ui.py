@@ -62,6 +62,22 @@ try:
                 if body['revision']!=data[k]['revision']:return route.fulfill(status=409,json={'error':'revision'})
                 data[k]={'revision':body['revision']+1,'groups':body['groups']}
                 return route.fulfill(json=data[k])
+            if k=='guest-scenario-library' and route.request.method=='GET':
+                return route.fulfill(json=data['guest-scenario-library'])
+            if k=='guest-scenario-library' and route.request.method=='POST':
+                body=route.request.post_data_json
+                data[k]['scenarios'].append({'scenario':body['scenario'],'keyId':body['keyId'],'agentIds':[],'revoked':False,'verified':True})
+                return route.fulfill(status=204)
+            if k.startswith('guest-scenario-library/') and route.request.method=='POST':
+                _,sid,action=k.split('/')
+                item=next(x for x in data['guest-scenario-library']['scenarios'] if x['scenario']['id']==sid)
+                body=route.request.post_data_json
+                if action=='assign':
+                    assert body['expected']==item['agentIds']
+                    item['agentIds']=body['agentIds']
+                elif action=='revoke':
+                    item.update(revoked=True,verified=False,agentIds=[])
+                return route.fulfill(status=204)
             if k=='jobs/batch' and route.request.method=='POST':
                 body=route.request.post_data_json
                 data['lastBatch']=body
@@ -178,6 +194,21 @@ try:
         page.locator('#navFleet').click()
         page.locator('#refresh').click()
         page.wait_for_function("document.getElementById('total').textContent==='3'")
+        data['guest-scenario-library']={'keyId':'a'*64,'scenarios':[],'limit':100}
+        page.locator('#rows tr').first.locator('button').first.click()
+        page.locator('#guestScenarioPanel summary').click()
+        page.locator('#guestScenarioRefresh').click()
+        page.locator('#guestScenarioRows').get_by_text('Библиотека пока пуста.').wait_for()
+        envelope={'scenario':{'id':'test-sound','name':'Звук тест','dialog':'sound','expiresAt':now,'steps':[{'kind':'tab','name':'Запись'}]},'keyId':'a'*64,'signature':'fixture'}
+        page.locator('#guestScenarioFile').set_input_files({'name':'test.json','mimeType':'application/json','buffer':json.dumps(envelope).encode()})
+        page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioPublish').click()
+        page.locator('#guestScenarioRows').get_by_text('Звук тест',exact=True).wait_for()
+        page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioRows').get_by_role('button',name='Назначить выбранным ПК').click()
+        page.wait_for_function("document.getElementById('guestScenarioRows').textContent.includes('Назначено: PC-')")
+        assert len(data['guest-scenario-library']['scenarios'][0]['agentIds'])==1
+        page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioRows').get_by_role('button',name='Отозвать навсегда').click()
+        page.locator('#guestScenarioRows').get_by_text('Отозван',exact=False).wait_for()
+        page.locator('#guestScenarioPanel summary').click()
         page.locator('#groupCreate').click()
         page.locator('#groupNameChoice').select_option('VIP')
         assert page.locator('#groupName').input_value()=='VIP'
