@@ -21,7 +21,7 @@ internal sealed class GuestExperience {
     readonly GuestMcp mcp=new(); readonly Func<bool> canAct;
     GuestAction? pendingAction; Button? confirmAction,cancelAction;
     bool networkTools,uiAutomation; DateTimeOffset policyAt,pendingUntil,lastUiResultAt;
-    int uiTargetPid; string? lastUiResult;
+    int uiTargetPid; bool audioActionRunning; string? lastUiResult;
     internal bool ActionRunning {get;private set;}
     internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled,working||preparing||unloading,ct);
     readonly DispatcherTimer desktopTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
@@ -69,8 +69,8 @@ internal sealed class GuestExperience {
         if(resourcePolicy!=nextPolicy||autoDownload!=state.AiAutoDownload){extraCancel?.Cancel();nextExtraCheck=DateTimeOffset.MinValue;}
         resourcePolicy=nextPolicy;autoDownload=state.Enabled&&state.AiAutoDownload;
         policyAt=DateTimeOffset.UtcNow;networkTools=state.Enabled&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;
-        if(!uiAutomation&&uiTargetPid!=0)active?.Cancel();
-        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsUi(a.Name)&&!uiAutomation))ClearAction();
+        if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
+        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation))ClearAction();
         if(!state.Enabled){lastUiResult=null;lastUiResultAt=default;}
         if(enabled!=state.Enabled){enabled=state.Enabled;if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         foreach(var n in state.Notices??[]){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){if(notice!=null)continue;if(n.Kind is not ("center" or "toast"))continue;ShowNotice(n);shown.Add(n.Id);if(shown.Count>500)shown.Clear();}
@@ -145,7 +145,7 @@ internal sealed class GuestExperience {
         }
         await RefreshKnowledge();active.Token.ThrowIfCancellationRequested();var response=await model.Ask(q,knowledge,profile,Set,active.Token);if(expanded&&history!=null)history.Text+="\n\nF5 · AI: "+response;}catch(OperationCanceledException){}catch{if(expanded&&history!=null)history.Text+="\n\nК сожалению, не удалось получить ответ. Пожалуйста, попробуйте позже или обратитесь к администратору.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
-    bool CanExecute(GuestAction a)=>enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestPlanner.IsUi(a.Name)||CanPlan());
+    bool CanExecute(GuestAction a)=>enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan());
     void Offer(GuestAction action){pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
     bool UiHandoffAllowed(int pid)=>uiTargetPid==pid&&uiAutomation&&enabled&&expanded&&!manualPaused&&!stopping&&!profile.Gaming&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(widget?.IsActive==true||GuestUiAutomation.ForegroundPid()==pid);
     bool CheckUiOnDispatcher(int pid,CancellationToken ct){
@@ -159,12 +159,24 @@ internal sealed class GuestExperience {
         try{return await Task.Run(()=>GuestUiAutomation.Select(target,action.Name,()=>CheckUiOnDispatcher(pid,ct),ct),ct);}
         finally{uiTargetPid=0;}
     }
+    bool CheckAudioOnDispatcher(CancellationToken ct){
+        var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.UIThread.Post(()=>check.TrySetResult(audioActionRunning&&CanPlan()));
+        try{return check.Task.WaitAsync(TimeSpan.FromSeconds(1),ct).GetAwaiter().GetResult();}catch{return false;}
+    }
+    async Task<GuestActionResult> RunAudio(GuestAction action,CancellationToken ct){
+        audioActionRunning=true;
+        try{
+            await model.Pause(Set);ct.ThrowIfCancellationRequested();if(!CanPlan())return new(false,GuestMcp.Denied);
+            return await Task.Run(()=>GuestAudio.Run(action,()=>CheckAudioOnDispatcher(ct),ct),ct);
+        }finally{audioActionRunning=false;}
+    }
     void ClearAction(){pendingAction=null;pendingUntil=default;UpdateButtons();}
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction();if(DateTimeOffset.UtcNow>=expires)return;
         if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
         working=true;ActionRunning=true;active=new();UpdateButtons();
-        try{var result=GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsUi(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
+        try{var result=GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsAudio(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsUi(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
         catch(OperationCanceledException){}catch{if(history!=null)history.Text+="\n\nF5 · AI: "+GuestPrompt.UnknownReply;}
         finally{working=false;ActionRunning=false;active.Dispose();active=null;UpdateButtons();}
     }
