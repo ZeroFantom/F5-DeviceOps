@@ -44,7 +44,7 @@ internal static class WindowsServicing {
         using var wu=root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
         return cbs!=null||wu!=null;
     }
-    internal static async Task<string> Run(Job j,Action<string> progress){
+    internal static async Task<JobResult> Run(Job j,Action<string> progress){
         var cmd=Plan(j.Kind);
         if(cmd.Exe=="chkdsk.exe"){var drive=Path.GetPathRoot(Environment.SystemDirectory);if(drive==null||drive.Length!=3||!char.IsAsciiLetter(drive[0])||drive[1]!=':'||new DriveInfo(drive).DriveType!=DriveType.Fixed)throw new IOException("Системный локальный том не определён.");cmd=cmd with{Args=[drive[..2]]};}
         if(DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(2))throw new IOException("Окно запуска обслуживания истекло.");
@@ -71,13 +71,22 @@ internal static class WindowsServicing {
         }
         await exit;await Task.WhenAll(a1,a2);await log.WriteLineAsync(output.ToString());await log.WriteLineAsync(errors.ToString());
         int code=proc.ExitCode;await log.WriteLineAsync("ExitCode="+code);
-        if(cmd.Exe=="chkdsk.exe"){var detail=$"CHKDSK только чтение: код {code}. Локальный журнал {j.Id}.servicing.txt. Исправление, отключение тома и перезагрузка не запрашивались.";if(code!=0)throw new IOException(detail+" Обнаружены проблемы либо проверка не подтверждена.");return detail+" Ошибок по коду завершения не обнаружено; проверьте журнал.";}
+        if(cmd.Exe=="chkdsk.exe"){var detail=$"CHKDSK только чтение: код {code}. Локальный журнал {j.Id}.servicing.txt. Исправление, отключение тома и перезагрузка не запрашивались.";if(code!=0)return new("failed",detail+" Обнаружены проблемы либо проверка не подтверждена.",[new("chkdsk","unknown")]);return new("completed",detail+" Ошибок по коду завершения не обнаружено; проверьте журнал.",[new("chkdsk","ok")]);}
         if(code!=0&&!(cmd.Exe=="dism.exe"&&code==3010))throw new IOException($"{cmd.Exe}: код {code}; результат не подтверждён. Журнал {j.Id}.servicing.txt");
         var status=cmd.Exe=="dism.exe"&&output.ToString().Contains("No component store corruption detected.",StringComparison.OrdinalIgnoreCase)?" Повреждения хранилища не обнаружены по выводу DISM.": " Состояние целостности необходимо сверить по журналу.";
         if(code==3010)status=" Windows сообщает о необходимости перезагрузки; автоматически не выполняется.";
-        return $"{cmd.Exe}: завершение процесса, код {code}.{status} Локальный журнал {j.Id}.servicing.txt; CBS.log / DISM.log. Автоматический повтор и перезагрузка не выполняются.";
+        var finding=cmd.Exe=="dism.exe"?"component-store":"system-files";
+        var evidence=IntegrityState(cmd.Exe,code,output.ToString());
+        return new("completed",$"{cmd.Exe}: завершение процесса, код {code}.{status} Локальный журнал {j.Id}.servicing.txt; CBS.log / DISM.log. Автоматический повтор и перезагрузка не выполняются.",[new(finding,evidence)]);
+    }
+    internal static string IntegrityState(string exe,int code,string output){
+        // SFC is localized; no positive claim from exit code alone. DISM uses /English.
+        if(exe!="dism.exe"||code!=0)return "unknown";
+        if(output.Contains("The component store is repairable.",StringComparison.OrdinalIgnoreCase)||output.Contains("The component store cannot be repaired.",StringComparison.OrdinalIgnoreCase))return "attention";
+        return output.Contains("No component store corruption detected.",StringComparison.OrdinalIgnoreCase)?"ok":"unknown";
     }
     internal static void SelfTest(){
+        if(IntegrityState("sfc.exe",0,"")!="unknown"||IntegrityState("dism.exe",0,"The operation completed successfully.")!="unknown"||IntegrityState("dism.exe",0,"The component store is repairable.")!="attention"||IntegrityState("dism.exe",3010,"No component store corruption detected.")!="unknown")throw new Exception("Unconfirmed integrity reported as healthy");
         foreach(var kind in new[]{"fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair"}){
             var c=Plan(kind);if(!MaintenanceJobs.Servicing(kind)||!MaintenanceJobs.Valid(kind,null)||!MaintenanceJobs.Privileged(kind)||c.Repair!=(kind.EndsWith("restore")||kind.EndsWith("repair"))||c.Exe=="dism.exe"&&!c.Args.Contains("/NoRestart"))throw new Exception("Invalid servicing plan");
         }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using F5.Shared;
 
 internal static class WindowsHealth {
     static readonly (string Key,string Name)[] Checks=[
@@ -17,7 +18,11 @@ internal static class WindowsHealth {
         }
         return string.Join("\n",lines)+"\nДиагностика завершена; настройки не менялись. Не заменяет SMART-тест производителя, CHKDSK, SFC/DISM или проверку журналов.";
     }
-    internal static async Task<string> Run(Action<string> progress){
+    internal static DiagnosticFinding[] Findings(string json){
+        _=Summary(json);using var doc=JsonDocument.Parse(json);var root=doc.RootElement;
+        return new[]{("dirty","filesystem"),("updates","update-services"),("profiles","profile-markers"),("tpm","tpm"),("secureBoot","secure-boot"),("vbs","vbs"),("hvci","hvci")}.Select(p=>new DiagnosticFinding(p.Item2,root.GetProperty(p.Item1).GetString() switch{"ok" or "enabled"=>"ok","attention" or "disabled"=>"attention",_=>"unknown"})).ToArray();
+    }
+    internal static async Task<JobResult> Run(Action<string> progress){
         progress("Диагностика Windows (без изменений)");
         var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
         var p=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -28,7 +33,7 @@ internal static class WindowsHealth {
             var output=proc.StandardOutput.ReadToEndAsync(timeout.Token);var errors=proc.StandardError.ReadToEndAsync(timeout.Token);
             await proc.WaitForExitAsync(timeout.Token);var raw=await output;_ = await errors;
             if(proc.ExitCode!=0||raw.Length>4096)throw new IOException("Диагностика не подтверждена.");
-            return Summary(raw);
+            return new("completed",Summary(raw),Findings(raw));
         }catch(OperationCanceledException){try{if(!proc.HasExited)proc.Kill(true);}catch{}throw new IOException("Диагностика не завершилась за 75 секунд; состояние неизвестно.");}
         catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}throw;}
     }

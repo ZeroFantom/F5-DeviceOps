@@ -7,9 +7,20 @@ public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null);
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false);
-public record JobResult(string State, string Summary);
+public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
+public record DiagnosticFinding(string Key,string State);
+public static class DiagnosticFindings {
+    public static string[] Keys(string kind)=>kind switch {
+        "fix-windows-diagnose"=>["filesystem","update-services","profile-markers","tpm","secure-boot","vbs","hvci"],
+        "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore"=>["component-store"],
+        "fix-windows-sfc-verify" or "fix-windows-sfc-repair"=>["system-files"],
+        "fix-windows-chkdsk-read"=>["chkdsk"],
+        _=>[]
+    };
+    public static bool Valid(string kind,DiagnosticFinding[]? data)=>data==null||data.Length<=Keys(kind).Length&&data.All(x=>x!=null&&Keys(kind).Contains(x.Key)&&x.State is "ok" or "attention" or "unknown")&&data.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==data.Length;
+}
 public record RegisterAgent(string Name, string Club);
 public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false);
 public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false);

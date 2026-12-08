@@ -15,21 +15,19 @@ static class Operations {
         // Durable marker before side effects: never replay an interrupted installation.
         using(var stream=new FileStream(f,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,new JobResult("failed","Предыдущее выполнение прервано. Проверьте компьютер вручную."));stream.Flush(true);}
         JobResult result;
-        try { var summary=j.Kind switch {
+        try { if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
-            "fix-windows-diagnose"=>await WindowsHealth.Run(progress),
             "fix-storage-health"=>await StorageHealth.Run(progress),
-            _ when MaintenanceJobs.Servicing(j.Kind)=>await WindowsServicing.Run(j,progress),
             "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
             "fix-apex-warp"=>await F5.Network.WarpFallback.Run(CancellationToken.None),
             "fix-apex-network"=>F5.Network.ApexNetwork.Run(false,CancellationToken.None),
             "fix-apex-network-restart"=>F5.Network.ApexNetwork.Run(true,CancellationToken.None),
             "browser-normal"=>Browser(0),"browser-private"=>Browser(2),"browser-no-private"=>Browser(1),
             "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j.Kind,j.Id,central,progress),
-            _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }
+            _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }}
         catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
         File.WriteAllText(f+".tmp",JsonSerializer.Serialize(result));File.Move(f+".tmp",f,true);return result;
     }
