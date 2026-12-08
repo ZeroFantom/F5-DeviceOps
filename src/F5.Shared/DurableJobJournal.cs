@@ -35,6 +35,8 @@ public static class DurableJobJournal
     /// <param name="id">Идентификатор задания в формате GUID N.</param>
     /// <param name="execute">Разрешённая операция; вызывается не более одного раза при сохранённом маркере.</param>
     /// <param name="beforeClaim">Дополнительная проверка срока или политики только для нового задания.</param>
+    /// <returns>Сохранённый терминальный результат, отказ либо безопасный результат неопределённости; не доказательство отсутствия внешнего побочного эффекта.</returns>
+    /// <remarks>При недоступности журнала операция не начинается. Не удаляйте маркер для повторного запуска.</remarks>
     public static async Task<JobResult> Run(string directory, string id, Func<Task<JobResult>> execute, Func<JobResult?>? beforeClaim = null)
     {
         if (!Guid.TryParseExact(id, "N", out _)) return new("declined", "Некорректный ID задания.");

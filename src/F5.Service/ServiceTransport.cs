@@ -8,6 +8,11 @@ record ServiceSettings(string Server,string Id,string Token,bool AllowInsecureLa
 internal static class ServiceTransport
 {
     /// <summary>Читает и проверяет настройки до запуска IPC и фоновых задач.</summary>
+    /// <param name="path">Путь к защищённому файлу регистрации службы.</param>
+    /// <returns>Проверенные настройки и URI сервера.</returns>
+    /// <exception cref="InvalidDataException">Настройки отсутствуют в JSON либо нарушают контракт.</exception>
+    /// <exception cref="JsonException">Повреждённый JSON.</exception>
+    /// <exception cref="IOException">Ошибка чтения файла.</exception>
     internal static (ServiceSettings Settings,Uri Origin) Load(string path)
     {
         var cfg=JsonSerializer.Deserialize<ServiceSettings>(File.ReadAllText(path),new JsonSerializerOptions{PropertyNameCaseInsensitive=true})
@@ -16,6 +21,9 @@ internal static class ServiceTransport
     }
 
     /// <summary>Разрешает HTTPS или явно разрешённый HTTP на loopback для лаборатории.</summary>
+    /// <param name="cfg">Настройки регистрации.</param>
+    /// <returns>Допустимый абсолютный URI без пользовательских данных, пути, query или fragment.</returns>
+    /// <exception cref="InvalidDataException">Недопустимый адрес, идентификатор или токен.</exception>
     internal static Uri Validate(ServiceSettings cfg)
     {
         if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||
@@ -27,6 +35,15 @@ internal static class ServiceTransport
     }
 
     /// <summary>Отправляет запрос службы по зарегистрированному адресу, не повторяя его автоматически.</summary>
+    /// <param name="http">Клиент службы с отключёнными перенаправлениями.</param>
+    /// <param name="u">Проверенный URI регистрации.</param>
+    /// <param name="cfg">Настройки с токеном Service.</param>
+    /// <param name="path">Доверенный относительный маршрут, определённый вызывающим кодом.</param>
+    /// <param name="body">Тело JSON.</param>
+    /// <param name="ct">Токен остановки или отмены.</param>
+    /// <returns>Ответ сервера; вызывающий код освобождает его и проверяет статус.</returns>
+    /// <exception cref="HttpRequestException">Ошибка передачи HTTP.</exception>
+    /// <exception cref="OperationCanceledException">Отмена или таймаут передачи.</exception>
     internal static async Task<HttpResponseMessage> Post(HttpClient http,Uri u,ServiceSettings cfg,string path,object body,CancellationToken ct)
     {
         using var req=new HttpRequestMessage(HttpMethod.Post,$"{u.GetLeftPart(UriPartial.Authority)}/api/v1/service/{cfg.Id}/{path}");

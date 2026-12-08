@@ -19,6 +19,14 @@ static class Package {
     internal static bool ValidVersion(string? value)=>ReleaseVersion.UpdateCompatible(value);
     internal static T Read<T>(string p)=>JsonSerializer.Deserialize<T>(File.ReadAllText(p),Json)??throw new InvalidDataException("Invalid JSON");
     /// <summary>Проверяет RSA-подпись и соответствие манифеста запрошенной версии и архитектуре.</summary>
+    /// <param name="manifest">Исходные байты подписанного манифеста.</param>
+    /// <param name="sig">Отдельная RSA-подпись.</param>
+    /// <param name="publicKey">Доверенный локальный публичный RSA-ключ в XML.</param>
+    /// <param name="version">Ожидаемая совместимая версия релиза.</param>
+    /// <returns>Проверенный манифест; ZIP необходимо проверить отдельно по размеру и SHA-256.</returns>
+    /// <exception cref="InvalidDataException">Неверная подпись или структура манифеста.</exception>
+    /// <exception cref="CryptographicException">Недопустимый ключ или ошибка криптографии.</exception>
+    /// <exception cref="JsonException">Повреждённый JSON манифеста.</exception>
     internal static Manifest Verify(byte[] manifest,byte[] sig,string publicKey,string version){
         using var rsa=RSA.Create();rsa.FromXmlString(publicKey);
         if(rsa.KeySize<3072||!rsa.VerifyData(manifest,sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))throw new InvalidDataException("Release signature invalid");
@@ -26,12 +34,22 @@ static class Package {
         if(m.Schema!=1||m.Version!=version||!ValidVersion(version)||m.Architecture!="win-x64"||m.Size<=0||m.Size>MaxArchive||m.Sha256 is not {Length:64}||!m.Sha256.All(Uri.IsHexDigit)||m.Components==null||!m.Components.SequenceEqual(Parts))throw new InvalidDataException("Invalid signed manifest");return m;
     }
     /// <summary>Проверяет относительный путь ZIP-записи до извлечения в staging.</summary>
+    /// <param name="root">Корень доверенного staging-каталога.</param>
+    /// <param name="name">Недоверенное имя ZIP-записи.</param>
+    /// <returns>Абсолютный путь внутри разрешённого компонента.</returns>
+    /// <exception cref="InvalidDataException">Недопустимое имя, компонент или выход за пределы корня.</exception>
     internal static string EntryPath(string root,string name){
         var n=name.Replace('\\','/');var s=n.TrimEnd('/').Split('/');
         if(n.StartsWith('/')||s.Length<2||!Parts.Contains(s[0],StringComparer.Ordinal)||s.Any(x=>x.Length==0||x is "." or ".."||x.EndsWith('.')||x.EndsWith(' ')||x.Any(c=>c<32||":*?\"<>|".Contains(c))||Regex.IsMatch(x.Split('.')[0],@"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\z",RegexOptions.IgnoreCase)))throw new InvalidDataException("Invalid ZIP entry");
         var path=Path.GetFullPath(Path.Combine(root,Path.Combine(s)));if(!path.StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("ZIP traversal");return path;
     }
     /// <summary>Извлекает проверяемые компоненты в staging с ограничениями размера и путей.</summary>
+    /// <param name="archive">Путь к архиву, подпись манифеста и SHA-256 которого уже проверены.</param>
+    /// <param name="root">Новый staging-каталог под контролем Updater.</param>
+    /// <param name="version">Ожидаемая версия компонентов.</param>
+    /// <exception cref="InvalidDataException">Недопустимый архив, путь, объём или версия.</exception>
+    /// <exception cref="IOException">Ошибка извлечения или отсутствующий обязательный файл.</exception>
+    /// <remarks>Не заменяет действующие компоненты; неполный staging должен быть проверен или удалён вызывающим кодом.</remarks>
     internal static void Extract(string archive,string root,string version){
         Directory.CreateDirectory(root);using var z=ZipFile.OpenRead(archive);long total=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if(z.Entries.Count>30000)throw new InvalidDataException("Too many ZIP entries");
@@ -39,6 +57,12 @@ static class Package {
         foreach(var part in Parts)RequireComponent(Path.Combine(root,part),part,version);
     }
     /// <summary>Проверяет наличие обязательных файлов и версию компонента перед заменой или откатом.</summary>
+    /// <param name="path">Каталог проверяемого компонента.</param>
+    /// <param name="part">Agent или Service в фиксированном формате манифеста.</param>
+    /// <param name="version">Ожидаемая версия сборок.</param>
+    /// <exception cref="IOException">Каталог или обязательный файл отсутствует.</exception>
+    /// <exception cref="InvalidDataException">Версия или имя сборки не соответствует ожидаемым.</exception>
+    /// <remarks>Проверка состава и версии не заменяет проверку SHA-256 всех файлов.</remarks>
     internal static void RequireComponent(string path,string part,string version){
         if(!Parts.Contains(part,StringComparer.Ordinal)||!Directory.Exists(path))throw new IOException("Missing component directory: "+part);
         var name=part=="agent"?"F5.Agent":"F5.Service";

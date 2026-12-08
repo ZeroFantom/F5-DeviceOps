@@ -38,6 +38,20 @@ jobs:
         with:
           name: F5-exception-inventory
           path: exception-inventory.json
+      - name: Compile XML documentation inventory
+        shell: pwsh
+        run: |
+          dotnet build F5.DeviceOps.slnx -c Release --no-incremental -p:GenerateDocumentationFile=true -v:minimal *> xml-doc-build.log
+          if ($LASTEXITCODE -ne 0) { Get-Content xml-doc-build.log -Tail 100; throw 'XML documentation build failed' }
+          python tests/xml_doc_inventory.py --log xml-doc-build.log --output xml-doc-inventory.json
+          if ($LASTEXITCODE -ne 0) { throw 'XML documentation inventory failed' }
+      - name: Upload XML documentation inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: F5-xml-documentation
+          path: |
+            xml-doc-inventory.json
+            src/F5.*/bin/Release/*/F5.*.xml
       - name: Parse PowerShell scripts
         shell: pwsh
         run: |

@@ -7,6 +7,13 @@ internal static class StationRecommendations
     internal sealed record Report(string StationId,DateTimeOffset EvaluatedAt,Recommendation[] Recommendations);
 
     /// <summary>Формирует ограниченный отчёт; отсутствующие и устаревшие данные не считаются исправностью.</summary>
+    /// <param name="station">Состояние зарегистрированной станции.</param>
+    /// <param name="hardware">Последнее измерение и оценка оборудования.</param>
+    /// <param name="software">Необязательное измерение программного обеспечения.</param>
+    /// <param name="assessments">Оценки версий по действующим эталонам.</param>
+    /// <param name="network">Сетевое измерение выбранной станции.</param>
+    /// <param name="now">Единое время вычисления отчёта UTC.</param>
+    /// <returns>До 64 рекомендаций, отсортированных по критичности; пустой отчёт не подтверждает полную исправность.</returns>
     internal static Report Evaluate(AgentView station,HardwareView hardware,PcSoftware? software,
         SoftwareAssessment[] assessments,NetworkTrafficStore.Station network,DateTimeOffset now)
     {

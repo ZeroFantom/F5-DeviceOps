@@ -3,12 +3,18 @@ using System.Text.Json;
 namespace F5.Shared;
 /// <summary>Один локальный запрос на соединение; маршрут ограничен разрешённым перечнем.</summary>
 public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body);
+/// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
+/// <param name="Status">Код результата посредника или сервера.</param>
+/// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
 public record LocalAgentReply(int Status,string? Body);
 /// <summary>Контракт локального IPC: little-endian длина и UTF-8 JSON, не более 2 МиБ на кадр.</summary>
 public static class LocalTransport {
+    /// <summary>Имя локального канала Agent/Service версии 1.</summary>
     public const string PipeName="F5.DeviceOps.Agent.v1";
     const int MaxFrame=2*1024*1024;
     /// <summary>Проверяет структуру обычного запроса Agent без проверки подлинности токена сервером.</summary>
+    /// <param name="r">Недоверенный запрос, в том числе null.</param>
+    /// <returns>Истина только при соответствии формату и перечню маршрутов. Не подтверждает авторизацию.</returns>
     public static bool Valid(LocalAgentRequest? r)=>r!=null&&r.Path!=null&&Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&(r.Method switch {
         "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work" or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "guest-scenario-library" or "guest-graph-library")&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
@@ -17,8 +23,22 @@ public static class LocalTransport {
     static bool InvitationPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="game-rooms"&&parts[1]=="invitations"&&Guid.TryParseExact(parts[2],"N",out _);}
     static bool ResultPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="jobs"&&Guid.TryParseExact(parts[1],"N",out _)&&parts[2]=="result";}
     /// <summary>Записывает ограниченный по размеру кадр с поддержкой отмены.</summary>
+    /// <typeparam name="T">Тип передаваемого сообщения.</typeparam>
+    /// <param name="stream">Открытый поток IPC, принадлежащий вызывающему коду.</param>
+    /// <param name="value">Сообщение для JSON-сериализации.</param>
+    /// <param name="ct">Токен отмены записи.</param>
+    /// <returns>Задача завершения записи и сброса кадра.</returns>
+    /// <exception cref="InvalidDataException">Размер кадра превышает предел.</exception>
+    /// <exception cref="OperationCanceledException">Запись отменена.</exception>
     public static async Task Write<T>(Stream stream,T value,CancellationToken ct){var bytes=JsonSerializer.SerializeToUtf8Bytes(value);if(bytes.Length>MaxFrame)throw new InvalidDataException("Local IPC frame too large");var size=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);await stream.WriteAsync(size,ct);await stream.WriteAsync(bytes,ct);await stream.FlushAsync(ct);}
     /// <summary>Читает полный кадр; отвергает недопустимую длину, JSON null и повреждённый JSON.</summary>
+    /// <typeparam name="T">Ожидаемый тип сообщения.</typeparam>
+    /// <param name="stream">Открытый поток с одним кадром.</param>
+    /// <param name="ct">Токен отмены чтения.</param>
+    /// <returns>Десериализованное сообщение; его прикладные права проверяются отдельно.</returns>
+    /// <exception cref="InvalidDataException">Некорректная длина, JSON null или повреждённый JSON.</exception>
+    /// <exception cref="EndOfStreamException">Кадр оборван до получения всех байтов.</exception>
+    /// <exception cref="OperationCanceledException">Чтение отменено.</exception>
     public static async Task<T> Read<T>(Stream stream,CancellationToken ct){var size=new byte[4];await stream.ReadExactlyAsync(size,ct);var n=BinaryPrimitives.ReadInt32LittleEndian(size);if(n<=0||n>MaxFrame)throw new InvalidDataException("Invalid local IPC frame");var bytes=new byte[n];await stream.ReadExactlyAsync(bytes,ct);try{return JsonSerializer.Deserialize<T>(bytes)??throw new InvalidDataException("Invalid local IPC message");}catch(JsonException){throw new InvalidDataException("Invalid local IPC JSON");}}
 
     /// <summary>Проверяет отказ на повреждённых кадрах и маршрутах без подключения к реальной службе.</summary>
@@ -34,4 +54,6 @@ public static class LocalTransport {
     }
 }
 
+/// <summary>Запрос локального обслуживающего задания; вид проверяется отдельно.</summary>
+/// <param name="Kind">Фиксированный идентификатор операции.</param>
 public record LocalJobRequest(string Kind);

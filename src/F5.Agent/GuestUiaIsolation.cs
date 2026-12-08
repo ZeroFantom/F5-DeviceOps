@@ -87,6 +87,11 @@ internal static class GuestUiaIsolation
     }
 
     /// <summary>Один подтверждённый вызов проверки файлов игры в стандартном сеансе Windows.</summary>
+    /// <param name="kind">Разрешённый фиксированный идентификатор игры.</param>
+    /// <param name="allowed">Ограниченная по времени проверка PIN и согласия родителем.</param>
+    /// <param name="ct">Отмена при отзыве согласия, закрытии окна или остановке Agent.</param>
+    /// <returns>Подтверждение вызова кнопки либо безопасный отказ; не результат проверки файлов.</returns>
+    /// <remarks>Таймаут не отменяет уже переданное действие; повтор автоматически не выполняется.</remarks>
     internal static async Task<GuestActionResult> VerifyGame(string kind,Func<bool> allowed,CancellationToken ct)
     {
         if(!SteamGameVerification.Supports(kind)&&!LauncherGameVerification.Supports(kind))
@@ -166,6 +171,12 @@ internal static class GuestUiaIsolation
     }
 
     /// <summary>Вход дочернего процесса. Только закрытый протокол родителя, одна операция за запуск.</summary>
+    /// <param name="ownerId">PID родителя.</param>
+    /// <param name="ownerStarted">Время запуска родителя UTC в ticks.</param>
+    /// <param name="budget">Дедлайн в миллисекундах, не более 12000.</param>
+    /// <param name="recorder">Режим административного Recorder.</param>
+    /// <param name="recovery">Режим проверки файлов игры в обычном сеансе.</param>
+    /// <returns>Ноль при корректном ответе, ненулевой код при отказе или ошибке.</returns>
     internal static int Worker(string ownerId, string ownerStarted, string budget, bool recorder = false, bool recovery = false)
     {
         if (!int.TryParse(ownerId, out var parentId) || !long.TryParse(ownerStarted, out var parentTicks) ||
