@@ -51,7 +51,7 @@ public static class SignedGuestScenarios {
             if(!string.Equals(id,envelope.KeyId,StringComparison.Ordinal))return false;
             using var rsa=RSA.Create();rsa.FromXmlString(canonicalKey);var signature=Convert.FromBase64String(envelope.Signature);
             return signature.Length==rsa.KeySize/8&&rsa.VerifyData(Canonical(envelope.Scenario,id),signature,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
-        }catch(Exception e) when(e is CryptographicException or FormatException or ArgumentException or IOException or System.Xml.XmlException){return false;}
+        }catch(Exception e) when(e is CryptographicException or FormatException or ArgumentException or IOException or InvalidDataException or System.Xml.XmlException){return false;}
     }
     static void Unique(JsonElement e){
         if(e.ValueKind==JsonValueKind.Object){var names=new HashSet<string>(StringComparer.Ordinal);foreach(var p in e.EnumerateObject()){if(!names.Add(p.Name))throw new InvalidDataException("Duplicate JSON property");Unique(p.Value);}}
