@@ -114,7 +114,7 @@ admin.MapGet("/assets", () => assets.Stats());
 admin.MapGet("/scenarios", () => assets.List());
 admin.MapPost("/scenarios", (RecordedScenario req) => {try{assets.Publish(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/scenarios/{kind}/{sha}", (string kind,string sha) => {try{return assets.Delete(kind,sha)?Results.NoContent():Results.NotFound();}catch(InvalidDataException){return Results.BadRequest();}});
-admin.MapGet("/agents", () => store.Views());
+admin.MapGet("/agents", () => hardware.WithHealth(store.Views()));
 admin.MapGet("/lan", () => discovery.View());
 admin.MapPost("/lan/scan",()=>discovery.RequestScan()?Results.Accepted():Results.Conflict(new{error="Обнаружение LAN отключено на сервере."}));
 admin.MapPost("/lan/approvals/batch",(ApproveHostBatch req)=>{try{return Results.Ok(discovery.ApproveBatch(req));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
@@ -219,7 +219,7 @@ service.MapGet("/jobs/{jobId}/scenario/{sha}", (HttpContext ctx,string id,string
 });
 service.MapPost("/software", (HttpContext ctx,string id,PcSoftware req)=>store.ServiceWrite(id,Bearer(ctx),()=>software.Write(id,req)?Results.NoContent():Results.BadRequest()));
 service.MapPost("/hardware", (HttpContext ctx,string id,HardwareSample sample) => {
-    return store.ServiceWrite(id,Bearer(ctx),()=>{if(!HardwareStore.Valid(sample))return Results.BadRequest();if(!hardware.Append(id,sample))return Results.StatusCode(429);return Results.NoContent();});
+    return store.ServiceWrite(id,Bearer(ctx),()=>{if(!HardwareStore.Valid(sample))return Results.BadRequest();var health=store.HealthContext(id);if(!hardware.Append(id,sample,health.Inventory,health.Jobs))return Results.StatusCode(429);return Results.NoContent();});
 });
 service.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():events.Append(id,"service",batch)?Results.NoContent():Results.BadRequest());
 service.MapPost("/component-events/{source}",(HttpContext ctx,string id,string source,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():!ComponentEventSpool.SourceValid(source)?Results.BadRequest():events.Append(id,source,batch)?Results.NoContent():Results.BadRequest());
@@ -294,6 +294,7 @@ sealed class Store {
     public AdminPinStatus PinStatus(string id,string? token){lock(gate){var configured=records.Any(a=>a.Id==id&&a.AdminPin!=null);if(!configured||!AdminPins.ValidSession(token)||!pinGrants.TryGetValue(id,out var grant))return new(configured,false);if(grant.ExpiresAt<=DateTimeOffset.UtcNow){pinGrants.Remove(id);return new(configured,false);}return new(true,CryptographicOperations.FixedTimeEquals(Convert.FromHexString(grant.Hash),Convert.FromHexString(AdminPins.Hash(token!))));}}
     public string? ClubOf(string id){lock(gate)return records.Find(x=>x.Id==id)?.Club;}
     public string? ActiveInstall(string id,string jobId){lock(gate){var a=records.Find(x=>x.Id==id);return a?.Jobs.FirstOrDefault(j=>j.Id==jobId&&j.State=="delivered"&&CentralAssets.KindValid(j.Kind))?.Kind;}}
+    internal (StationInventory? Inventory,Job[] Jobs) HealthContext(string id){lock(gate){var a=records.Find(a=>a.Id==id);if(a==null)return (null,[]);var s=a.Snapshot;return (s==null?null:new(s.InventoryAt,s.Devices,s.Displays??[],a.LastSeen is {} t&&DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45),s.InventoryError),a.Jobs.ToArray());}}
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}
     public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
     public object[] Batch(BatchJob req) { lock(gate) { return req.AgentIds.Distinct().Select(id => {

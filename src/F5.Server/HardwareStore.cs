@@ -13,14 +13,28 @@ sealed class HardwareStore(Database database) {
         &&(s.Software==null||(s.Software.Length<=32&&s.Software.All(x=>x!=null&&Text(x.Name)&&Text(x.Version))))
         &&(s.Processes==null||(s.Processes.Length<=256&&s.Processes.All(x=>x!=null&&Text(x.Name)&&x.Count is >0 and <=10000)));
     static void CheckId(string id){if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException("Invalid ID");}
-    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var s=a.Snapshot;var inv=s==null?null:new StationInventory(s.InventoryAt,s.Devices,s.Displays??[],a.Online,s.InventoryError);return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,DateTimeOffset.UtcNow,a.Jobs)};}
+    internal static StationInventory? Inventory(AgentView a)=>a.Snapshot is {} s?new(s.InventoryAt,s.Devices,s.Displays??[],a.Online,s.InventoryError):null;
+    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,DateTimeOffset.UtcNow,a.Jobs)};}
+    internal AgentView[] WithHealth(AgentView[] agents){
+        if(agents.Length==0)return agents;
+        var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;
+        using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
+        foreach(var chunk in agents.Chunk(100)){
+            var args=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
+            using var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",args.Select(x=>x.Name))+")",args);
+            using var r=cmd.ExecuteReader();while(r.Read())latest[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+        }
+        t.Commit();
+        return agents.Select(a=>{latest.TryGetValue(a.Id,out var reading);var h=HealthAssessment.Evaluate(reading,Inventory(a),now,a.Jobs);return a with{Health=new(h.Score,h.Coverage,h.State,reading?.At)};}).ToArray();
+    }
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);
         var history=new List<HardwarePoint>();using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_points WHERE id=$id AND at>=$cut ORDER BY at DESC LIMIT 1440",("$id",id),("$cut",Database.Time(DateTimeOffset.UtcNow.AddHours(-24)))))using(var r=cmd.ExecuteReader())while(r.Read())history.Add(Database.Decode<HardwarePoint>(r.GetString(0)));t.Commit();history.Reverse();return new(latest,history.ToArray());}
-    public bool Append(string id,HardwareSample s){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction();var now=DateTimeOffset.UtcNow;
+    public bool Append(string id,HardwareSample s,StationInventory? inventory=null,Job[]? jobs=null){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction();var now=DateTimeOffset.UtcNow;
         using(var cmd=Database.Command(c,t,"SELECT at FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is long last&&Database.Time(now)-last<45000)return false;
         double? ram=s.RamTotal is >0&&s.RamFree is {} free?100.0*(s.RamTotal.Value-free)/s.RamTotal.Value:null;
-        var point=new HardwarePoint(now,s.CpuLoad,s.FreshDetail==false?null:s.CpuTemperature,ram,s.Gpus.Select(g=>g.Load).DefaultIfEmpty().Max(),s.Gpus.Select(g=>g.Temperature).DefaultIfEmpty().Max());
+        var h=HealthAssessment.Evaluate(new(now,s),inventory,now,jobs);
+        var point=new HardwarePoint(now,s.CpuLoad,s.FreshDetail==false?null:s.CpuTemperature,ram,s.Gpus.Select(g=>g.Load).DefaultIfEmpty().Max(),s.Gpus.Select(g=>g.Temperature).DefaultIfEmpty().Max(),h.Score,h.Coverage,1);
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }
 }
