@@ -59,6 +59,9 @@ try{
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'new',status:'accepted',confirmed:true},204);
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'new',status:'accepted',confirmed:true},409);
     assert.equal((await call('agent/'+a.id+'/guest-ticket','GET',a.token)).status,'accepted');
+    assert.equal((await call('admin/guest-tickets?status=accepted'))[0].assignee,'Администратор веб-панели');
+    await call('telegram/'+uuid()+'/guest-tickets','GET',a.token,undefined,401);
+    await call('telegram/'+uuid()+'/guest-tickets/'+ticket.id+'/status','POST',a.token,{expected:'accepted',status:'closed',confirmed:true},401);
     await call('admin/guest-support/ui-automation','POST',a.token,uiPolicy,401);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,confirmed:false},400);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,204);
@@ -135,6 +138,7 @@ try{
     assert.equal((await call('admin/analytics?id='+b.id)).games.length,0);
     await stop();await start();
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].ticket.id,ticket.id);
+    assert.equal((await call('admin/guest-tickets?status=accepted'))[0].assignee,'Администратор веб-панели');
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'accepted',status:'closed',confirmed:true},204);
     assert.equal((await call('admin/guest-tickets?status=closed'))[0].ticket.id,ticket.id);
     assert.deepEqual((await call('admin/station-groups')).groups,[group]);

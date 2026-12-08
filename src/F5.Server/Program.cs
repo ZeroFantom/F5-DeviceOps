@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
-if(args is ["--ssh-deployment-self-test"]){LanIdentity.SelfTest();SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();OperationTracker.SelfTest();return;}
+if(args is ["--ssh-deployment-self-test"]){LanIdentity.SelfTest();SshDeployment.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();return;}
 if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();Environment.ExitCode=TelegramClub.SelfTest()?0:1;return;}
 
 if(args is ["--backup-data"] or ["--backup-data","--interactive"]){try{Console.WriteLine("Резервная копия: "+ServerDataSafety.Backup(ServerDataSafety.DataDirectory()));}catch(Exception e){Console.Error.WriteLine("Резервная копия не создана: "+e.Message);Environment.ExitCode=1;}if(args.Length==2&&!Console.IsInputRedirected){Console.WriteLine("Нажмите Enter, чтобы закрыть окно.");Console.ReadLine();}return;}
@@ -47,6 +47,7 @@ builder.Services.AddSignalR(o=>{o.MaximumReceiveMessageSize=4096;o.MaximumParall
 builder.Services.AddHostedService<RealtimeDispatch>();
 var events = new EventStore(database);
 var operations = new OperationTracker(database,events);
+var guestTickets=new GuestTickets(database,events);
 var assets = new AssetStore(dataDir);
 var releases = new Releases(dataDir);
 var hardware = new HardwareStore(database);
@@ -107,7 +108,7 @@ var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataPro
 assets.Nas=clubStorage;assets.Audit=events.Audit;
 ClubStorage.Map(admin,clubStorage,operations,store);
 var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
-TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic,trafficLimits);
+TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic,trafficLimits,guestTickets);
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverHealthAlerts(store,hardware,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram health worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverEquipmentAlerts(store,database,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram equipment worker stopped");}});});
 app.Lifetime.ApplicationStarted.Register(()=>{_ = Task.Run(async()=>{try{await telegram.DeliverNotices(store,events,app.Lifetime.ApplicationStopping);}catch(OperationCanceledException){}catch{events.Audit("telegram notification worker stopped");}});});
@@ -258,7 +259,7 @@ var modelCacheReports=new System.Collections.Concurrent.ConcurrentDictionary<str
 var modelCacheTransfers=new System.Collections.Concurrent.ConcurrentDictionary<string,byte>(StringComparer.Ordinal);
 var modelCacheJobs=new ModelCacheJobs(database,clubStorage,app.Lifetime.ApplicationStopping);
 guestSupport.Map(admin,agent,store,signals,Bearer);
-var guestTickets=new GuestTickets(database,events);guestTickets.Map(admin,agent,store,guestSupport,Bearer);
+guestTickets.Map(admin,agent,store,guestSupport,Bearer);
 agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim req)=>{
     if(req.Profile!="enhanced")return Results.BadRequest();
     IResult result=Results.Conflict();

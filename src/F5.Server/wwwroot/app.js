@@ -164,7 +164,7 @@ async function refreshTickets(){
   const body=$('ticketRows');body.replaceChildren();
   for(const row of rows){
    const t=row.ticket,tr=el('tr'),created=el('td',format(t.created)),updated=el('td',format(t.updated));created.dataset.sort=String(Date.parse(t.created)||0);updated.dataset.sort=String(Date.parse(t.updated)||0);
-   tr.append(el('td',row.name),el('td',ticketCategories[t.category]||'Помощь'),el('td',ticketStates[t.status]||'Неизвестно','ticket-status ticket-'+(Object.hasOwn(ticketStates,t.status)?t.status:'unknown')),created,updated);
+   tr.append(el('td',row.name),el('td',ticketCategories[t.category]||'Помощь'),el('td',ticketStates[t.status]||'Неизвестно','ticket-status ticket-'+(Object.hasOwn(ticketStates,t.status)?t.status:'unknown')),created,updated,el('td',row.assignee||'—'));
    const actions=el('td');for(const [next,label] of [['accepted','Принять'],['closed','Закрыть']]){
     if(t.status==='closed'||t.status==='accepted'&&next==='accepted')continue;
     const button=el('button',label,'secondary');button.type='button';button.onclick=async()=>{if(ticketBusy||key!==auth||!confirm(label+' обращение ПК '+row.name+'?'))return;ticketBusy=true;try{await api('/guest-tickets/'+encodeURIComponent(t.id)+'/status','POST',{expected:t.status,status:next,confirmed:true});await refreshTickets();}catch(e){if(key===auth)$('ticketNotice').textContent=e.message;}finally{ticketBusy=false;}};actions.append(button);

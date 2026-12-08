@@ -4,17 +4,22 @@ using Microsoft.Data.Sqlite;
 // Only category codes, station identity and timestamps; no chat, guest identity or arbitrary text.
 sealed class GuestTickets {
     readonly Database database;readonly EventStore events;readonly object gate=new();
-    record Change(string Expected,string Status,bool Confirmed);
-    public record AdminRow(string AgentId,string Name,GuestTicketState Ticket);
+    internal record Change(string Expected,string Status,bool Confirmed);
+    public record AdminRow(string AgentId,string Name,GuestTicketState Ticket,string? Assignee=null);
+    internal record Actor(string Key,string Name);
+    internal static bool MayChange(string? owner,Actor? actor)=>actor==null||owner==null||owner==actor.Key;
+    internal static string CleanName(string? name)=>new string((name??"").Where(c=>!char.IsControl(c)&&!char.IsSurrogate(c)&&char.GetUnicodeCategory(c)!=System.Globalization.UnicodeCategory.Format).Take(80).ToArray()).Trim();
     internal GuestTickets(Database database,EventStore events){
         this.database=database;this.events=events;
         using var c=database.Open();using var t=c.BeginTransaction();
         Database.Execute(c,t,"CREATE TABLE IF NOT EXISTS guest_tickets(id TEXT PRIMARY KEY NOT NULL,pc TEXT NOT NULL,category TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS ix_guest_ticket_open ON guest_tickets(pc) WHERE status IN ('new','accepted'); CREATE INDEX IF NOT EXISTS ix_guest_ticket_updated ON guest_tickets(updated DESC,id DESC); CREATE INDEX IF NOT EXISTS ix_guest_ticket_pc ON guest_tickets(pc,updated DESC);");
+        Database.Execute(c,t,"CREATE TABLE IF NOT EXISTS guest_ticket_owners(ticket TEXT PRIMARY KEY NOT NULL,actor TEXT NOT NULL,name TEXT NOT NULL);");
         Prune(c,t,DateTimeOffset.UtcNow);t.Commit();
     }
     internal static void Prune(SqliteConnection c,SqliteTransaction t,DateTimeOffset now){
         Database.Execute(c,t,"DELETE FROM guest_tickets WHERE NOT EXISTS(SELECT 1 FROM agents WHERE agents.id=guest_tickets.pc) OR (status='closed' AND updated<$cut)",("$cut",Database.Time(now.AddDays(-7))));
         Database.Execute(c,t,"DELETE FROM guest_tickets WHERE status='closed' AND id IN (SELECT id FROM guest_tickets WHERE status='closed' ORDER BY updated DESC,id DESC LIMIT -1 OFFSET 10000)");
+        Database.Execute(c,t,"DELETE FROM guest_ticket_owners WHERE NOT EXISTS(SELECT 1 FROM guest_tickets WHERE guest_tickets.id=guest_ticket_owners.ticket)");
     }
     static GuestTicketState Read(SqliteDataReader r)=>new(r.GetString(0),r.GetString(1),r.GetString(2),DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)),DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(4)));
     const string Columns="id,category,status,created,updated";
@@ -35,22 +40,38 @@ sealed class GuestTickets {
             Audit("guest ticket created "+row.Id);return Results.Ok(row);
         }
     }
-    IResult List(Store store,string? status){
+    internal IResult List(Store store,string? status,string? club=null){
         if(!string.IsNullOrEmpty(status)&&status is not ("new" or "accepted" or "closed"))return Results.BadRequest(new{error="Неизвестный статус."});
-        var stations=store.Views().ToDictionary(x=>x.Id,x=>x.Name);
-        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT t.id,t.category,t.status,t.created,t.updated,t.pc FROM guest_tickets t JOIN agents a ON a.id=t.pc WHERE ($status IS NULL OR t.status=$status) ORDER BY CASE t.status WHEN 'new' THEN 0 WHEN 'accepted' THEN 1 ELSE 2 END,t.updated DESC,t.id DESC LIMIT 500",("$status",string.IsNullOrEmpty(status)?null:status));
+        var stations=store.Views().Where(x=>club==null||string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)).ToDictionary(x=>x.Id,x=>x.Name);
+        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT t.id,t.category,t.status,t.created,t.updated,t.pc,o.name FROM guest_tickets t JOIN agents a ON a.id=t.pc LEFT JOIN guest_ticket_owners o ON o.ticket=t.id WHERE ($status IS NULL OR t.status=$status) ORDER BY CASE t.status WHEN 'new' THEN 0 WHEN 'accepted' THEN 1 ELSE 2 END,t.updated DESC,t.id DESC LIMIT 500",("$status",string.IsNullOrEmpty(status)?null:status));
         using var reader=cmd.ExecuteReader();var list=new List<AdminRow>();
-        while(reader.Read()){var pc=reader.GetString(5);if(stations.TryGetValue(pc,out var name))list.Add(new(pc,name,Read(reader)));}
+        while(reader.Read()){var pc=reader.GetString(5);if(stations.TryGetValue(pc,out var name))list.Add(new(pc,name,Read(reader),reader.IsDBNull(6)?null:reader.GetString(6)));}
         return Results.Ok(list);
     }
-    IResult Update(string id,Change req){
+    internal IResult Update(string id,Change req,Actor? actor=null,IReadOnlySet<string>? scope=null){
         if(!Guid.TryParseExact(id,"N",out _)||!req.Confirmed||!(req.Expected=="new"&&req.Status is "accepted" or "closed"||req.Expected=="accepted"&&req.Status=="closed"))return Results.BadRequest(new{error="Недопустимый переход статуса."});
         lock(gate){
             using var c=database.Open();using var t=c.BeginTransaction();
+            string pc;string? owner;
+            using(var lookup=Database.Command(c,t,"SELECT t.pc,o.actor FROM guest_tickets t JOIN agents a ON a.id=t.pc LEFT JOIN guest_ticket_owners o ON o.ticket=t.id WHERE t.id=$id",("$id",id)))using(var reader=lookup.ExecuteReader()){
+                if(!reader.Read())return Results.Conflict(new{error="Обращение уже изменено или удалено."});
+                pc=reader.GetString(0);owner=reader.IsDBNull(1)?null:reader.GetString(1);
+            }
+            if(scope!=null&&!scope.Contains(pc))return Results.NotFound();
+            if(!MayChange(owner,actor))return Results.Conflict(new{error="Обращение принял другой сотрудник. Обратитесь к администратору."});
             var n=Database.Execute(c,t,"UPDATE guest_tickets SET status=$next,updated=$at WHERE id=$id AND status=$expected AND EXISTS(SELECT 1 FROM agents WHERE agents.id=guest_tickets.pc)",("$next",req.Status),("$at",Database.Time(DateTimeOffset.UtcNow)),("$id",id),("$expected",req.Expected));
             if(n!=1)return Results.Conflict(new{error="Обращение уже изменено или удалено. Обновите список."});
-            t.Commit();Audit("guest ticket "+req.Status+" "+id);return Results.NoContent();
+            if(req.Status=="accepted"){
+                var assigned=actor??new Actor("web","Администратор веб-панели");
+                Database.Execute(c,t,"INSERT INTO guest_ticket_owners(ticket,actor,name) VALUES($id,$actor,$name) ON CONFLICT(ticket) DO NOTHING",("$id",id),("$actor",assigned.Key),("$name",assigned.Name));
+            }
+            t.Commit();Audit("guest ticket "+req.Status+" "+id+(actor==null?" via web":" via telegram"));return Results.NoContent();
         }
+    }
+    internal static void SelfTest(){
+        var a=new Actor("tg:one:1","A");var b=new Actor("tg:one:2","B");
+        if(!MayChange(null,a)||!MayChange(a.Key,a)||MayChange(a.Key,b)||!MayChange(a.Key,null)||CleanName("A\nB")!="AB")throw new InvalidOperationException("Guest ticket ownership failed");
+        Console.WriteLine("PASS: ticket ownership, web override, safe employee caption");
     }
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
         bool Authorized(HttpContext ctx,string id)=>store.Auth(id,bearer(ctx));
