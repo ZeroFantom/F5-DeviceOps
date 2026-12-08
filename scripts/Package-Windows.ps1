@@ -32,7 +32,7 @@ foreach ($part in $parts) {
         if ($actual -ne $version) { throw "Wrong version $part/$dll : $actual != $version" }
     }
 }
-foreach ($file in @('index.html','app.js','style.css','realtime.js','visuals.js','openapi.json','telegram-admin.js','telegram/index.html','telegram/mini.css','telegram/mini.js')) {
+foreach ($file in @('index.html','app.js','style.css','realtime.js','visuals.js','openapi.json','telegram-admin.js','telegram/index.html','telegram/mini.css','telegram/mini.js','guest-support.js','guest-scenarios.js','scenario-studio.css','scenario-studio.js','scenario-graph.js')) {
     if (-not (Test-Path (Join-Path $out "server/wwwroot/$file") -PathType Leaf)) { throw "Missing web asset: $file" }
 }
 if ((Get-Content (Join-Path $out 'server/wwwroot/openapi.json') -Raw | ConvertFrom-Json).info.version -ne $version) { throw 'OpenAPI version mismatch' }

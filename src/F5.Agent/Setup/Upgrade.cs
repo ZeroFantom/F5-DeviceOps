@@ -14,7 +14,7 @@ sealed partial class SetupForm {
     static string VersionAt(string path)=>AssemblyName.GetAssemblyName(Path.Combine(path,"F5.Shared.dll")).Version?.ToString(3)??throw new InvalidDataException("Версия не определена");
     static string BackupOf(UpgradePlan p)=>Path.Combine(Root,"migration-"+p.Id);
     static (string Name,string Live)[] UpgradeParts(UpgradePlan p)=>p.HasUpdater?[("service",Path.Combine(Root,"bin")),("agent",Agent),("updater",Path.Combine(UpdaterRoot,"bin"))]:[("service",Path.Combine(Root,"bin")),("agent",Agent)];
-    static bool SupportedPrevious(string v)=>v is "0.9.4" or "0.9.5" or "0.9.6" or "0.9.7" or "0.9.8" or "0.9.9" || v==ReleaseVersion.Current;
+    static bool SupportedPrevious(string v)=>v is "0.9.4" or "0.9.5" or "0.9.6" or "0.9.7" or "0.9.8" or "0.9.9" or "1.0.0" || v==ReleaseVersion.Current;
     static void CheckNoMigration(){if(File.Exists(MigrationMarker))throw new IOException("Есть незавершённый переход F5. Откройте восстановление прерванной миграции из установочного комплекта.");}
     static dynamic? ExistingTask(string name){dynamic folder=TaskFolder();foreach(dynamic t in folder.GetTasks(1))if(string.Equals((string)t.Name,name,StringComparison.OrdinalIgnoreCase))return t;return null;}
     static bool? TaskEnabled(string name){dynamic? t=ExistingTask(name);return t==null?null:(bool)t.Enabled;}
@@ -31,7 +31,7 @@ sealed partial class SetupForm {
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(!Directory.Exists(Root)||!Directory.Exists(Agent)||!File.Exists(Path.Combine(Root,"settings.json")))throw new IOException("Нужна существующая установка F5.");
         CheckTree(Root);CheckTree(Agent);CheckUpdaterIdle();
-        var previous=VersionAt(Path.Combine(Root,"bin"));if(!SupportedPrevious(previous)||VersionAt(Agent)!=previous||Version.Parse(previous)>Version.Parse(ReleaseVersion.Current))throw new IOException("Поддерживаются согласованные версии 0.9.4–0.9.9 и текущая версия; понижение не разрешено.");
+        var previous=VersionAt(Path.Combine(Root,"bin"));if(!SupportedPrevious(previous)||VersionAt(Agent)!=previous||Version.Parse(previous)>Version.Parse(ReleaseVersion.Current))throw new IOException("Поддерживаются согласованные версии 0.9.4–0.9.9, 1.0.0 и текущая версия; понижение не разрешено.");
         var hasUpdater=Directory.Exists(Path.Combine(UpdaterRoot,"bin"));var updaterEnabled=TaskEnabled(UpdaterTask);var workerEnabled=TaskEnabled(WorkerTask);
         if(updaterEnabled!=null&&!hasUpdater)throw new IOException("Обнаружен старый ненативный Updater. Сначала завершите переход на C# Updater.");
         if(hasUpdater&&(!File.Exists(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"))||!File.Exists(UpdaterVersion)||!File.Exists(Path.Combine(UpdaterRoot,"release-public.xml"))))throw new IOException("Неполная установка Updater; требуется диагностика.");
