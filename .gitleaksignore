@@ -1,0 +1,10 @@
+# Reviewed false positives, restricted to immutable historical commit + file + rule + line.
+# Environment variable names; no values assigned.
+e46987679694a95317b4c15aee11883531582e12:scripts/Test-WindowsUpdater.ps1:generic-api-key:18
+83dba0ee48484f69712032f62f6c6483dbb39bb7:scripts/Test-WindowsInstaller.ps1:generic-api-key:30
+# GuestModel adaptive self-tests: local Qwen model identifiers, not credentials.
+7c609defdcdb1058f4959cea6351ee2f5cfac31e:src/F5.Agent/GuestModel.cs:generic-api-key:127
+dc08127e6ccefb947790c2d563eb25a7806b33d5:src/F5.Agent/GuestModel.cs:generic-api-key:76
+dc08127e6ccefb947790c2d563eb25a7806b33d5:src/F5.Agent/GuestModel.cs:generic-api-key:77
+# Runtime-generated operation ID and dynamic authorization header, no literal credential.
+8e58ddc96ffd8a1894906dfa164c1396089ed169:src/F5.Server/wwwroot/app.js:generic-api-key:140
