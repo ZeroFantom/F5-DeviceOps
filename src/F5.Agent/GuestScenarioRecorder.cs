@@ -34,7 +34,7 @@ internal sealed class GuestScenarioRecorder : Window {
     }
     Button Action(string title,Func<Task> work){
         var b=new Button{Content=title,Padding=new Thickness(10,6)};
-        b.Click+=async(_,_)=>{if(busy||!GuestWindowExplorer.RecorderDesktop())return;busy=true;foreach(var a in actions)a.IsEnabled=false;try{await work();}catch(OperationCanceledException){Finish();status.Text="Запись остановлена.";}catch{Finish();status.Text="Действие не подтверждено; запись остановлена.";}finally{busy=false;foreach(var a in actions)a.IsEnabled=true;}};
+        b.Click+=async(_,_)=>{if(busy||!GuestWindowExplorer.RecorderDesktop())return;busy=true;foreach(var a in actions)a.IsEnabled=false;try{await work();}catch(GuestUiaIsolation.UncertainException e){Finish();status.Text=e.Message;}catch(OperationCanceledException){Finish();status.Text="Запись остановлена.";}catch{Finish();status.Text="Действие не подтверждено; запись остановлена.";}finally{busy=false;foreach(var a in actions)a.IsEnabled=true;}};
         actions.Add(b);return b;
     }
     void Finish(){run?.Cancel();run?.Dispose();run=null;target?.Dispose();target=null;snapshot=null;choices=[];candidates.ItemsSource=Array.Empty<string>();terminal=true;status.Text="Запись завершена. Подготовьте черновик. Системное окно закройте вручную.";}
@@ -45,7 +45,7 @@ internal sealed class GuestScenarioRecorder : Window {
         status.Text="Перейдите в открытое системное окно после нажатия «Исследовать окно».";return Task.CompletedTask;
     }
     bool Allowed(Process process,CancellationToken token){
-        if(token.IsCancellationRequested||clock==null||clock.Elapsed>=TimeSpan.FromMinutes(3))return false;
+        if(token.IsCancellationRequested||clock==null||clock.Elapsed>=TimeSpan.FromMinutes(3)||!GuestWindowExplorer.RecorderDesktop())return false;
         var reply=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatcher.UIThread.Post(()=>reply.TrySetResult(!terminal&&ReferenceEquals(target,process)&&(IsActive||GuestUiAutomation.ForegroundPid()==process.Id)));
         try{return reply.Task.WaitAsync(TimeSpan.FromSeconds(1),token).GetAwaiter().GetResult();}catch{return false;}
@@ -53,7 +53,7 @@ internal sealed class GuestScenarioRecorder : Window {
     async Task Inspect(){
         if(terminal||target==null||run==null){status.Text="Начните новую запись.";return;}
         var p=target;var ct=run.Token;status.Text="Вернитесь в системное окно в течение 8 секунд.";
-        snapshot=await Task.Run(()=>GuestWindowExplorer.Inspect(p,kind,()=>Allowed(p,ct),ct,recorder:true),ct);
+        snapshot=await Task.Run(()=>GuestUiaIsolation.InspectRecorder(p,kind,()=>Allowed(p,ct),ct),ct);
         choices=snapshot is {Complete:true} s?s.Items.Where(c=>GuestWindowExplorer.SignedChoice(new(c.Kind,c.Name),s)==c&&!c.Selected&&CanAppend(kind,steps,new(c.Kind,c.Name))).ToArray():[];
         candidates.ItemsSource=choices.Select(c=>c.Name+" · "+c.Kind).ToArray();status.Text=choices.Length==0?"Нет однозначных разрешённых действий.":"Выберите действие. Запись произойдёт только после успешного выполнения.";
     }
@@ -62,7 +62,7 @@ internal sealed class GuestScenarioRecorder : Window {
         var p=target;var ct=run.Token;var snap=snapshot;var item=choices[index];var step=new SignedGuestScenarios.Step(item.Kind,item.Name);
         if(!CanAppend(kind,steps,step))return;
         status.Text="Подтверждено администратором. Вернитесь в системное окно в течение 8 секунд.";
-        var result=await Task.Run(()=>GuestWindowExplorer.Invoke(p,snap,item,()=>Allowed(p,ct),ct,recorder:true),ct);
+        var result=await Task.Run(()=>GuestUiaIsolation.InvokeRecorder(p,snap,item,()=>Allowed(p,ct),ct),ct);
         snapshot=null;choices=[];candidates.ItemsSource=Array.Empty<string>();
         if(!result.Ok){Finish();status.Text="Шаг не записан: "+result.Message;return;}
         steps.Add(step);recorded.ItemsSource=steps.Select(s=>s.Kind+": "+s.Name).ToArray();preview.Text="";

@@ -3,7 +3,7 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 
-/// <summary>Одноразовый неповышенный исполнитель гостевых UIA-вызовов с внешним дедлайном.</summary>
+/// <summary>Одноразовый исполнитель UIA с внешним дедлайном и раздельными режимами гостя и административного Recorder.</summary>
 /// <remarks>Не принимает команды, пути к программам или произвольные селекторы. Родитель проверяет
 /// действующее согласие и политику при каждом запросе guard. Не повторяет вызов после отказа.</remarks>
 internal static class GuestUiaIsolation
@@ -19,6 +19,13 @@ internal static class GuestUiaIsolation
         SnapshotWire? Snapshot = null, GuestWindowExplorer.Candidate? Candidate = null);
     private sealed record Message(string Kind, SnapshotWire? Snapshot = null, GuestActionResult? Result = null);
     private sealed record Permit(bool Allowed);
+    private enum Mode { Guest, Recorder }
+
+    // Separate launch modes; Recorder never accepts the guest Select operation.
+    private static bool ModeAllowed(Mode mode, bool guestDesktop, bool recorderDesktop) =>
+        mode == Mode.Guest ? guestDesktop : recorderDesktop;
+    private static bool OperationAllowed(Mode mode, string operation) =>
+        operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message) : IOException(message);
 
     /// <summary>Сканирует окно в отдельном процессе. При неопределённом результате прерывает весь сценарий.</summary>
@@ -55,12 +62,36 @@ internal static class GuestUiaIsolation
         catch (UncertainException e) { return new(false, e.Message); }
     }
 
+    /// <summary>Исследование окна в отдельном административном процессе с уже имеющимися правами.</summary>
+    internal static async Task<GuestWindowExplorer.Snapshot?> InspectRecorder(Process target, string kind,
+        Func<bool> allowed, CancellationToken ct)
+    {
+        if (!GuestWindowExplorer.RecorderDesktop()) throw new UncertainException("UIA: требуется активный сеанс администратора.");
+        var result = await Exchange(new("inspect", target.Id, target.StartTime.ToUniversalTime().Ticks, kind),
+            allowed, ct, TimeSpan.FromSeconds(12), Mode.Recorder);
+        return result.Snapshot?.ToSnapshot();
+    }
+
+    /// <summary>Выполняет один выбранный администратором шаг; при неопределённости запись не продолжается.</summary>
+    internal static async Task<GuestActionResult> InvokeRecorder(Process target, GuestWindowExplorer.Snapshot snapshot,
+        GuestWindowExplorer.Candidate candidate, Func<bool> allowed, CancellationToken ct)
+    {
+        if (!GuestWindowExplorer.RecorderDesktop()) return new(false, "UIA: требуется активный сеанс администратора.");
+        try
+        {
+            var result = await Exchange(new("invoke", target.Id, target.StartTime.ToUniversalTime().Ticks,
+                snapshot.Kind, SnapshotWire.From(snapshot), candidate), allowed, ct, TimeSpan.FromSeconds(12), Mode.Recorder);
+            return result.Result ?? new(false, "UIA: результат шага неизвестен. Повторного нажатия не было.");
+        }
+        catch (UncertainException e) { return new(false, e.Message); }
+    }
+
     private static void Kill(Process process)
     {
         try { if (!process.HasExited) process.Kill(); } catch { }
     }
 
-    private static async Task<Message> Exchange(Request request, Func<bool> allowed, CancellationToken ct, TimeSpan budget)
+    private static async Task<Message> Exchange(Request request, Func<bool> allowed, CancellationToken ct, TimeSpan budget, Mode mode = Mode.Guest)
     {
         ct.ThrowIfCancellationRequested();
         if (budget <= TimeSpan.Zero) throw new UncertainException("UIA: бюджет времени исчерпан; сценарий остановлен.");
@@ -70,7 +101,7 @@ internal static class GuestUiaIsolation
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true
         };
-        info.ArgumentList.Add("--guest-uia-worker");
+        info.ArgumentList.Add(mode == Mode.Recorder ? "--recorder-uia-worker" : "--guest-uia-worker");
         using var owner = Process.GetCurrentProcess();
         info.ArgumentList.Add(owner.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
         info.ArgumentList.Add(owner.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -105,6 +136,7 @@ internal static class GuestUiaIsolation
                 return message;
             }
         }
+        catch (UncertainException) { throw; }
         catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
         {
             if (ct.IsCancellationRequested)
@@ -121,7 +153,7 @@ internal static class GuestUiaIsolation
     }
 
     /// <summary>Вход дочернего процесса. Только закрытый протокол родителя, одна операция за запуск.</summary>
-    internal static int Worker(string ownerId, string ownerStarted, string budget)
+    internal static int Worker(string ownerId, string ownerStarted, string budget, bool recorder = false)
     {
         if (!int.TryParse(ownerId, out var parentId) || !long.TryParse(ownerStarted, out var parentTicks) ||
             !int.TryParse(budget, out var ms) || ms is <1 or >12000) return 2;
@@ -157,19 +189,21 @@ internal static class GuestUiaIsolation
                 LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
                 return 0;
             }
-            if (!GuestUiAutomation.GuestDesktop() || !Guard()) return 4;
+            var mode = recorder ? Mode.Recorder : Mode.Guest;
+            if (!OperationAllowed(mode, request.Operation) ||
+                !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
             using var target = Process.GetProcessById(request.Pid);
             if (target.StartTime.ToUniversalTime().Ticks != request.Started || target.SessionId != self.SessionId) return 4;
             Message result;
             if (request.Operation == "inspect" && request.Kind is "sound" or "mouse" && request.Snapshot == null && request.Candidate == null)
             {
-                var snapshot = GuestWindowExplorer.Inspect(target, request.Kind, Guard, ct);
+                var snapshot = GuestWindowExplorer.Inspect(target, request.Kind, Guard, ct, recorder);
                 result = new("result", snapshot == null ? null : SnapshotWire.From(snapshot));
             }
             else if (request.Operation == "invoke" && request.Kind is "sound" or "mouse" &&
                 request.Snapshot is {} wire && request.Candidate is {} candidate && wire.Kind == request.Kind &&
                 wire.Pid == target.Id && wire.Items is {Length: <= 80})
-                result = new("result", Result: GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct));
+                result = new("result", Result: GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct, recorder));
             else if (request.Operation == "select" && request.Kind is GuestPlanner.Recording or GuestPlanner.Playback &&
                 request.Snapshot == null && request.Candidate == null)
                 result = new("result", Result: GuestUiAutomation.Select(target, request.Kind, Guard, ct));
@@ -183,6 +217,15 @@ internal static class GuestUiaIsolation
     /// <summary>Проверяет реальный IPC, жёсткий таймаут зависшего процесса, отказ и отмену без UIA.</summary>
     internal static async Task SelfTestAsync()
     {
+        if (ModeAllowed(Mode.Guest,false,true) || ModeAllowed(Mode.Recorder,true,false) ||
+            !ModeAllowed(Mode.Guest,true,false) || !ModeAllowed(Mode.Recorder,false,true) ||
+            !OperationAllowed(Mode.Recorder,"inspect") || !OperationAllowed(Mode.Recorder,"invoke") ||
+            OperationAllowed(Mode.Recorder,"select") || OperationAllowed(Mode.Guest,"execute"))
+            throw new InvalidOperationException("UIA mode isolation failed");
+        var recorderOk = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8), Mode.Recorder);
+        if (recorderOk.Result?.Ok != true) throw new InvalidOperationException("Recorder worker IPC failed");
+        try { await Exchange(new("test-hang", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(2), Mode.Recorder); throw new InvalidOperationException("Hanging recorder accepted"); }
+        catch (UncertainException) { }
         var ok = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8));
         if (ok.Result?.Ok != true) throw new InvalidOperationException("UIA worker IPC failed");
         var watch = Stopwatch.StartNew();
