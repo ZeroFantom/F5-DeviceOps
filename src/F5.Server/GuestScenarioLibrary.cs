@@ -11,6 +11,12 @@ sealed class GuestScenarioLibrary {
     internal sealed record Entry(SignedGuestScenarios.Envelope Envelope,string[] Agents,bool Revoked);
     internal sealed record Assignment(string[] AgentIds,bool Confirmed,string[]? Expected=null);
     internal sealed record Revocation(bool Confirmed);
+    internal sealed record DraftRequest(string Id,string Name,string Dialog,int Days,SignedGuestScenarios.Step[] Steps);
+    internal static SignedGuestScenarios.Draft? BuildDraft(DraftRequest req,DateTimeOffset now){
+        if(req.Days is <1 or >90)return null;
+        var draft=new SignedGuestScenarios.Draft(SignedGuestScenarios.Schema,req.Id,req.Name,req.Dialog,now,now.AddDays(req.Days),req.Steps);
+        return SignedGuestScenarios.Valid(draft)?draft:null;
+    }
     Entry[] entries;
     internal GuestScenarioLibrary(string root,string? trustedKeyPath=null){
         path=Path.Combine(root,"guest-scenario-library.json");
@@ -63,6 +69,14 @@ sealed class GuestScenarioLibrary {
             return entries.Where(e=>!e.Revoked&&e.Agents.Contains(id,StringComparer.Ordinal)&&SignedGuestScenarios.Verify(e.Envelope,key,now)).Select(e=>e.Envelope with{Scenario=e.Envelope.Scenario with{Steps=e.Envelope.Scenario.Steps.ToArray()}}).ToArray();}
     }
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
+        admin.MapGet("/guest-scenario-catalog",()=>Results.Ok(new{revision=GuestScenarioCatalog.Revision,maxSteps=GuestScenarioCatalog.MaxSteps,dialogs=GuestScenarioCatalog.List()}));
+        admin.MapPost("/guest-scenario-draft",(HttpContext ctx,DraftRequest req)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            var draft=BuildDraft(req,DateTimeOffset.UtcNow);
+            if(draft==null)return Results.BadRequest(new{error="Проверьте ID, название, окно, срок и порядок разрешённых шагов."});
+            lock(gate){if(entries.Any(e=>e.Envelope.Scenario.Id==draft.Id))return Results.Conflict(new{error="ID уже использован. Выберите новый."});}
+            return Results.Ok(draft);
+        });
         admin.MapGet("/guest-scenario-library",()=>Results.Ok(new{keyId=Fingerprint(),scenarios=View(DateTimeOffset.UtcNow),limit=Limit}));
         admin.MapPost("/guest-scenario-library",async Task<IResult>(HttpContext ctx)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
@@ -98,6 +112,9 @@ sealed class GuestScenarioLibrary {
             var draft=new SignedGuestScenarios.Draft(1,"sound-test","Проверка","sound",now.AddMinutes(-1),now.AddDays(1),[new("tab","Запись")]);
             var signed=SignedGuestScenarios.Sign(draft,rsa,now);var bytes=SignedGuestScenarios.Write(signed);
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest scenario library contract failed");}
+            var request=new DraftRequest("sound-draft","Черновик","sound",7,[new("tab","Запись"),new("button","Свойства")]);
+            Assert(BuildDraft(request,now) is {} generated&&generated.ExpiresAt==now.AddDays(7)&&generated.Steps.Length==2);
+            Assert(BuildDraft(request with{Days=91},now)==null&&BuildDraft(request with{Dialog="browser"},now)==null&&BuildDraft(request with{Steps=[new("button","Свойства"),new("tab","Запись")]},now)==null&&BuildDraft(request with{Steps=[new("tab","Запись"),new("tab","Запись")]},now)==null);
             var lib=new GuestScenarioLibrary(root);Assert(lib.Fingerprint()==null&&lib.ForAgent(a,now).Length==0);
             File.WriteAllText(key,pub);Assert(lib.Publish(bytes,now)&&!lib.Publish(bytes,now));Assert(lib.ForAgent(a,now).Length==0);
             Assert(lib.Assign(draft.Id,[a],now,[]));Assert(!lib.Assign(draft.Id,[b],now,[]));Assert(lib.ForAgent(a,now).Length==1&&lib.ForAgent(b,now).Length==0);

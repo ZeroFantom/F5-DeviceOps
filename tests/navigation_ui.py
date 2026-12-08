@@ -62,6 +62,12 @@ try:
                 if body['revision']!=data[k]['revision']:return route.fulfill(status=409,json={'error':'revision'})
                 data[k]={'revision':body['revision']+1,'groups':body['groups']}
                 return route.fulfill(json=data[k])
+            if k=='guest-scenario-catalog':
+                return route.fulfill(json={'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись','Воспроизведение'],'buttons':['Свойства']}]})
+            if k=='guest-scenario-draft' and route.request.method=='POST':
+                body=route.request.post_data_json
+                data['lastDraft']=body
+                return route.fulfill(json={'schema':1,'id':body['id'],'name':body['name'],'dialog':body['dialog'],'issuedAt':'2026-12-08T00:00:00Z','expiresAt':'2026-12-15T00:00:00Z','steps':body['steps']})
             if k=='guest-scenario-library' and route.request.method=='GET':
                 return route.fulfill(json=data['guest-scenario-library'])
             if k=='guest-scenario-library' and route.request.method=='POST':
@@ -199,6 +205,24 @@ try:
         page.locator('#guestScenarioPanel summary').click()
         page.locator('#guestScenarioRefresh').click()
         page.locator('#guestScenarioRows').get_by_text('Библиотека пока пуста.').wait_for()
+        page.locator('#guestDraftPanel summary').click()
+        page.locator('#guestDraftLoad').click()
+        page.locator('#guestDraftDialog').locator('option').first.wait_for(state='attached')
+        page.locator('#guestDraftId').fill('sound-draft')
+        page.locator('#guestDraftName').fill('Проверка записи')
+        page.locator('#guestDraftStep').select_option(label='Вкладка: Запись')
+        page.locator('#guestDraftAdd').click()
+        page.locator('#guestDraftStep').select_option(label='Кнопка: Свойства')
+        page.locator('#guestDraftAdd').click()
+        assert page.locator('#guestDraftAdd').is_disabled()
+        assert page.locator('#guestDraftSteps li').last.get_by_role('button',name='Вверх').is_disabled()
+        page.locator('#guestDraftValidate').click()
+        page.locator('#guestDraftPreview').get_by_text('sound-draft',exact=False).wait_for()
+        assert data['lastDraft']['steps']==[{'kind':'tab','name':'Запись'},{'kind':'button','name':'Свойства'}]
+        assert page.locator('#guestDraftDownload').is_enabled()
+        page.locator('#guestDraftName').fill('Другое название')
+        assert page.locator('#guestDraftDownload').is_disabled()
+        page.locator('#guestDraftPanel summary').click()
         envelope={'scenario':{'id':'test-sound','name':'Звук тест','dialog':'sound','expiresAt':now,'steps':[{'kind':'tab','name':'Запись'}]},'keyId':'a'*64,'signature':'fixture'}
         page.locator('#guestScenarioFile').set_input_files({'name':'test.json','mimeType':'application/json','buffer':json.dumps(envelope).encode()})
         page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioPublish').click()
