@@ -5,7 +5,7 @@ using System.Text;
 using F5.Shared;
 namespace F5.AgentInternal;
 
-internal sealed record GuestProfile(string Name,int Context,int Output,int Fragments,int Ttl,int MinimumRamMiB,int StopRamMiB,int QuestionChars,bool Gaming,string Model="qwen2.5-1.5b-instruct",int Input=0) {
+internal sealed record GuestProfile(string Name,int Context,int Output,int Fragments,int Ttl,int MinimumRamMiB,int StopRamMiB,int QuestionChars,bool Gaming,string Model="qwen2.5-1.5b-instruct",int Input=0,string? LoadKey=null) {
     internal static readonly GuestProfile Game=new("Gaming",2048,128,2,30,5120,3584,240,true);
     internal static readonly GuestProfile Desktop=new("Desktop",4096,384,6,90,4096,2560,500,false);
     internal static GuestProfile Select(bool game,AiResourceProfile? policy=null){
@@ -39,7 +39,7 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
         Assert(Game.Fit("sys","question",[new string('я',3000)]).Length==0);
         Assert(Select(false,AiResourceProfiles.Enhanced).Model==AiResourceProfiles.Enhanced.Model&&Select(false,AiResourceProfiles.Enhanced).Context==8192&&Select(true,AiResourceProfiles.Enhanced)==Game);
         Assert(Select(false,AiResourceProfiles.Economy).Output==128&&Select(false,AiResourceProfiles.Economy with{Context=99999})==Desktop);
-        GuestPrompt.SelfTest();GuestMcp.SelfTest().GetAwaiter().GetResult();
+        GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");
         Console.WriteLine("PASS: guest profile switching, RAM/VRAM thresholds, output and context budget");return 0;
     }

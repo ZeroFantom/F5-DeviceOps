@@ -47,16 +47,36 @@ internal sealed class GuestModel {
         _=>false};
     async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
         if(profile.Model==Name)return profile;
-        if(GuestResources.GameRunning()||GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<10240||Cli()==null){status("Повышенный профиль недоступен · стандартный");return GuestProfile.Desktop;}
-        try{var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using var json=JsonDocument.Parse(list);if(HasModel(json.RootElement,profile.Model))return profile;}
+        if(GuestResources.GameRunning())return GuestProfile.Game;
+        // Do not count this model’s own VRAM allocation as a new allocation on every question.
+        if(loadedProfile is {} existing&&existing.Model==profile.Model&&existing.Context==profile.Context&&!profile.MustStop(GuestResources.FreeRamMiB())&&await Loaded(ct))return existing;
+        if(GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<10240||Cli()==null){status("Повышенный профиль недоступен · стандартный");return GuestProfile.Desktop;}
+        try{var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using var json=JsonDocument.Parse(list);var key=FindEnhancedKey(json.RootElement);if(key!=null)return profile with{LoadKey=key};}
         catch(OperationCanceledException){throw;}catch{}
         status("Повышенная модель не подготовлена · стандартный профиль");return GuestProfile.Desktop;
     }
-    static bool HasModel(JsonElement e,string name)=>e.ValueKind switch{
-        JsonValueKind.String=>e.GetString() is {} s&&s.Contains(name,StringComparison.OrdinalIgnoreCase)&&s.Contains("q4_k_m",StringComparison.OrdinalIgnoreCase),
-        JsonValueKind.Array=>e.EnumerateArray().Any(x=>HasModel(x,name)),
-        JsonValueKind.Object=>e.EnumerateObject().Any(x=>HasModel(x.Value,name)),
-        _=>false};
+    // Select only the exact quantized model from lms ls, never a partial name or arbitrary path.
+    internal static string? FindEnhancedKey(JsonElement root){
+        if(root.ValueKind!=JsonValueKind.Array)return null;
+        var keys=new List<string>();
+        foreach(var e in root.EnumerateArray()){
+            if(e.ValueKind!=JsonValueKind.Object||!e.TryGetProperty("modelKey",out var key)||key.ValueKind!=JsonValueKind.String||!e.TryGetProperty("path",out var path)||path.ValueKind!=JsonValueKind.String)continue;
+            var k=key.GetString();var p=path.GetString()??"";
+            if(k is null||!(k.Equals("qwen2.5-7b-instruct@q4_k_m",StringComparison.OrdinalIgnoreCase)||k.Equals("qwen2.5-7b-instruct",StringComparison.OrdinalIgnoreCase)))continue;
+            if(!Regex.IsMatch(p,@"(?:^|[/\\])Qwen2\.5-7B-Instruct-Q4_K_M(?:-00001-of-0000[2-9])?\.gguf$",RegexOptions.IgnoreCase))continue;
+            keys.Add(k);
+        }
+        // A base key with any other quantization is ambiguous; reject it instead of letting CLI prompt.
+        if(keys.Count!=1)return null;
+        if(root.EnumerateArray().Count(e=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty("modelKey",out var key)&&key.ValueKind==JsonValueKind.String&&string.Equals(key.GetString(),keys[0],StringComparison.OrdinalIgnoreCase))!=1)return null;
+        return keys[0];
+    }
+    internal static void AdaptiveSelfTest(){
+        using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
+        using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
+        using var ambiguous=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q4_k_m.gguf"},{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q8_0.gguf"}]""");
+        if(FindEnhancedKey(sample.RootElement)!="qwen2.5-7b-instruct@q4_k_m"||FindEnhancedKey(wrong.RootElement)!=null||FindEnhancedKey(ambiguous.RootElement)!=null)throw new Exception("Adaptive model selection failed");
+    }
     public async Task Resume(GuestProfile profile,Action<string> status,CancellationToken ct)=>await ResumeCore(await Resolve(profile,status,ct),status,ct);
     async Task ResumeCore(GuestProfile profile,Action<string> status,CancellationToken ct){
         if(profile.Gaming&&!prepared)throw new IOException("Подготовка модели доступна только после выхода из игры.");
@@ -72,7 +92,7 @@ internal sealed class GuestModel {
                 if(profile.Model!=Name&&(GuestResources.GameRunning()||freeVram<10240))throw new IOException("Повышенный профиль больше не безопасен; повторите запрос.");
                 var gpu=profile.Gaming?"off":profile.Gpu(freeVram);
                 ct.ThrowIfCancellationRequested();mayBeLoaded=true;
-                await Lms(["load",profile.Model==Name?Name:profile.Model+"-q4_k_m","--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);
+                await Lms(["load",profile.Model==Name?Name:profile.LoadKey??throw new InvalidOperationException("Не подтверждён локальный ключ модели"),"--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);
                 loadedProfile=profile;
             }else mayBeLoaded=true;
             if(!await Loaded(ct))throw new IOException("LM Studio не подтвердила загрузку модели.");

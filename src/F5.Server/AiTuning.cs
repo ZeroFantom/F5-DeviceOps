@@ -33,20 +33,23 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         var next=old with{Automatic=req.Automatic??old.Automatic,Profile=req.Expected!=null?rec.Profile!:old.Profile,ReviewedAt=req.Expected!=null?DateTimeOffset.UtcNow:old.ReviewedAt};
         Database.Put(c,t,"settings",Key(pc.Id),Database.Json(next));t.Commit();return new(next,rec);
     }
+    internal static bool Due(AiTuningState state,DateTimeOffset now)=>state.Automatic&&(state.ReviewedAt==null||now-state.ReviewedAt>=TimeSpan.FromHours(72));
     internal bool Review(AgentView pc){
         var now=DateTimeOffset.UtcNow;var existing=Read(pc.Id);
-        if(!existing.Automatic||existing.ReviewedAt is {} last&&now-last<TimeSpan.FromHours(72))return false;
+        if(!Due(existing,now))return false;
         var rec=Recommend(hardware.Read(pc.Id),pc.ServiceOnline,now);if(rec.Profile==null)return false;
         using var c=database.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",pc.Id)))if(check.ExecuteScalar()==null)return false;
         var state=EquipmentHistory.Read<AiTuningState>(c,t,Key(pc.Id))??Default();
-        if(!state.Automatic||state.ReviewedAt is {} previous&&now-previous<TimeSpan.FromHours(72))return false;
+        if(!Due(state,now))return false;
         Database.Put(c,t,"settings",Key(pc.Id),Database.Json(state with{Profile=rec.Profile,ReviewedAt=now}));t.Commit();return true;
     }
     internal static void SelfTest(){
         var now=DateTimeOffset.UtcNow;var sample=new HardwareSample("CPU",10,null,32L*1073741824,20L*1073741824,"board",null,null,[new("GPU","driver",null,50,10,1024,16384)],[],[],[]);
         var points=Enumerable.Range(0,480).Select(i=>new HardwarePoint(now.AddMinutes(-i),10,null,30,10,50)).ToArray();
         var view=new HardwareView(new(now,sample),points);
+        var state=new AiTuningState(AiResourceProfiles.Standard,true,now);
+        if(Due(state,now.AddHours(71))||!Due(state,now.AddHours(72))||Due(state with{Automatic=false},now.AddDays(10)))throw new Exception("Adaptive AI review schedule failed");
         if(Recommend(view,true,now).Profile!=AiResourceProfiles.Enhanced||Recommend(view with{History=[]},true,now).Profile!=null||Recommend(view,false,now).Profile!=null||Recommend(view with{Latest=new(now,sample with{CpuLoad=95})},true,now).Profile!=AiResourceProfiles.Economy)throw new Exception("Adaptive AI profile policy failed");
     }
 }
