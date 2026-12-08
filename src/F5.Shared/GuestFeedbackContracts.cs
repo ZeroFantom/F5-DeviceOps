@@ -26,7 +26,7 @@ public static class GuestBonusCalculator {
         return new(true,result,$"Расчёт: {amount.Value:0.##} × {r.Value:0.##}% = {result:0.##} бонусов. Источник: {r.Source}. Это оценка; фактическое округление и начисление проверяет администратор.");
     }
     public static bool IsQuestion(string q)=>q.Contains("бонус",StringComparison.OrdinalIgnoreCase)||q.Contains("кешб",StringComparison.OrdinalIgnoreCase)||q.Contains("кэшб",StringComparison.OrdinalIgnoreCase)||q.Contains("компенсац",StringComparison.OrdinalIgnoreCase)||q.Contains("возврат",StringComparison.OrdinalIgnoreCase)||q.Contains("лояльност",StringComparison.OrdinalIgnoreCase)||q.Contains("статус гостя",StringComparison.OrdinalIgnoreCase)||q.Contains("тариф",StringComparison.OrdinalIgnoreCase);
-    public const string Help="Бонусы: Золото; возврат; 150; 120; 100; 58 (рубли, бонусы, тариф за час, минуты). Бонусы: Золото; сессия; 500; 60 (рубли, минуты, без бонусов). Бонусы: Золото; квартал; 280; конец. Бонусы: Золото; день рождения. Бонусы: лояльность. Тарифы: Выхино; Premium; будни. Не указывайте личные данные.";
+    public const string Help="Бонусы: Золото; возврат; 150; 120; 100; 58 (рубли, бонусы, тариф за час, минуты). Бонусы: Золото; сессия; 500; 60 (рубли, минуты, без бонусов). Бонусы: Золото; квартал; 280; конец. Бонусы: Золото; оплата; 550; 1000; полная (стоимость сессии, баланс бонусов, тип регистрации). Бонусы: Золото; день рождения. Бонусы: лояльность. Тарифы: Выхино; Premium; будни. Не указывайте личные данные.";
     public static GuestBonusRequest? Parse(string q){
         if(q.Length>240)return null;
         if(q.StartsWith("Тарифы:",StringComparison.OrdinalIgnoreCase)){var parts=q[7..].Split(';',StringSplitOptions.TrimEntries);return parts.Length==3?new("","tariff",Club:parts[0],Zone:parts[1],DayType:parts[2]):null;}
@@ -35,6 +35,7 @@ public static class GuestBonusCalculator {
         bool Dec(string s,out decimal d)=>decimal.TryParse(s.Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out d);
         bool Int(string s,out int i)=>int.TryParse(s,NumberStyles.None,CultureInfo.InvariantCulture,out i);
         var mode=p[1].ToLowerInvariant();
+        if(mode=="оплата"&&p.Length==5&&Dec(p[2],out var total)&&Dec(p[3],out var balance)&&(p[4] is "полная" or "неполная"))return new(p[0],"payment",Amount:total,PaidBonuses:balance,FullRegistration:p[4]=="полная");
         if(mode=="возврат"&&p.Length==6&&Dec(p[2],out var rub)&&Dec(p[3],out var bonus)&&Dec(p[4],out var hourly)&&Int(p[5],out var mins))return new(p[0],"refund",HourlyRate:hourly,Minutes:mins,PaidRubles:rub,PaidBonuses:bonus);
         if(mode=="квартал"&&p.Length==4&&Int(p[2],out var hours)&&(p[3] is "конец" or "сейчас"))return new(p[0],"quarter",QuarterHours:hours,QuarterEnd:p[3]=="конец");
         if(mode=="регистрация"&&p.Length==2)return new(p[0],"registration");

@@ -14,10 +14,18 @@ public static class F5Loyalty {
     static decimal Round(decimal x)=>decimal.Round(x,0,MidpointRounding.AwayFromZero);
     static GuestBonusResult No(string s)=>new(false,null,s);
     static string F(decimal n)=>n.ToString("0.##",CultureInfo.GetCultureInfo("ru-RU"));
+    public const decimal MaxBonusShare=0.5m;
+    // Quote a prospective payment. Do not reject or alter historical transactions.
+    public static decimal MaxBonusPayment(decimal total,decimal balance,bool registered)=>registered?Math.Min(balance,decimal.Floor(total*MaxBonusShare*100m)/100m):0m;
     public static GuestBonusResult Calculate(GuestBonusRequest q){
+        if(q.Kind=="payment"){
+            if(q.Amount is not {} total||total<=0||total>10000000||q.PaidBonuses is not {} balance||balance<0||balance>10000000||q.FullRegistration==null)return No("Укажите стоимость сессии, доступный баланс бонусов и тип регистрации.");
+            var max=MaxBonusPayment(total,balance,q.FullRegistration==true);
+            return new(true,null,"Стоимость сессии: "+F(total)+" ₽. Максимальная оплата бонусами: "+F(max)+". Минимальная оплата рублями: "+F(total-max)+" ₽. Лимит — 50% стоимости всей сессии, с учётом доступного баланса; без полной регистрации бонусы недоступны. Это расчёт, не списание.");
+        }
         var tier=Find(q.Status);
         if(q.Kind=="registration"||q.Kind=="birthday")return new(true,500,"500 бонусов; использовать можно после полной регистрации. Это условия программы, не подтверждение начисления на аккаунт.");
-        if(q.Kind=="loyalty")return new(true,null,"Стандарт 2% (от 0 ч), Бронза 4% (от 100 ч), Серебро 6% (от 200 ч), Золото 8% (от 300 ч), Платина 10% (от 400 ч). Часы за календарный квартал; на его границе статус может снизиться не более чем на один уровень. Бонусами оплачивается до 50% пакета. Скидка мобильного бронирования по официальному сайту: 20%; проверьте условия и итоговую стоимость перед покупкой: https://f5center.com/appF5. Для возврата укажите реально оплаченные суммы и фактическую почасовую стоимость.");
+        if(q.Kind=="loyalty")return new(true,null,"Стандарт 2% (от 0 ч), Бронза 4% (от 100 ч), Серебро 6% (от 200 ч), Золото 8% (от 300 ч), Платина 10% (от 400 ч). Часы за календарный квартал; на его границе статус может снизиться не более чем на один уровень. Бонусами оплачивается до 50% стоимости сессии, в том числе при покупке пакета; использовать бонусы можно только после полной регистрации. Скидка мобильного бронирования по официальному сайту: 20%; проверьте условия и итоговую стоимость перед покупкой: https://f5center.com/appF5. Для возврата укажите реально оплаченные суммы и фактическую почасовую стоимость.");
         if(q.Kind=="quarter"){
             if(q.QuarterHours is not {} hours||Quarter(q.Status,hours,q.QuarterEnd==true) is not {} next)return No("Укажите текущий статус и часы за квартал.");
             return new(true,null,"Расчётный статус: "+next.Name+" ("+next.Percent+"%). "+(q.QuarterEnd==true?"На границе квартала.":"До конца квартала по указанным часам.")+" Фактический статус проверьте в личном кабинете.");
@@ -28,6 +36,7 @@ public static class F5Loyalty {
             var refundRub=rub-spentRub;var refundBonus=bonus-spentBonus;var possible=Round(spentRub*tier.Percent/100m);
             var cashback=bonus>0&&spentRub>0?(decimal?)null:bonus>0?0:possible;
             var msg="Стоимость использованного времени: "+F(used)+"; потрачено рублей: "+F(spentRub)+"; возврат на баланс: около "+F(Round(refundRub))+" ₽ и "+F(Round(refundBonus))+" бонусов. ";
+            if(bonus>(rub+bonus)*MaxBonusShare)msg+="Исходная оплата превышает лимит 50% бонусами; проверьте лог. ";
             msg+=cashback==null?"Кэшбэк при смешанной оплате требует уточнения: 0 либо около "+F(possible)+" бонусов.":"Расчётный кэшбэк: "+F(cashback.Value)+" бонусов (при соблюдении условий начисления и минимальной длительности).";
             return new(true,cashback,msg+" Округление до целых предварительное; сверить с логом LANGAME.",Round(refundRub),Round(refundBonus),cashback==null);
         }
@@ -46,6 +55,11 @@ public static class F5Loyalty {
     public static void SelfTest(){
         void Assert(bool b){if(!b)throw new InvalidOperationException("F5 loyalty contract failed");}
         Assert(Tiers().Select(t=>t.Percent).SequenceEqual(new[]{2,4,6,8,10}));
+        Assert(MaxBonusPayment(550,1000,true)==275&&MaxBonusPayment(550,100,true)==100&&MaxBonusPayment(550,1000,false)==0);
+        Assert(MaxBonusPayment(101.01m,1000,true)==50.50m);
+        Assert(Calculate(new("Золото","payment",Amount:550,PaidBonuses:1000,FullRegistration:true)).Available);
+        Assert(!Calculate(new("Золото","payment",Amount:550,PaidBonuses:1000)).Available);
+        Assert(Calculate(new("Золото","refund",HourlyRate:100,Minutes:60,PaidRubles:100,PaidBonuses:200)).Message.Contains("превышает лимит"));
         Assert(Quarter("Золото",20,true)?.Name=="Серебро"&&Quarter("Золото",20,false)?.Name=="Золото"&&Quarter("Бронза",400,false)?.Name=="Платина");
         Assert(NextQuarter(new DateOnly(2026,12,8))==new DateOnly(2027,1,1));
         var x=Calculate(new("Золото","refund",HourlyRate:100,Minutes:58,PaidRubles:150,PaidBonuses:120));
