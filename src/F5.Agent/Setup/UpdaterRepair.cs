@@ -55,7 +55,7 @@ sealed partial class SetupForm {
         WriteMigration(UpdaterRepairMarker,plan);
         try{SetTask(UpdaterTask,false);CheckUpdaterIdle();CheckUpdaterHash(live,previous,plan.PreviousHash);
             DirectorySwap.Apply(live,stage,Path.Combine(dir,"backup"));CheckUpdaterHash(live,target,plan.TargetHash);await TestUpdater(live);
-            File.Delete(UpdaterRepairMarker);SetTask(UpdaterTask,enabled);Say("Updater заменён; самотест пройден. Прежние файлы: "+dir);
+            SetTask(UpdaterTask,enabled);File.Delete(UpdaterRepairMarker);Say("Updater заменён; самотест пройден. Прежние файлы: "+dir);
         }catch{Say("Замена не подтверждена. Используйте восстановление Updater; задача приостановлена, если журнал сохранён.");throw;}
     }
     async Task RecoverUpdaterRepair(){
@@ -66,6 +66,6 @@ sealed partial class SetupForm {
         var live=Path.Combine(UpdaterRoot,"bin");var old=Path.Combine(dir,"backup");
         CheckUpdaterHash(Directory.Exists(old)?old:live,plan.Previous,plan.PreviousHash);
         DirectorySwap.Restore(live,old,Path.Combine(dir,"failed"));CheckUpdaterHash(live,plan.Previous,plan.PreviousHash);await TestUpdater(live);
-        File.Delete(UpdaterRepairMarker);SetTask(UpdaterTask,plan.Enabled);Say("Предыдущий Updater восстановлен.");
+        SetTask(UpdaterTask,plan.Enabled);File.Delete(UpdaterRepairMarker);Say("Предыдущий Updater восстановлен.");
     }
 }

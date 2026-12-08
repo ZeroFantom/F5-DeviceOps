@@ -17,7 +17,7 @@ internal static class ServerDataSafety {
         CheckLink(source);
         foreach(var file in Directory.EnumerateFiles(source)){
             CheckLink(file);var name=Path.GetFileName(file);
-            if(top&&new[]{LockName,"deviceops.sqlite3","deviceops.sqlite3-wal","deviceops.sqlite3-shm","deviceops.sqlite3-journal"}.Contains(name,StringComparer.OrdinalIgnoreCase))continue;
+            if(top&&new[]{LockName,".backup-complete.json","deviceops.sqlite3","deviceops.sqlite3-wal","deviceops.sqlite3-shm","deviceops.sqlite3-journal"}.Contains(name,StringComparer.OrdinalIgnoreCase))continue;
             File.Copy(file,Path.Combine(target,name),false);
         }
         foreach(var dir in Directory.EnumerateDirectories(source)){
