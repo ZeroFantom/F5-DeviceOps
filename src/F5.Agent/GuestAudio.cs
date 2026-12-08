@@ -45,15 +45,73 @@ internal static class GuestAudio {
         }catch(OperationCanceledException){throw;}catch{return new(false,"Не удалось подтвердить состояние аудиоустройства. Обратитесь к администратору.");}
     }
 
+    internal record DeviceInfo(string Id,string Name,bool Default);
+    static string SafeName(string? name,int index){
+        var clean=new string((name??"").Where(c=>!char.IsControl(c)&&!char.IsSurrogate(c)&&char.GetUnicodeCategory(c)!=UnicodeCategory.Format).Take(100).ToArray()).Trim();
+        return clean.Length==0?"Устройство "+index:clean;
+    }
+    static string FormatDevices(DeviceInfo[] devices){
+        return devices.Length==0?"нет активных устройств":string.Join("; ",devices.Take(16).Select((d,i)=>SafeName(d.Name,i+1)+(d.Default?" (по умолчанию)":"")));
+    }
+    static string DeviceName(IDevice device,int index){
+        IPropertyStore? store=null;PropVariant value=default;
+        try{
+            Check(device.OpenPropertyStore(0,out var raw));store=raw;
+            var key=new PropertyKey{Format=new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"),Id=14};
+            Check(store.GetValue(ref key,out value));
+            return SafeName(value.Type==31?Marshal.PtrToStringUni(value.Pointer):null,index);
+        }catch{return SafeName(null,index);}finally{PropVariantClear(ref value);Release(store);}
+    }
+    static DeviceInfo[] Devices(bool capture,Func<bool> allowed,CancellationToken ct){
+        IDeviceEnumerator? en=null;IDeviceCollection? list=null;IDevice? def=null;
+        try{
+            en=(IDeviceEnumerator)(Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"),true)!)??throw new InvalidOperationException());
+            string? defaultId=null;
+            int hr=en.GetDefaultAudioEndpoint(capture?1:0,capture?2:0,out var endpoint);
+            if(hr>=0){def=endpoint;Check(def.GetId(out var id));defaultId=id;}
+            else if((uint)hr!=0x80070490)Check(hr);
+            Check(en.EnumAudioEndpoints(capture?1:0,1,out var items));list=items;Check(list.GetCount(out uint count));
+            var result=new List<DeviceInfo>();
+            for(uint i=0;i<Math.Min(count,16u);i++){
+                if(!Allowed(allowed,ct))throw new OperationCanceledException();
+                IDevice? item=null;try{Check(list.Item(i,out var current));item=current;Check(item.GetId(out var id));result.Add(new(id,DeviceName(item,(int)i+1),id==defaultId));}finally{Release(item);}
+            }
+            return result.ToArray();
+        }finally{Release(def);Release(list);Release(en);}
+    }
+    internal static GuestActionResult Inventory(GuestAction action,Func<bool> allowed,CancellationToken ct){
+        bool Guard()=>allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+        try{
+            if(action.Name!=GuestPlanner.AudioDevices||action.Value!=null||!Allowed(Guard,ct))return new(false,GuestMcp.Denied);
+            var render=Devices(false,Guard,ct);var capture=Devices(true,Guard,ct);
+            if(!Allowed(Guard,ct))return new(false,GuestMcp.Denied);
+            return new(true,"Вывод: "+FormatDevices(render)+". Запись: "+FormatDevices(capture)+". Показано до 16 активных устройств каждого типа. Устройство не изменено; для выбора попросите открыть вкладку вывода или записи.");
+        }catch(OperationCanceledException){throw;}catch{return new(false,"Не удалось получить список аудиоустройств.");}
+    }
+    [StructLayout(LayoutKind.Sequential)]struct PropertyKey{public Guid Format;public uint Id;}
+    // PROPVARIANT has a 16-byte union on x64; reserve full native size on both supported architectures.
+    [StructLayout(LayoutKind.Explicit,Size=24)]struct PropVariant{[FieldOffset(0)]public ushort Type;[FieldOffset(8)]public IntPtr Pointer;}
+    [DllImport("ole32.dll")]static extern int PropVariantClear(ref PropVariant value);
+    [ComImport,Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore{
+        [PreserveSig]int GetCount(out uint count);
+        [PreserveSig]int GetAt(uint index,out PropertyKey key);
+        [PreserveSig]int GetValue(ref PropertyKey key,out PropVariant value);
+    }
+    [ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-C0A3BDAECF7C"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDeviceCollection{
+        [PreserveSig]int GetCount(out uint count);
+        [PreserveSig]int Item(uint index,[MarshalAs(UnmanagedType.Interface)]out IDevice device);
+    }
     [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDeviceEnumerator {
-        [PreserveSig] int EnumAudioEndpoints(int flow,uint mask,out IntPtr collection);
+        [PreserveSig] int EnumAudioEndpoints(int flow,uint mask,[MarshalAs(UnmanagedType.Interface)]out IDeviceCollection collection);
         [PreserveSig] int GetDefaultAudioEndpoint(int flow,int role,[MarshalAs(UnmanagedType.Interface)] out IDevice device);
     }
     [ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDevice {
         [PreserveSig] int Activate(ref Guid iid,uint clsctx,IntPtr activation,[MarshalAs(UnmanagedType.IUnknown)] out object result);
-        [PreserveSig] int OpenPropertyStore(uint access,out IntPtr store);
+        [PreserveSig] int OpenPropertyStore(uint access,[MarshalAs(UnmanagedType.Interface)]out IPropertyStore store);
         [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
     }
     [ComImport,Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -104,7 +162,7 @@ internal static class GuestAudio {
     }
     internal static void SelfTest(){
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest audio contract failed");}
-        var up=new GuestAction(GuestPlanner.VolumeUp,null,""),down=new GuestAction(GuestPlanner.VolumeDown,null,""),set=new GuestAction(GuestPlanner.VolumeSet,"35",""),read=new GuestAction(GuestPlanner.AudioCheck,null,"");
+        GuestAction up=new(GuestPlanner.VolumeUp,null,""),down=new(GuestPlanner.VolumeDown,null,""),set=new(GuestPlanner.VolumeSet,"35",""),read=new(GuestPlanner.AudioCheck,null,"");
         Assert(Target(up,75)==80&&Target(up,95)==95&&Target(down,5)==0&&Target(set,60)==35);
         Assert(Target(set with{Value="101"},60)==null&&Target(set with{Value="-1"},60)==null);
         var state=new State("render",60,true);int writes=0,opens=0;
@@ -117,6 +175,8 @@ internal static class GuestAudio {
         Assert(!Execute(up,()=>true,Changed,CancellationToken.None).Ok);
         IEndpoint Unconfirmed(bool capture)=>new Fake(()=>state,_=>writes++);
         Assert(!Execute(up,()=>true,Unconfirmed,CancellationToken.None).Ok&&writes==2);
-        Console.WriteLine("PASS: guest audio bounded output volume, no capture writes, no retry, consent, endpoint changes and readback");
+        Assert(FormatDevices([new("hidden-id","Headphones",true),new("another","Mic\n",false)])=="Headphones (по умолчанию); Mic");
+        Assert(!FormatDevices([new("hidden-id","",false)]).Contains("hidden-id")&&FormatDevices([])=="нет активных устройств");
+        Console.WriteLine("PASS: guest audio bounded output volume, no capture writes, no retry, consent, endpoint changes, readback and safe device display");
     }
 }

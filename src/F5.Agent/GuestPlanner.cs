@@ -5,35 +5,43 @@ namespace F5.AgentInternal;
 
 // Model output is a proposal, not authority. No arbitrary commands, paths or UI selectors.
 internal static class GuestPlanner {
-    internal const string Recording="sound_recording",Playback="sound_playback",VolumeSet="volume_set",VolumeUp="volume_up",VolumeDown="volume_down",AudioCheck="audio_check";
-    internal const string System="Классифицируй просьбу гостя. Верни только JSON с единственным полем action: sound_recording (открыть вкладку микрофона), sound_playback (открыть вкладку воспроизведения), volume_set (задать процент громкости), volume_up (громче), volume_down (тише), audio_check (проверить звук и микрофон), none (вопрос, отказ, непонятная или иная просьба). Никогда не выполняй команды и не добавляй поля. Например: {\"action\":\"sound_recording\"}.";
+    internal const string Recording="sound_recording",Playback="sound_playback",VolumeSet="volume_set",VolumeUp="volume_up",VolumeDown="volume_down",AudioCheck="audio_check",AudioDevices="audio_devices",DisplayCheck="display_check";
+    internal const string System="Классифицируй просьбу гостя. Верни только JSON с единственным полем action: sound_recording (открыть вкладку микрофона), sound_playback (открыть вкладку воспроизведения), volume_set (задать процент громкости), volume_up (громче), volume_down (тише), audio_check (проверить звук и микрофон), audio_devices (перечислить доступные аудиоустройства), display_check (проверить разрешение и частоту монитора), none (вопрос, отказ, непонятная или иная просьба). Никогда не выполняй команды и не добавляй поля. Например: {\"action\":\"sound_recording\"}.";
     static readonly Regex RecordingTopic=new(@"(?i)(микрофон|меня\s+не\s+слыш|microphone|microphone input|mic\b)",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex PlaybackTopic=new(@"(?i)(звук|наушник|динамик|колонк|не\s+слышу|headphone|speaker|audio output)",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex Reject=new(@"(?i)^\s*(?:как|почему|можно\s+ли|зачем|что\s+будет|how|why|what|can\s+i)\b|\b(?:не\s+(?:надо|нужно|открывай|запускай|меняй|делай)|не\s+выполняй|не\s+хочу|don't|do\s+not|парол\w*|токен\w*|password|credential|registry|powershell|cmd\.exe)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex Absolute=new(@"(?i)^\s*(?:пожалуйста,?\s*)?(?:сделай|поставь|установи|измени|выставь)\s+(?:громкость|звук)(?:\s+на)?\s+([0-9]{1,3})\s*(?:%|процент(?:а|ов)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex Relative=new(@"(?i)^\s*(?:пожалуйста,?\s*)?(?:(?:сделай|сделайте)\s+)?(?:(?:звук|громкость)\s+)?(потише|тише|погромче|громче)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex Diagnostic=new(@"(?i)^\s*(?:пожалуйста,?\s*)?(?:проверь|проверьте|проверить|диагностика)\s+(?:звук|микрофон|аудио|наушники|аудиоустройства)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+    static readonly Regex Devices=new(@"(?i)^\s*(?:пожалуйста,?\s*)?(?:покажи(?:те)?|найди|перечисли|проверь)\s+(?:(?:все|доступные|подключённые|подключенные)\s+)?(?:аудиоустройства|устройства\s+звука|устройства\s+вывода|устройства\s+записи)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+    static readonly Regex Display=new(@"(?i)^\s*(?:пожалуйста,?\s*)?(?:покажи(?:те)?|проверь(?:те)?)\s+(?:монитор(?:ы)?|экран(?:ы)?|частоту\s+(?:монитора|экрана|обновления)|разрешение\s+(?:монитора|экрана))\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+    static readonly Regex Choose=new(@"(?i)^\s*(?:пожалуйста,?\s*)?(?:выбери|сменить|смени|переключи)\s+(?:устройство\s+)?(вывода|записи|микрофон|наушники)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     internal static int? RequestedPercent(string q){try{var m=Absolute.Match(q);return m.Success&&int.TryParse(m.Groups[1].Value,out var n)&&n is >=0 and <=100?n:null;}catch(RegexMatchTimeoutException){return null;}}
     internal static string? Topic(string q){
         if(string.IsNullOrWhiteSpace(q)||q.Length>800||GuestPrompt.IsInternal(q))return null;
         try{if(Reject.IsMatch(q))return null;
             if(Absolute.IsMatch(q))return RequestedPercent(q)!=null?VolumeSet:null;
             var relative=Relative.Match(q);if(relative.Success)return relative.Groups[1].Value.ToLowerInvariant() is "потише" or "тише"?VolumeDown:VolumeUp;
+            if(Devices.IsMatch(q))return AudioDevices;
+            if(Display.IsMatch(q))return DisplayCheck;
+            var choose=Choose.Match(q);if(choose.Success)return choose.Groups[1].Value.ToLowerInvariant() is "записи" or "микрофон"?Recording:Playback;
             if(Diagnostic.IsMatch(q))return AudioCheck;
             // Do not turn malformed volume changes into a different operation.
             if(Regex.IsMatch(q,@"(?i)\b(?:громкость|звук)\s+(?:на\s+)?[0-9]",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))return null;
             var recording=RecordingTopic.IsMatch(q);var playback=PlaybackTopic.IsMatch(q);return recording==playback?null:recording?Recording:Playback;}catch(RegexMatchTimeoutException){return null;}
     }
     internal static bool IsUi(string name)=>name is Recording or Playback;
-    internal static bool IsAudio(string name)=>name is VolumeSet or VolumeUp or VolumeDown or AudioCheck;
-    internal static bool IsPlanned(string name)=>IsUi(name)||IsAudio(name);
+    internal static bool IsAudio(string name)=>name is VolumeSet or VolumeUp or VolumeDown or AudioCheck or AudioDevices;
+    internal static bool IsPlanned(string name)=>IsUi(name)||IsAudio(name)||name==DisplayCheck;
     internal static GuestAction? Action(string name,string? question=null)=>name switch{
         Recording=>new(Recording,null,"Открыть настройки записи и выбрать вкладку микрофона"),
         Playback=>new(Playback,null,"Открыть настройки воспроизведения и выбрать вкладку звука"),
-        VolumeSet when question!=null&&RequestedPercent(question) is {} n=>new(VolumeSet,n.ToString(System.Globalization.CultureInfo.InvariantCulture),"Установить общую громкость Windows на "+n+"% (не менять отключение звука)"),
+        VolumeSet when question!=null&&RequestedPercent(question) is {} n=>new(VolumeSet,n.ToString(global::System.Globalization.CultureInfo.InvariantCulture),"Установить общую громкость Windows на "+n+"% (не менять отключение звука)"),
         VolumeUp=>new(VolumeUp,null,"Увеличить общую громкость Windows на 10 процентных пунктов, не выше 80% (не включать звук принудительно)"),
         VolumeDown=>new(VolumeDown,null,"Уменьшить общую громкость Windows на 10 процентных пунктов"),
         AudioCheck=>new(AudioCheck,null,"Проверить громкость, отключение звука и доступность устройств по умолчанию; без записи микрофона"),
+        AudioDevices=>new(AudioDevices,null,"Показать активные устройства записи и вывода звука, без изменения настроек"),
+        DisplayCheck=>new(DisplayCheck,null,"Проверить разрешение и частоту обновления подключённых мониторов; без изменения настроек"),
         _=>null};
     internal static GuestAction? Parse(string? output,string topic,string? question=null){
         if(output==null||output.Length>256||!IsPlanned(topic))return null;
@@ -51,6 +59,10 @@ internal static class GuestPlanner {
         Assert(Parse("{\"action\":\"volume_set\"}",VolumeSet,"Установи громкость на 35%")?.Value=="35");
         Assert(Parse("{\"action\":\"volume_set\",\"value\":100}",VolumeSet,"Установи громкость на 35%")==null);
         Assert(Parse("{\"action\":\"volume_set\"}",VolumeSet,"Не надо")==null);
-        Console.WriteLine("PASS: guest AI proposal scope, fixed action catalogue, volume bounds, ambiguous request and strict JSON rejection");
+        Assert(Topic("Покажи доступные аудиоустройства")==AudioDevices&&Topic("Проверь частоту монитора")==DisplayCheck);
+        Assert(Topic("Смени микрофон")==Recording&&Topic("Переключи наушники")==Playback);
+        Assert(Parse("{\"action\":\"display_check\"}",DisplayCheck)?.Name==DisplayCheck);
+        Assert(Topic("Поставь монитор на 240 Гц")==null&&Topic("Не проверяй монитор")==null);
+        Console.WriteLine("PASS: guest AI proposal scope, fixed action catalogue, volume bounds, audio/display diagnosis and strict JSON rejection");
     }
 }
