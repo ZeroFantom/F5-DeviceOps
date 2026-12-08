@@ -3,6 +3,11 @@ const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275',key=process.env.F5_A
 async function call(path,method='GET',token=key,body,expected=200){const r=await fetch(base+'/api/v1/'+path,{method,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,expected,path);const t=await r.text();return t&&r.ok?JSON.parse(t):null;}
 const pc=await call('admin/agents','POST',key,{name:'HEALTH-MOCK-'+Date.now(),club:'LAB'});const a='agent/'+pc.id,s='service/'+pc.id,path='admin/agents/'+pc.id+'/hardware';
 try{
+ const ep={enabled:true,cooldownMinutes:10,recipients:[123]};
+ await call('admin/telegram/missing/equipment-alerts','POST',pc.token,ep,401);
+ await call('admin/telegram/missing/equipment-alerts','POST',key,{...ep,cooldownMinutes:1},400);
+ await call('admin/telegram/missing/equipment-alerts','POST',key,{...ep,recipients:[123,123]},400);
+ await call('admin/telegram/missing/equipment-alerts','POST',key,ep,404);
  const policy={enabled:true,threshold:60,minimumCoverage:60,cooldownMinutes:360,recipients:[123]};
  await call('admin/telegram/missing/health-alerts','POST',pc.token,policy,401);
  await call('admin/telegram/missing/health-alerts','POST',key,{...policy,cooldownMinutes:1},400);

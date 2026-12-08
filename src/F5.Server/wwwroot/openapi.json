@@ -2745,6 +2745,16 @@
         }
       }
     },
+    "/api/v1/admin/telegram/{id}/equipment-alerts": {
+      "post": {
+        "summary": "Настроить уведомления о комплектации ПК клуба",
+        "description":"Отключены по умолчанию. Только новые события после сохранения. Получатели с правом hardware. Попытки сохраняются до отправки.",
+        "security":[{"bearerAuth":[]}],
+        "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["enabled","cooldownMinutes","recipients"],"properties":{"enabled":{"type":"boolean"},"cooldownMinutes":{"type":"integer","minimum":5,"maximum":60},"recipients":{"type":"array","maxItems":10,"uniqueItems":true,"items":{"type":"integer","format":"int64"}}}}}}},
+        "responses":{"200":{"description":"Политика сохранена"},"400":{"description":"Некорректная политика или получатели"},"401":{"description":"Требуется авторизация"},"404":{"description":"Клуб не найден"}}
+      }
+    },
     "/api/v1/admin/telegram/{id}/health-alerts": {
       "post": {
         "summary": "Настроить уведомления о здоровье ПК для бота клуба",
