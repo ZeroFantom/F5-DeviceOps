@@ -35,8 +35,10 @@ internal sealed class GuestTimer {
         }catch(RegexMatchTimeoutException){return null;}
     }
     readonly DispatcherTimer tick=new(){Interval=TimeSpan.FromMilliseconds(250)};
+    readonly DispatcherTimer finished=new(){Interval=TimeSpan.FromSeconds(5)};
+    PixelPoint? anchor; bool obscured;
     Window? window; TextBlock? value,caption; Button? close; long end; bool complete;
-    internal GuestTimer(){tick.Tick+=(_,_)=>Refresh();}
+    internal GuestTimer(){tick.Tick+=(_,_)=>Refresh();finished.Tick+=(_,_)=>Stop();}
     internal static int Remaining(long end,long now,long frequency)=>end<=now?0:(int)Math.Min(86400,Math.Ceiling((end-now)/(double)frequency));
     internal static string Format(int seconds)=>seconds>=3600
         ?string.Create(CultureInfo.InvariantCulture,$"{seconds/3600:00}:{seconds/60%60:00}:{seconds%60:00}")
@@ -56,13 +58,13 @@ internal sealed class GuestTimer {
         }
     }
     void Start(int seconds){
-        var previous=window?.Position;
+        var previous=window?.Position??anchor;
         Stop();
         end=Stopwatch.GetTimestamp()+(long)seconds*Stopwatch.Frequency;complete=false;
         var w=new Window{Width=244,Height=116,CanResize=false,ShowInTaskbar=false,ShowActivated=false,Topmost=true,SystemDecorations=SystemDecorations.None,Background=Brushes.Transparent,TransparencyLevelHint=[WindowTransparencyLevel.Transparent]};
         var title=new TextBlock{Text="F5 · Таймер",Foreground=Brush.Parse("#B3A0FF"),FontSize=14,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center};
         var drag=new Border{Child=title,Background=Brushes.Transparent,Padding=new Thickness(0,3)};
-        drag.PointerPressed+=(_,e)=>{if(e.GetCurrentPoint(w).Properties.IsLeftButtonPressed){w.BeginMoveDrag(e);e.Handled=true;}};
+        GuestFloating.Drag(w,drag,p=>anchor=p,dismiss:()=>Stop());
         close=new Button{Content="×",FontSize=17,Padding=new Thickness(8,2),CornerRadius=new CornerRadius(8),HorizontalAlignment=HorizontalAlignment.Right};
         close.Click+=(_,_)=>Stop();
         var header=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto")};header.Children.Add(drag);Grid.SetColumn(close,1);header.Children.Add(close);
@@ -70,25 +72,31 @@ internal sealed class GuestTimer {
         caption=new TextBlock{Text="Осталось",Foreground=Brush.Parse("#B3A0FF"),FontSize=11,HorizontalAlignment=HorizontalAlignment.Center};
         w.Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Brush.Parse("#514566"),BorderThickness=new Thickness(1),Background=Brush.Parse("#F2171622"),Padding=new Thickness(12,7),Child=new StackPanel{Spacing=1,Children={header,value,caption}}};
         window=w;
-        w.Closed+=(_,_)=>{if(ReferenceEquals(window,w)){tick.Stop();window=null;value=null;caption=null;close=null;end=0;complete=false;}};
-        w.Show();
-        var screen=w.Screens.Primary;
+        w.Closed+=(_,_)=>{if(ReferenceEquals(window,w)){tick.Stop();finished.Stop();window=null;value=null;caption=null;close=null;end=0;complete=false;}};
+        w.Show();GuestFloating.NoActivate(w);
+        var screen=previous is {} saved?GuestFloating.ScreenAt(w,saved):w.Screens.Primary;
         if(screen!=null){var area=screen.WorkingArea;var scale=screen.Scaling;int width=(int)Math.Ceiling(w.Width*scale),height=(int)Math.Ceiling(w.Height*scale);
             // Restore the last position on the primary working area only when it remains reachable.
-            if(previous is {} p&&p.X>=area.X&&p.Y>=area.Y&&p.X<=area.Right-width&&p.Y<=area.Bottom-height)w.Position=p;
+            if(previous is {} p)w.Position=GuestFloating.Fit(w,p);
             else w.Position=new PixelPoint(area.Right-width-16,area.Y+132);
         }
-        tick.Start();Refresh();
+        if(obscured)w.Hide();tick.Start();Refresh();
     }
     void Refresh(){
         if(window==null||complete)return;
         int seconds=Seconds;if(value!=null)value.Text=Format(seconds);
         if(seconds>0)return;
         complete=true;tick.Stop();if(value!=null){value.Text="00:00";value.Foreground=Brush.Parse("#FF9A82");}if(caption!=null)caption.Text="Время вышло";
-        // Keep the user-requested timer result visible until dismissed, without activating another window.
+        // Expired timers never accumulate; the final card lasts five seconds.
+        finished.Start();
+    }
+    internal void Obscure(bool hide){
+        obscured=hide;if(window is not {} w)return;
+        if(hide){anchor=w.Position;w.Hide();}
+        else if(!w.IsVisible){w.Show();GuestFloating.NoActivate(w);if(anchor is {} p)w.Position=GuestFloating.Fit(w,p);}
     }
     internal void Stop(){
-        tick.Stop();if(window is {} w){window=null;w.Close();}value=null;caption=null;close=null;end=0;complete=false;
+        tick.Stop();finished.Stop();if(window is {} w){anchor=GuestFloating.Fit(w,w.Position);window=null;w.Close();}value=null;caption=null;close=null;end=0;complete=false;
     }
     internal static void SelfTest(){
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest timer contract failed");}

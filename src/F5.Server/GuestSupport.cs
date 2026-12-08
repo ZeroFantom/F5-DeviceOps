@@ -79,8 +79,10 @@ sealed class GuestSupport {
                     if(!online.Contains(id)){result.Add(new{id,status="offline"});continue;}
                     if(req.Kind=="center"&&centerSent.TryGetValue(id,out var last)&&now-last<TimeSpan.FromMinutes(1)){result.Add(new{id,status="cooldown"});continue;}
                     if(!queues.TryGetValue(id,out var q))queues[id]=q=[];
+                    // A normal toast replaces the pending toast; serious notices retain their independent cooldown.
+                    if(req.Kind=="toast")q.RemoveAll(x=>x.Kind=="toast");
                     if(q.Count>=3){result.Add(new{id,status="busy"});continue;}
-                    q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,now.AddMinutes(2)));if(req.Kind=="center")centerSent[id]=now;result.Add(new{id,status="queued"});signals.Wake(id,false);
+                    q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,req.Kind=="toast"?now.AddSeconds(20):now.AddMinutes(2)));if(req.Kind=="center")centerSent[id]=now;result.Add(new{id,status="queued"});signals.Wake(id,false);
                 }}return Results.Ok(result);
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });

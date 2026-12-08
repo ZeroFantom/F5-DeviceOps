@@ -35,6 +35,13 @@ try{
     await call('admin/operations','GET',a.token,undefined,401);
     await call('admin/operations?status=invalid','GET',key,undefined,400);
     await call('admin/operations/'+uuid(),'GET',key,undefined,404);
+    await agent(a,{});
+    const notice={agentIds:[a.id],kind:'toast',text:'Первое',confirmed:true};
+    await call('admin/guest-support/notice','POST',key,notice);
+    await call('admin/guest-support/notice','POST',key,{...notice,text:'Последнее'});
+    const notices=(await agent(a,{})).guest.notices;
+    assert.equal(notices.filter(x=>x.kind==='toast').length,1);
+    assert.equal(notices.find(x=>x.kind==='toast').text,'Последнее');
     const uiPolicy={agentIds:[a.id],enabled:true,confirmed:true};
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);

@@ -33,6 +33,7 @@ internal sealed class GuestExperience {
     readonly string cache;
     GuestKnowledge knowledge=new([]);
     Window? widget,notice,activityNotice;
+    PixelPoint? chatAnchor,toastAnchor; bool chatAnimating; int animationEpoch;
     TextBlock? activityText; string activityStage="Выполняем запрос"; bool maintenanceActive;
     Button? pause,ask;
     TextBlock? status;
@@ -85,7 +86,9 @@ internal sealed class GuestExperience {
         foreach(var n in (state.Notices??[]).OrderByDescending(n=>n.Kind=="center")){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){
             if(n.Kind is not ("center" or "toast"))continue;
             if(n.Kind=="center"&&notice!=null&&!noticeCentral)notice.Close();
-            if(notice!=null||!NoticeAllowed(n.Kind,DesktopForeground()))continue;
+            if(!NoticeAllowed(n.Kind,DesktopForeground()))continue;
+            if(notice!=null&&n.Kind=="toast"&&!noticeCentral)notice.Close();
+            if(notice!=null)continue;
             ShowNotice(n);shown.Add(n.Id);if(shown.Count>500)shown.Clear();}
             try{using var r=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(n.Id));}catch{}
         }
@@ -97,7 +100,7 @@ internal sealed class GuestExperience {
         if(uiTargetPid!=0){if(!UiHandoffAllowed(uiTargetPid))active?.Cancel();return;}
         if(pendingAction!=null&&DateTimeOffset.UtcNow>=pendingUntil)ClearAction();
         var onDesktop=DesktopForeground()||widget?.IsActive==true;
-        if(!onDesktop){extraCancel?.Cancel();ClearAction();preparation?.Cancel();if(widget?.IsVisible==true){widget.Hide();expanded=false;_ = Suspend();}else if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}return;}
+        if(!onDesktop){extraCancel?.Cancel();ClearAction();preparation?.Cancel();if(widget?.IsVisible==true){animationEpoch++;chatAnimating=false;widget.Hide();expanded=false;_ = Suspend();}else if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}return;}
         var now=DateTimeOffset.UtcNow;
         if(extraPreparing&&(!autoDownload||!canAct()||expanded||!IdleForDownload()||now-policyAt>TimeSpan.FromSeconds(30)))extraCancel?.Cancel();
         if(profileProbe is {IsCompletedSuccessfully:true}){
@@ -110,7 +113,7 @@ internal sealed class GuestExperience {
         if(profileProbe==null&&now>=nextProfileCheck){nextProfileCheck=now.AddSeconds(3);profileProbe=Task.Run(GuestResources.GameRunning);}
         if(now>=nextMemoryCheck){nextMemoryCheck=now.AddSeconds(2);if((working||model.MayBeLoaded)&&profile.MustStop(GuestResources.FreeRamMiB())){manualPaused=true;Set("Мало RAM · модель выгружается");_ = Suspend();}}
         if(widget==null)widget=WindowBase(64,64);
-        if(!widget.IsVisible){Render(false);widget.Show();Place(widget);}
+        if(!widget.IsVisible){Render(false);widget.Show();PlaceChat();}
         if(!profile.Gaming&&!attempted&&!preparing){attempted=true;_ = Prepare();}
         if(autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
     }
@@ -124,16 +127,66 @@ internal sealed class GuestExperience {
     async Task<AiDownloadGrant?> ClaimDownload(string key){try{using var r=await send(HttpMethod.Post,"ai-download/claim",new AiDownloadClaim(key));return r.IsSuccessStatusCode?await r.Content.ReadFromJsonAsync<AiDownloadGrant>():null;}catch{return null;}}
     async Task FinishDownload(string id){try{using var r=await send(HttpMethod.Post,"ai-download/finish",new AiDownloadFinish(id));}catch{/* Reservation expires if acknowledgement is lost. */}}
     async Task Prepare(){preparing=true;preparation=new();UpdateButtons();try{Set("Подготовка локальной поддержки…");await model.Prepare(Set,preparation.Token);await RefreshKnowledge();}catch(OperationCanceledException){attempted=false;Set("Подготовка приостановлена");}catch(Exception){Set("Подготовка не завершена · повторите в чате или обратитесь к администратору");}finally{preparing=false;preparation.Dispose();preparation=null;UpdateButtons();}}
+    GuestFloating.Layout? ChatLayout(){
+        if(widget==null)return null;
+        if(chatAnchor==null){Place(widget);chatAnchor=widget.Position;}
+        var screen=GuestFloating.ScreenAt(widget,chatAnchor.Value);if(screen==null)return null;
+        int Pixels(double dip)=>(int)Math.Ceiling(dip*screen.Scaling);
+        var layout=GuestFloating.Chat(screen.WorkingArea,chatAnchor.Value,Pixels(64),Pixels(380),Pixels(510));chatAnchor=layout.Button;return layout;
+    }
+    void PlaceChat(){
+        if(widget==null||ChatLayout() is not {} layout)return;
+        var scale=GuestFloating.ScreenAt(widget,layout.Button)?.Scaling??1;
+        widget.Width=expanded?layout.Width/scale:64;widget.Height=expanded?layout.Height/scale:64;widget.Position=expanded?layout.Open:layout.Button;
+    }
+    async Task AnimateChat(bool open){
+        var w=widget;if(w==null||chatAnimating||!w.IsVisible||open==expanded)return;
+        if(ChatLayout() is not {} target){Render(open);return;}
+        int epoch=++animationEpoch;chatAnimating=true;
+        var scale=GuestFloating.ScreenAt(w,target.Button)?.Scaling??1;
+        var from=w.Position;double width=w.Width,height=w.Height;
+        var to=open?target.Open:target.Button;double targetWidth=open?target.Width/scale:64,targetHeight=open?target.Height/scale:64;
+        if(open){Render(true);w.Activate();}
+        else{ClearAction();_ = Suspend();}
+        // Resize the native window from its button anchor; fade content while it grows.
+        w.Width=width;w.Height=height;w.Position=from;
+        var content=w.Content as Control;if(content!=null){content.ClipToBounds=true;content.IsHitTestVisible=false;}
+        var watch=Stopwatch.StartNew();
+        try{
+            while(epoch==animationEpoch&&w.IsVisible&&!stopping){
+                double t=Math.Min(1,watch.Elapsed.TotalMilliseconds/230),e=1-Math.Pow(1-t,3);
+                w.Width=width+(targetWidth-width)*e;w.Height=height+(targetHeight-height)*e;
+                w.Position=new PixelPoint((int)Math.Round(from.X+(to.X-from.X)*e),(int)Math.Round(from.Y+(to.Y-from.Y)*e));
+                if(content!=null)content.Opacity=open?Math.Clamp((t-.15)/.85,0,1):1-t;
+                if(t>=1)break;await Task.Delay(16);
+            }
+            if(epoch==animationEpoch&&w.IsVisible&&!stopping){if(!open)Render(false);PlaceChat();}
+        }finally{if(content!=null){content.Opacity=1;content.IsHitTestVisible=true;}if(epoch==animationEpoch)chatAnimating=false;}
+    }
     void Render(bool open){
         if(widget==null)return;if(!open)ClearAction();expanded=open;widget.Width=open?380:64;widget.Height=open?510:64;
-        if(!open){var b=Btn("F5",()=>{Render(true);widget.Activate();});b.Width=64;b.Height=64;b.CornerRadius=new CornerRadius(32);b.Margin=new Thickness(0);b.Padding=new Thickness(0);b.HorizontalContentAlignment=HorizontalAlignment.Center;b.VerticalContentAlignment=VerticalAlignment.Center;b.Background=Violet;b.Foreground=Brush.Parse("#171622");b.FontSize=22;widget.Content=b;Place(widget);return;}
+        if(!open){
+            var bubble=new Border{Width=64,Height=64,CornerRadius=new CornerRadius(32),Background=Violet,Focusable=true,Child=new TextBlock{Text="F5",Foreground=Bg,FontSize=22,FontWeight=FontWeight.Bold,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
+            ToolTip.SetTip(bubble,"Нажмите, чтобы открыть чат; перетащите, чтобы переместить");
+            GuestFloating.Drag(widget,bubble,p=>chatAnchor=p,click:()=>_ = AnimateChat(true),permitted:()=>!chatAnimating);
+            bubble.KeyDown+=(_,e)=>{if(e.Key is Key.Enter or Key.Space){e.Handled=true;_ = AnimateChat(true);}};
+            widget.Content=bubble;PlaceChat();return;
+        }
         var body=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto,Auto,Auto")};
-        var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto")};head.Children.Add(Text("F5  /  Assistant",19));var collapse=Btn("−",()=>{Render(false);_ = Suspend();});Grid.SetColumn(collapse,1);head.Children.Add(collapse);body.Children.Add(head);
+        var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto")};
+        var dragHeader=new Border{Background=Brushes.Transparent,Child=Text("F5  /  Assistant",19),Padding=new Thickness(0,4)};
+        head.Children.Add(dragHeader);
+        GuestFloating.Drag(widget,dragHeader,p=>{
+            if(ChatLayout() is not {} old)return;
+            var scale=GuestFloating.ScreenAt(widget,p)?.Scaling??1;int button=(int)Math.Ceiling(64*scale);
+            chatAnchor=new PixelPoint(p.X+(old.Right?0:(int)Math.Ceiling(widget.Width*scale)-button),p.Y+(old.Down?0:(int)Math.Ceiling(widget.Height*scale)-button));
+        },permitted:()=>!chatAnimating&&!working);
+        var collapse=Btn("−",()=>_ = AnimateChat(false));Grid.SetColumn(collapse,1);head.Children.Add(collapse);body.Children.Add(head);
         status=Text(manualPaused?"Помощник на паузе":"Готов к Вашим вопросам",12);status.Foreground=Violet;Grid.SetRow(status,1);body.Children.Add(status);
         history=new TextBox{IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=GuestPrompt.Greeting+" Не присылайте личные данные."+(lastUiResult!=null&&DateTimeOffset.UtcNow-lastUiResultAt<TimeSpan.FromMinutes(1)?"\n\nПоследнее действие: "+lastUiResult:""),Margin=new Thickness(0,8),VerticalAlignment=VerticalAlignment.Stretch};Grid.SetRow(history,2);body.Children.Add(history);
         question=new TextBox{Watermark="Напишите вопрос…",MaxLength=profile.QuestionChars,AcceptsReturn=false};question.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;_ = Ask();}};question.TextChanged+=(_,_)=>UpdateButtons();Grid.SetRow(question,3);body.Children.Add(question);
         var actions=new WrapPanel{Orientation=Orientation.Horizontal};pause=Btn(manualPaused?"Включить чат":"Пауза",()=>_ = Toggle());ask=Btn("Отправить",()=>_ = Ask());ask.Background=Violet;ask.Foreground=Bg;actions.Children.Add(pause);actions.Children.Add(ask);confirmAction=Btn("Подтвердить",()=>{if(explorationConsent!=null)explorationConsent.TrySetResult(true);else if(displayConsent!=null)displayConsent.TrySetResult(true);else _ = RunAction();});cancelAction=Btn("Отмена",()=>{if(explorationConsent!=null)explorationConsent.TrySetResult(false);else if(displayConsent!=null)displayConsent.TrySetResult(false);else ClearAction();});actions.Children.Add(confirmAction);actions.Children.Add(cancelAction);Grid.SetRow(actions,4);body.Children.Add(actions);
-        var links=new WrapPanel{Orientation=Orientation.Horizontal};links.Children.Add(Btn("Таймер",()=>{if(question!=null){question.Text="Поставь таймер на ";question.CaretIndex=question.Text.Length;question.Focus();}}));links.Children.Add(Btn("Правила F5",()=>Open(GuestSources.Rules)));links.Children.Add(Btn("LANGAME",()=>Open(GuestSources.Langame)));progress=new ProgressBar{IsIndeterminate=true,IsVisible=working||preparing||unloading,Height=3};var foot=new StackPanel{Children={links,progress}};Grid.SetRow(foot,5);body.Children.Add(foot);widget.Content=Card(body);Place(widget);UpdateButtons();
+        var links=new WrapPanel{Orientation=Orientation.Horizontal};links.Children.Add(Btn("Таймер",()=>{if(question!=null){question.Text="Поставь таймер на ";question.CaretIndex=question.Text.Length;question.Focus();}}));links.Children.Add(Btn("Правила F5",()=>Open(GuestSources.Rules)));links.Children.Add(Btn("LANGAME",()=>Open(GuestSources.Langame)));progress=new ProgressBar{IsIndeterminate=true,IsVisible=working||preparing||unloading,Height=3};var foot=new StackPanel{Children={links,progress}};Grid.SetRow(foot,5);body.Children.Add(foot);widget.Content=Card(body);PlaceChat();UpdateButtons();
     }
     static void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}}
     void Set(string value){
@@ -245,7 +298,7 @@ internal sealed class GuestExperience {
     }
     async Task<bool> ConfirmDisplay(CancellationToken ct){
         if(!displayChanges||!CanPlan()||widget==null)return false;
-        Place(widget);displayConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        PlaceChat();displayConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
         if(history!=null)history.Text+="\n\nНовый режим применён временно. Если всё видно, нажмите «Сохранить». Иначе прежний режим будет восстановлен.";
         try{UpdateButtons();return await displayConsent.Task.WaitAsync(ct);}
         finally{displayConsent=null;UpdateButtons();}
@@ -279,24 +332,28 @@ internal sealed class GuestExperience {
             activityText=Text(message,13);
             w.Content=Card(new StackPanel{Spacing=7,Children={header,activityText,new ProgressBar{Height=3,IsIndeterminate=true}}},14);
             activityNotice=w;w.Closed+=(_,_)=>{if(ReferenceEquals(activityNotice,w)){activityNotice=null;activityText=null;}};
-            w.Show();
+            w.Show();GuestFloating.NoActivate(w);Place(w,top:true);
+            if(notice?.IsVisible==true&&!noticeCentral){var p=w.Position;var scale=w.Screens.Primary?.Scaling??1;w.Position=GuestFloating.Fit(w,new PixelPoint(p.X,p.Y+(int)Math.Ceiling(196*scale)));}
         }
         if(activityText!=null)activityText.Text=message;
-        Place(activityNotice!,top:true);
-        // Keep separate admin toast readable, without moving or dismissing it.
-        if(notice?.IsVisible==true&&notice.WindowState!=WindowState.Maximized&&notice.Height==180){var p=activityNotice!.Position;var scale=activityNotice.Screens.Primary?.Scaling??1;activityNotice.Position=new PixelPoint(p.X,p.Y+(int)Math.Ceiling(196*scale));}
+        // Position once on creation; never reset a user-moved notification on a heartbeat.
     }
     void ShowNotice(GuestNotice n){
         var central=n.Kind=="center";var w=WindowBase(central?540:360,central?300:180,true);notice=w;noticeCentral=central;w.ShowActivated=central;
-        var sender=Text("Администратор",19);sender.Foreground=Violet;var hint=Text(central?"Сообщение · 5 секунд":"Уведомление",12);var message=Text(n.Text,17);
-        var close=Btn("Закрыть",()=>w.Close());close.IsEnabled=!central;var panel=new StackPanel{Spacing=12,Children={sender,hint,new ScrollViewer{MaxHeight=180,Content=message},close}};var card=Card(panel);
+        var sender=Text("Администратор",19);sender.Foreground=Violet;var grip=new Border{Child=sender,Background=Brushes.Transparent,Padding=new Thickness(0,4)};
+        if(!central)GuestFloating.Drag(w,grip,p=>toastAnchor=p,dismiss:()=>w.Close());
+        var hint=Text(central?"Сообщение · 5 секунд":"Перетащите или смахните за край",12);var message=Text(n.Text,17);
+        var close=Btn("Закрыть",()=>w.Close());close.IsEnabled=!central;var panel=new StackPanel{Spacing=12,Children={grip,hint,new ScrollViewer{MaxHeight=180,Content=message},close}};var card=Card(panel);
         var overlay=new Grid{Background=Brush.Parse("#A010101A")};card.Width=central?520:double.NaN;card.HorizontalAlignment=central?HorizontalAlignment.Center:HorizontalAlignment.Stretch;card.VerticalAlignment=central?VerticalAlignment.Center:VerticalAlignment.Stretch;overlay.Children.Add(card);w.Content=central?overlay:card;
-        bool released=!central;var deadline=new DispatcherTimer{Interval=TimeSpan.FromSeconds(central?30:8)};deadline.Tick+=(_,_)=>{deadline.Stop();released=true;w.Close();};
+        bool released=!central;var deadline=new DispatcherTimer{Interval=TimeSpan.FromSeconds(central?30:5)};deadline.Tick+=(_,_)=>{deadline.Stop();released=true;w.Close();};
         w.Closing+=(_,e)=>{if(!released&&!stopping)e.Cancel=true;};
-        w.Closed+=(_,_)=>{deadline.Stop();toastWatcher.Stop();if(ReferenceEquals(notice,w)){notice=null;noticeCentral=false;}SyncActivityNotice();};w.KeyDown+=(_,e)=>{if(!released){e.Handled=true;return;}if(e.Key==Key.Escape)w.Close();};w.Deactivated+=(_,_)=>{if(central&&released)w.Close();};
-        w.Show();if(central){w.WindowState=WindowState.Maximized;w.Activate();_ = Release();}else{Place(w,top:true);toastWatcher.Start();}
+        w.Closed+=(_,_)=>{deadline.Stop();toastWatcher.Stop();if(ReferenceEquals(notice,w)){notice=null;noticeCentral=false;guestTimer.Obscure(false);}SyncActivityNotice();};w.KeyDown+=(_,e)=>{if(!released){e.Handled=true;return;}if(e.Key==Key.Escape)w.Close();};w.Deactivated+=(_,_)=>{if(central&&released)w.Close();};
+        if(central)guestTimer.Obscure(true);
+        w.Show();if(central){w.WindowState=WindowState.Maximized;w.Activate();_ = Release();}else{
+            GuestFloating.NoActivate(w);if(toastAnchor is {} p)w.Position=GuestFloating.Fit(w,p);else Place(w,top:true);toastWatcher.Start();
+        }
         deadline.Start();SyncActivityNotice();
-        async Task Release(){await Task.Delay(5000);if(!ReferenceEquals(notice,w))return;released=true;close.IsEnabled=true;hint.Text="Щёлкните вне окна, чтобы закрыть";w.Content=null;overlay.Children.Clear();w.Content=card;w.WindowState=WindowState.Normal;w.Width=540;w.Height=300;Place(w,center:true);SyncActivityNotice();}
+        async Task Release(){await Task.Delay(5000);if(!ReferenceEquals(notice,w))return;released=true;close.IsEnabled=true;hint.Text="Щёлкните вне окна, чтобы закрыть";w.Content=null;overlay.Children.Clear();w.Content=card;w.WindowState=WindowState.Normal;w.Width=540;w.Height=300;Place(w,center:true);guestTimer.Obscure(false);SyncActivityNotice();}
     }
-    public async Task Stop(){stopping=true;SyncActivityNotice();desktopTimer.Stop();toastWatcher.Stop();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();notice?.Close();await Suspend();}
+    public async Task Stop(){stopping=true;animationEpoch++;chatAnimating=false;SyncActivityNotice();desktopTimer.Stop();toastWatcher.Stop();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();notice?.Close();await Suspend();}
 }
