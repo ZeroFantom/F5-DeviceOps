@@ -1,9 +1,15 @@
 param([string]$Url = 'http://127.0.0.1:5275', [string]$Key = $env:F5_ADMIN_KEY)
 $ErrorActionPreference = 'Stop'
 if (-not $Key) { throw 'F5_ADMIN_KEY missing' }
+$origin=[Uri]$Url
+if(-not $origin.IsAbsoluteUri -or $origin.Scheme -notin @('http','https') -or $origin.UserInfo -or $origin.Query -or $origin.Fragment -or $origin.AbsolutePath -ne '/') { throw 'Invalid smoke API origin' }
+Set-Variable -Name SmokeApiOrigin -Value $origin -Option ReadOnly -Scope Script
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
 function Call($Path, $Method = 'GET', $Token = $Key, $Body = $null) {
-    $p = @{Uri = "$Url$Path"; Method = $Method; Headers = @{Authorization="Bearer $Token"}; ErrorAction='Stop'}
+    if(-not $Path.StartsWith('/') -or $Path.StartsWith('//') -or $Path.Contains('\')) { throw 'Invalid smoke API route' }
+    $target=[Uri]::new($script:SmokeApiOrigin,$Path)
+    if($target.GetLeftPart([UriPartial]::Authority) -ne $script:SmokeApiOrigin.GetLeftPart([UriPartial]::Authority)) { throw 'Smoke API origin mismatch' }
+    $p = @{Uri = $target; Method = $Method; Headers = @{Authorization="Bearer $Token"}; ErrorAction='Stop'; MaximumRedirection=0}
     if ($null -ne $Body) { $p.ContentType = 'application/json'; $p.Body = ConvertTo-Json -InputObject $Body -Depth 10 -Compress }
     # Invoke-RestMethod can emit a JSON array as a single pipeline object.
     # Enumerate it explicitly so Where-Object filters records, not the array.
@@ -122,8 +128,8 @@ try {
         $pkg = "$sp/jobs/$($update.job.id)/package"
         $sha = 'A' * 64
         $scenarioPath = "$sp/jobs/$($update.job.id)/scenario/$sha"
-        foreach ($url in @('http://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe','https://example.org/installer.exe','https://download01.logi.com/other.exe','https://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe?x=1')) {
-            try { Call $pkg 'POST' $a.serviceToken @{url=$url}; throw 'Invalid vendor source accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
+        foreach ($vendorUrl in @('http://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe','https://example.org/installer.exe','https://download01.logi.com/other.exe','https://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe?x=1')) {
+            try { Call $pkg 'POST' $a.serviceToken @{url=$vendorUrl}; throw 'Invalid vendor source accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
         }
         try { Call $pkg 'POST' $a.token @{url='https://example.org/installer.exe'}; throw 'Tray token accepted on package route' } catch { if ([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
         try { Call "$sp/jobs/00000000000000000000000000000000/package" 'POST' $a.serviceToken @{url='https://example.org/installer.exe'}; throw 'Package request accepted without job' } catch { if ([int]$_.Exception.Response.StatusCode -ne 404) { throw } }
