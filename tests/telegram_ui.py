@@ -20,7 +20,7 @@ with sync_playwright() as p:
  page.locator('#guestTicketsRows button',has_text='Принять').click();page.wait_for_function("document.querySelector('#guestTicketsRows').textContent.includes('Ответственный: Техник')")
  page.evaluate("window.employee.permissions=window.employee.permissions.filter(x=>x!=='guest-tickets');window.allowAction=false")
  page.locator('#refresh').click();page.wait_for_function("document.querySelector('#guestTicketsPanel').hidden")
-assert page.locator('#fleet article').count()==6;assert page.locator('#online').inner_text()=='5';assert page.locator('#ready').inner_text()=='1';
+ assert page.locator('#fleet article').count()==6;assert page.locator('#online').inner_text()=='5';assert page.locator('#ready').inner_text()=='1';
  page.evaluate("""()=>{for(let i=7;i<=32;i++)window.mockAgents.push({id:i.toString(16).padStart(32,'0'),name:'PC-'+String(i).padStart(2,'0'),online:i%2===0,serviceOnline:i%2===0,jobs:[]})}""")
  page.locator('#refresh').click();page.wait_for_function("document.querySelector('#count').textContent==='32'");assert page.locator('#fleet article').count()==12
  page.locator('#fleetPages').get_by_role('button',name='Далее').click();assert 'PC-13' in page.locator('#fleet article').first.inner_text()
