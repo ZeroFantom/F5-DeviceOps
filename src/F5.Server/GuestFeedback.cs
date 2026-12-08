@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 using System.Text.Json;
 using F5.Shared;
 sealed class GuestFeedback {
-    readonly Database db;readonly string root;readonly object gate=new();
+    readonly Database db;readonly string root;readonly object gate=new();readonly F5Tariffs tariffs=new();
     internal GuestFeedback(Database db,string root){this.db=db;this.root=root;using var c=db.Open();Database.Execute(c,null,"CREATE TABLE IF NOT EXISTS guest_ideas(id TEXT PRIMARY KEY,pc TEXT NOT NULL,club TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL,state TEXT NOT NULL); CREATE INDEX IF NOT EXISTS ix_guest_ideas_at ON guest_ideas(at);");}
     internal record Decision(string State,bool Confirmed);
     internal record ClubRules(string Club,GuestBonusRule[] Rules);
@@ -30,11 +30,11 @@ sealed class GuestFeedback {
         admin.MapPost("/guest-ideas/{id}",(HttpContext ctx,string id,Decision req)=>!AdminSessions.SameOrigin(ctx)?Results.Unauthorized():Update(id,req)?Results.NoContent():Results.BadRequest());
         agent.MapPost("/guest-ideas",(HttpContext ctx,string id,GuestIdeaRequest req)=>{
             if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Add(id,club,req,DateTimeOffset.UtcNow);});
-        agent.MapPost("/guest-bonus-estimate",(HttpContext ctx,string id,GuestBonusRequest req)=>{
-            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Results.Ok(F5Loyalty.Calculate(req));});
+        agent.MapPost("/guest-bonus-estimate",async Task<IResult>(HttpContext ctx,string id,GuestBonusRequest req)=>{
+            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);if(club==null)return Results.NotFound();return Results.Ok(req.Kind=="tariff"?await tariffs.Estimate(req,ctx.RequestAborted):F5Loyalty.Calculate(req));});
     }
     internal static void SelfTest(){
-        GuestBonusCalculator.SelfTest();F5Loyalty.SelfTest();var root=Path.Combine(Path.GetTempPath(),"f5-ideas-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        GuestBonusCalculator.SelfTest();F5Loyalty.SelfTest();F5Tariffs.SelfTest();var root=Path.Combine(Path.GetTempPath(),"f5-ideas-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{var db=new Database(root);var s=new GuestFeedback(db,root);var now=DateTimeOffset.UtcNow;
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest idea contract failed");}
             Assert(s.Add("pc","club",new("Add a game",false),now) is IStatusCodeHttpResult{StatusCode:400});
