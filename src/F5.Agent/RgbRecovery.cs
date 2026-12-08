@@ -5,7 +5,33 @@ using F5.Shared;
 namespace F5.AgentInternal;
 internal sealed class RgbRecovery {
     internal sealed record Approved(string Key,string File,string Hash);
+    sealed record Saved(string Station,string Key,string Hash,int Attempts,DateTimeOffset Next,bool Changed);
     Approved? approval;DateTimeOffset? absent;DateTimeOffset next;int attempts;
+    string? station,settingsPath;bool persistent;
+    internal bool Persistent=>persistent;
+    static readonly byte[] Entropy=System.Text.Encoding.UTF8.GetBytes("F5.DeviceOps.RGB.Recovery.v1");
+    internal void Bind(string folder,string id){
+        Disarm();station=id;settingsPath=Path.Combine(folder,"rgb-recovery.dat");
+        try{
+            if(!File.Exists(settingsPath))return;
+            if(new FileInfo(settingsPath).Length>16384||(File.GetAttributes(settingsPath)&FileAttributes.ReparsePoint)!=0)throw new IOException("RGB settings");
+            var bytes=ProtectedData.Unprotect(File.ReadAllBytes(settingsPath),Entropy,DataProtectionScope.CurrentUser);
+            var saved=System.Text.Json.JsonSerializer.Deserialize<Saved>(bytes);
+            if(saved==null||saved.Station!=id||!RgbRecoveryPolicy.Supported(saved.Key)||!OpenRgbCommand.ValidTarget(saved.Hash)||saved.Attempts is <0 or >2)throw new InvalidDataException("RGB settings");
+            approval=new(saved.Key,FileFor(saved.Key),saved.Hash);attempts=saved.Attempts;next=saved.Changed?DateTimeOffset.MaxValue:saved.Next;
+            persistent=true;State(saved.Changed?"changed":"armed");
+        }catch{Disarm();}
+    }
+    void Save(){
+        if(!persistent||approval==null||station==null||settingsPath==null)return;
+        var a=approval;
+        var data=ProtectedData.Protect(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new Saved(station,a.Key,a.Hash,attempts,next,next==DateTimeOffset.MaxValue)),Entropy,DataProtectionScope.CurrentUser);
+        var tmp=settingsPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(data);f.Flush(true);}File.Move(tmp,settingsPath,true);}finally{try{File.Delete(tmp);}catch{}}
+    }
+    internal void Disable(){if(settingsPath!=null)File.Delete(settingsPath);Disarm();}
+    internal void Lock(){if(!persistent)Disarm();}
+
     internal bool Armed=>approval!=null;
     internal RgbRecoveryReport? Report{get;private set;}
     static string FileFor(string key)=>key switch{
@@ -26,9 +52,9 @@ internal sealed class RgbRecovery {
         var file=FileFor(key);CheckPath(file);if(!ExactRunning(file)||RgbControllers.Keys.Any(k=>k!=key&&Running(k,true)))throw new InvalidOperationException("RGB: сначала запустите единственный контроллер из стандартного каталога");
         return new(key,file,Hash(file));
     }
-    void State(string state){if(approval is {} a&&(Report?.State!=state||Report?.Attempts!=attempts))Report=new(a.Key,state,attempts,DateTimeOffset.UtcNow);}
-    internal void Arm(Approved a){approval=a;absent=null;next=default;attempts=0;State("armed");}
-    internal void Disarm(){approval=null;absent=null;next=default;attempts=0;Report=null;}
+    void State(string state){if(approval is {} a&&(Report?.State!=state||Report?.Attempts!=attempts))Report=new(a.Key,state,attempts,DateTimeOffset.UtcNow,persistent);}
+    internal void Arm(Approved a,bool remember=false){if(remember&&(station==null||settingsPath==null))throw new InvalidOperationException("Сначала зарегистрируйте ПК");Disable();approval=a;absent=null;next=default;attempts=0;persistent=remember;try{Save();State("armed");}catch{Disarm();throw;}}
+    internal void Disarm(){approval=null;absent=null;next=default;attempts=0;Report=null;persistent=false;}
     internal async Task Tick(Func<bool> permitted,CancellationToken ct){
         var a=approval;if(a==null)return;try{
             if(Running(a.Key,false)){absent=null;State("observed");return;}
@@ -40,12 +66,12 @@ internal sealed class RgbRecovery {
             if(!Normal()||!permitted()){State("blocked");return;}
             var hash=await Task.Run(()=>Hash(a.File),ct);
             if(approval!=a||!permitted()||!AllAbsent()||!Normal())return;
-            if(hash!=a.Hash){State("changed");next=DateTimeOffset.MaxValue;return;}
+            if(hash!=a.Hash){next=DateTimeOffset.MaxValue;Save();State("changed");return;}
             ct.ThrowIfCancellationRequested();CheckPath(a.File);
-            attempts++;next=DateTimeOffset.UtcNow.AddMinutes(10);absent=null;
+            attempts++;next=DateTimeOffset.UtcNow.AddMinutes(10);absent=null;Save();
             using var child=Process.Start(new ProcessStartInfo(a.File){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(a.File)!})??throw new IOException("RGB launch");
             State("started");
-        }catch(OperationCanceledException){return;}catch{if(approval==a){next=DateTimeOffset.UtcNow.AddMinutes(10);absent=null;State("failed");}}
+        }catch(OperationCanceledException){return;}catch{if(approval==a){if(next!=DateTimeOffset.MaxValue)next=DateTimeOffset.UtcNow.AddMinutes(10);absent=null;State("failed");}}
     }
     internal static void SelfTest(){
         var now=DateTimeOffset.UtcNow;

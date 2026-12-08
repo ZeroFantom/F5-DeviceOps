@@ -122,7 +122,7 @@ public static class OpenRgbCommand {
     }
 }
 
-public record RgbRecoveryReport(string Controller,string State,int Attempts,DateTimeOffset At);
+public record RgbRecoveryReport(string Controller,string State,int Attempts,DateTimeOffset At,bool Persistent=false);
 public static class RgbRecoveryPolicy {
     public static bool Supported(string? key)=>key is "ghub" or "openrgb";
     public static bool Valid(RgbRecoveryReport? r,DateTimeOffset now)=>r==null||Supported(r.Controller)&&r.Attempts is >=0 and <=2&&r.At!=default&&r.At<=now.AddMinutes(2)&&r.State is ("armed" or "observed" or "waiting" or "blocked" or "started" or "failed" or "limit" or "changed");
