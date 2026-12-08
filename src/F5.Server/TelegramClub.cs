@@ -145,7 +145,7 @@ sealed class TelegramClub
                     var policy=club.HealthAlerts!;if(!HealthAlerts.Valid(policy))continue;
                     var critical=all.Where(a=>string.Equals(a.Club,club.Club,StringComparison.OrdinalIgnoreCase)&&HealthAlerts.Critical(policy,a.Health,a.ServiceOnline,now)).OrderBy(a=>a.Health!.Score).ThenBy(a=>a.Name,StringComparer.OrdinalIgnoreCase).ToArray();
                     if(critical.Length==0)continue;
-                    var message="F5 · "+HealthAlerts.Clean(club.Club)+"\nКритическое состояние: "+critical.Length+" ПК\nПорог: ниже "+policy.Threshold+"%, полнота от "+policy.MinimumCoverage+"%\n"+string.Join("\n",critical.Take(12).Select(a=>HealthAlerts.Clean(a.Name)+": "+a.Health!.Score+"% (данные "+a.Health.Coverage+"%)"))+(critical.Length>12?"\nИ ещё "+(critical.Length-12)+" ПК":"")+"\nПодробности: F5 Control → Железо. Оценка ориентировочная; ремонт не запускался.";
+                    var message="F5 · "+HealthAlerts.Clean(club.Club)+"\nКритическое состояние: "+critical.Length+" ПК\nПорог: ниже "+policy.Threshold+"%, полнота диагностики от "+policy.MinimumCoverage+"%\n"+string.Join("\n",critical.Take(12).Select(a=>HealthAlerts.Clean(a.Name)+": "+a.Health!.Score+"% (данные "+a.Health.Coverage+"%)"))+(critical.Length>12?"\nИ ещё "+(critical.Length-12)+" ПК":"")+"\nПодробности: F5 Control → Оборудование. Оценка ориентировочная; ремонт не запускался.";
                     foreach(var user in policy.Recipients!){
                         if(budget==0)break;
                         ct.ThrowIfCancellationRequested();
