@@ -24,7 +24,8 @@ internal static class Program {
 record Config(string Server,string Id,string Token,bool AllowInsecureLab);
 record Target(string Version,string State,bool Busy);
 record Manifest(int Schema,string Version,string Architecture,long Size,string Sha256,string[] Components);
-record Transaction(string Version,string Previous,bool Restored=false);
+record ComponentFingerprint(string Name,int Files,long Bytes,string Sha256);
+record Transaction(string Version,string Previous,bool Restored=false,ComponentFingerprint[]? Originals=null);
 record Report(string Version,string State,string Detail);
 static class Package {
     internal static readonly string[] Parts=["agent","service"];
@@ -101,15 +102,43 @@ sealed class Updater {
         catch(Exception e) when(e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or UnauthorizedAccessException){return false;}
     }
     static async Task<bool> Health(string version){for(int i=0;i<30;i++){await Task.Delay(2000);using var sc=new ServiceController("F5DeviceOpsService");try{if(sc.Status==ServiceControllerStatus.Running&&HealthMarker(version,DateTimeOffset.UtcNow,Path.Combine(Root,"service-health.json")))return true;}catch(InvalidOperationException){}}return false;}
-    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify){
+    /// <summary>Отпечаток имён, размеров и SHA-256 всех файлов исходного компонента.</summary>
+    static ComponentFingerprint Fingerprint(string path,string name){
+        if(!Directory.Exists(path))throw new IOException("Missing original component");
+        CheckTree(path);
+        using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var files=Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories)
+            .Select(f=>(File:f,Relative:Path.GetRelativePath(path,f).Replace('\\','/')))
+            .OrderBy(f=>f.Relative,StringComparer.Ordinal).Take(30001).ToArray();
+        if(files.Length is <1 or >30000)throw new IOException("Invalid original file count");
+        long total=0;
+        foreach(var entry in files){
+            var relative=System.Text.Encoding.UTF8.GetBytes(entry.Relative);
+            using var input=new FileStream(entry.File,FileMode.Open,FileAccess.Read,FileShare.Read);
+            var length=input.Length;checked{total+=length;}
+            if(total>Package.MaxExpanded)throw new IOException("Original component exceeds size limit");
+            var hash=SHA256.HashData(input);
+            if(input.Length!=length)throw new IOException("Original file changed during verification");
+            digest.AppendData(BitConverter.GetBytes(relative.Length));digest.AppendData(relative);
+            digest.AppendData(BitConverter.GetBytes(length));digest.AppendData(hash);
+        }
+        return new(name,files.Length,total,Convert.ToHexString(digest.GetHashAndReset()));
+    }
+    static void RequireFingerprint(string path,string name,ComponentFingerprint[]? originals){
+        // Legacy transactions did not contain fingerprints; retain their original validation path.
+        if(originals==null)return;
+        var expected=originals.Single(x=>x.Name==name);
+        if(Fingerprint(path,name)!=expected)throw new InvalidDataException("Original component integrity mismatch: "+name);
+    }
+    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
         // Validate ALL original components before removing any live directory.
         foreach(var p in parts){
             var old=Path.Combine(backup,p.Name);var source=Directory.Exists(old)?old:p.Live;
-            CheckTree(source);verify(source,p.Name,previous);
+            CheckTree(source);verify(source,p.Name,previous);RequireFingerprint(source,p.Name,originals);
         }
     }
-    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify){
-        CheckRecovery(parts,backup,previous,verify);
+    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
+        CheckRecovery(parts,backup,previous,verify,originals);
         foreach(var p in parts){
             var old=Path.Combine(backup,p.Name);
             if(!Directory.Exists(old))continue;
@@ -118,18 +147,25 @@ sealed class Updater {
             // is recognized by the validated previous version in the live directory.
             DeleteTree(p.Live);Directory.Move(old,p.Live);
         }
-        foreach(var p in parts)verify(p.Live,p.Name,previous);
+        foreach(var p in parts){verify(p.Live,p.Name,previous);RequireFingerprint(p.Live,p.Name,originals);}
     }
-    static void ValidateTransaction(Transaction t){if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Version.Parse(t.Version)<=Version.Parse(t.Previous))throw new IOException("Invalid recovery transaction");}
+    static void ValidateTransaction(Transaction t){
+        if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Version.Parse(t.Version)<=Version.Parse(t.Previous))throw new IOException("Invalid recovery transaction");
+        if(t.Originals!=null&&(t.Originals.Length!=Parts.Length||t.Originals.Any(x=>x==null||
+            !Parts.Any(p=>p.Name==x.Name)||x.Files is <1 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
+            x.Sha256 is not {Length:64}||!x.Sha256.All(Uri.IsHexDigit))||
+            t.Originals.Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=Parts.Length))
+            throw new InvalidDataException("Invalid original component fingerprints");
+    }
     static void VerifyRestored(Transaction t){
         ValidateTransaction(t);if(File.ReadAllText(Current).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
-        foreach(var p in Parts){CheckTree(p.Live);Package.RequireComponent(p.Live,p.Name,t.Previous);}
+        foreach(var p in Parts){CheckTree(p.Live);Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
     }
     static void RestoreLocal(Transaction t){
         ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
         using var gate=Lock(Path.Combine(Root,"operation.lock"));
-        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent);
-        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent);
+        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals);
+        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals);
         AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
         // Commit the local restore before waiting for remote confirmation. A later run
         // must not stop or swap the already restored service merely because the server is offline.
@@ -163,7 +199,21 @@ sealed class Updater {
             File.WriteAllText(Path.Combine(parts[1].Item2,"version.fixture"),target);
             bool rejected=false;try{RestoreComponents(parts,backup,previous,Verify);}catch(InvalidDataException){rejected=true;}
             if(!rejected||File.ReadAllText(Path.Combine(parts[0].Item2,"version.fixture"))!=target||!Directory.Exists(Path.Combine(backup,"service"))||File.ReadAllText(settings)!="unchanged")throw new Exception("Recovery preflight or configuration isolation failed");
-            var tx=Path.Combine(root,"transaction.json");Save(tx,new Transaction(target,previous,true));if(!Package.Read<Transaction>(tx).Restored)throw new Exception("Recovery phase lost");
+            // Metadata/version checks alone cannot detect corruption in another original file.
+            var integrity=Path.Combine(root,"integrity");var intactParts=new[]{("service",Path.Combine(integrity,"live-service")),("agent",Path.Combine(integrity,"live-agent"))};
+            var intactBackup=Path.Combine(integrity,"backup");Directory.CreateDirectory(intactBackup);
+            foreach(var p in intactParts){Fixture(p.Item2,previous);File.WriteAllText(Path.Combine(p.Item2,"payload.bin"),"original");}
+            var originals=intactParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            foreach(var p in intactParts){Directory.Move(p.Item2,Path.Combine(intactBackup,p.Item1));Fixture(p.Item2,target);}
+            var corrupt=Path.Combine(intactBackup,"agent","payload.bin");File.WriteAllText(corrupt,"modified");
+            rejected=false;try{RestoreComponents(intactParts,intactBackup,previous,Verify,originals);}catch(InvalidDataException){rejected=true;}
+            if(!rejected||File.ReadAllText(Path.Combine(intactParts[0].Item2,"version.fixture"))!=target||
+                !Directory.Exists(Path.Combine(intactBackup,"service")))throw new Exception("Corrupt original permitted live replacement");
+            File.WriteAllText(corrupt,"original");RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
+            RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
+            var tx=Path.Combine(root,"transaction.json");Save(tx,new Transaction(target,previous,true,originals));
+            var persisted=Package.Read<Transaction>(tx);ValidateTransaction(persisted);
+            if(!persisted.Restored||persisted.Originals==null||!persisted.Originals.SequenceEqual(originals))throw new Exception("Recovery phase or integrity metadata lost");
             Atomic(tx,JsonSerializer.Serialize(new{version=target,previous},Package.Json));if(Package.Read<Transaction>(tx).Restored)throw new Exception("Legacy transaction incorrectly restored");
             var marker=Path.Combine(root,"health.json");var now=DateTimeOffset.UtcNow;
             Save(marker,new{version=previous,utc=now});if(!HealthMarker(previous,now,marker)||HealthMarker(target,now,marker))throw new Exception("Health marker version");
@@ -191,7 +241,11 @@ sealed class Updater {
             if(!await Fetch(v+"/bundle.zip",zip,m.Size)||new FileInfo(zip).Length!=m.Size)throw new IOException("Size mismatch");using(var f=File.OpenRead(zip))if(!Convert.ToHexString(SHA256.HashData(f)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Hash mismatch");var files=Path.Combine(Stage,"files");Package.Extract(zip,files,v);
             pauseRequested=Busy();if(!await PauseAgent()){await Send(new(v,"waiting","Agent is active, a game or local maintenance is running"));return;}
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy"));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active"));return;}
-            foreach(var p in Parts)Package.RequireComponent(p.Live,p.Name,previous);DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous));await Send(new(v,"applying","Replacing binaries"));Service(false);foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
+            foreach(var p in Parts)Package.RequireComponent(p.Live,p.Name,previous);
+            var originals=Parts.Select(p=>Fingerprint(p.Live,p.Name)).ToArray();
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals));await Send(new(v,"applying","Replacing binaries"));Service(false);
+            CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals);
+            foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
         }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);await ConfirmRollback(t,"Previous binaries restored: "+e.GetType().Name);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();if(pauseRequested||File.Exists(PausePath))ResumeAgent();}
     }
 }
