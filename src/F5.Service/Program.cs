@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-if(args is ["--network-package-self-test"]){F5.Network.ZapretPackageStage.SelfTest();SshManagement.SelfTest();WindowsHealth.SelfTest();WindowsServicing.SelfTest();StorageHealth.SelfTest();BootHealth.SelfTest();GameNetworkDiagnostic.SelfTest();BrowserPolicyRollback.SelfTest();NetworkMonitor.SelfTest();return;}
+if(args is ["--network-package-self-test"]){F5.Network.ZapretPackageStage.SelfTest();SshManagement.SelfTest();WindowsHealth.SelfTest();WindowsServicing.SelfTest();StorageHealth.SelfTest();BootHealth.SelfTest();GameNetworkDiagnostic.SelfTest();BrowserPolicyRollback.SelfTest();NetworkMonitor.SelfTest();WebsitePolicyAgent.SelfTest();return;}
 var builder=Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o=>o.ServiceName="F5DeviceOpsService");
 builder.Services.AddHostedService<Worker>();

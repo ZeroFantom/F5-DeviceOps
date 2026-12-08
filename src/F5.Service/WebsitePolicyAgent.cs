@@ -20,6 +20,15 @@ static class WebsitePolicyAgent {
         for(int i=to.Length;i<from.Length;i++)k.DeleteValue((i+1).ToString(System.Globalization.CultureInfo.InvariantCulture),false);
         k.Flush();if(!Read(root,path).SequenceEqual(to))throw new IOException("Политика не подтверждена");
     }
+    internal static void SelfTest(){
+        if(!OperatingSystem.IsWindows())return;
+        using var root=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64);
+        var path=@"Software\F5DeviceOpsTests\WebsitePolicy-"+Guid.NewGuid().ToString("N");
+        try{Write(root,path,[],["example.org"]);if(!Read(root,path).SequenceEqual(new[]{"example.org"}))throw new InvalidOperationException("Website policy write");
+            bool refused=false;try{Write(root,path,[],["example.net"]);}catch(InvalidDataException){refused=true;}if(!refused)throw new InvalidOperationException("Website conflict not refused");
+            Write(root,path,["example.org"],[]);if(Read(root,path).Length!=0)throw new InvalidOperationException("Website policy removal");
+        }finally{root.DeleteSubKeyTree(path,false);}
+    }
     internal static WebsitePolicyReport Apply(WebsitePolicy policy){
         try{
             if(policy.Revision<0||policy.Domains is not {Length:<=200}||!policy.Domains.All(WebsiteDomains.Valid)||policy.Domains.Distinct().Count()!=policy.Domains.Length)return new(policy.Revision,"failed");

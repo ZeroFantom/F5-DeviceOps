@@ -43,6 +43,11 @@ try:
                 body=route.request.post_data_json
                 data[k]={'name':body['name'],'conflict':False,'existingClubs':[]}
                 return route.fulfill(json=data[k])
+            if k=='website-rules' and route.request.method=='POST':
+                body=route.request.post_data_json
+                if body['revision']!=data[k]['revision']:return route.fulfill(status=409,json={'error':'revision'})
+                data[k]={'revision':body['revision']+1,'categories':body['categories']}
+                return route.fulfill(json=data[k])
             if k=='station-groups' and route.request.method=='POST':
                 body=route.request.post_data_json
                 if body['revision']!=data[k]['revision']:return route.fulfill(status=409,json={'error':'revision'})
@@ -129,6 +134,21 @@ try:
         page.locator('#groupDialog').wait_for(state='hidden')
         page.locator('#groupList').get_by_text('VIP',exact=True).wait_for()
         assert len(data['station-groups']['groups'][0]['agentIds'])==2
+        page.locator('#navWebRules').click();page.locator('#webRulesList').get_by_text('Казино',exact=True).wait_for()
+        page.locator('#webRulesNew').click();page.locator('#webRulesName').fill('Учебный список');page.locator('#webRulesDomains').fill('example.org\nexample.net');page.locator('#webRulesEnabled').check()
+        page.locator('#webRulesGroup').select_option(label='VIP');page.locator('#webRulesAddGroup').click()
+        assert page.locator('#webRulesCount').inner_text()=='Выбрано: 2 ПК'
+        page.locator('#webRulesRange').fill('3');page.locator('#webRulesAddRange').click();assert page.locator('#webRulesCount').inner_text()=='Выбрано: 3 ПК'
+        page.locator('#webRulesRemoveGroup').click();assert page.locator('#webRulesCount').inner_text()=='Выбрано: 1 ПК'
+        page.locator('#webRulesRange').fill('3');page.locator('#webRulesRemoveRange').click();assert page.locator('#webRulesCount').inner_text()=='Выбрано: 0 ПК'
+        page.locator('#webRulesGroup').select_option(label='VIP');page.locator('#webRulesAddGroup').click()
+        page.once('dialog',lambda d:d.accept());page.locator('#webRulesSave').click();page.locator('#webRulesDialog').wait_for(state='hidden')
+        rule=next(x for x in data['website-rules']['categories'] if x['name']=='Учебный список');assert rule['agentIds']==[f'{i:032x}' for i in (1,2)] and rule['enabled']
+        entry=page.locator('#webRulesList .item').filter(has_text='Учебный список')
+        page.once('dialog',lambda d:d.accept());entry.get_by_role('button',name='Выключить',exact=True).click();entry.get_by_role('button',name='Включить',exact=True).wait_for()
+        assert not next(x for x in data['website-rules']['categories'] if x['name']=='Учебный список')['enabled']
+        page.once('dialog',lambda d:d.accept());entry.get_by_role('button',name='Удалить',exact=True).click();entry.wait_for(state='detached')
+        page.locator('#navFleet').click()
         page.locator('#groupList').get_by_role('button',name='Цвет мыши',exact=True).click()
         assert page.locator('#picked').inner_text()=='2 ПК'
         assert page.locator('#operation').input_value()=='rgb-mouse'

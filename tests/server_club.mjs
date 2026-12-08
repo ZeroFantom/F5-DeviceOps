@@ -18,6 +18,15 @@ await call('deployment/enroll','POST',[{machine:'WRONG-PC',name:'WRONG-PC',club:
 const pc=await call('agents','POST',{name:'INHERITED-CLUB'});
 try{
  const fleet=await call('agents');
+ const beforeRules=await call('website-rules');
+ const assigned=beforeRules.categories.map(c=>c.id==='casino'?{...c,enabled:true,agentIds:[pc.id],domains:['example.org']}:c);
+ const appliedRules=await call('website-rules','POST',{confirm:true,revision:beforeRules.revision,categories:assigned});
+ async function policyHeartbeat(report){const response=await fetch(base+'/api/v1/service/'+pc.id+'/heartbeat',{method:'POST',headers:{Authorization:'Bearer '+pc.serviceToken,'Content-Type':'application/json'},body:JSON.stringify({version:'1.0.0',websitePolicyReport:report})});assert.equal(response.status,200);return response.json();}
+ const policy=await policyHeartbeat(null);assert.deepEqual(policy.websitePolicy.domains,['example.org']);assert.equal(policy.websitePolicy.revision,appliedRules.revision);
+ await policyHeartbeat({revision:appliedRules.revision,state:'applied'});
+ assert.equal((await call('website-rules/status')).find(a=>a.id===pc.id).state,'applied');
+ const reverted=await call('website-rules','POST',{confirm:true,revision:appliedRules.revision,categories:beforeRules.categories});
+ assert.deepEqual((await policyHeartbeat(null)).websitePolicy.domains,[]);assert.equal((await call('website-rules/status')).find(a=>a.id===pc.id).state,'pending');
  const network=await call('network-traffic/'+pc.id);assert.equal(network.fresh,false);assert.equal(network.latest,null);
  const res=await fetch(base+'/api/v1/service/'+pc.id+'/network-traffic',{method:'POST',headers:{Authorization:'Bearer '+pc.serviceToken,'Content-Type':'application/json'},body:JSON.stringify({localIps:['192.168.1.4'],downloadMbps:100,uploadMbps:20,applications:[{name:'steam',downloadMbps:90,uploadMbps:2,routing:false}],applicationState:'estimated'})});assert.equal(res.status,204);
  const measured=await call('network-traffic/'+pc.id);assert.equal(measured.latest.sample.downloadMbps,100);assert.equal(measured.history.length,1);

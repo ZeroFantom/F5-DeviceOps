@@ -570,16 +570,20 @@ async function refreshWebRules(){if(!authenticated||!key||webBusy)return;const s
 function editWebRule(c){
  if(!webRules||webBusy)return;webDraft=c?.id||webGuid();$('webRulesName').value=c?.name||'';$('webRulesDomains').value=(c?.domains||[]).join('\n');$('webRulesEnabled').checked=!!c?.enabled;
  $('webRulesGroup').replaceChildren(new Option('Выберите группу',''),...groupState.groups.map(g=>new Option(g.name,g.id)));
- const root=$('webRulesMembers');root.replaceChildren();for(const a of agents){const label=el('label'),cb=el('input');cb.type='checkbox';cb.value=a.id;cb.checked=!!c?.agentIds.includes(a.id);label.append(cb,document.createTextNode(a.name));root.append(label);}$('webRulesRange').value='';$('webRulesDialogError').textContent='';$('webRulesDialog').showModal();
+ const root=$('webRulesMembers');root.replaceChildren();for(const a of agents){const label=el('label'),cb=el('input');cb.type='checkbox';cb.value=a.id;cb.checked=!!c?.agentIds.includes(a.id);cb.onchange=webRuleCount;label.append(cb,document.createTextNode(a.name));root.append(label);}webRuleCount();$('webRulesRange').value='';$('webRulesDialogError').textContent='';$('webRulesDialog').showModal();
 }
 const webBoxes=()=>[...$('webRulesMembers').querySelectorAll('input[type=checkbox]')];
-$('webRulesAll').onclick=()=>webBoxes().forEach(x=>x.checked=true);$('webRulesNone').onclick=()=>webBoxes().forEach(x=>x.checked=false);
-$('webRulesAddGroup').onclick=()=>{const g=groupState.groups.find(g=>g.id===$('webRulesGroup').value);if(g)webBoxes().filter(x=>g.agentIds.includes(x.value)).forEach(x=>x.checked=true);};
-$('webRulesAddRange').onclick=()=>{
+function webRuleCount(){$('webRulesCount').textContent='Выбрано: '+webBoxes().filter(x=>x.checked).length+' ПК';}
+function webRuleSelect(ids,checked){webBoxes().filter(x=>ids.has(x.value)).forEach(x=>x.checked=checked);webRuleCount();}
+$('webRulesAll').onclick=()=>webRuleSelect(new Set(agents.map(a=>a.id)),true);$('webRulesNone').onclick=()=>webRuleSelect(new Set(agents.map(a=>a.id)),false);
+function webRuleGroup(checked){const g=groupState.groups.find(g=>g.id===$('webRulesGroup').value);if(g){webRuleSelect(new Set(g.agentIds),checked);$('webRulesDialogError').textContent='';}else $('webRulesDialogError').textContent='Выберите группу ПК.';}
+$('webRulesAddGroup').onclick=()=>webRuleGroup(true);$('webRulesRemoveGroup').onclick=()=>webRuleGroup(false);
+function webRuleRange(checked){
  const parts=$('webRulesRange').value.trim().split(',');const nums=new Set();
  for(const part of parts){const m=part.trim().match(/^(\d{1,5})(?:-(\d{1,5}))?$/);if(!m||+m[1]>+(m[2]||m[1])||+(m[2]||m[1])-+m[1]>1000){$('webRulesDialogError').textContent='Укажите диапазон 1-10,15.';return;}for(let n=+m[1];n<=+(m[2]||m[1]);n++)nums.add(n);}
- const ids=new Set(agents.filter(a=>{const m=a.name.match(/(\d+)$/);return m&&nums.has(+m[1]);}).map(a=>a.id));webBoxes().filter(x=>ids.has(x.value)).forEach(x=>x.checked=true);$('webRulesDialogError').textContent='Найдено по номеру в конце имени: '+ids.size+' ПК. Проверьте выбор.';
-};
+ const ids=new Set(agents.filter(a=>{const m=a.name.match(/(\d+)$/);return m&&nums.has(+m[1]);}).map(a=>a.id));webRuleSelect(ids,checked);$('webRulesDialogError').textContent='Найдено по номеру в конце имени: '+ids.size+' ПК. Проверьте выбор.';
+}
+$('webRulesAddRange').onclick=()=>webRuleRange(true);$('webRulesRemoveRange').onclick=()=>webRuleRange(false);
 async function saveWebRules(categories){
  if(!webRules||webBusy||!confirm('Сохранить правила для указанных рабочих станций?'))return false;webBusy=true;const session=key;
  try{const state=await api('/website-rules','POST',{confirm:true,revision:webRules.revision,categories});if(session!==key)return false;webRules=state;renderWebRules();$('webRulesNotice').textContent='Сохранено. Ожидается подтверждение службы.';return true;}catch(e){if(session===key){$('webRulesNotice').textContent=e.message;$('webRulesDialogError').textContent=e.message;}return false;}finally{webBusy=false;}
