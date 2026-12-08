@@ -18,7 +18,7 @@ internal static class Program {
         using var id=WindowsIdentity.GetCurrent();
         if(!new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator))return 3;
         try { if(!Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service")))return await FirstRun.Run(); await new Updater().Run(); return 0; }
-        catch(Exception e) { ComponentEventSpool.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),"updater","updater-failed");Console.Error.WriteLine(e.GetType().Name+": "+e.Message); return 1; }
+        catch(Exception e) { ComponentEventSpool.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),"updater","updater-failed");Console.Error.WriteLine("Updater failed: "+e.GetType().Name+". Check update state and rollback before retrying."); return 1; }
     }
 }
 record Config(string Server,string Id,string Token,bool AllowInsecureLab);

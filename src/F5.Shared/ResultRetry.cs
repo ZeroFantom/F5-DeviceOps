@@ -1,11 +1,13 @@
 namespace F5.Shared;
 
-// Backoff is independent of the heartbeat. No retry can re-execute the job itself.
+/// <summary>Ограничивает частоту повторной доставки результата независимо от heartbeat; не запускает задание повторно.</summary>
 public sealed class ResultRetry {
     int failures;long next;
     public bool Due(long now)=>now>=next;
+    /// <summary>Увеличивает интервал повторной доставки до 60 секунд по монотонным часам.</summary>
     public void Failed(long now){failures=Math.Min(failures+1,6);next=now+Math.Min(60_000,1000L*(1L<<failures));}
     public void Reset(){failures=0;next=0;}
+    /// <summary>Ограничивает описание результата восемью тысячами символов, сохраняя статус.</summary>
     public static JobResult Normalize(JobResult result){
         var summary=result.Summary??"Нет описания результата";
         if(summary.Length>8000)summary=summary[..7999]+"…";

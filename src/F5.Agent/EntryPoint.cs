@@ -19,7 +19,7 @@ internal static class EntryPoint {
                 GuestSteamLan.SelfTest();GuestScenarioClient.SelfTest();GuestScenarioRecorder.SelfTest();F5.Shared.GuestPresetExchange.SelfTest();return GuestProfile.SelfTest();
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }
-        if(args is ["--migration-self-test"]){F5.Shared.DirectorySwap.SelfTest();return 0;}
+        if(args is ["--migration-self-test"]){F5.Shared.DirectorySwap.SelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--scenario-self-test"]){SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(()=>new GuestScenarioRecorder()):3;
         if(args is ["--worker"])return Automation.Program.RunMode([]);
