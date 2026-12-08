@@ -148,6 +148,10 @@ jobs:
       - name: Real Windows client service and IPC smoke
         shell: pwsh
         run: ./scripts/Test-WindowsService.ps1
+      - name: Real signed updater rollback and upgrade (isolated Windows)
+        shell: pwsh
+        timeout-minutes: 20
+        run: ./scripts/Test-WindowsUpdater.ps1
       - name: Ensure installer compiler is available
         shell: pwsh
         run: |
