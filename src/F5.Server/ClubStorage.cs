@@ -106,11 +106,17 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         else{var temp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");try{await using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,4096,true)){await f.WriteAsync(license,ct);await f.FlushAsync(ct);}ct.ThrowIfCancellationRequested();File.Move(temp,licensePath,false);}finally{try{File.Delete(temp);}catch{}}}
         for(int i=0;i<ModelCacheCatalog.Parts.Length;i++){
             ct.ThrowIfCancellationRequested();var part=ModelCacheCatalog.Parts[i];var target=Path.Combine(folder,part.Name);if(File.Exists(target))continue;
-            var temp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");int index=i;
-            try{await using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,128*1024,true)){
-                await ModelCacheSource.Download(part,f,(done,total)=>progress("Загрузка части "+(index+1)+"/2 · "+done/1048576+" МиБ",5+index*45+(int)(done*40/total)),ct);
-                await f.FlushAsync(ct);if(!await ModelCacheCatalog.Verify(f,part,ct))throw new InvalidDataException("GGUF hash mismatch");
-            }ct.ThrowIfCancellationRequested();CheckNotLink(folder);File.Move(temp,target,false);}finally{try{File.Delete(temp);}catch{}}
+            var temp=Path.Combine(folder,".f5-upload-model-"+part.Sha256+".part");int index=i;
+            CheckNotLink(folder);if(File.Exists(temp))CheckNotLink(temp);
+            bool invalid=false;
+            try{await using(var f=new FileStream(temp,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,128*1024,true)){
+                if(f.Length>ModelCacheCatalog.MaxPart)f.SetLength(0);
+                if(!await ModelCacheCatalog.Verify(f,part,ct)){
+                    await ModelCacheSource.Download(part,f,(done,total)=>progress("Загрузка части "+(index+1)+"/2 · "+done/1048576+" МиБ",5+index*45+(int)(done*40/total)),ct);
+                    await f.FlushAsync(ct);if(!await ModelCacheCatalog.Verify(f,part,ct)){invalid=true;throw new InvalidDataException("GGUF hash mismatch");}
+                }
+            }ct.ThrowIfCancellationRequested();CheckNotLink(folder);File.Move(temp,target,false);}
+            finally{if(invalid)try{File.Delete(temp);}catch{}}
         }
         var result=new List<ModelCacheFile>();foreach(var part in ModelCacheCatalog.Parts){var path=Path.Combine(folder,part.Name);CheckNotLink(path);await using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);var valid=await ModelCacheCatalog.Verify(f,part,ct);result.Add(new(part.Name,part.Sha256,f.Length,valid?"verified":"invalid"));}
         return new ModelCacheReport(club,DateTimeOffset.UtcNow,result.ToArray());
