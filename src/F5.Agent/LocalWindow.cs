@@ -29,7 +29,9 @@ using HorizontalAlignment = Avalonia.Layout.HorizontalAlignment;
 using VerticalAlignment = Avalonia.Layout.VerticalAlignment;
 
 namespace F5.AgentInternal;
-internal sealed class LocalWindow : Window {
+/// <summary>Главное окно Agent: построение интерфейса и общий жизненный цикл.</summary>
+/// <remarks>Функциональные области вынесены в partial-файлы. Состояние и порядок инициализации полей сохранены.</remarks>
+internal sealed partial class LocalWindow : Window {
     static readonly IBrush Canvas=Brush.Parse("#10101A"), Surface=Brush.Parse("#1B1A2A"), Violet=Brush.Parse("#B3A0FF"), Accent=Brush.Parse("#FF654F"), Ink=Brush.Parse("#F4F1FF"), Muted=Brush.Parse("#A9A4BA"), Green=Brush.Parse("#65DDAE"), Line=Brush.Parse("#38334B");
     readonly IClassicDesktopStyleApplicationLifetime desktop;
     readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent");
@@ -61,8 +63,6 @@ internal sealed class LocalWindow : Window {
     readonly Grid adminBody; readonly Border pinOverlay; readonly TextBox pinBox=new(){PasswordChar='●',MaxLength=10,Watermark="6–10 цифр"}; readonly TextBlock pinHint=Label("PIN устанавливается в веб-панели F5.",14,Muted);
     Button? enrollmentButton;
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
-    bool Unlocked=>adminSession!=null&&DateTimeOffset.UtcNow<adminExpires;
-    void RequirePin(){if(!Unlocked){LockAdmin();throw new InvalidOperationException("Требуется PIN администратора.");}}
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1060;Height=740;MinWidth=790;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(Send,folder,()=>!exiting&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
@@ -122,32 +122,6 @@ internal sealed class LocalWindow : Window {
     static TextBlock Label(string text,double size,IBrush brush)=>new(){Text=text,FontSize=size,Foreground=brush,TextWrapping=TextWrapping.Wrap};
     Button Btn(string label,Func<Task> run,bool primary=false,bool guard=true){var b=new Button{Content=label,CornerRadius=new CornerRadius(10),Padding=new Thickness(13,10),Margin=new Thickness(0,0,5,4),Background=primary?Accent:Surface,Foreground=primary?Canvas:Ink};b.Click+=async(_,_)=>{try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}};return b;}
     Window? recoveryDialog;CancellationTokenSource? recoveryAutomation;
-    void LockAdmin(){
-        recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;closingRecovery?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
-        rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;
-        adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;
-        adminActions.Cancel();adminActions.Dispose();adminActions=new();software.Text="Получите снимок программ и игр";softwareList.Clear();gameList.Clear();logs.Clear();logStatus.Text="Журнал ещё не открыт";processesList.Clear();confirmClose.IsChecked=false;transfers?.Locked();
-        if(testing){if(testResumeUntil==default)testResumeUntil=DateTimeOffset.UtcNow.AddMinutes(5);}
-        else{testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;}
-        pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора.":"Введите PIN администратора."):"PIN ещё не настроен либо нет связи. Обратитесь к администратору.";
-    }
-    async Task Unlock(){
-        if(checkingPin)return;checkingPin=true;var epoch=lockEpoch;var code=pinBox.Text??"";pinBox.Text="";
-        try{
-            if(cfg==null){pinHint.Text="Станция не зарегистрирована. Требуется техническая настройка.";return;}
-            if(code.Length is <6 or >10||!code.All(ch=>ch is >= '0' and <= '9')){pinHint.Text="Введите 6–10 цифр.";return;}
-            using var response=await Send(HttpMethod.Post,"admin-pin/verify",new AdminPinAttempt(code));
-            if(epoch!=lockEpoch||!IsVisible)return;
-            if((int)response.StatusCode==429){pinHint.Text="Слишком много попыток. Повторите через 5 минут.";return;}
-            if(!response.IsSuccessStatusCode){pinHint.Text="PIN не принят или не назначен.";return;}
-            var grant=await response.Content.ReadFromJsonAsync<AdminPinGrant>();
-            if(epoch!=lockEpoch||!IsVisible||grant==null||grant.Session.Length!=64||grant.ExpiresAt<=DateTimeOffset.UtcNow)return;
-            adminSession=grant.Session;adminExpires=grant.ExpiresAt;pinConfigured=true;
-            testResumeUntil=default;Navigate(testing?"Периферия":transferPending?"Передача файлов":"Обзор");adminBody.IsEnabled=true;adminBody.IsVisible=true;pinOverlay.IsVisible=false;
-            if(transferPending&&!testing&&transfers!=null){try{await transfers.Refresh();}catch{}}
-        }catch{pinHint.Text="Нет связи с сервером. Административный доступ закрыт.";}
-        finally{checkingPin=false;}
-    }
     StackPanel New(string name){var panel=new StackPanel{Spacing=12};panel.Children.Add(Label(name,24,Violet));pages.Add(name,panel);var item=Btn(name,()=>{Navigate(name);return Task.CompletedTask;});item.Padding=new Thickness(10,6);item.Margin=new Thickness(0);item.HorizontalAlignment=HorizontalAlignment.Stretch;nav.Children.Add(item);return panel;}
     void Navigate(string name){page.Children.Clear();page.Children.Add(pages[name]);if(IsVisible){page.Opacity=.65;page.Transitions=new Transitions{new DoubleTransition{Property=OpacityProperty,Duration=TimeSpan.FromMilliseconds(160)}};page.Opacity=1;}}
     internal bool HasTray=>tray!=null;
@@ -159,159 +133,7 @@ internal sealed class LocalWindow : Window {
     static void Open(string target)=>Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
     static void StartMode(string mode,bool elevated){var exe=Environment.ProcessPath!;if(mode=="--setup"){var kit=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5 DeviceOps",ReleaseVersion.Current,"agent","F5.Agent.exe");if(File.Exists(kit))exe=kit;}var start=new ProcessStartInfo(exe,mode){UseShellExecute=true};if(elevated)start.Verb="runas";Process.Start(start);}
     void WriteLog(string s){try{var path=Path.Combine(folder,"agent.log");if(File.Exists(path)&&new FileInfo(path).Length>1_000_000)File.Move(path,path+".old",true);File.AppendAllText(path,$"{DateTimeOffset.Now:u} {s}\n");}catch{}}
-    void LoadSettings(){var path=Path.Combine(folder,"settings.json");if(!File.Exists(path))return;cfg=JsonSerializer.Deserialize<Settings>(File.ReadAllText(path));if(cfg!=null&&!Valid(cfg))cfg=null;if(cfg!=null){journal.Bind(cfg.Id);rgbRecovery.Bind(folder,cfg.Id);if(rgbRecovery.Persistent)rgbRecoveryLabel.Text="Watchdog: сохранённое разрешение";}}
-    static bool Valid(Settings c)=>Uri.TryCreate(c.Server,UriKind.Absolute,out var u)&&(u.Scheme is "https" or "http")&&(u.Scheme=="https"||u.IsLoopback)&&u.AbsolutePath=="/"&&u.UserInfo.Length==0&&u.Query.Length==0&&u.Fragment.Length==0&&Guid.TryParseExact(c.Id,"N",out _)&&c.Token is {Length:64}&&c.Token.All(Uri.IsHexDigit);
-    async Task Import(){if(busy||localBusy||active!=null)return;var files=await StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions{Title="Регистрация данного ПК",AllowMultiple=false,FileTypeFilter=[new("JSON"){Patterns=["*.json"]}]});if(files.Count!=1)return;await using var stream=await files[0].OpenReadAsync();if(stream.Length>8192)throw new InvalidDataException("Файл слишком большой");using var doc=await JsonDocument.ParseAsync(stream);var e=doc.RootElement;if(e.GetProperty("schema").GetInt32()!=1||e.GetProperty("role").GetString()!="agent"||!string.Equals(e.GetProperty("machine").GetString(),Environment.MachineName,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Регистрация не для данного ПК");var next=new Settings(e.GetProperty("server").GetString()??"",e.GetProperty("id").GetString()??"",e.GetProperty("token").GetString()??"");if(!Valid(next))throw new InvalidDataException("Некорректная регистрация");if(cfg!=null&&cfg!=next)throw new InvalidOperationException("Станция уже привязана. Для смены привязки используйте технические настройки.");InstallerProtocol.Write(Path.Combine(folder,"settings.json"),next);cfg=next;journal.Bind(next.Id);rgbRecovery.Bind(folder,next.Id);await Tick();}
-    async Task Local(string title,Func<Task> action){if(localBusy||busy||guest.ActionRunning||active!=null||serviceJob!=null){detail.Text="ПК занят другой операцией. Повторите после её завершения.";return;}localBusy=true;localStage=title;RefreshActivity();try{await action();}finally{localBusy=false;localStage=null;localPercent=null;RefreshActivity();}}
-    async Task Scan(){var task=scanWork??=Inventory.Read();try{snapshot=await task;}catch(Exception e){snapshot=new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Ошибка инвентаризации: "+e.GetType().Name,InventoryAt:DateTimeOffset.UtcNow);}finally{scanWork=null;lastScan=DateTimeOffset.UtcNow;}inventory.Text=snapshot.InventoryError??$"Устройств: {snapshot.Devices.Length} · проверено {lastScan.ToLocalTime():HH:mm:ss}";deviceList.SetItems(snapshot.Devices.Select(x=>new InspectorItem(x.Name,x.Class,x.Status,$"{x.Name} · {x.Class} · {x.Status}")));journal.Add(snapshot.InventoryError==null?"inventory-completed":"inventory-failed");}
-    async Task OpenTests(){if(localBusy)return;testResumeUntil=default;testing=true;foreach(var c in checks)c.SelectedIndex=0;localBusy=true;localStage="Открываем тесты";try{var errors=0;for(int i=0;i<DeviceTests.Urls.Length;i++){try{Open(DeviceTests.Urls[i]);}catch{errors++;}localPercent=(i+1)*25;RefreshActivity();await Task.Yield();}detail.Text=errors==0?"Отметьте результаты четырёх тестов":"Не все страницы открылись. Повторите вручную.";journal.Add(errors==0?"device-tests-opened":"device-tests-error",active?.Id);}finally{localBusy=false;localStage=null;localPercent=null;RefreshActivity();}}
-    async Task FinishTests(){if(!testing||checks.Any(x=>x.SelectedIndex==0))throw new InvalidOperationException("Отметьте все четыре результата.");var result=string.Join("; ",DeviceTests.Names.Select((n,i)=>n+": "+checks[i].SelectedItem));detail.Text=result;WriteLog(result);journal.Add(checks.Any(x=>x.SelectedIndex==2)?"device-tests-defect":"device-tests-passed",active?.Id);testing=false;testResumeUntil=default;if(active?.Kind=="device-test"){pending=new("completed",result);await Tick();}RefreshActivity();}
-    void RefreshActivity(){var job=serviceJob;guest.MaintenanceActivity(!exiting&&(localBusy||testing||work!=null||active!=null||job!=null||pending!=null));var value=localPercent??(testing?checks.Count(x=>x.SelectedIndex>0)*25:(int?)null);if(value==null&&job!=null){var match=System.Text.RegularExpressions.Regex.Match(job.Progress??"",@"(\d{1,3})\s*%");if(match.Success&&int.TryParse(match.Groups[1].Value,out var n))value=Math.Clamp(n,0,99);}stage.Text=localStage??(testing?"Проверка устройств":pending!=null?"Отправка результата":work!=null?"Обслуживание":job?.Progress??(job!=null?job.Kind:"Готов к работе"));progress.IsVisible=IsVisible&&(localBusy||testing||work!=null||job!=null||pending!=null);progress.IsIndeterminate=value==null&&progress.IsVisible;progress.Value=value??0;decline.IsEnabled=active?.Kind=="device-test";submit.IsEnabled=testing;}
-    // Bulk model data is not JSON IPC: only this fixed endpoint uses the registered station HTTPS origin.
-    async Task ReceiveModelPart(string lease,int part,string destination,CancellationToken ct){
-        var c=cfg??throw new InvalidOperationException("Станция не зарегистрирована");
-        if(!Valid(c)||!Guid.TryParseExact(lease,"N",out _)||part<0||part>AiModelFiles.LicenseIndex)throw new InvalidDataException("Invalid model transfer");
-        var origin=new Uri(c.Server);if(origin.Scheme!="https")throw new InvalidOperationException("Для передачи моделей требуется HTTPS.");
-        bool license=part==AiModelFiles.LicenseIndex;
-        if(File.Exists(destination))ModelCacheReceiver.CheckFile(destination);
-        await using var file=new FileStream(destination,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,128*1024,true);
-        if(license)file.SetLength(0);
-        else if(await ModelCacheReceiver.Verify(file,AiModelFiles.Parts[part].Sha256,ct))return;
-        if(file.Length>=AiModelFiles.MaxPart)file.SetLength(0);
-        long offset=file.Length;
-        using var request=new HttpRequestMessage(HttpMethod.Get,new Uri(origin,"api/v1/agent/"+c.Id+"/ai-model/"+lease+"/"+part));
-        request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",c.Token);
-        if(offset>0)request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
-        using var response=await ModelCacheReceiver.Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
-        if(response.StatusCode==System.Net.HttpStatusCode.RequestedRangeNotSatisfiable){file.SetLength(0);throw new IOException("Resume range rejected; retry");}
-        response.EnsureSuccessStatusCode();
-        if(!response.Headers.TryGetValues("X-F5-SHA256",out var hashes))throw new InvalidDataException("Missing model hash");
-        var values=hashes.ToArray();if(values.Length!=1||!CentralAssets.HashValid(values[0]))throw new InvalidDataException("Invalid model hash");
-        if(!license&&!values[0].Equals(AiModelFiles.Parts[part].Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Unexpected model hash");
-        var (start,total)=ModelCacheReceiver.Plan(response,offset,license?AiModelFiles.MaxLicense:AiModelFiles.MaxPart);
-        if(start==0)file.SetLength(0);file.Position=start;
-        await using var source=await response.Content.ReadAsStreamAsync(ct);
-        await ModelCacheReceiver.CopyRemaining(source,file,total,start,ct);await file.FlushAsync(ct);
-        if(license){file.Position=0;var data=new byte[(int)file.Length];await file.ReadExactlyAsync(data,ct);if(!AiModelFiles.LicenseValid(data)||!Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).Equals(values[0],StringComparison.OrdinalIgnoreCase)){file.SetLength(0);throw new InvalidDataException("License integrity");}}
-        else if(!await ModelCacheReceiver.Verify(file,AiModelFiles.Parts[part].Sha256,ct)){file.SetLength(0);throw new InvalidDataException("GGUF integrity");}
-    }
-    async Task<JobResult> RemoteOpenRgb(Job job,int epoch){
-        bool Permitted()=>Unlocked&&epoch==lockEpoch&&!exiting&&allowRgb.IsChecked==true&&active?.Id==job.Id&&serviceJob==null&&DateTimeOffset.UtcNow-job.Created<=TimeSpan.FromSeconds(90)&&job.Created<=DateTimeOffset.UtcNow.AddSeconds(5);
-        if(!Permitted()||!OpenRgbCommand.Ready(rgbWatch,job.Color,DateTimeOffset.UtcNow))return new("declined","OpenRGB: истёк запрос, разрешение или данные устройства");
-        try{return new("completed",await OpenRgbSdk.ApplyRemote(job.Color,Permitted));}catch(Exception){return new("failed","OpenRGB: результат не подтверждён; обновите список и проверьте цвет визуально. Автоповтора нет.");}
-    }
-    async Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body=null){var c=cfg??throw new InvalidOperationException("Станция не зарегистрирована");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(17));var ct=timeout.Token;await using var pipe=new System.IO.Pipes.NamedPipeClientStream(".",LocalTransport.PipeName,System.IO.Pipes.PipeDirection.InOut,System.IO.Pipes.PipeOptions.Asynchronous);await pipe.ConnectAsync(2000,ct);await LocalTransport.Write(pipe,new LocalAgentRequest(c.Id,c.Token,method.Method,path,body==null?null:JsonSerializer.Serialize(body,new JsonSerializerOptions(JsonSerializerDefaults.Web))),ct);var reply=await LocalTransport.Read<LocalAgentReply>(pipe,ct);return new HttpResponseMessage((System.Net.HttpStatusCode)reply.Status){Content=new StringContent(reply.Body??"",System.Text.Encoding.UTF8,"application/json")};}
-    async Task ListenHints(){long previous=0;while(!lifetime.IsCancellationRequested){try{var c=cfg;if(c==null)return;using var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);timeout.CancelAfter(TimeSpan.FromSeconds(17));var ct=timeout.Token;await using var pipe=new System.IO.Pipes.NamedPipeClientStream(".",LocalTransport.PipeName,System.IO.Pipes.PipeDirection.InOut,System.IO.Pipes.PipeOptions.Asynchronous);await pipe.ConnectAsync(2000,ct);await LocalTransport.Write(pipe,new LocalAgentRequest(c.Id,c.Token,"WAIT","wake",previous.ToString(System.Globalization.CultureInfo.InvariantCulture)),ct);var reply=await LocalTransport.Read<LocalAgentReply>(pipe,ct);if(reply.Status==200&&long.TryParse(reply.Body,out var version)&&version!=previous){previous=version;Dispatcher.UIThread.Post(async()=>await Tick());}else if(reply.Status!=200)await Task.Delay(5000,lifetime.Token);}catch(OperationCanceledException) when(lifetime.IsCancellationRequested){break;}catch{try{await Task.Delay(5000,lifetime.Token);}catch(OperationCanceledException){break;}}}}
     static readonly Dictionary<string,string> SoftwareNames=new(){["nvidia"]="NVIDIA Driver",["nvidia-app"]="NVIDIA App",["ghub"]="Logitech G HUB",["msi"]="MSI Center",["zapret"]="Zapret",["warp"]="Cloudflare WARP",["fixnet"]="Fixnet",["steam"]="Steam",["epic"]="Epic Games",["riot"]="Riot Client",["battlenet"]="Battle.net",["tlauncher"]="TLauncher"};
-    async Task ReadSoftware(){
-        RequirePin();var epoch=lockEpoch;
-        using var response=await Send(HttpMethod.Post,"admin-pin/software",new AdminPinSession(adminSession!));response.EnsureSuccessStatusCode();
-        var data=await response.Content.ReadFromJsonAsync<LocalSoftware>();if(!Unlocked||epoch!=lockEpoch)return;
-        if(data?.Sample is not {} sample){software.Text="Служба ещё не отправила инвентаризацию";softwareList.SetItems([]);gameList.SetItems([]);return;}
-        var stale=DateTimeOffset.UtcNow-sample.At>TimeSpan.FromHours(1)||sample.At>DateTimeOffset.UtcNow.AddMinutes(5);
-        software.Text=$"Инвентаризация: {sample.At.ToLocalTime():dd.MM.yyyy HH:mm}"+(stale?" · данные устарели":"");
-        softwareList.SetItems(sample.Components.Concat(sample.Launchers??[]).Select(item=>{
-            var assessment=data.Assessments?.FirstOrDefault(x=>x.Key==item.Key);var name=SoftwareNames.GetValueOrDefault(item.Key,item.Key);
-            var label=stale?"Данные устарели":assessment?.Label??(item.State=="installed"?"Актуальность не подтверждена":item.State=="not-detected"?"Не обнаружено":"Наличие не определено");
-            var category=stale?"Устаревшие данные":assessment?.State switch{"update"=>"Требуется обновление","current"=>"Актуальные","newer"=>"Новее каталога","missing"=>"Не обнаружены","stale"=>"Устаревшие данные",_=>item.State=="not-detected"?"Не обнаружены":"Нужна проверка"};
-            return new InspectorItem(name,category,label,$"{name} · {item.Version??"версия неизвестна"} · {label}"+(assessment?.Available is {} available?"\nЭталон / каталог: "+available:"")+(item.Activity!=null?" · "+item.Activity:""));
-        }));
-        gameList.SetItems(sample.Games.Select(x=>new InspectorItem(x.Name,string.IsNullOrWhiteSpace(x.Launcher)?"Без лаунчера":x.Launcher,"",$"{x.Name} · {x.Drive??"?"} · {x.Launcher}")));
-    }
-    async Task ReadProcesses(){RequirePin();var epoch=lockEpoch;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",null),true));if(Unlocked&&epoch==lockEpoch)RenderProcesses(result.Processes);}
-    void RenderProcesses(LiveProcess[] items)=>processesList.SetItems(items);
     DesktopTaskResult? desktopPending; readonly HashSet<string> desktopDone=new(StringComparer.Ordinal);
-    async Task DesktopWork(){
-        if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;return;}
-        if(active!=null||serviceJob!=null||localBusy||guest.ActionRunning||!DesktopShell.Idle())return;
-        using var response=await Send(HttpMethod.Get,"desktop/work");if((int)response.StatusCode==204||!response.IsSuccessStatusCode)return;
-        var job=await response.Content.ReadFromJsonAsync<DesktopTask>();if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow)return;
-        if(!DesktopShell.Idle())return;
-        if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
-        try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture()),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
-        journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
-    }
-    bool TryPauseForUpdate(){
-        if(!EntryPoint.Managed||exiting||busy||localBusy||testing||Unlocked||active!=null||serviceJob!=null||pending!=null||work!=null||desktopPending!=null||guest.ActionRunning||transfers?.Working==true||scanWork is {IsCompleted:false})return false;
-        try{
-            var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent");
-            if(!Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar).Equals(installed,StringComparison.OrdinalIgnoreCase))return false;
-            var marker=Path.Combine(installed,UpdatePause.FileName);if(!File.Exists(marker)||new FileInfo(marker).Length>1024||(File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0)return false;
-            var request=System.Text.Json.JsonSerializer.Deserialize<UpdatePause>(File.ReadAllText(marker));if(request==null||!request.Valid(DateTimeOffset.UtcNow)||!DesktopShell.Idle())return false;
-            StopForShutdown();desktop.Shutdown();return true;
-        }catch{return false;}
-    }
-    async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide){
-        if(!Unlocked||DateTimeOffset.UtcNow-job.Created>TimeSpan.FromMinutes(10))return new("declined","Сеанс или запрос истёк.");
-        var epoch=lockEpoch;
-        using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);recoveryAutomation=autoCancel;
-        var dialog=new Window{Title="F5 · "+guide.Name,Width=540,Height=440,Background=Canvas,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        recoveryDialog=dialog;
-        dialog.Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(ReferenceEquals(recoveryDialog,dialog)&&!dialog.IsActive&&!IsActive&&Unlocked)LockAdmin();});
-        var body=new StackPanel{Spacing=12,Margin=new Thickness(20)};
-        body.Children.Add(Label("Восстановление · "+guide.Name,22,Ink));
-        body.Children.Add(Label("Подтвердите, что ПК выделен для обслуживания и игра закрыта. Действия выполняет техник вручную. Не отключайте защиту и не вводите данные клиентов.",14,Muted));
-        body.Children.Add(Label(guide.Steps,15,Ink));
-        var consent=new CheckBox{Content="ПК свободен, согласен выполнить проверку",Foreground=Ink};body.Children.Add(consent);
-        bool began=false;
-        var open=new Button{Content="Открыть официальную инструкцию",IsEnabled=false};
-        var ok=new Button{Content="Проверено техником: запуск успешен",IsEnabled=false};
-        var fail=new Button{Content="Проверено техником: проблема осталась",IsEnabled=false};
-        consent.IsCheckedChanged+=(_,_)=>{open.IsEnabled=consent.IsChecked==true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true&&began;};
-        open.Click+=(_,_)=>{if(!Unlocked||lockEpoch!=epoch||consent.IsChecked!=true)return;try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;}catch{body.Children.Add(Label("Не удалось открыть источник.",13,Accent));}};
-        ok.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("completed",guide.Name+": техник подтвердил успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));};
-        fail.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("failed",guide.Name+": техник сообщил, что проблема осталась."));};
-        var cancel=new Button{Content="Отменить / не проверено"};cancel.Click+=(_,_)=>dialog.Close(new JobResult("declined","Техник не подтвердил результат."));
-        body.Children.Add(open);
-        if(SteamGameVerification.Supports(job.Kind)||LauncherGameVerification.Supports(job.Kind)){
-            bool steam=SteamGameVerification.Supports(job.Kind);
-            body.Children.Add(Label(steam?"FlaUI: заранее откройте в Steam свойства нужной игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Muted));
-            body.Children.Add(Label("Окно лаунчера должно быть подготовлено до разблокировки агента. Один вызов только при однозначном распознавании игры и элемента. Не переключайтесь в другое приложение до вызова. Завершение проверки подтверждает техник.",13,Muted));
-            var automationStatus=Label("Ожидает локального подтверждения.",13,Muted);
-            var verify=new Button{Content="FlaUI · запустить проверку файлов",IsEnabled=false};
-            bool attempted=false;
-            consent.IsCheckedChanged+=(_,_)=>{verify.IsEnabled=consent.IsChecked==true&&!attempted;if(attempted&&consent.IsChecked!=true)autoCancel.Cancel();};
-            verify.Click+=async(_,_)=>
-            {
-                if(attempted||!Unlocked||lockEpoch!=epoch||consent.IsChecked!=true)return;
-                attempted=true;verify.IsEnabled=false;automationStatus.Text="Поиск разрешённого элемента в лаунчере…";
-                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(autoCancel.Token);
-                var remaining=adminExpires-DateTimeOffset.UtcNow;
-                if(remaining<=TimeSpan.Zero){automationStatus.Text="PIN-сеанс истёк.";return;}
-                deadline.CancelAfter(remaining<TimeSpan.FromSeconds(15)?remaining:TimeSpan.FromSeconds(15));
-                var token=deadline.Token;
-                try{
-                    var outcome=await Task.Run(()=>steam?SteamGameVerification.TryInvoke(job.Kind,token):LauncherGameVerification.TryInvoke(job.Kind,token)).WaitAsync(token);
-                    automationStatus.Text=outcome.Message;
-                    if(outcome.Invoked&&Unlocked&&lockEpoch==epoch){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
-                }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте лаунчер вручную: нажатие могло уже произойти. Повтор не выполняется.";}
-                catch(Exception){automationStatus.Text="FlaUI: результат не подтверждён. Продолжите вручную.";}
-                finally{deadline.Cancel();}
-            };
-            body.Children.Add(verify);body.Children.Add(automationStatus);
-        }
-        body.Children.Add(ok);body.Children.Add(fail);body.Children.Add(cancel);dialog.Content=new ScrollViewer{Content=body};
-        Reveal();
-        try{return await dialog.ShowDialog<JobResult?>(this).WaitAsync(TimeSpan.FromMinutes(10),lifetime.Token)??new("declined","Окно закрыто без результата.");}
-        catch(TimeoutException){dialog.Close();return new("declined","Время ручной проверки истекло; результат не подтверждён.");}
-        catch(OperationCanceledException){dialog.Close();return new("declined","Проверка отменена.");}
-        finally{autoCancel.Cancel();recoveryAutomation=null;recoveryDialog=null;}
-    }
-    async Task Tick(){if(TryPauseForUpdate())return;if(exiting||cfg==null||busy||localBusy){if(busy)wake=true;return;}busy=true;try{
-        if(hintLoop==null||hintLoop.IsCompleted){if(hintLoop?.IsFaulted==true)_=hintLoop.Exception;hintLoop=ListenHints();}
-        if(work is {IsCompleted:true}){var finished=work;work=null;try{pending=ResultRetry.Normalize(await finished);}catch(Exception e){pending=new("failed","Фоновая операция не завершилась: "+e.GetType().Name);WriteLog(e.GetType().Name);}}
-        if(active!=null&&work==null&&DateTimeOffset.UtcNow-active.Created>TimeSpan.FromMinutes(120)){active=null;pending=null;testing=false;detail.Text="Срок задания истёк";}
-        if(active!=null&&pending!=null&&resultRetry.Due(Environment.TickCount64)){try{pending=ResultRetry.Normalize(pending);using var r=await Send(HttpMethod.Post,$"jobs/{active.Id}/result",pending);if(r.StatusCode==System.Net.HttpStatusCode.NotFound){detail.Text="Сервер больше не принимает результат задания";WriteLog("Job result no longer accepted");}else{r.EnsureSuccessStatusCode();journal.Add("job-"+pending.State,active.Id);detail.Text=pending.Summary;}active=null;pending=null;testing=false;resultRetry.Reset();}catch(Exception e){resultRetry.Failed(Environment.TickCount64);journal.Add("result-delivery-failed",active?.Id);WriteLog("Result delivery retry: "+e.GetType().Name);}}
-        if(scanWork is {IsCompleted:true})await Scan();if(scanWork==null&&(snapshot==null||DateTimeOffset.UtcNow-lastScan>TimeSpan.FromMinutes(10)))scanWork=Inventory.Read();
-        if(rgbWatch==null||DateTimeOffset.UtcNow-rgbWatch.At>=TimeSpan.FromSeconds(30)){rgbWatch=await RgbLocal.ObserveWithSdk();rgbWatch=rgbWatch with{Recovery=rgbRecovery.Report};rgbWatchLabel.Text="Наблюдение RGB: "+string.Join(" · ",rgbWatch.Processes.Select(p=>p.Key+": "+(p.State=="observed"?"процесс обнаружен":p.State=="not-observed"?"не обнаружен":"неизвестно")));}
-        if(aiProbe is {IsCompleted:true}){if(aiProbe.IsCompletedSuccessfully)aiRuntime=aiProbe.Result;else _=aiProbe.Exception;aiProbe=null;}
-        if(aiProbe==null&&DateTimeOffset.UtcNow>=nextAiProbe){nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(30);aiProbe=guest.ObserveRuntime(lifetime.Token);}
-        var usage=await Task.Run(usageCollector.Collect);var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;bool allow=Unlocked&&allowRgb.IsChecked==true;bool full=snapshot!=null&&(!delta||!ReferenceEquals(snapshot,sent)||sentRgb!=allow||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?snapshot! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=allow,Elevated=false,GameRecoveryReady=true,Rgb=heartbeatRgb,Ai=aiRuntime}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>();serviceJob=data?.ServiceJob;transferPending=data?.TransferPending==true;if(tray!=null)tray.ToolTipText=transferPending?"F5 DeviceOps · запрос передачи файла":"F5 DeviceOps";pinConfigured=data?.AdminPin?.Configured==true;if(heartbeatSession!=null&&adminSession==heartbeatSession&&data?.AdminPin?.SessionValid!=true)LockAdmin();if(adminSession==null&&!checkingPin)pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора.":"Введите PIN администратора."):"PIN не назначен в веб-панели.";await guest.Apply(data?.Guest);await DesktopWork();delta=data?.SnapshotStored==true;if(full){sent=snapshot;sentRgb=allow;rgbSent=heartbeatRgb?.At??default;aiSent=aiRuntime?.At??default;sentAt=DateTimeOffset.UtcNow;}status.Text="● В сети · "+DateTime.Now.ToString("HH:mm:ss");status.Foreground=Green;if(!connected){journal.Add("connected");connected=true;}timer.Interval=data?.Inspection!=null?TimeSpan.FromSeconds(2):TimeSpan.FromSeconds(10);
-        if(data?.Job==null&&active==null&&serviceJob==null&&!guest.ActionRunning&&!localBusy&&!testing&&work==null&&(Unlocked||rgbRecovery.Persistent)&&rgbRecovery.Armed){
-            var epoch=lockEpoch;var before=rgbRecovery.Report;await rgbRecovery.Tick(()=>(rgbRecovery.Persistent||Unlocked&&epoch==lockEpoch)&&!exiting&&active==null&&serviceJob==null&&!guest.ActionRunning&&DesktopShell.Idle()&&Automation.Program.DesktopReady()&&pinConfigured,lifetime.Token);
-            var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
-        }
-        if(data?.Inspection is {} lease){var canClose=Unlocked&&allowClose.IsChecked==true&&active==null&&data.Job==null;var ct=adminActions.Token;var report=await Task.Run(()=>LiveInspection.Read(lease,canClose,ct));using var r=await Send(HttpMethod.Post,"process-view",report);}
-        if(active==null&&!guest.ActionRunning&&data?.Job is {} j){active=j;resultRetry.Reset();testing=false;journal.Add("job-started",j.Id);if(j.Kind=="device-test"){if(!Unlocked){pending=new("declined","Требуется PIN администратора для ручной проверки");wake=true;}else{Reveal();Navigate("Периферия");await OpenTests();}}else if(j.Kind=="inventory"){await Scan();pending=new(snapshot!.InventoryError==null?"completed":"failed",snapshot.InventoryError??$"Устройств: {snapshot.Devices.Length}");wake=true;}else if(j.Kind=="agent-fullscreen"){Full();pending=new("completed","Окно переведено в полноэкранный режим; фокус зависит от Windows");wake=true;}else if(j.Kind==OpenRgbCommand.Kind){var epoch=lockEpoch;work=RemoteOpenRgb(j,epoch);}else if(GameRecovery.Guide(j.Kind) is {} guide){work=Unlocked?GuideRecovery(j,guide):Task.FromResult(new JobResult("declined","Требуется PIN администратора"));}else if(LauncherReview.Url(j.Kind) is {} url){if(allow){Open(url);pending=new("completed","Открыт официальный источник; установка не выполнялась");}else pending=new("declined","Обслуживание не разрешено локально");wake=true;}else work=allow&&Unlocked?Task.Run(()=>Maintenance.Run(j)):Task.FromResult(new JobResult("declined","Обслуживание не разрешено локально"));}
-        }catch(Exception e){if(adminSession!=null)LockAdmin();delta=false;status.Text="● Нет связи";status.Foreground=Accent;if(connected){journal.Add("disconnected");connected=false;}WriteLog(e.GetType().Name);timer.Interval=TimeSpan.FromSeconds(10);}finally{await journal.Flush(batch=>Send(HttpMethod.Post,"events",batch));busy=false;RefreshActivity();if(wake&&!exiting){wake=false;Dispatcher.UIThread.Post(async()=>await Tick());}}}
+
 }
