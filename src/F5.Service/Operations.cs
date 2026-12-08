@@ -19,6 +19,7 @@ static class Operations {
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
+            MaintenanceJobs.BrowserRollback=>BrowserPolicyRollback.Run(j,Root),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
             "fix-game-network-diagnose"=>await GameNetworkDiagnostic.Run(progress),
             "fix-storage-health"=>await StorageHealth.Run(progress),
