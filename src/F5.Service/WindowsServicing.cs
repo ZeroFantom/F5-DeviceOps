@@ -71,7 +71,7 @@ internal static class WindowsServicing {
         }
         await exit;await Task.WhenAll(a1,a2);await log.WriteLineAsync(output.ToString());await log.WriteLineAsync(errors.ToString());
         int code=proc.ExitCode;await log.WriteLineAsync("ExitCode="+code);
-        if(cmd.Exe=="chkdsk.exe")return $"CHKDSK только чтение: код {code}. "+(code==0?"Ошибок по коду завершения не обнаружено; проверьте журнал.":"Обнаружены проблемы либо проверка не завершена; требуется проверка журнала.")+" Локальный журнал "+j.Id+".servicing.txt. Том не отключался, исправление и перезагрузка не запрашивались.";
+        if(cmd.Exe=="chkdsk.exe"){var detail=$"CHKDSK только чтение: код {code}. Локальный журнал {j.Id}.servicing.txt. Исправление, отключение тома и перезагрузка не запрашивались.";if(code!=0)throw new IOException(detail+" Обнаружены проблемы либо проверка не подтверждена.");return detail+" Ошибок по коду завершения не обнаружено; проверьте журнал.";}
         if(code!=0&&!(cmd.Exe=="dism.exe"&&code==3010))throw new IOException($"{cmd.Exe}: код {code}; результат не подтверждён. Журнал {j.Id}.servicing.txt");
         var status=cmd.Exe=="dism.exe"&&output.ToString().Contains("No component store corruption detected.",StringComparison.OrdinalIgnoreCase)?" Повреждения хранилища не обнаружены по выводу DISM.": " Состояние целостности необходимо сверить по журналу.";
         if(code==3010)status=" Windows сообщает о необходимости перезагрузки; автоматически не выполняется.";

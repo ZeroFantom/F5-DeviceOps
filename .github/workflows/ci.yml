@@ -37,6 +37,9 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ("PowerShell parse failed: " + $_.Name + " " + ($errors -join '; ')) }
           }
+      - name: Validate storage counters on Windows
+        shell: pwsh
+        run: ./scripts/Test-StorageHealth.ps1
       - name: Validate Windows health diagnostic on Windows
         shell: pwsh
         run: ./scripts/Test-WindowsHealth.ps1
