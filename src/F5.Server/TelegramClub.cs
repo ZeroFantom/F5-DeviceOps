@@ -19,7 +19,7 @@ sealed class TelegramClub
     static Employee[] Employees(Saved s)=>s.Employees??s.UserIds.Select(id=>new Employee(id,"","manager",AllPermissions.Where(p=>!MaintenanceJobs.BootHealth(p)&&!MaintenanceJobs.StorageHealth(p)&&!MaintenanceJobs.Servicing(p)&&p is not ("network-traffic" or "network-limit" or "process-view" or "process-close" or "job-notifications" or "guest-tickets" or "restart-firmware" or "fix-windows-diagnose" or "fix-apex-network" or "fix-apex-network-restart" or "fix-apex-warp" or "fix-network-stage-zapret")).ToArray())).ToArray();
     static bool Allowed(Employee e,string permission)=>e.Permissions.Contains(permission,StringComparer.Ordinal);
     static bool ValidEmployees(Employee[]? rows)=>rows!=null&&rows.Length<=100&&rows.All(e=>e!=null&&e.UserId>0&&e.UserId<=4503599627370495&&e.Name!=null&&e.Name.Length<=80&&Roles.Contains(e.Role)&&e.Permissions!=null&&e.Permissions.Length<=AllPermissions.Length&&e.Permissions.Distinct(StringComparer.Ordinal).Count()==e.Permissions.Length&&e.Permissions.All(permission=>AllPermissions.Contains(permission)))&&rows.Select(e=>e.UserId).Distinct().Count()==rows.Length;
-    sealed record Saved(string Id,string Club,string TokenCipher,string BaseUrl,long[] UserIds,long BotId,string Username,Employee[]? Employees=null,HealthAlertPolicy? HealthAlerts=null,EquipmentAlertPolicy? EquipmentAlerts=null);
+    sealed record Saved(string Id,string Club,string TokenCipher,string BaseUrl,long[] UserIds,long BotId,string Username,Employee[]? Employees=null,HealthAlertPolicy? HealthAlerts=null,EquipmentAlertPolicy? EquipmentAlerts=null,GuestAlertPolicy? GuestAlerts=null);
     public record ActionRequest(string[] AgentIds,string Kind,string? Color,bool Confirmed,bool Notify=false,bool ConfirmServicing=false);
     public record ProcessAction(string LeaseId,int Pid,string StartedUtcTicks,bool Confirmed);
     sealed record Notice(string ClubId,long BotId,long User,string Kind,(string Pc,string Job)[] Jobs,DateTimeOffset Until);
@@ -58,7 +58,7 @@ sealed class TelegramClub
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     Saved[] records;
     public TelegramClub(string dataDir,IDataProtectionProvider provider){file=Path.Combine(dataDir,"telegram-clubs.json");protector=provider.CreateProtector("F5.Telegram.Bots.v1");records=File.Exists(file)?JsonSerializer.Deserialize<Saved[]>(File.ReadAllText(file),Json)??[]:[];}
-    static object View(Saved s)=>new {s.Id,s.Club,s.BaseUrl,userIds=Employees(s).Select(e=>e.UserId).ToArray(),employees=Employees(s),s.BotId,s.Username,healthAlerts=s.HealthAlerts??new HealthAlertPolicy(Recipients:[]),equipmentAlerts=s.EquipmentAlerts??new EquipmentAlertPolicy(Recipients:[])};
+    static object View(Saved s)=>new {s.Id,s.Club,s.BaseUrl,userIds=Employees(s).Select(e=>e.UserId).ToArray(),employees=Employees(s),s.BotId,s.Username,healthAlerts=s.HealthAlerts??new HealthAlertPolicy(Recipients:[]),equipmentAlerts=s.EquipmentAlerts??new EquipmentAlertPolicy(Recipients:[]),guestAlerts=s.GuestAlerts??new GuestAlertPolicy(Recipients:[])};
     public object[] List(){lock(gate)return records.Select(View).ToArray();}
     Saved? Find(string id){lock(gate)return records.FirstOrDefault(x=>x.Id==id);}
     void Save(Saved[] next){lock(gate){var temp=file+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(next,Json));File.Move(temp,file,true);records=next;}}
@@ -82,7 +82,7 @@ sealed class TelegramClub
             if(old!=null)users=oldEmployees.Concat(users.Where(e=>!oldEmployees.Any(o=>o.UserId==e.UserId))).ToArray();
             if(users.Length>100)throw new InvalidDataException("Не более 100 сотрудников.");
             await Call(token,"setChatMenuButton",new{menu_button=new{type="web_app",text="F5 Control",web_app=new{url}}},ct);
-            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),origin.GetLeftPart(UriPartial.Authority),users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null);
+            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),origin.GetLeftPart(UriPartial.Authority),users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null);
             Save([saved]);return View(saved);
         }finally{writes.Release();}
     }
@@ -105,6 +105,43 @@ sealed class TelegramClub
             if(p.Recipients!.Any(u=>!Employees(s).Any(e=>e.UserId==u&&Allowed(e,"hardware"))))throw new InvalidDataException("Получатели должны быть сотрудниками клуба с правом оборудования.");
             var next=s with{EquipmentAlerts=p with{Since=DateTimeOffset.UtcNow}};Save(records.Select(x=>x.Id==id?next:x).ToArray());return View(next);
         }finally{writes.Release();}
+    }
+    internal async Task<object?> SetGuestAlerts(string id,GuestAlertPolicy p,CancellationToken ct){
+        if(!GuestTicketAlerts.Valid(p))throw new InvalidDataException("Выберите до 10 уникальных получателей.");
+        await writes.WaitAsync(ct);try{
+            var s=Find(id);if(s==null)return null;
+            if(p.Recipients!.Any(u=>!Employees(s).Any(e=>e.UserId==u&&Allowed(e,"guest-tickets"))))throw new InvalidDataException("Получатели должны иметь право обработки обращений.");
+            var next=s with{GuestAlerts=p with{Since=DateTimeOffset.UtcNow}};Save(records.Select(x=>x.Id==id?next:x).ToArray());return View(next);
+        }finally{writes.Release();}
+    }
+    internal async Task DeliverGuestAlerts(Store store,Database database,EventStore events,CancellationToken ct){
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(15));
+        while(await timer.WaitForNextTickAsync(ct)){
+            try{
+                Saved[] clubs;lock(gate)clubs=records.Where(s=>s.GuestAlerts?.Enabled==true).ToArray();
+                if(clubs.Length==0)continue;
+                int budget=10;var all=store.Views();
+                foreach(var club in clubs){
+                    if(budget==0)break;
+                    var policy=club.GuestAlerts!;if(!GuestTicketAlerts.Valid(policy))continue;
+                    var stations=all.Where(a=>string.Equals(a.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToDictionary(a=>a.Id,a=>a.Name,StringComparer.Ordinal);
+                    foreach(var user in policy.Recipients!){
+                        if(budget==0)break;ct.ThrowIfCancellationRequested();
+                        if(!ReferenceEquals(Find(club.Id),club)||!Employees(club).Any(e=>e.UserId==user&&Allowed(e,"guest-tickets")))continue;
+                        var batch=GuestTicketAlerts.Reserve(database,club.Id,club.BotId,user,policy,stations,DateTimeOffset.UtcNow);
+                        if(batch.Length==0)continue;budget--;
+                        if(!ReferenceEquals(Find(club.Id),club)){GuestTicketAlerts.Complete(database,club.Id,club.BotId,user,batch,"skipped");continue;}
+                        string status="unconfirmed";
+                        try{
+                            await Call(protector.Unprotect(club.TokenCipher),"sendMessage",new{chat_id=user,text=GuestTicketAlerts.Message(club.Club,batch)},ct);
+                            status="sent";
+                        }catch(Exception) when(!ct.IsCancellationRequested){}
+                        GuestTicketAlerts.Complete(database,club.Id,club.BotId,user,batch,status);
+                        events.Audit("telegram guest ticket digest "+status+" club="+club.Id+" count="+batch.Length);
+                    }
+                }
+            }catch(Exception) when(!ct.IsCancellationRequested){events.Audit("telegram guest ticket digest cycle failed");}
+        }
     }
     public async Task DeliverEquipmentAlerts(Store store,Database database,EventStore events,CancellationToken ct){
         using var timer=new PeriodicTimer(TimeSpan.FromMinutes(1));
@@ -184,6 +221,7 @@ sealed class TelegramClub
         admin.MapGet("/telegram",()=>tg.List());
         admin.MapPost("/telegram",async Task<IResult>(Setup req,HttpContext ctx)=>{try{return Results.Ok(await tg.Configure(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}catch{return Results.BadRequest(new{error="Не удалось сохранить конфигурацию Telegram."});}});
         admin.MapPost("/telegram/{id}/employees",async Task<IResult>(string id,EmployeeUpdate req,HttpContext ctx)=>{try{var result=await tg.SetEmployees(id,req.Employees,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram employee permissions changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
+        admin.MapPost("/telegram/{id}/guest-alerts",async Task<IResult>(string id,GuestAlertPolicy req,HttpContext ctx)=>{try{var result=await tg.SetGuestAlerts(id,req,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram guest ticket alert policy changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
         admin.MapPost("/telegram/{id}/equipment-alerts",async Task<IResult>(string id,EquipmentAlertPolicy req,HttpContext ctx)=>{try{var result=await tg.SetEquipmentAlerts(id,req,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram equipment alert policy changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
         admin.MapPost("/telegram/{id}/health-alerts",async Task<IResult>(string id,HealthAlertPolicy req,HttpContext ctx)=>{try{var result=await tg.SetHealthAlerts(id,req,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram health alert policy changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
         admin.MapDelete("/telegram/{id}",async Task<IResult>(string id,HttpContext ctx)=>await tg.Remove(id,ctx.RequestAborted)?Results.NoContent():Results.NotFound());

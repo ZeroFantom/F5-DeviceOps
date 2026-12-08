@@ -14,12 +14,14 @@ sealed class GuestTickets {
         using var c=database.Open();using var t=c.BeginTransaction();
         Database.Execute(c,t,"CREATE TABLE IF NOT EXISTS guest_tickets(id TEXT PRIMARY KEY NOT NULL,pc TEXT NOT NULL,category TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS ix_guest_ticket_open ON guest_tickets(pc) WHERE status IN ('new','accepted'); CREATE INDEX IF NOT EXISTS ix_guest_ticket_updated ON guest_tickets(updated DESC,id DESC); CREATE INDEX IF NOT EXISTS ix_guest_ticket_pc ON guest_tickets(pc,updated DESC);");
         Database.Execute(c,t,"CREATE TABLE IF NOT EXISTS guest_ticket_owners(ticket TEXT PRIMARY KEY NOT NULL,actor TEXT NOT NULL,name TEXT NOT NULL);");
+        GuestTicketAlerts.Schema(c,t);
         Prune(c,t,DateTimeOffset.UtcNow);t.Commit();
     }
     internal static void Prune(SqliteConnection c,SqliteTransaction t,DateTimeOffset now){
         Database.Execute(c,t,"DELETE FROM guest_tickets WHERE NOT EXISTS(SELECT 1 FROM agents WHERE agents.id=guest_tickets.pc) OR (status='closed' AND updated<$cut)",("$cut",Database.Time(now.AddDays(-7))));
         Database.Execute(c,t,"DELETE FROM guest_tickets WHERE status='closed' AND id IN (SELECT id FROM guest_tickets WHERE status='closed' ORDER BY updated DESC,id DESC LIMIT -1 OFFSET 10000)");
         Database.Execute(c,t,"DELETE FROM guest_ticket_owners WHERE NOT EXISTS(SELECT 1 FROM guest_tickets WHERE guest_tickets.id=guest_ticket_owners.ticket)");
+        Database.Execute(c,t,"DELETE FROM guest_ticket_delivery WHERE NOT EXISTS(SELECT 1 FROM guest_tickets WHERE guest_tickets.id=guest_ticket_delivery.ticket)");
     }
     static GuestTicketState Read(SqliteDataReader r)=>new(r.GetString(0),r.GetString(1),r.GetString(2),DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)),DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(4)));
     const string Columns="id,category,status,created,updated";
