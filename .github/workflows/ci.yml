@@ -50,6 +50,11 @@ jobs:
         run: |
           & ./out/server/F5.Server.exe --software-status-self-test
           if ($LASTEXITCODE -ne 0) { throw "Software assessment failed" }
+      - name: Validate guest AI resource profiles
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --guest-profile-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Guest AI profile test failed" }
       - name: Validate scenario restrictions
         shell: pwsh
         run: |
