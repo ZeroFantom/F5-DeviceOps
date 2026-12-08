@@ -254,7 +254,31 @@ async function refreshStationDiagnostics(){
 $('stationDiagnosticRefresh').onclick=refreshStationDiagnostics;
 for(const id of ['stationDiagnosticPc','stationDiagnosticComponent','stationDiagnosticSeverity'])$(id).onchange=refreshStationDiagnostics;
 document.addEventListener('f5-admin-session-ended',()=>{stationDiagnosticEpoch++;$('stationDiagnosticRows').replaceChildren();$('stationDiagnosticPc').replaceChildren(new Option('Все станции',''));$('stationDiagnosticComponent').value='';$('stationDiagnosticSeverity').value='';$('stationDiagnosticNotice').textContent='Ожидание данных';});
-$('eventRefresh').onclick=()=>{showEvents();refreshDiagnostics();refreshStationDiagnostics();};$('eventPc').onchange=showEvents;setInterval(()=>{if(key&&!document.hidden&&$('eventsPanel').getBoundingClientRect().top<innerHeight&&$('eventsPanel').getBoundingClientRect().bottom>0)showEvents();},10000);
+let recommendationEpoch=0;
+async function refreshRecommendations(){
+  if(!key)return;
+  const auth=key,epoch=++recommendationEpoch,select=$('recommendationPc'),old=select.value;
+  select.replaceChildren(new Option('Выберите ПК',''));
+  for(const a of agents)select.append(new Option(a.club+' / '+a.name,a.id));
+  select.value=agents.some(a=>a.id===old)?old:'';
+  $('recommendationRows').replaceChildren();
+  if(!select.value){$('recommendationNotice').textContent='Выберите ПК';return;}
+  $('recommendationNotice').textContent='Загрузка…';
+  try{
+    const report=await api('/diagnostics/recommendations/'+encodeURIComponent(select.value));
+    if(key!==auth||epoch!==recommendationEpoch)return;
+    const categories={availability:'Доступность',hardware:'Оборудование',network:'Сеть',software:'ПО',security:'Безопасность'};
+    for(const entry of report.recommendations){
+      const tr=el('tr');
+      for(const v of [categories[entry.category]||entry.category,entry.severity==='error'?'Ошибка':entry.severity==='warning'?'Предупреждение':'Информация',entry.evidence,entry.action,entry.observedAt?format(entry.observedAt):'Нет данных'])tr.append(el('td',v));
+      $('recommendationRows').append(tr);
+    }
+    $('recommendationNotice').textContent='Рекомендаций: '+report.recommendations.length+' · оценка '+format(report.evaluatedAt)+'. Отсутствие рекомендаций не подтверждает полную исправность.';
+  }catch(e){if(key===auth&&epoch===recommendationEpoch)$('recommendationNotice').textContent='Оценка недоступна: '+e.message;}
+}
+$('recommendationPc').onchange=refreshRecommendations;$('recommendationRefresh').onclick=refreshRecommendations;
+document.addEventListener('f5-admin-session-ended',()=>{recommendationEpoch++;$('recommendationRows').replaceChildren();$('recommendationPc').replaceChildren(new Option('Выберите ПК',''));$('recommendationNotice').textContent='Выберите ПК';});
+$('eventRefresh').onclick=()=>{showEvents();refreshDiagnostics();refreshStationDiagnostics();refreshRecommendations();};$('eventPc').onchange=showEvents;setInterval(()=>{if(key&&!document.hidden&&$('eventsPanel').getBoundingClientRect().top<innerHeight&&$('eventsPanel').getBoundingClientRect().bottom>0)showEvents();},10000);
 
 const launcherSources={steam:['Steam','https://store.steampowered.com/about/'],epic:['Epic Games Launcher','https://www.epicgames.com/help/c-32735058/c-36403860/epic-games-launcher-a12304262'],riot:['Riot Client','https://support.riotgames.com/en-us/riot/client/riot-client-faq'],battlenet:['Battle.net','https://download.battle.net/en-us/desktop'],tlauncher:['TLauncher','https://tlauncher.org/en/news_26/']};
 function renderLaunchers(sample,catalog,assessments=[]){$('launcherRows').replaceChildren();const fresh=sample&&Date.now()-Date.parse(sample.at)<=3600000;for(const [k,[name,url]] of Object.entries(launcherSources)){const item=sample?.launchers?.find(x=>x.key===k),vendor=catalog.find(x=>x.key===k);let compare=null;if(fresh&&item?.state==='installed'&&vendor?.version){if(k==='steam'&&item.evidence==='Steam client manifest'&&/^\d{10}$/.test(item.version||'')&&/^\d{10}$/.test(vendor.version))compare=Math.sign(Number(item.version)-Number(vendor.version));if(k==='epic'&&item.evidence==='Epic Preview registry'&&/^0\.\d+\.\d+$/.test(item.version||''))compare=versionCompare(item.version,vendor.version);}

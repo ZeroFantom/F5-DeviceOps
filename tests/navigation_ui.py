@@ -170,6 +170,8 @@ try:
             assert page.locator('#'+nav).get_attribute('aria-current')=='page'
         page.locator('#navEvents').click()
         page.locator('#stationDiagnosticRows').get_by_text('ipc-timeout',exact=True).wait_for()
+        assert page.locator('#stationRecommendationsPanel').is_visible()
+        assert page.locator('#recommendationNotice').inner_text()=='Выберите ПК'
         page.locator('#stationDiagnosticComponent').select_option('service')
         page.locator('#stationDiagnosticRows').get_by_text('Проверьте связь службы',exact=True).wait_for()
         page.locator('#navOperations').click()

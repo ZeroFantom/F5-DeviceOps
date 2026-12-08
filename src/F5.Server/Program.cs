@@ -7,7 +7,7 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
-if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();return;}
+if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();return;}
 if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
 if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync();return;}
@@ -120,6 +120,12 @@ admin.MapGet("/diagnostics/stations", (string? stationId, string? component, str
 {
     try { return Results.Ok(stationDiagnostics.Read(stationId, component, severity, limit ?? 100)); }
     catch (InvalidDataException e) { return Results.BadRequest(new { error = e.Message }); }
+});
+admin.MapGet("/diagnostics/recommendations/{id}",(string id)=>{
+    if(!Guid.TryParseExact(id,"N",out _))return Results.BadRequest(new {error="Неверный ID станции."});
+    if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} pc)return Results.NotFound();
+    var now=DateTimeOffset.UtcNow;var sw=software.ReadAssessments(id,vendorCatalog.View(),now);
+    return Results.Ok(StationRecommendations.Evaluate(pc,hardware.ReadRecommendationInput(pc,now),sw.Sample,sw.Assessments,traffic.Read(pc,false),now));
 });
 admin.MapGet("/diagnostics/workers", () => Results.Ok(workerDiagnostics.Snapshot()));
 admin.MapGet("/diagnostics/errors", (string? severity, string? errorId, int? limit) =>

@@ -46,6 +46,7 @@ required = {
     ("get", "/api/health"), ("get", "/api/openapi.json"),
     ("get", "/api/v1/admin/diagnostics/errors"), ("get", "/api/v1/admin/diagnostics/workers"),
     ("get", "/api/v1/admin/diagnostics/stations"),
+    ("get", "/api/v1/admin/diagnostics/recommendations/{id}"),
     ("post", "/api/v1/admin/accounts/{id}/unlink-telegram"),
     ("get", "/api/v1/admin/storage/defaults"), ("post", "/api/v1/admin/storage/default"),
     ("delete", "/api/v1/admin/storage"), ("get", "/api/v1/service/{id}/management-address")
