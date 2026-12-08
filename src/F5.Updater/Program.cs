@@ -13,7 +13,7 @@ using F5.Shared;
 
 internal static class Program {
     static async Task<int> Main(string[] args) {
-        if(args.SequenceEqual(new[]{"--self-test"})) { Package.SelfTest(); ReleaseTrust.SelfTest(); BootstrapPairing.SelfTest(); Console.WriteLine("Updater self-test OK"); return 0; }
+        if(args.SequenceEqual(new[]{"--self-test"})) { Package.SelfTest(); Updater.RecoverySelfTest(); ReleaseTrust.SelfTest(); BootstrapPairing.SelfTest(); Console.WriteLine("Updater self-test OK"); return 0; }
         if(args.Length!=0)return 2;
         using var id=WindowsIdentity.GetCurrent();
         if(!new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator))return 3;
@@ -47,7 +47,17 @@ static class Package {
         Directory.CreateDirectory(root);using var z=ZipFile.OpenRead(archive);long total=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if(z.Entries.Count>30000)throw new InvalidDataException("Too many ZIP entries");
         foreach(var e in z.Entries){var path=EntryPath(root,e.FullName);if(!seen.Add(path)||((e.ExternalAttributes>>16)&0xF000)==0xA000||((e.ExternalAttributes&0x400)!=0))throw new InvalidDataException("Duplicate or linked ZIP entry");checked{total+=e.Length;}if(total>MaxExpanded)throw new InvalidDataException("Expanded archive exceeds limit");if(e.FullName.EndsWith('/')||e.FullName.EndsWith('\\')){Directory.CreateDirectory(path);continue;}Directory.CreateDirectory(Path.GetDirectoryName(path)!);e.ExtractToFile(path,false);}
-        foreach(var part in Parts){var p=Path.Combine(root,part);if(!File.Exists(Path.Combine(p,"F5."+part+".exe"))||System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(p,"F5.Shared.dll")).Version?.ToString(3)!=version)throw new InvalidDataException("Incomplete bundle/version mismatch");}
+        foreach(var part in Parts)RequireComponent(Path.Combine(root,part),part,version);
+    }
+    internal static void RequireComponent(string path,string part,string version){
+        if(!Parts.Contains(part,StringComparer.Ordinal)||!Directory.Exists(path))throw new IOException("Missing component directory: "+part);
+        var name=part=="agent"?"F5.Agent":"F5.Service";
+        foreach(var file in new[]{name+".exe",name+".dll",name+".deps.json",name+".runtimeconfig.json","F5.Shared.dll","coreclr.dll","hostfxr.dll","hostpolicy.dll"})
+            if(!File.Exists(Path.Combine(path,file)))throw new IOException("Incomplete component: "+part+"/"+file);
+        foreach(var assembly in new[]{name,"F5.Shared"}){
+            var metadata=System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(path,assembly+".dll"));
+            if(metadata.Name!=assembly||metadata.Version?.ToString(3)!=version)throw new InvalidDataException("Component version mismatch: "+part+"/"+assembly);
+        }
     }
     internal static void SelfTest(){var root=Path.Combine(Path.GetTempPath(),"F5-updater-test");_ = EntryPath(root,"agent/F5.Agent.exe");foreach(var bad in new[]{"agent/../bad.exe","/agent/a","service/a:stream","agent/CON.exe","agent/a. ","agent//a","updater/x"}){try{EntryPath(root,bad);throw new Exception("Accepted unsafe path: "+bad);}catch(InvalidDataException){}}using var rsa=RSA.Create(3072);if(!ValidVersion("1.0.0")||!ValidVersion("0.9.9")||!ReleaseVersion.ServiceCompatible("1.0.0")||!MaintenanceJobs.SupportsFullscreen("1.0.0")||!MaintenanceJobs.SupportsSoftwareRefresh("1.0.0")||!MaintenanceJobs.SupportsRestart("1.0.0")||!MaintenanceJobs.SupportsSteamUpdate("1.0.0")||!LauncherReview.Supports("1.0.0")||!DeviceTests.Supports("1.0.0"))throw new Exception("Stable protocol compatibility");foreach(var badVersion in new[]{"0.9.4","0.9.05","1.0.1","1.1.0","2.0.0","1.0.0.0","1.0.0-beta","01.0.0"})if(ValidVersion(badVersion))throw new Exception("Unexpected release version: "+badVersion);var stable=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"1.0.0","win-x64",1,new string('A',64),Parts),Json);var stableSig=rsa.SignData(stable,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);Verify(stable,stableSig,rsa.ToXmlString(false),"1.0.0");try{Verify(stable,stableSig,rsa.ToXmlString(false),"0.9.9");throw new Exception("Manifest version substitution accepted");}catch(InvalidDataException){}var data=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"0.9.5","win-x64",1,new string('A',64),Parts),Json);var sig=rsa.SignData(data,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);Verify(data,sig,rsa.ToXmlString(false),"0.9.5");sig[0]^=1;try{Verify(data,sig,rsa.ToXmlString(false),"0.9.5");throw new Exception("Accepted invalid signature");}catch(InvalidDataException){}}
 }
@@ -74,7 +84,55 @@ sealed class Updater {
     static void Service(bool start){using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();var desired=start?ServiceControllerStatus.Running:ServiceControllerStatus.Stopped;if(sc.Status==desired)return;if(start){if(sc.Status!=ServiceControllerStatus.Stopped)sc.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30));sc.Start();}else if(sc.Status!=ServiceControllerStatus.StopPending)sc.Stop();sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));}
     static void AgentAcl(){var acl=new DirectorySecurity();acl.SetAccessRuleProtection(true,false);foreach(var (sid,rights) in new[]{("S-1-5-18",FileSystemRights.FullControl),("S-1-5-32-544",FileSystemRights.FullControl),("S-1-5-32-545",FileSystemRights.ReadAndExecute)})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),rights,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(Agent).SetAccessControl(acl);}
     static async Task<bool> Health(string version){for(int i=0;i<30;i++){await Task.Delay(2000);try{using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var h=doc.RootElement;if(h.GetProperty("version").GetString()==version&&Math.Abs((DateTimeOffset.UtcNow-h.GetProperty("utc").GetDateTimeOffset()).TotalSeconds)<45)return true;}catch(IOException){}catch(JsonException){}}return false;}
-    static void Rollback(Transaction t){if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Busy())throw new IOException("Recovery requires idle PC and valid transaction");using var gate=Lock(Path.Combine(Root,"operation.lock"));Service(false);foreach(var p in Parts){var old=Path.Combine(Backup,p.Name);if(Directory.Exists(old)){DeleteTree(p.Live);Directory.Move(old,p.Live);}}AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();Service(true);}
+    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify){
+        // Validate ALL original components before removing any live directory.
+        foreach(var p in parts){
+            var old=Path.Combine(backup,p.Name);var source=Directory.Exists(old)?old:p.Live;
+            CheckTree(source);verify(source,p.Name,previous);
+        }
+    }
+    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify){
+        CheckRecovery(parts,backup,previous,verify);
+        foreach(var p in parts){
+            var old=Path.Combine(backup,p.Name);
+            if(!Directory.Exists(old))continue;
+            // Keep the original in backup until replacement deletion succeeds. A crash
+            // before Directory.Move leaves a recoverable original; a crash afterward
+            // is recognized by the validated previous version in the live directory.
+            DeleteTree(p.Live);Directory.Move(old,p.Live);
+        }
+        foreach(var p in parts)verify(p.Live,p.Name,previous);
+    }
+    static void Rollback(Transaction t){
+        if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Version.Parse(t.Version)<=Version.Parse(t.Previous)||Busy())throw new IOException("Recovery requires idle PC and valid transaction");
+        using var gate=Lock(Path.Combine(Root,"operation.lock"));
+        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent);
+        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent);
+        AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();Service(true);
+    }
+    internal static void RecoverySelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-updater-recovery-"+Guid.NewGuid().ToString("N"));
+        const string previous="0.9.9",target="1.0.0";
+        var parts=new[]{("service",Path.Combine(root,"live-service")),("agent",Path.Combine(root,"live-agent"))};
+        var backup=Path.Combine(root,"backup");var settings=Path.Combine(root,"settings.json");
+        void Fixture(string path,string version){Directory.CreateDirectory(path);File.WriteAllText(Path.Combine(path,"version.fixture"),version);}
+        void Verify(string path,string part,string version){if(!Directory.Exists(path)||!File.Exists(Path.Combine(path,"version.fixture"))||File.ReadAllText(Path.Combine(path,"version.fixture"))!=version)throw new InvalidDataException("Missing original "+part);}
+        try{
+            Directory.CreateDirectory(root);File.WriteAllText(settings,"unchanged");
+            // Interrupted after moving only the service's original into backup.
+            Fixture(Path.Combine(backup,"service"),previous);Fixture(parts[1].Item2,previous);
+            RestoreComponents(parts,backup,previous,Verify);
+            // Interrupted after replacing both components; recovery must be repeatable.
+            foreach(var p in parts){Directory.Move(p.Item2,Path.Combine(backup,p.Item1));Fixture(p.Item2,target);}
+            RestoreComponents(parts,backup,previous,Verify);RestoreComponents(parts,backup,previous,Verify);
+            // One invalid backup must block the whole operation before any live deletion.
+            Directory.Move(parts[0].Item2,Path.Combine(backup,"service"));Fixture(parts[0].Item2,target);
+            File.WriteAllText(Path.Combine(parts[1].Item2,"version.fixture"),target);
+            bool rejected=false;try{RestoreComponents(parts,backup,previous,Verify);}catch(InvalidDataException){rejected=true;}
+            if(!rejected||File.ReadAllText(Path.Combine(parts[0].Item2,"version.fixture"))!=target||!Directory.Exists(Path.Combine(backup,"service"))||File.ReadAllText(settings)!="unchanged")throw new Exception("Recovery preflight or configuration isolation failed");
+            Console.WriteLine("PASS: interrupted component swaps, repeatable recovery and fail-closed backup preflight");
+        }finally{DeleteTree(root);}
+    }
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
         if(File.Exists(Path.Combine(Root,"migration.json")))return;
         // Recovery is local and must not depend on network availability.
@@ -94,7 +152,7 @@ sealed class Updater {
             if(!await Fetch(v+"/bundle.zip",zip,m.Size)||new FileInfo(zip).Length!=m.Size)throw new IOException("Size mismatch");using(var f=File.OpenRead(zip))if(!Convert.ToHexString(SHA256.HashData(f)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Hash mismatch");var files=Path.Combine(Stage,"files");Package.Extract(zip,files,v);
             pauseRequested=Busy();if(!await PauseAgent()){await Send(new(v,"waiting","Agent is active, a game or local maintenance is running"));return;}
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy"));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active"));return;}
-            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous));await Send(new(v,"applying","Replacing binaries"));Service(false);foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
+            foreach(var p in Parts)Package.RequireComponent(p.Live,p.Name,previous);DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous));await Send(new(v,"applying","Replacing binaries"));Service(false);foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
         }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);Rollback(t);if(!await Health(t.Previous))throw new IOException("Rollback heartbeat not confirmed; recovery journal retained",e);Save(Result,new Report(v,"rolled-back","Previous binaries restored: "+e.GetType().Name));File.Delete(Tx);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();if(pauseRequested||File.Exists(PausePath))ResumeAgent();}
     }
 }
