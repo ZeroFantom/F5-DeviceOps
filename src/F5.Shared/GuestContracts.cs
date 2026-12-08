@@ -53,6 +53,9 @@ public sealed record AiDownloadFinish(string Id);
 public sealed record ModelCachePart(string Name,string Sha256);
 public static class AiModelFiles {
     public const long MaxPart=5L*1024*1024*1024;
+    public const int MaxLicense=65536,LicenseIndex=2;
+    public static bool LicenseValid(byte[] bytes){if(bytes.Length<=0||bytes.Length>MaxLicense)return false;var s=System.Text.Encoding.UTF8.GetString(bytes);return s.Contains("Apache License",StringComparison.Ordinal)&&s.Contains("Version 2.0, January 2004",StringComparison.Ordinal)&&s.Contains("END OF TERMS AND CONDITIONS",StringComparison.Ordinal);}
+    public static bool TryOffset(string value,long length,out long offset){offset=0;return value.StartsWith("bytes=",StringComparison.Ordinal)&&value.EndsWith("-")&&long.TryParse(value.AsSpan(6,value.Length-7),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out offset)&&offset>=0&&offset<length;}
     public const string Publisher="Qwen", Repository="Qwen2.5-7B-Instruct-GGUF";
     public static readonly ModelCachePart[] Parts=[
         new("qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf","dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db"),

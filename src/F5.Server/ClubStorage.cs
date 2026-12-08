@@ -122,12 +122,24 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         return new ModelCacheReport(club,DateTimeOffset.UtcNow,result.ToArray());
     },ct);
     internal Task<bool> SendModel(string club,int index,HttpContext ctx,Func<bool> authorized,CancellationToken ct)=>With(club,async cfg=>{
+        if(index==AiModelFiles.LicenseIndex){
+            var path=Path.Combine(ModelFolder(cfg,false),"LICENSE");if(!File.Exists(path))return false;CheckNotLink(path);
+            await using var license=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,4096,true);
+            if(license.Length<=0||license.Length>AiModelFiles.MaxLicense||ctx.Request.Headers.ContainsKey("Range"))return false;
+            var bytes=new byte[(int)license.Length];await license.ReadExactlyAsync(bytes,ct);if(!AiModelFiles.LicenseValid(bytes)||!authorized())return false;
+            ctx.Response.ContentType="application/octet-stream";ctx.Response.ContentLength=bytes.Length;ctx.Response.Headers["X-F5-SHA256"]=Convert.ToHexString(SHA256.HashData(bytes));await ctx.Response.Body.WriteAsync(bytes,ct);return true;
+        }
         var part=ModelCacheCatalog.Parts[index];var p=Path.Combine(ModelFolder(cfg,false),part.Name);
         if(!File.Exists(p))return false;
         CheckNotLink(p);await using var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);
         if(!await ModelCacheCatalog.Verify(f,part,ct)||!authorized())return false;
-        f.Position=0;ctx.Response.ContentType="application/octet-stream";ctx.Response.ContentLength=f.Length;ctx.Response.Headers["X-F5-SHA256"]=part.Sha256;
-        var buffer=new byte[128*1024];long left=f.Length;var nextCheck=DateTimeOffset.UtcNow;
+        long offset=0;
+        if(ctx.Request.Headers.TryGetValue("Range",out var ranges)){
+            if(ranges.Count!=1||!AiModelFiles.TryOffset(ranges.ToString(),f.Length,out offset)){ctx.Response.StatusCode=416;ctx.Response.Headers["Content-Range"]="bytes */"+f.Length;return true;}
+            ctx.Response.StatusCode=206;ctx.Response.Headers["Content-Range"]=$"bytes {offset}-{f.Length-1}/{f.Length}";
+        }
+        f.Position=offset;ctx.Response.ContentType="application/octet-stream";ctx.Response.ContentLength=f.Length-offset;ctx.Response.Headers["X-F5-SHA256"]=part.Sha256;ctx.Response.Headers["Accept-Ranges"]="bytes";
+        var buffer=new byte[128*1024];long left=f.Length-offset;var nextCheck=DateTimeOffset.UtcNow;
         while(left>0){ct.ThrowIfCancellationRequested();if(DateTimeOffset.UtcNow>=nextCheck){if(!authorized())throw new OperationCanceledException("Authorization revoked");nextCheck=DateTimeOffset.UtcNow.AddSeconds(5);}
             var n=await f.ReadAsync(buffer.AsMemory(0,(int)Math.Min(left,buffer.Length)),ct);if(n==0)throw new IOException("Incomplete GGUF");await ctx.Response.Body.WriteAsync(buffer.AsMemory(0,n),ct);left-=n;}
         return true;

@@ -243,7 +243,7 @@ admin.MapPost("/guest-support/{id}/model-cache/cancel",(string id,ModelCacheFill
 });
 agent.MapGet("/ai-model/{lease}/{part:int}",async (HttpContext ctx,string id,string lease,int part)=>{
     if(!store.Auth(id,Bearer(ctx))){ctx.Response.StatusCode=401;return;}
-    if(!Guid.TryParseExact(lease,"N",out _)||part<0||part>=ModelCacheCatalog.Parts.Length){ctx.Response.StatusCode=400;return;}
+    if(!Guid.TryParseExact(lease,"N",out _)||part<0||part>AiModelFiles.LicenseIndex){ctx.Response.StatusCode=400;return;}
     var club=store.ClubOf(id);if(club==null){ctx.Response.StatusCode=404;return;}
     bool Authorized(){if(!store.Auth(id,Bearer(ctx))||!string.Equals(store.ClubOf(id),club,StringComparison.OrdinalIgnoreCase))return false;var policy=aiTuning.Policy(id,guestSupport.State(id));return policy.Enabled&&policy.AiAutoDownload&&policy.AiProfile?.Key=="enhanced"&&aiDownloads.Owns(id,club,lease,DateTimeOffset.UtcNow);}
     if(!Authorized()){ctx.Response.StatusCode=403;return;}
