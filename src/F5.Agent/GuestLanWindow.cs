@@ -20,7 +20,7 @@ internal sealed class GuestLanWindow : Window {
     readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#D9CCFF")};
     readonly StackPanel cs=new(){Spacing=8},mc=new(){Spacing=8};
     GuestLanRoomView[] roomRows=[];GuestLanInvitation[] inviteRows=[];
-    bool busy;
+    bool busy;GuestLanJoin? receivedJoin;DateTimeOffset joinUntil;string? copyValue;
     static ComboBox Choice(string[] options)=>new(){ItemsSource=options,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static string Selected(ComboBox c)=>c.SelectedItem as string??"";
     static TextBlock Label(string s,int size=13)=>new(){Text=s,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
@@ -38,16 +38,16 @@ internal sealed class GuestLanWindow : Window {
         var left=new StackPanel{Spacing=8};left.Children.Add(Label("Комнаты клуба",20));left.Children.Add(rooms);left.Children.Add(joinPassword);left.Children.Add(confirmJoin);
         var joinActions=new WrapPanel();joinActions.Children.Add(Button("Обновить",Refresh));joinActions.Children.Add(Button("Подключиться",Join));left.Children.Add(joinActions);
         left.Children.Add(Label("Приглашения",18));left.Children.Add(invitations);var invActions=new WrapPanel();invActions.Children.Add(Button("Принять",()=>Decide(true)));invActions.Children.Add(Button("Отклонить",()=>Decide(false)));left.Children.Add(invActions);
-        left.Children.Add(Label("Адрес и инструкции",18));left.Children.Add(guide);left.Children.Add(Button("Копировать",async()=>{if(Clipboard!=null)await Clipboard.SetTextAsync(guide.Text??"");}));
+        left.Children.Add(Label("Адрес и инструкции",18));left.Children.Add(guide);left.Children.Add(Button("Копировать",async()=>{if(Clipboard!=null)await Clipboard.SetTextAsync(copyValue??guide.Text??"");}));left.Children.Add(Button("Запустить CS2 и подключиться",LaunchJoin));
         var right=new StackPanel{Spacing=8};right.Children.Add(Label("Создать комнату",20));Field(right,"Игра",game);Field(right,"Название комнаты",name);Field(right,"Порт сервера",port);right.Children.Add(locked);right.Children.Add(password);password.IsVisible=false;locked.IsCheckedChanged+=(_,_)=>{password.IsVisible=locked.IsChecked==true;if(!password.IsVisible)password.Text="";};
         Field(cs,"Режим CS2",csMode);Field(cs,"Карты через запятую",maps);cs.Children.Add(Label("Доступные карты: "+string.Join(", ",GuestGamePresets.Maps())));Field(cs,"Максимум раундов",rounds);Field(cs,"Стартовые деньги",money);Field(cs,"Броня: 0 — нет, 1 — жилет, 2 — жилет и шлем",armor);Field(cs,"Число ботов (0 — убрать всех)",bots);cs.Children.Add(restart);cs.Children.Add(rotate);
         Field(mc,"Название мира",world);Field(mc,"Режим игры",mcMode);Field(mc,"Тип генерации мира",worldType);Field(mc,"Сложность",difficulty);mc.Children.Add(cheats);difficulty.SelectedIndex=2;
         right.Children.Add(cs);right.Children.Add(mc);mc.IsVisible=false;game.SelectionChanged+=(_,_)=>{cs.IsVisible=Selected(game)=="cs2";mc.IsVisible=!cs.IsVisible;port.Text=cs.IsVisible?"27015":"";confirmHost.IsChecked=false;};
-        right.Children.Add(Button("Подготовить настройки",()=>{var preset=Preset();guide.Text=GuestGamePresets.Guide(Selected(game),preset);status.Text="Примените настройки в игре, затем подтвердите и опубликуйте комнату.";return Task.CompletedTask;}));right.Children.Add(confirmHost);
+        right.Children.Add(Button("Подготовить настройки",()=>{var preset=Preset();copyValue=null;guide.Text=GuestGamePresets.Guide(Selected(game),preset);status.Text="Примените настройки в игре, затем подтвердите и опубликуйте комнату.";return Task.CompletedTask;}));right.Children.Add(Button("Запустить хост CS2 через Steam",LaunchHost));right.Children.Add(Button("Копировать настройки после загрузки карты",async()=>{if(Selected(game)!="cs2"){status.Text="Только CS2.";return;}var settings=string.Join("; ",GuestGamePresets.Cs2Settings(Preset().Cs2!));guide.Text=settings;copyValue=settings;if(Clipboard!=null)await Clipboard.SetTextAsync(settings);status.Text="Вставьте в консоль локального хоста после загрузки карты.";}));right.Children.Add(confirmHost);
         var hostActions=new WrapPanel();hostActions.Children.Add(Button("Опубликовать комнату",Open));hostActions.Children.Add(Button("Закрыть мою комнату",CloseRoom));right.Children.Add(hostActions);right.Children.Add(inviteNames);right.Children.Add(Button("Пригласить друзей",Invite));
         right.Children.Add(Label("Пароль защищает выдачу адреса в F5. Для защиты самой игры включите её собственный пароль / список разрешённых игроков."));
         var leftCard=Card(left);body.Children.Add(leftCard);var rightCard=Card(right);Grid.SetColumn(rightCard,1);body.Children.Add(rightCard);root.Children.Add(body);root.Children.Add(status);Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
-        Closed+=(_,_)=>{password.Text="";joinPassword.Text="";guide.Text="";};
+        Closed+=(_,_)=>{password.Text="";joinPassword.Text="";guide.Text="";receivedJoin=null;copyValue=null;};
         Opened+=async(_,_)=>{if(allowed())try{await Refresh();}catch{status.Text="Не удалось загрузить комнаты.";}};
     }
     static int Number(TextBox b)=>int.TryParse(b.Text,out var n)?n:throw new InvalidDataException("Проверьте число.");
@@ -78,10 +78,12 @@ internal sealed class GuestLanWindow : Window {
         if(!r.IsSuccessStatusCode){status.Text=(int)r.StatusCode==403?"Пароль неверен.":(int)r.StatusCode==429?"Слишком много попыток.":"Комната недоступна.";return;}
         await ShowJoin(r);
     }
+    Task LaunchHost(){if(Selected(game)!="cs2"){status.Text="Для Minecraft запустите мир в игре.";return Task.CompletedTask;}var result=GuestSteamLan.Host(Preset(),Number(port),allowed);status.Text=result.Message;confirmHost.IsChecked=false;return Task.CompletedTask;}
+    Task LaunchJoin(){if(receivedJoin==null||DateTimeOffset.UtcNow>=joinUntil){status.Text="Сначала получите свежий адрес комнаты.";return Task.CompletedTask;}var result=GuestSteamLan.Join(receivedJoin,allowed);status.Text=result.Message;receivedJoin=null;return Task.CompletedTask;}
     async Task ShowJoin(HttpResponseMessage r){
         var join=await r.Content.ReadFromJsonAsync<GuestLanJoin>();var instruction=join==null?null:GuestLanGames.Instruction(join.Game,join.Address,join.Port);if(instruction==null){status.Text="Адрес не подтверждён.";return;}
-        guide.Text=instruction;var value=join!.Game=="cs2"?"connect "+join.Address+":"+join.Port:join.Address+":"+join.Port;
-        if(Clipboard!=null)await Clipboard.SetTextAsync(value);status.Text="Адрес получен. Завершите подключение в игре.";
+        receivedJoin=join;joinUntil=DateTimeOffset.UtcNow.AddSeconds(30);guide.Text=instruction;var value=join!.Game=="cs2"?"connect "+join.Address+":"+join.Port:join.Address+":"+join.Port;
+        copyValue=value;if(Clipboard!=null)await Clipboard.SetTextAsync(value);status.Text="Адрес получен. Завершите подключение в игре.";
     }
     async Task Decide(bool accept){
         if(invitations.SelectedIndex<0||invitations.SelectedIndex>=inviteRows.Length){status.Text="Выберите приглашение.";return;}

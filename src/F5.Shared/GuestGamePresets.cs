@@ -16,13 +16,21 @@ public static class GuestGamePresets {
         if(game=="minecraft"&&preset is {Minecraft:{} m,Cs2:null})return SafeName(m.World,48)&&McModes().Contains(m.Mode)&&WorldTypes().Contains(m.WorldType)&&Difficulties().Contains(m.Difficulty);
         return false;
     }
+    public static string[] Cs2Settings(Cs2Preset c){
+        if(!Valid("cs2",new(c)))throw new ArgumentException("Недопустимый пресет.");
+        var result=new List<string>{"mp_maxrounds "+c.Rounds,"mp_startmoney "+c.Money,"mp_free_armor "+c.Armor,"bot_quota "+c.Bots};
+        if(c.Bots==0)result.Add("bot_kick");if(c.Restart)result.Add("mp_restartgame 1");return result.ToArray();
+    }
+    public static string[] Cs2Mode(Cs2Preset c){
+        if(!Valid("cs2",new(c)))throw new ArgumentException("Недопустимый пресет.");
+        return c.Mode switch{"casual"=>["0","0"],"competitive"=>["0","1"],"wingman"=>["0","2"],_=>["1","2"]};
+    }
     // A guide, not remote execution. Map/mode changes can reload the current match.
     public static string Guide(string game,GuestGamePreset preset){
         if(!Valid(game,preset))throw new ArgumentException("Недопустимый пресет.");
         if(preset.Cs2 is {} c){
-            var mode=c.Mode switch{"casual"=>"game_type 0; game_mode 0","competitive"=>"game_type 0; game_mode 1","wingman"=>"game_type 0; game_mode 2",_=>"game_type 1; game_mode 2"};
-            var commands=new List<string>{mode,"map "+c.Maps[0],"После загрузки карты выполните:","mp_maxrounds "+c.Rounds,"mp_startmoney "+c.Money,"mp_free_armor "+c.Armor,"bot_quota "+c.Bots};
-            if(c.Bots==0)commands.Add("bot_kick");if(c.Restart)commands.Add("mp_restartgame 1");
+            var mode=Cs2Mode(c);
+            var commands=new List<string>{"game_type "+mode[0]+"; game_mode "+mode[1],"sv_lan 1","map "+c.Maps[0],"После загрузки карты выполните:"};commands.AddRange(Cs2Settings(c));
             if(c.Rotate&&c.Maps.Length>1){commands.Add("Порядок карт (смена вручную после матча):");commands.AddRange(c.Maps.Skip(1).Select(m=>"changelevel "+m));commands.Add("changelevel "+c.Maps[0]);}
             return string.Join("\n",commands);
         }
