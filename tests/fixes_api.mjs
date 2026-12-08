@@ -60,5 +60,16 @@ try{
  await call(s+'/jobs/'+diag.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock Windows health'});
  assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).windowsHealthReady,true);
  console.log('PASS: Windows diagnostic capability and service-only delivery');
+ await call('admin/jobs/batch','POST',key,batch('fix-windows-sfc-repair'),400);
+ assert.equal((await enqueue('fix-windows-sfc-verify',{confirmServicing:true})).status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsServicingReady:true});
+ for(const kind of ["fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair"]){
+  const j=await enqueue(kind,{confirmServicing:true});assert.equal(j.status,'queued');
+  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
+  const p=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsServicingReady:true});assert.equal(p.job.kind,kind);
+  await call(s+'/jobs/'+j.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+ }
+ console.log('PASS: explicit Windows servicing confirmation, capability and role isolation');
  console.log('PASS: Apex, WARP and package approvals, stale capability, role isolation and result persistence');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

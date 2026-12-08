@@ -399,7 +399,12 @@
                       "restart-pc",
                       "update-software-scan",
                       "update-nvidia-check",
-                      "agent-fullscreen"
+                      "agent-fullscreen",
+                      "fix-windows-sfc-verify",
+                      "fix-windows-dism-check",
+                      "fix-windows-dism-scan",
+                      "fix-windows-dism-restore",
+                      "fix-windows-sfc-repair"
                     ]
                   },
                   "color": {
@@ -420,6 +425,10 @@
                   "confirmNetwork": {
                     "type": "boolean",
                     "description": "Явное подтверждение изменения сетевого соединения для сетевого фикса Apex."
+                  },
+                  "confirmServicing": {
+                    "type": "boolean",
+                    "description": "Явное подтверждение SFC/DISM на одном ПК"
                   }
                 }
               }
