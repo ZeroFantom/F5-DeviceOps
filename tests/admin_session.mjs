@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+const base=(process.env.F5_TEST_URL||'http://127.0.0.1:5275')+'/api/v1/admin',key=process.env.F5_ADMIN_KEY;
+async function req(path,method,headers,status){const r=await fetch(base+path,{method,headers});assert.equal(r.status,status,method+' '+path);return r;}
+await req('/session','GET',{'X-F5-Session':'restore'},401);
+await req('/session','POST',{Authorization:'Bearer invalid'},401);
+const login=await req('/session','POST',{Authorization:'Bearer '+key},200),cookie=login.headers.get('set-cookie');
+assert.match(cookie,/httponly/i);assert.match(cookie,/samesite=strict/i);assert.match(cookie,/max-age=1800/i);const jar=cookie.split(';')[0],s=await login.json();
+assert(s.token.startsWith('f5-session:'));assert(!JSON.stringify(s).includes(key));assert(Math.abs(Date.parse(s.expiresAt)-Date.now()-1800000)<10000);
+await req('/agents','GET',{Authorization:'Bearer '+s.token},401);
+await req('/agents','GET',{Cookie:jar},401);
+await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token,Origin:'https://invalid.example'},401);
+await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
+const restore=await req('/session','GET',{Cookie:jar,'X-F5-Session':'restore'},200);
+assert.deepEqual(await restore.json(),s);
+await req('/session','DELETE',{Cookie:jar,Authorization:'Bearer '+s.token},204);
+await req('/session','GET',{Cookie:jar,'X-F5-Session':'restore'},401);
+await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token},401);
+console.log('PASS: 30-minute cookie session, restore, CSRF header, logout and revocation');

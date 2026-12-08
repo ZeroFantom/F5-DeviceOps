@@ -3162,6 +3162,51 @@
           }
         }
       }
+    },
+    "/api/v1/admin/session": {
+      "get": {
+        "summary": "Восстановить браузерную сессию (cookie и X-F5-Session: restore)",
+        "responses": {
+          "200": {
+            "description": "Сессия действительна"
+          },
+          "401": {
+            "description": "Сессия отсутствует или истекла"
+          }
+        }
+      },
+      "post": {
+        "summary": "Вход администратора, сессия 30 минут",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Сессия создана"
+          },
+          "401": {
+            "description": "Неверный ключ"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Отозвать браузерную сессию",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Сессия завершена"
+          },
+          "401": {
+            "description": "Сессия отсутствует"
+          }
+        }
+      }
     }
   },
   "components": {

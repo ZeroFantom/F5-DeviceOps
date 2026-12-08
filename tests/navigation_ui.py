@@ -5,6 +5,7 @@ from functools import partial
 from threading import Thread
 from playwright.sync_api import sync_playwright
 import json, tempfile, os
+from datetime import datetime,timezone,timedelta
 
 root=Path(__file__).resolve().parents[1]/'src/F5.Server/wwwroot'
 spec=json.loads((root/'openapi.json').read_text(encoding='utf-8'))
@@ -25,11 +26,19 @@ try:
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[]},
               'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],
               'server-club':{'name':None,'conflict':False,'existingClubs':[]},'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
+        session={'active':False}
         def api(route):
             path=route.request.url.split('?')[0]
             if path.endswith('/api/openapi.json'): return route.fulfill(json=spec)
             k=path.split('/api/v1/admin/',1)[-1]
-            if route.request.headers.get('authorization')!='Bearer demo':return route.fulfill(status=401)
+            auth=route.request.headers.get('authorization')
+            if k=='session':
+                method=route.request.method
+                if method=='POST' and auth=='Bearer demo':session['active']=True
+                elif method=='DELETE' and auth=='Bearer f5-session:demo':session['active']=False;return route.fulfill(status=204)
+                elif method!='GET' or not session['active']:return route.fulfill(status=401)
+                return route.fulfill(json={'token':'f5-session:demo','expiresAt':(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()})
+            if auth!='Bearer f5-session:demo' or not session['active']:return route.fulfill(status=401)
             if k=='server-club' and route.request.method=='POST':
                 body=route.request.post_data_json
                 data[k]={'name':body['name'],'conflict':False,'existingClubs':[]}
@@ -60,6 +69,8 @@ try:
         page.once('dialog',lambda d:d.accept())
         page.locator('#serverClubSave').click()
         page.locator('#stationPanel').wait_for()
+        page.reload();page.locator('#stationPanel').wait_for()
+        assert page.locator('#adminKey').is_hidden()
         assert page.locator('#fleetConnectionChart svg').count()==1
         page.evaluate("""()=>{const r=document.getElementById('rows');for(let i=0;i<32;i++){const tr=document.createElement('tr');for(let j=0;j<9;j++){const td=document.createElement('td');td.textContent='item '+i;tr.append(td)}r.append(tr)}}""")
         page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
@@ -144,7 +155,9 @@ try:
         if os.environ.get('F5_NAV_SCREENSHOT'):
             page.screenshot(path=os.environ['F5_NAV_SCREENSHOT'],full_page=True)
         page.locator('#logout').click()
-        assert page.locator('#login').is_visible() and page.locator('#fleet').is_hidden()
+        page.locator('#login').wait_for()
+        assert page.locator('#fleet').is_hidden()
+        page.reload();page.locator('#connect').wait_for();assert not session['active']
         assert not errors,errors
         browser.close()
         print('PASS: independent views, hash history, mobile menu, singleton Telegram card, logout')

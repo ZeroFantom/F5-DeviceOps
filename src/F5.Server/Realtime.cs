@@ -2,7 +2,8 @@ using System.Collections.Concurrent;
 using Microsoft.AspNetCore.SignalR;
 
 // Notifications carry no jobs, credentials or inventory. REST remains authoritative.
-sealed class RealtimeSignals(Store store, string adminKey) {
+sealed class RealtimeSignals(Store store, string adminKey,AdminSessions? sessions=null) {
+    internal AdminSessions.Entry? Session(HttpContext? ctx,string token)=>ctx!=null&&token.StartsWith("f5-session:",StringComparison.Ordinal)?sessions?.Find(ctx,token):null;
     public Store Store { get; } = store;
     public bool Admin(string token) => token.Length is >=32 and <=512 && Secrets.Match(token,Secrets.Hash(adminKey));
     public const string AdminGroup="f5-admin";
@@ -18,7 +19,9 @@ sealed class RealtimeSignals(Store store, string adminKey) {
 }
 sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
     public async Task<bool> SubscribeAdmin(string token){
-        if(Context.Items.ContainsKey("role")||!signals.Admin(token)){Context.Abort();return false;}
+        var session=signals.Session(Context.GetHttpContext(),token);
+        if(Context.Items.ContainsKey("role")||(!signals.Admin(token)&&session==null)){Context.Abort();return false;}
+        if(session!=null){var context=Context;var reg=session.End.Token.Register(context.Abort);context.ConnectionAborted.Register(()=>reg.Dispose());}
         Context.Items["role"]="admin";
         await Groups.AddToGroupAsync(Context.ConnectionId,RealtimeSignals.AdminGroup,Context.ConnectionAborted);
         return true;

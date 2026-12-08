@@ -38,7 +38,8 @@ var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
 builder.Services.AddHostedService<DatabaseMaintenance>();
 var store = new Store(database);
-var signals = new RealtimeSignals(store,key!);
+var adminSessions=new AdminSessions(key!);
+var signals = new RealtimeSignals(store,key!,adminSessions);
 store.Changed=signals.Fleet;store.Queued=signals.Wake;
 builder.Services.AddSingleton(signals);
 builder.Services.AddSignalR(o=>{o.MaximumReceiveMessageSize=4096;o.MaximumParallelInvocationsPerClient=1;});
@@ -80,7 +81,7 @@ app.Use(async (ctx, next) => {
         ctx.Response.Headers["Content-Security-Policy"]="default-src 'self'; style-src 'self'; script-src 'self' https://telegram.org; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'none'";
     } else ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     if (ctx.Request.Path.StartsWithSegments("/api")) ctx.Response.Headers.CacheControl = "no-store";
-    if (ctx.Request.Path.StartsWithSegments("/api/v1/admin") && !Secrets.Match(Bearer(ctx), Secrets.Hash(key!))) { ctx.Response.StatusCode = 401; return; }
+    if (ctx.Request.Path.StartsWithSegments("/api/v1/admin") && !(ctx.Request.Path=="/api/v1/admin/session"&&HttpMethods.IsGet(ctx.Request.Method)) && !adminSessions.Authorize(ctx,Bearer(ctx))) { ctx.Response.StatusCode = 401; return; }
     await next();
     if(ctx.Response.StatusCode is >=200 and <300 && ctx.Request.Method!="GET"){
         var path=ctx.Request.Path.Value??"";
@@ -93,6 +94,9 @@ app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
+admin.MapGet("/session",(HttpContext ctx)=>adminSessions.Restore(ctx));
+admin.MapPost("/session",(HttpContext ctx)=>adminSessions.Login(ctx,Bearer(ctx)));
+admin.MapDelete("/session",(HttpContext ctx)=>adminSessions.Logout(ctx,Bearer(ctx)));
 bootstrap.Map(app,admin);
 var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>());
 assets.Nas=clubStorage;assets.Audit=events.Audit;
@@ -364,7 +368,7 @@ static class Secrets {
     public static bool Match(string supplied, string expected) => CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(supplied)), Encoding.ASCII.GetBytes(expected));
 }
 record ServerClubRequest(string Name,bool Confirm);
-record EnrollmentRow(string Machine,string Name,string Club);
+record EnrollmentRow(string Machine,string Name,string Club="");
 record EnrollmentCreated(string Machine,string Name,string Club,string Id,string Token,string ServiceToken);
 record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, PinVerifier? AdminPin = null, bool PinProtection = false, bool StationTools = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false);
 sealed class Store {

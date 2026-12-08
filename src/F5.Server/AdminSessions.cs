@@ -1,0 +1,44 @@
+using System.Security.Cryptography;
+
+internal sealed class AdminSessions(string adminKey){
+    const string Cookie="F5.AdminSession";
+    internal static readonly TimeSpan Lifetime=TimeSpan.FromMinutes(30);
+    readonly object gate=new();
+    readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
+    internal sealed record Entry(string Marker,DateTimeOffset ExpiresAt,CancellationTokenSource End);
+    internal bool KeyValid(string token)=>Secrets.Match(token,Secrets.Hash(adminKey));
+    internal static bool SameOrigin(HttpContext ctx){
+        var origin=ctx.Request.Headers.Origin.ToString();
+        return origin.Length==0||string.Equals(origin,ctx.Request.Scheme+"://"+ctx.Request.Host,StringComparison.OrdinalIgnoreCase);
+    }
+    static string? CookieHash(HttpContext ctx)=>ctx.Request.Cookies.TryGetValue(Cookie,out var t)&&t.Length==64&&t.All(Uri.IsHexDigit)?Secrets.Hash(t):null;
+    CookieOptions Options(HttpContext ctx)=>new(){HttpOnly=true,Secure=ctx.Request.IsHttps,SameSite=SameSiteMode.Strict,Path="/",MaxAge=Lifetime,IsEssential=true};
+    internal Entry? Find(HttpContext ctx,string? marker=null){
+        if(!SameOrigin(ctx))return null;
+        var hash=CookieHash(ctx);if(hash==null)return null;
+        lock(gate){if(!entries.TryGetValue(hash,out var s)||s.End.IsCancellationRequested||s.ExpiresAt<=DateTimeOffset.UtcNow||marker!=null&&marker!=s.Marker)return null;return s;}
+    }
+    internal bool Authorize(HttpContext ctx,string bearer)=>bearer.StartsWith("f5-session:",StringComparison.Ordinal)?Find(ctx,bearer)!=null:KeyValid(bearer);
+    internal IResult Restore(HttpContext ctx){
+        if(ctx.Request.Headers["X-F5-Session"].ToString()!="restore"||Find(ctx) is not {} s)return Results.Unauthorized();
+        return Results.Ok(new{token=s.Marker,expiresAt=s.ExpiresAt});
+    }
+    internal IResult Login(HttpContext ctx,string bearer){
+        if(!SameOrigin(ctx)||!KeyValid(bearer))return Results.Unauthorized();
+        Entry s;string token;
+        lock(gate){
+            foreach(var k in entries.Where(x=>x.Value.ExpiresAt<=DateTimeOffset.UtcNow||x.Value.End.IsCancellationRequested).Select(x=>x.Key).ToArray()){entries[k].End.Dispose();entries.Remove(k);}
+            var previous=CookieHash(ctx);if(previous!=null&&entries.Remove(previous,out var prior)){prior.End.Cancel();prior.End.Dispose();}
+            if(entries.Count>=128)return Results.StatusCode(429);
+            token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));s=new("f5-session:"+Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),DateTimeOffset.UtcNow.Add(Lifetime),new CancellationTokenSource(Lifetime));
+            entries.Add(Secrets.Hash(token),s);
+        }
+        ctx.Response.Cookies.Append(Cookie,token,Options(ctx));return Results.Ok(new{token=s.Marker,expiresAt=s.ExpiresAt});
+    }
+    internal IResult Logout(HttpContext ctx,string bearer){
+        if(!SameOrigin(ctx))return Results.Unauthorized();
+        var hash=CookieHash(ctx);
+        lock(gate){if(hash!=null&&entries.TryGetValue(hash,out var s)&&s.Marker==bearer){entries.Remove(hash);s.End.Cancel();s.End.Dispose();}}
+        ctx.Response.Cookies.Delete(Cookie,Options(ctx));return Results.NoContent();
+    }
+}
