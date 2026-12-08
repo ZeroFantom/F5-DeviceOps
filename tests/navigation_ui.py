@@ -203,6 +203,39 @@ try:
         data['guest-scenario-library']={'keyId':'a'*64,'scenarios':[],'limit':100}
         page.locator('#rows tr').first.locator('button').first.click()
         page.locator('#guestScenarioPanel > summary').click()
+        page.locator('[data-open-studio]').first.click()
+        page.locator('#scenarioStudio').wait_for()
+        page.locator('#studioPalette [data-name="Запись"]').wait_for()
+        page.locator('#studioId').fill('visual-sound')
+        page.locator('#studioName').fill('Визуальная проверка')
+        page.locator('#studioPalette [data-name="Запись"]').click()
+        page.locator('#studioPalette [data-name="Воспроизведение"]').click()
+        assert page.locator('#studioNodes button').count()==2
+        assert page.locator('#studioPaths path').count()==4
+        assert all(' C ' in x for x in page.locator('#studioPaths path').evaluate_all("(nodes)=>nodes.map(n=>n.getAttribute('d'))"))
+        page.locator('#studioFit').click()
+        first=page.locator('#studioNodes button').first
+        second=page.locator('#studioNodes button').nth(1)
+        a,b=first.bounding_box(),second.bounding_box()
+        page.mouse.move(a['x']+a['width']/2,a['y']+a['height']/2)
+        page.mouse.down()
+        page.mouse.move(b['x']+b['width']/2,b['y']+b['height']/2,steps=12)
+        page.mouse.up()
+        assert page.locator('#studioNodes button').first.inner_text().find('Воспроизведение')>=0
+        page.locator('#studioPalette [data-name="Свойства"]').click()
+        assert page.locator('#studioProperties').get_by_role('button',name='↑ Выше').is_disabled()
+        page.locator('#studioValidate').click()
+        page.locator('#studioPreview').evaluate("(el)=>el.parentElement.open=true")
+        page.locator('#studioPreview').get_by_text('visual-sound',exact=False).wait_for()
+        assert [x['name'] for x in data['lastDraft']['steps']]==['Воспроизведение','Запись','Свойства']
+        with page.expect_download() as downloaded:
+            page.locator('#studioExport').click()
+        assert downloaded.value.suggested_filename=='visual-sound.draft.json'
+        page.locator('#studioName').fill('Изменено')
+        assert page.locator('#studioExport').is_disabled()
+        capture('scenario-studio-desktop')
+        page.locator('#studioClose').click()
+        page.locator('#scenarioStudio').wait_for(state='hidden')
         page.locator('#guestScenarioRefresh').click()
         page.locator('#guestScenarioRows').get_by_text('Библиотека пока пуста.').wait_for()
         page.locator('#guestDraftPanel > summary').click()
