@@ -9,6 +9,7 @@ sealed class HardwareStore(Database database) {
         &&s.Disks is {Length:<=16}&&s.Disks.All(d=>d!=null&&Text(d.Name)&&Text(d.Health)&&Range(d.Temperature,-20,150)&&Range(d.Wear,0,100))
         &&s.Volumes is {Length:<=32}&&s.Volumes.All(v=>v!=null&&Text(v.Name)&&v.Total>0&&v.Free>=0&&v.Free<=v.Total)
         &&(s.Monitors==null||s.Monitors.Length<=16&&s.Monitors.All(m=>m!=null&&Text(m.Model)&&Text(m.Code)&&!string.IsNullOrWhiteSpace(m.Model)&&!string.IsNullOrWhiteSpace(m.Code)))
+        &&EventHealthPolicy.Valid(s.EventHealth,DateTimeOffset.UtcNow)
         &&s.Warnings is {Length:<=32}&&s.Warnings.All(Text)
         &&(s.Software==null||(s.Software.Length<=32&&s.Software.All(x=>x!=null&&Text(x.Name)&&Text(x.Version))))
         &&(s.Processes==null||(s.Processes.Length<=256&&s.Processes.All(x=>x!=null&&Text(x.Name)&&x.Count is >0 and <=10000)));
@@ -34,7 +35,7 @@ sealed class HardwareStore(Database database) {
         using(var cmd=Database.Command(c,t,"SELECT at FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is long last&&Database.Time(now)-last<45000)return false;
         double? ram=s.RamTotal is >0&&s.RamFree is {} free?100.0*(s.RamTotal.Value-free)/s.RamTotal.Value:null;
         var h=HealthAssessment.Evaluate(new(now,s),inventory,now,jobs);
-        var point=new HardwarePoint(now,s.CpuLoad,s.FreshDetail==false?null:s.CpuTemperature,ram,s.Gpus.Select(g=>g.Load).DefaultIfEmpty().Max(),s.Gpus.Select(g=>g.Temperature).DefaultIfEmpty().Max(),h.Score,h.Coverage,1);
+        var point=new HardwarePoint(now,s.CpuLoad,s.FreshDetail==false?null:s.CpuTemperature,ram,s.Gpus.Select(g=>g.Load).DefaultIfEmpty().Max(),s.Gpus.Select(g=>g.Temperature).DefaultIfEmpty().Max(),h.Score,h.Coverage,2);
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }
 }

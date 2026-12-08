@@ -8,6 +8,7 @@ sealed class HardwareMonitor {
     readonly FastHardware fast=new();
     HardwareSample? cached; DateTimeOffset? detailedAt; DateTimeOffset nextDetailed; bool detailFailed;
     static readonly TimeSpan DetailedInterval=TimeSpan.FromMinutes(10);
+    WindowsEventHealth? eventHealth;DateTimeOffset nextEvents;
     const string Script = """
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
@@ -55,10 +56,11 @@ ConvertTo-Json -InputObject $r -Depth 6 -Compress
         detailedAt=DateTimeOffset.UtcNow;freshDetail=true;detailFailed=false;
         }catch(Exception) when(!ct.IsCancellationRequested){nextDetailed=now.AddMinutes(2);detailFailed=true;}
         }
+        if(now>=nextEvents){nextEvents=now.AddMinutes(10);try{eventHealth=await WindowsEventHealthProbe.Read(ct);if(eventHealth==null)nextEvents=now.AddMinutes(2);}catch(Exception) when(!ct.IsCancellationRequested){eventHealth=null;nextEvents=now.AddMinutes(2);}}
         var sample=cached??new HardwareSample(null,null,null,null,null,null,null,null,[],[],[],["Detailed inventory unavailable"]);
         var (total,free)=FastHardware.Memory();
         var cpu=fast.Cpu();
-        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail};
+        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth};
         if(detailFailed&&cached!=null)sample=sample with{Warnings=[..sample.Warnings.Take(31),"Detailed inventory refresh pending"]};
         var smi=new[]{Path.Combine(Environment.SystemDirectory,"nvidia-smi.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"NVIDIA Corporation","NVSMI","nvidia-smi.exe")}.FirstOrDefault(File.Exists);
         if(smi!=null){try{

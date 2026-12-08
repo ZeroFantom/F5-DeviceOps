@@ -14,11 +14,11 @@ internal static class HealthAssessment {
         var fresh=reading!=null&&reading.At<=now.AddMinutes(1)&&now-reading.At<=TimeSpan.FromMinutes(3);
         var s=fresh?reading!.Sample:null;
         var detail=s?.DetailedAt is {} at&&at<=now.AddMinutes(1)&&now-at<=TimeSpan.FromMinutes(15);
-        Add("cpu-temp","Температура CPU",15,[detail?Thermal(s!.CpuTemperature,85,95):null],"Ориентировочные пороги 85/95 °C; не паспортный предел конкретного CPU.");
-        Add("gpu-temp","Температура GPU",15,s?.Gpus.Select(g=>Thermal(g.Temperature,85,95))??[],"Ориентировочные пороги 85/95 °C.");
-        Add("disk","Состояние накопителей",15,detail?s!.Disks.Select(d=>Disk(d.Health)):[],"Статус провайдера Windows; не гарантирует отсутствие ошибок.");
+        Add("cpu-temp","Температура CPU",13,[detail?Thermal(s!.CpuTemperature,85,95):null],"Ориентировочные пороги 85/95 °C; не паспортный предел конкретного CPU.");
+        Add("gpu-temp","Температура GPU",13,s?.Gpus.Select(g=>Thermal(g.Temperature,85,95))??[],"Ориентировочные пороги 85/95 °C.");
+        Add("disk","Состояние накопителей",13,detail?s!.Disks.Select(d=>Disk(d.Health)):[],"Статус провайдера Windows; не гарантирует отсутствие ошибок.");
         Add("wear","Износ накопителей",10,detail?s!.Disks.Select(d=>Wear(d.Wear)):[],"Износ 80% и 95% — предупреждение и высокий риск по эвристике.");
-        Add("space","Свободное место",10,s?.Volumes.Select(v=>Free(v.Total,v.Free))??[],"Минимальный результат по локальным томам.");
+        Add("space","Свободное место",8,s?.Volumes.Select(v=>Free(v.Total,v.Free))??[],"Минимальный результат по локальным томам.");
         Add("ram","Свободная память",5,[Ram(s?.RamTotal,s?.RamFree)],"Текущая нехватка памяти, не дефект RAM.");
         var peripherals=inv is {Online:true,Error:null,At:{ } stamp}&&stamp<=now.AddMinutes(1)&&now-stamp<=TimeSpan.FromMinutes(15)?inv.Devices.Where(d=>d.Class is "Keyboard" or "Mouse" or "Monitor" or "Display" or "AudioEndpoint").Select(d=>d.Status.ToUpperInvariant() switch{"OK"=>(int?)100,"ERROR" or "DEGRADED"=>25,_=>null}):[];
         Add("peripheral","Состояние устройств Windows",5,peripherals,"PnP-статус; не проверяет физические кнопки, пиксели или звук.");
@@ -35,9 +35,12 @@ internal static class HealthAssessment {
             var evidence=keys.Select(k=>(Key:k,Value:Evidence(k))).ToArray();
             Add(key,label,weight,evidence.Select(e=>e.Value.Score),string.Join("; ",evidence.Select(e=>e.Key+": "+e.Value.Detail)));
         }
-        Diagnostic("windows","Состояние Windows",10,["filesystem","update-services","profile-markers"]);
+        Diagnostic("windows","Состояние Windows",8,["filesystem","update-services","profile-markers"]);
         Diagnostic("integrity","Целостность Windows",10,["component-store","system-files"]);
         Diagnostic("chkdsk","Проверка файловой системы",5,["chkdsk"]);
+        var eventHealth=s?.EventHealth;
+        var groupScores=EventHealthPolicy.Keys.Select(k=>eventHealth?.Groups.FirstOrDefault(g=>g.Key==k) is {} g?EventHealthPolicy.Score(eventHealth,g,now):null);
+        Add("events","Системные события Windows",10,groupScores,"WHEA, Display 4101, дисковые события, сбросы контроллера и Kernel-Power 41. Повторяемость и давность; причины требуют отдельного анализа.");
         double knownWeight=f.Sum(x=>x.Weight*x.Coverage/100.0);
         int coverage=(int)Math.Round(knownWeight);
         int? score=knownWeight>=40&&fresh?(int)Math.Round(f.Sum(x=>x.Weight*x.Coverage/100.0*(x.Score??0))/knownWeight):null;
@@ -49,14 +52,15 @@ internal static class HealthAssessment {
         var now=DateTimeOffset.UtcNow;
         var sample=new HardwareSample("CPU",100,70,100,50,null,null,null,[new("GPU","",null,70,100,null,null)],[new("Disk","Healthy",40,10)],[new("C:",100L*1073741824,50L*1073741824)],[],DetailedAt:now);
         var a=Evaluate(new(now,sample),null,now);
-        if(a.Score!=100||a.Coverage!=70)throw new Exception("Health score / normal gaming load failed");
+        if(a.Score!=100||a.Coverage!=62)throw new Exception("Health score / normal gaming load failed");
         var b=Evaluate(new(now,sample with{Disks=[new("Disk","Unhealthy",40,10)]}),null,now);
         if(b.Score>39||b.State!="poor")throw new Exception("Disk failure masked");
         if(Evaluate(new(now.AddMinutes(-4),sample),null,now).Score!=null||Evaluate(null,null,now).Coverage!=0)throw new Exception("Stale data accepted");
         var job=new Job("test","fix-windows-dism-check",now.AddMinutes(-2),"completed","test",now.AddMinutes(-1),Findings:[new("component-store","attention")]);
-        var assessed=Evaluate(new(now,sample),null,now,[job]);if(assessed.Factors.Single(f=>f.Key=="integrity").Score!=35||assessed.Coverage!=75)throw new Exception("Diagnostic evidence ignored");
+        var assessed=Evaluate(new(now,sample),null,now,[job]);if(assessed.Factors.Single(f=>f.Key=="integrity").Score!=35||assessed.Coverage!=67)throw new Exception("Diagnostic evidence ignored");
         var later=job with{Created=now,Updated=now,State="failed",Findings=null};
         if(Evaluate(new(now,sample),null,now,[job,later]).Factors.Single(f=>f.Key=="integrity").Score!=null)throw new Exception("Older evidence survived newer failure");
+        EventHealthPolicy.SelfTest();
         Console.WriteLine("PASS: weighted health score, coverage, stale data, disk failure and diagnostic evidence");
     }
 }
