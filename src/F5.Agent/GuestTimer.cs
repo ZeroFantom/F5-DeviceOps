@@ -38,7 +38,9 @@ internal sealed class GuestTimer {
     Window? window; TextBlock? value,caption; Button? close; long end; bool complete;
     internal GuestTimer(){tick.Tick+=(_,_)=>Refresh();}
     internal static int Remaining(long end,long now,long frequency)=>end<=now?0:(int)Math.Min(86400,Math.Ceiling((end-now)/(double)frequency));
-    internal static string Format(int seconds)=>TimeSpan.FromSeconds(seconds).ToString(seconds>=3600?@"hh\:mm\:ss":@"mm\:ss",CultureInfo.InvariantCulture);
+    internal static string Format(int seconds)=>seconds>=3600
+        ?string.Create(CultureInfo.InvariantCulture,$"{seconds/3600:00}:{seconds/60%60:00}:{seconds%60:00}")
+        :string.Create(CultureInfo.InvariantCulture,$"{seconds/60:00}:{seconds%60:00}");
     int Seconds=>Remaining(end,Stopwatch.GetTimestamp(),Stopwatch.Frequency);
     internal string Handle(Command cmd){
         switch(cmd.Kind){
@@ -97,7 +99,7 @@ internal sealed class GuestTimer {
         Assert(Parse("таймер на 0 минут")?.Kind=="invalid"&&Parse("таймер на 25 часов")?.Kind=="invalid"&&Parse("таймер на 1 час 2 часа")?.Kind=="invalid");
         Assert(Parse("таймер на 24 часа")==new Command("start",86400)&&Parse("Не ставь таймер на 5 минут")==null);
         Assert(Remaining(1000,0,100)==10&&Remaining(1000,901,100)==1&&Remaining(1000,1001,100)==0);
-        Assert(Format(5400)=="01:30:00"&&Format(65)=="01:05");
+        Assert(Format(5400)=="01:30:00"&&Format(65)=="01:05"&&Format(86400)=="24:00:00");
         Console.WriteLine("PASS: local timer parsing, bounds, monotonic countdown and cancellation");
     }
 }
