@@ -103,10 +103,17 @@ internal static class GuestWindowExplorer {
         return count==0?"false":count==1?"true":null;
     }
     internal static Candidate? SignedChoice(SignedGuestScenarios.Step step,Snapshot snap){if(!snap.Complete||!Permitted(snap.Kind,step.Kind,step.Name))return null;var matches=snap.Items.Where(x=>x.Kind==step.Kind&&x.Name==step.Name).ToArray();return matches.Length==1?matches[0]:null;}
+    // The guest confirms a visible caption, not an internal selector. Ambiguous captions
+    // must not enter the model's candidate list even if their automation IDs differ.
+    static bool UniqueCaption(Snapshot snap,Candidate candidate)=>snap.Items.Count(x=>
+        x.Kind==candidate.Kind&&string.Equals(x.Name,candidate.Name,StringComparison.OrdinalIgnoreCase))==1;
+    static bool UniqueId(Snapshot snap,Candidate candidate)=>snap.Items.Count(x=>x.Id==candidate.Id)==1;
+    static bool Selectable(Snapshot snap,Candidate candidate)=>snap.Complete&&candidate.Id>0&&
+        Permitted(snap.Kind,candidate.Kind,candidate.Name)&&!candidate.Selected&&UniqueCaption(snap,candidate)&&UniqueId(snap,candidate);
     internal static Candidate? Choice(string? raw,Snapshot snap){
         if(!snap.Complete||raw==null||raw.Length>128)return null;
         try{using var doc=JsonDocument.Parse(raw);var o=doc.RootElement;if(o.ValueKind!=JsonValueKind.Object||o.EnumerateObject().Count()!=1||!o.TryGetProperty("id",out var id)||id.ValueKind!=JsonValueKind.Number||!id.TryGetInt32(out int n)||n<=0)return null;
-            var matches=snap.Items.Where(x=>x.Id==n&&Permitted(snap.Kind,x.Kind,x.Name)).ToArray();return matches.Length==1?matches[0]:null;
+            var matches=snap.Items.Where(x=>x.Id==n&&Selectable(snap,x)).ToArray();return matches.Length==1?matches[0]:null;
         }catch(JsonException){return null;}
     }
     // Model-only JSON (not embedded into HTML). Preserve readable Cyrillic while retaining JSON escaping.
@@ -114,14 +121,14 @@ internal static class GuestWindowExplorer {
         Encoder=System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.BasicLatin,System.Text.Unicode.UnicodeRanges.Cyrillic)
     };
     internal static string ModelJson<T>(T value)=>JsonSerializer.Serialize(value,ModelJsonOptions);
-    internal static string ModelData(Snapshot snap)=>ModelJson(snap.Items.Select(x=>new{id=x.Id,kind=x.Kind,name=x.Name,selected=x.Selected}));
+    internal static string ModelData(Snapshot snap)=>ModelJson(snap.Items.Where(x=>Selectable(snap,x)).Select(x=>new{id=x.Id,kind=x.Kind,name=x.Name,selected=x.Selected}));
     internal const int MaxSteps=GuestScenarioCatalog.MaxSteps;
     internal static string Key(Candidate c)=>c.Kind+":"+c.Name;
-    internal static Snapshot Available(Snapshot snap,IReadOnlySet<string> completed)=>snap with{Items=snap.Items.Where(x=>!x.Selected&&!completed.Contains(Key(x))).ToArray()};
+    internal static Snapshot Available(Snapshot snap,IReadOnlySet<string> completed)=>snap with{Items=snap.Items.Where(x=>Selectable(snap,x)&&!completed.Contains(Key(x))).ToArray()};
     internal static string Describe(Snapshot snap)=>"Исследовано элементов: "+snap.Visited+". Доступная навигация: "+(snap.Items.Length==0?"нет":string.Join("; ",snap.Items.Select(x=>x.Name+" ("+(x.Kind=="tab"?(x.Selected?"выбрана":"вкладка"):"кнопка")+")")))+(snap.Complete?".":"; дерево неполное, автоматическое нажатие недоступно.");
     internal static bool Same(Candidate a,Candidate b)=>a.Name==b.Name&&a.Kind==b.Kind&&a.Path==b.Path&&a.AutomationId==b.AutomationId;
     internal static GuestActionResult Invoke(Process process,Snapshot snap,Candidate selected,Func<bool> allowed,CancellationToken ct,bool recorder=false){
-        if(!snap.Complete||snap.Pid!=process.Id||!Permitted(snap.Kind,selected.Kind,selected.Name)||!snap.Items.Any(x=>x==selected))return new(false,GuestMcp.Denied);
+        if(!snap.Complete||snap.Pid!=process.Id||!Permitted(snap.Kind,selected.Kind,selected.Name)||!snap.Items.Any(x=>x==selected)||!UniqueCaption(snap,selected)||!UniqueId(snap,selected))return new(false,GuestMcp.Denied);
         // User explicitly returns focus to the inspected dialog after confirming in the chat.
         var wait=Stopwatch.StartNew();
         while(wait.Elapsed<TimeSpan.FromSeconds(8)&&GetForegroundWindow()!=snap.Handle){if(!Guard(process,allowed,ct,recorder))return new(false,GuestMcp.Denied);Thread.Sleep(120);}
@@ -130,7 +137,7 @@ internal static class GuestWindowExplorer {
         if(result is not {} fresh||!fresh.Snapshot.Complete)return new(false,"Дерево окна изменилось или недоступно. Нажатия не было.");
         var matches=fresh.Snapshot.Items.Where(x=>Same(x,selected)).ToArray();
         // Name/automation ID must also identify a unique visible control; position alone is not sufficient.
-        if(matches.Length!=1||fresh.Snapshot.Items.Count(x=>x.Name==selected.Name&&x.Kind==selected.Kind&&x.AutomationId==selected.AutomationId)!=1)return new(false,"Элемент больше не определяется однозначно. Нажатия не было.");
+        if(matches.Length!=1||!UniqueCaption(fresh.Snapshot,matches[0])||!UniqueId(fresh.Snapshot,matches[0]))return new(false,"Элемент больше не определяется однозначно. Нажатия не было.");
         var element=fresh.Elements[matches[0].Id];
         if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=snap.Handle||!element.IsEnabled||element.IsOffscreen||element.Properties.ProcessId.ValueOrDefault!=process.Id)return new(false,GuestMcp.Denied);
         ct.ThrowIfCancellationRequested();
@@ -181,6 +188,14 @@ internal static class GuestWindowExplorer {
         Assert(Available(snap,used).Items.SequenceEqual(new[]{b}));
         Assert(Available(snap with{Items=[a with{Selected=true},b]},new HashSet<string>()).Items.SequenceEqual(new[]{b}));
         Assert(Choice("{\"id\":1}",Available(snap,used))==null&&MaxSteps==4);
-        Console.WriteLine("PASS: dynamic guest UI inspection scope, opaque choices, strict JSON, denied controls and stale selector");
+        var ambiguous=snap with{Items=[a,a with{Id=3,Path="r/2",AutomationId="different",Name="запись"},b]};
+        Assert(Choice("{\"id\":1}",ambiguous)==null&&Choice("{\"id\":3}",ambiguous)==null);
+        Assert(Available(ambiguous,new HashSet<string>()).Items.SequenceEqual(new[]{b}));
+        using(var model=JsonDocument.Parse(ModelData(ambiguous)))Assert(model.RootElement.GetArrayLength()==1&&model.RootElement[0].GetProperty("id").GetInt32()==2);
+        var duplicateId=snap with{Items=[a,b with{Id=1}]};
+        Assert(Choice("{\"id\":1}",duplicateId)==null&&Available(duplicateId,new HashSet<string>()).Items.Length==0);
+        Assert(Choice("{\"id\":1}",snap with{Items=[a with{Selected=true},b]})==null);
+        using(var model=JsonDocument.Parse(ModelData(snap with{Complete=false})))Assert(model.RootElement.GetArrayLength()==0);
+        Console.WriteLine("PASS: dynamic guest UI inspection scope, unambiguous captions, opaque choices and stale selector");
     }
 }

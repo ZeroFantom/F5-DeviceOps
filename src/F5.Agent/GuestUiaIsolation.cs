@@ -236,7 +236,7 @@ internal static class GuestUiaIsolation
             }
             else if (request.Operation == "invoke" && request.Kind is "sound" or "mouse" &&
                 request.Snapshot is {} wire && request.Candidate is {} candidate && wire.Kind == request.Kind &&
-                wire.Pid == target.Id && wire.Items is {Length: <= 80})
+                wire.Pid == target.Id && wire.Items is {Length: <= GuestScenarioCatalog.MaxCandidates})
                 result = new("result", Result: GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct, recorder));
             else if (request.Operation == "select" && request.Kind is GuestPlanner.Recording or GuestPlanner.Playback &&
                 request.Snapshot == null && request.Candidate == null)

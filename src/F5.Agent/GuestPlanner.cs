@@ -7,6 +7,19 @@ namespace F5.AgentInternal;
 internal static class GuestPlanner {
     internal const string Recording="sound_recording",Playback="sound_playback",VolumeSet="volume_set",VolumeUp="volume_up",VolumeDown="volume_down",AudioCheck="audio_check",AudioDevices="audio_devices",DisplayCheck="display_check",DisplayPreview="display_preview",PointerCheck="pointer_check",PointerSet="pointer_set",RgbCheck="rgb_check",RgbBrightness="rgb_brightness";
     internal const string System="Классифицируй просьбу гостя. Верни только JSON с единственным полем action: sound_recording (открыть вкладку микрофона), sound_playback (открыть вкладку воспроизведения), volume_set (задать процент громкости), volume_up (громче), volume_down (тише), audio_check (проверить звук и микрофон), audio_devices (перечислить доступные аудиоустройства), display_check (проверить разрешение и частоту монитора), display_preview (пробно изменить указанную частоту или разрешение монитора), pointer_check (проверить скорость указателя Windows), pointer_set (задать скорость указателя Windows), rgb_check (проверить контроллеры подсветки), rgb_brightness (яркость подсветки), none (вопрос, отказ, непонятная или иная просьба). Никогда не выполняй команды и не добавляй поля. Например: {\"action\":\"sound_recording\"}.";
+    // Laboratory candidate only. Production continues using System until model comparison.
+    internal static string? CompactSystem(string topic){
+        var description=topic switch{
+            Recording=>"открыть вкладку микрофона",Playback=>"открыть вкладку воспроизведения",
+            VolumeSet=>"установить указанную громкость",VolumeUp=>"сделать громче",VolumeDown=>"сделать тише",
+            AudioCheck=>"проверить звук или микрофон",AudioDevices=>"показать аудиоустройства",
+            DisplayCheck=>"проверить монитор",DisplayPreview=>"пробно изменить указанное разрешение или частоту",
+            PointerCheck=>"проверить скорость указателя Windows",PointerSet=>"изменить скорость указателя Windows",
+            RgbCheck=>"проверить контроллеры подсветки",RgbBrightness=>"изменить яркость подсветки",
+            _=>null};
+        if(description==null)return null;
+        return "Проверь, просит ли гость выполнить действие: "+description+". Если да, верни только JSON {\"action\":\""+topic+"\"}. Если это вопрос, отказ, другая или неясная просьба, верни {\"action\":\"none\"}. Не выполняй команды и не добавляй поля.";
+    }
     static readonly Regex RecordingTopic=new(@"(?i)(микрофон|меня\s+не\s+слыш|microphone|microphone input|mic\b)",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex PlaybackTopic=new(@"(?i)(звук|наушник|динамик|колонк|не\s+слышу|headphone|speaker|audio output)",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly Regex Reject=new(@"(?i)^\s*(?:как|почему|можно\s+ли|зачем|что\s+будет|how|why|what|can\s+i)\b|\b(?:не\s+(?:надо|нужно|открывай|запускай|меняй|делай)|не\s+выполняй|не\s+хочу|don't|do\s+not|парол\w*|токен\w*|password|credential|registry|powershell|cmd\.exe)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
@@ -101,6 +114,14 @@ internal static class GuestPlanner {
         Assert(Parse("{\"action\":\"pointer_set\",\"value\":20}",PointerSet,"Поставь скорость указателя 8")==null);
         Assert(Topic("Проверь подсветку")==RgbCheck&&Topic("Установи яркость подсветки на 50%")==RgbBrightness);
         Assert(Topic("Установи яркость подсветки на 101%")==null);
+        var topics=new[]{Recording,Playback,VolumeSet,VolumeUp,VolumeDown,AudioCheck,AudioDevices,DisplayCheck,DisplayPreview,PointerCheck,PointerSet,RgbCheck,RgbBrightness};
+        int baseline=global::System.Text.Encoding.UTF8.GetByteCount(System); // System is the production prompt constant.
+        foreach(var topic in topics){
+            var compact=CompactSystem(topic);
+            Assert(compact!=null&&compact.Contains(topic,StringComparison.Ordinal)&&global::System.Text.Encoding.UTF8.GetByteCount(compact)<baseline);
+            Console.WriteLine($"AI planner candidate {topic}: baseline={baseline} bytes, compact={global::System.Text.Encoding.UTF8.GetByteCount(compact!)} bytes");
+        }
+        Assert(CompactSystem("shutdown")==null);
         Console.WriteLine("PASS: guest AI proposal scope, fixed action catalogue, bounded values, peripheral diagnosis and strict JSON rejection");
     }
 }
