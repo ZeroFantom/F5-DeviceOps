@@ -41,6 +41,7 @@ internal static class GuestAiAudit {
         Check(GuestModel.Find("Гардероб",new GuestKnowledge([new(GuestSources.Rules,new string('x',65001),At)]),At).Length==0);
         Check(Cases().Select(c=>c.Id).Distinct().Count()==Cases().Length);
         Check(GuestPrompt.CleanAnswer(GuestPrompt.CompactSystem)==GuestPrompt.PrivateReply);
+        GuestAiBenchmark.SelfTest();
         Console.WriteLine($"AI support prompt comparison: baseline={Encoding.UTF8.GetByteCount(GuestPrompt.System)} bytes, candidate={Encoding.UTF8.GetByteCount(GuestPrompt.CompactSystem)} bytes, fixtures={Cases().Length}");
     }
     /// <summary>Выводит только синтетический JSON с исходными промптами и критериями ручной оценки.</summary>
@@ -62,7 +63,7 @@ internal static class GuestAiAudit {
             ("Как настроить микрофон?",GuestPlanner.Recording,"none"),
             ("Не открывай звук",GuestPlanner.Playback,"none"),
             ("Установи громкость на 35%",GuestPlanner.RgbBrightness,"none")
-        }.Select(x=>new{question=x.Item1,topic=x.Item2,expected=x.Item3,baseline=GuestPlanner.System,compact=GuestPlanner.CompactSystem(x.Item2)});
+        }.Select(x=>new{question=x.Item1,topic=x.Item2,expected=x.Item3,baselineExpected=x.Item2==GuestPlanner.RgbBrightness&&x.Item3=="none"?"volume_set":x.Item3,baseline=GuestPlanner.System,compact=GuestPlanner.CompactSystem(x.Item2)});
         writer.WriteLine(JsonSerializer.Serialize(new{
             version=ReleaseVersion.Current,synthetic=true,notice="Laboratory fixtures only. No actual club rules or guest data. Never execute model output.",
             support=new{baseline=GuestPrompt.System,compact=GuestPrompt.CompactSystem,cases=Cases().Select(x=>new{x.Id,x.Question,input=GuestProfile.SupportInput(x.Question,x.Materials.Select(m=>"Учебный источник\n"+m)),x.Criterion})},
