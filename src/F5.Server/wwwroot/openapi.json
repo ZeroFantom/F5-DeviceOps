@@ -11391,6 +11391,130 @@
           }
         }
       }
+    },
+    "/api/v1/admin/storage/discovery": {
+      "get": {
+        "summary": "Определение локального адреса NAS",
+        "description": "Поиск по настроенному имени без передачи SMB-пароля; кандидаты требуют подтверждения.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Адрес и кандидаты",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "candidates": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный UNC"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/telegram/{id}/accounts/{accountId}/bind": {
+      "post": {
+        "summary": "Привязать приглашённый Telegram ID к локальному аккаунту",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "telegramId",
+                  "confirm"
+                ],
+                "properties": {
+                  "telegramId": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Привязка сохранена"
+          },
+          "400": {
+            "description": "Нет подтверждения или приглашения"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "409": {
+            "description": "Конфликт аккаунта"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
     }
   },
   "components": {
