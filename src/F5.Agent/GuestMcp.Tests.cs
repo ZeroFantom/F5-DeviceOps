@@ -56,7 +56,16 @@ internal sealed partial class GuestMcp {
             var rejection=await m.Dispatch(invalid.RootElement,null,false,()=>false,ct,true);
             Assert(rejection.GetProperty("error").GetProperty("code").GetInt32()==-32600);
         }
-        await m.Dispatch(Request("initialize"),null,false,()=>true,ct,true);
+        int premature=0;bool Check(){premature++;return true;}
+        Assert((await m.Dispatch(Request("notifications/initialized"),null,false,Check,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32002);
+        Assert((await m.Dispatch(Request("initialize"),null,false,Check,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32602);
+        Assert((await m.Dispatch(InitializeRequest(),null,false,Check,ct,true)).GetProperty("result").GetProperty("serverInfo").GetProperty("version").GetString()==ReleaseVersion.Current);
+        Assert((await m.Dispatch(InitializeRequest(),null,false,Check,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32600);
+        Assert((await m.Dispatch(Request("tools/list"),null,false,Check,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32002);
+        Assert((await m.Dispatch(Request("notifications/initialized",42),null,false,Check,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32602);
+        Assert((await m.Dispatch(Request("notifications/initialized"),null,false,Check,ct,true)).TryGetProperty("result",out _));
+        Assert((await m.Dispatch(Request("tools/list",new{cursor="unknown"}),null,false,Check,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32602);
+        Assert(premature==0);
         var rgb=new GuestAction("rgb_pc","#FF0000","");
         var call=Request("tools/call",new{name="rgb_pc",arguments=new{color="#FF0000"}});
         Assert((await m.Dispatch(call,rgb,false,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean()==false);
@@ -78,6 +87,38 @@ internal sealed partial class GuestMcp {
         try{await m.Dispatch(call,rgb,false,()=>{permissionChecks++;return true;},cancelled.Token,true);throw new Exception("Cancelled action accepted");}catch(OperationCanceledException){}
         Assert(permissionChecks==0);
         Assert(!Tools(false).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains("warp_connect")));
-        Console.WriteLine("PASS: guest MCP tool allowlist, consent, validation and denied restart");
+        var fixtures=new (string Name,string? Arg,string? Value,bool Network)[]{
+            ("open_browser",null,null,false),("apex_launch",null,null,false),
+            ("open_page","url","https://example.com/",false),("rgb_pc","color","#FF0000",false),("rgb_mouse","color","#00FF00",false),
+            ("warp_connect",null,null,true),("fixnet_launch",null,null,true),("zapret_start",null,null,true),
+            ("apex_network_fix",null,null,true),("apex_warp",null,null,true)
+        };
+        foreach(bool network in new[]{false,true}){
+            var listed=(await m.Dispatch(Request("tools/list"),null,network,()=>false,ct,true)).GetProperty("result").GetProperty("tools");
+            var expected=fixtures.Where(x=>network||!x.Network).ToArray();
+            Assert(listed.GetArrayLength()==expected.Length);
+            Assert(listed.EnumerateArray().Select(x=>x.GetProperty("name").GetString()).ToHashSet().SetEquals(expected.Select(x=>x.Name)));
+            foreach(var f in fixtures){
+                var action=new GuestAction(f.Name,f.Value,"fixture");
+                var values=new Dictionary<string,string>();if(f.Arg!=null)values.Add(f.Arg,f.Value!);
+                var request=Request("tools/call",new{name=f.Name,arguments=values});
+                int permission=0;bool Consent(){permission++;return true;}
+                var response=await m.Dispatch(request,action,network,Consent,ct,true);
+                var permitted=network||!f.Network;
+                Assert(response.GetProperty("result").GetProperty("isError").GetBoolean()!=permitted&&permission==(permitted?1:0));
+                if(!permitted)continue;
+                var schema=listed.EnumerateArray().Single(x=>x.GetProperty("name").GetString()==f.Name).GetProperty("inputSchema");
+                Assert(!schema.GetProperty("additionalProperties").GetBoolean()&&schema.GetProperty("type").GetString()=="object");
+                Assert(schema.GetProperty("required").GetArrayLength()==(f.Arg==null?0:1));
+                Assert(schema.GetProperty("properties").EnumerateObject().Count()==(f.Arg==null?0:1));
+                if(f.Arg!=null)Assert(schema.GetProperty("required")[0].GetString()==f.Arg&&schema.GetProperty("properties").GetProperty(f.Arg).GetProperty("type").GetString()=="string");
+                Assert((await m.Dispatch(request,action,network,()=>false,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
+                values["unexpected"]="fixture";
+                Assert((await m.Dispatch(Request("tools/call",new{name=f.Name,arguments=values}),action,network,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
+            }
+        }
+        var fresh=new GuestMcp();
+        Assert((await fresh.Dispatch(call,rgb,false,()=>true,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32002);
+        Console.WriteLine("PASS: private MCP lifecycle, all ten tool schemas, role gate, exact consent and denied restart");
     }
 }

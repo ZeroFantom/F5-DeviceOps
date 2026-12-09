@@ -36,7 +36,7 @@ internal sealed partial class GuestMcp {
     static JsonElement Envelope(JsonElement id,object result)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,result});
     static JsonElement Error(JsonElement id,int code,string message)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,error=new{code,message}});
     static JsonElement ToolResult(JsonElement id,GuestActionResult result)=>Envelope(id,new{content=new[]{new{type="text",text=result.Message}},isError=!result.Ok});
-    bool initialized;
+    bool initialized,ready;
     // Private caller only. Confirmation is held by the host, never read from model-generated JSON.
     async Task<JsonElement> Dispatch(JsonElement request,GuestAction? approved,bool network,Func<bool> allowed,CancellationToken ct,bool dryRun=false){
         if(request.ValueKind!=JsonValueKind.Object)
@@ -51,12 +51,25 @@ internal sealed partial class GuestMcp {
                 return Error(id,-32600,"Invalid request");
             var method=request.GetProperty("method").GetString();
             if(method=="initialize"){
+                if(initialized)return Error(id,-32600,"Already initialized");
+                if(!request.TryGetProperty("params",out var init)||init.ValueKind!=JsonValueKind.Object||
+                    init.EnumerateObject().GroupBy(p=>p.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1)||
+                    init.EnumerateObject().Any(p=>p.Name is not ("protocolVersion" or "capabilities" or "clientInfo"))||
+                    !init.TryGetProperty("protocolVersion",out var protocol)||protocol.ValueKind!=JsonValueKind.String||protocol.GetString()!=Protocol||
+                    !init.TryGetProperty("capabilities",out var caps)||caps.ValueKind!=JsonValueKind.Object||
+                    !init.TryGetProperty("clientInfo",out var client)||client.ValueKind!=JsonValueKind.Object)
+                    return Error(id,-32602,"Invalid initialization");
                 initialized=true;
-                return Envelope(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="F5 Guest Tools",version="0.9.9"}});
+                return Envelope(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="F5 Guest Tools",version=ReleaseVersion.Current}});
             }
-            if(method=="notifications/initialized")return Envelope(id,new{});
-            if(!initialized)return Error(id,-32002,"Not initialized");
-            if(method=="tools/list")return Envelope(id,new{tools=Tools(network)});
+            // Private host acknowledgement, not an externally exposed notification transport.
+            if(method=="notifications/initialized"){
+                if(!initialized||ready)return Error(id,-32002,"Invalid initialization state");
+                if(!EmptyParams(request))return Error(id,-32602,"Invalid parameters");
+                ready=true;return Envelope(id,new{});
+            }
+            if(!ready)return Error(id,-32002,"Not ready");
+            if(method=="tools/list")return EmptyParams(request)?Envelope(id,new{tools=Tools(network)}):Error(id,-32602,"Invalid parameters");
             if(method!="tools/call")return Error(id,-32601,"Method not found");
             var args=request.GetProperty("params");
             if(args.ValueKind!=JsonValueKind.Object||args.EnumerateObject().Count()!=2||
@@ -75,14 +88,20 @@ internal sealed partial class GuestMcp {
             return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct));
         }catch(OperationCanceledException){throw;}catch{return Error(id,-32602,"Invalid parameters");}
     }
+    static bool EmptyParams(JsonElement request)=>!request.TryGetProperty("params",out var p)||p.ValueKind==JsonValueKind.Null||
+        p.ValueKind==JsonValueKind.Object&&!p.EnumerateObject().Any();
+    static JsonElement InitializeRequest()=>Request("initialize",new{protocolVersion=Protocol,capabilities=new{},clientInfo=new{name="F5 Guest",version=ReleaseVersion.Current}});
     static JsonElement Request(string method,object? args=null)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id=1,method,@params=args});
     internal async Task<GuestActionResult> Invoke(GuestAction approved,bool network,Func<bool> allowed,CancellationToken ct){
-        await Dispatch(Request("initialize",new{protocolVersion=Protocol,capabilities=new{},clientInfo=new{name="F5 Guest",version="0.9.9"}}),null,network,allowed,ct);
-        await Dispatch(Request("notifications/initialized"),null,network,allowed,ct);
-        var tools=await Dispatch(Request("tools/list"),null,network,allowed,ct);
-        if(!tools.GetProperty("result").GetProperty("tools").EnumerateArray().Any(t=>t.GetProperty("name").GetString()==approved.Name))return new(false,Denied);
+        var session=new GuestMcp(); // Each confirmation has its own lifecycle.
+        ct.ThrowIfCancellationRequested();
+        if(!(await session.Dispatch(InitializeRequest(),null,network,allowed,ct)).TryGetProperty("result",out _)||
+            !(await session.Dispatch(Request("notifications/initialized"),null,network,allowed,ct)).TryGetProperty("result",out _))
+            return new(false,Denied);
+        var tools=await session.Dispatch(Request("tools/list"),null,network,allowed,ct);
+        if(!tools.TryGetProperty("result",out var catalog)||!catalog.GetProperty("tools").EnumerateArray().Any(t=>t.GetProperty("name").GetString()==approved.Name))return new(false,Denied);
         var args=new Dictionary<string,string>();if(approved.Name=="open_page")args["url"]=approved.Value!;else if(approved.Name is "rgb_pc" or "rgb_mouse")args["color"]=approved.Value!;
-        var reply=await Dispatch(Request("tools/call",new{name=approved.Name,arguments=args}),approved,network,allowed,ct);
+        var reply=await session.Dispatch(Request("tools/call",new{name=approved.Name,arguments=args}),approved,network,allowed,ct);
         if(!reply.TryGetProperty("result",out var result))return new(false,"К сожалению, не удалось выполнить действие. Пожалуйста, обратитесь к администратору.");
         return new(!result.GetProperty("isError").GetBoolean(),result.GetProperty("content")[0].GetProperty("text").GetString()??Denied);
     }

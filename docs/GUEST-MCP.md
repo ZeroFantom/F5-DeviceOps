@@ -23,3 +23,14 @@
 ## Структура локального MCP
 
 GuestMcp.cs содержит диспетчер, список инструментов и проверку точного соответствия одобренному действию. GuestMcp.Intent.cs разбирает запрос, GuestMcp.Execution.cs содержит закрытые исполнители, GuestMcp.Tests.cs — самотесты. JSON-RPC запросы не объектного типа отклоняются с -32600. Деление на partial-файлы не создаёт новой границы безопасности и не открывает сетевой доступ к MCP. Согласие и политика проверяются основным диспетчером; FACEIT остаётся отдельным действием хоста.
+
+
+## Инвентарь инструментов RC1
+
+- GuestMcp (5 основных): open_browser(), apex_launch(), open_page(url), rgb_pc(color), rgb_mouse(color).
+- GuestMcp (5 дополнительных при сетевой политике хоста): warp_connect(), fixnet_launch(), zapret_start(), apex_network_fix(), apex_warp().
+- GuestPlanner (13 меток): sound_recording, sound_playback, volume_set, volume_up, volume_down, audio_check, audio_devices, display_check, display_preview, pointer_check, pointer_set, rgb_check, rgb_brightness. Модель предлагает только action; значения извлекает код из исходного запроса.
+- ScenarioMcp stdio (2): f5_scenario_catalog(), f5_scenario_draft(id,name,dialog,days,steps); только неподписанные черновики.
+- Отдельные host routes: таймер, идеи, обращения, бонусы, игровые комнаты, исследование окна, подписанные линейные/графовые сценарии и специальный FACEIT; это не tools/list модели.
+
+Внутренний мост создаёт новое состояние на Invoke, требует initialize с точной версией протокола и ack initialized перед tools/list/call. Это внутренний запрос/ответ, не wire-совместимый транспорт уведомлений. Тесты проходят все десять инструментов без исполнения, проверяют схемы, сетевую политику, отказ согласия и лишние аргументы. Полномочия не расширены. Полный каталог не включается в промпт LM Studio; физические проверки и новый CI остаются обязательными.
