@@ -6,6 +6,10 @@ import type {Session} from './api';
 import {NasStoragePanel} from './NasStoragePanel';
 import {TelegramPanel} from './TelegramPanel';
 import {StaffPanel} from './StaffPanel';
+import {HardwarePanel} from './HardwarePanel';
+import {LanPanel} from './LanPanel';
+import {TrafficPanel} from './TrafficPanel';
+import {AnalyticsPanel} from './AnalyticsPanel';
 import './style.css';
 
 type NavItem=[string,string,string];
@@ -41,6 +45,6 @@ function App(){const [route,setRoute]=useState(getRoute),[open,setOpen]=useState
  useEffect(()=>{const c=new AbortController();restore(c.signal).then(s=>{if(!c.signal.aborted)setSession(s);}).catch(e=>{if(!c.signal.aborted)setError(messageOf(e));}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[]);
  useEffect(()=>{if(!session)return;const t=setTimeout(expire,Math.max(0,Date.parse(session.expiresAt)-Date.now()));return()=>clearTimeout(t);},[session,expire]);
  async function signout(){if(!session)return;try{await logout(session);setSession(null);setError('');}catch(e){if(e instanceof ApiError&&e.status===401)expire();else setError('Выход не подтверждён: '+messageOf(e));}}
- return <div className="shell"><Sidebar route={route} open={open} setOpen={setOpen}/><main><header><div><small>F5 / IT OPERATIONS</small><h1>{routes.find(r=>r[0]===route)?.[1]}</h1><p>Экспериментальная панель · рабочие операции остаются в основной версии.</p></div>{session&&<button className="secondary" onClick={signout}>Выйти</button>}</header>{error&&<p role="alert">{error}</p>}{loading?<p role="status">Проверка сессии…</p>:!session?<Login onLogin={s=>{setError('');setSession(s);}}/>:route==='telegram'?<TelegramPanel session={session} onExpire={expire}/>:route==='staff'?<StaffPanel session={session} onExpire={expire}/>:route==='storage'?<NasStoragePanel session={session} onExpire={expire}/>:native.has(route)?<ReadPanel key={route} route={route} session={session} onExpire={expire}/>:<section className="panel"><h2>Раздел пока в текущей панели</h2><p>Функциональность не заменена заглушкой: откройте существующий рабочий раздел.</p><a className="action" href={'/#'+route}>Открыть раздел</a></section>}</main></div>;
+ return <div className="shell"><Sidebar route={route} open={open} setOpen={setOpen}/><main><header><div><small>F5 / IT OPERATIONS</small><h1>{routes.find(r=>r[0]===route)?.[1]}</h1><p>Экспериментальная панель · рабочие операции остаются в основной версии.</p></div>{session&&<button className="secondary" onClick={signout}>Выйти</button>}</header>{error&&<p role="alert">{error}</p>}{loading?<p role="status">Проверка сессии…</p>:!session?<Login onLogin={s=>{setError('');setSession(s);}}/>:route==='hardware'?<HardwarePanel session={session} onExpire={expire}/>:route==='network'?<LanPanel session={session} onExpire={expire}/>:route==='traffic'?<TrafficPanel session={session} onExpire={expire}/>:route==='analytics'?<AnalyticsPanel session={session} onExpire={expire}/>:route==='telegram'?<TelegramPanel session={session} onExpire={expire}/>:route==='staff'?<StaffPanel session={session} onExpire={expire}/>:route==='storage'?<NasStoragePanel session={session} onExpire={expire}/>:native.has(route)?<ReadPanel key={route} route={route} session={session} onExpire={expire}/>:<section className="panel"><h2>Раздел пока в текущей панели</h2><p>Функциональность не заменена заглушкой: откройте существующий рабочий раздел.</p><a className="action" href={'/#'+route}>Открыть раздел</a></section>}</main></div>;
 }
 const mount=document.getElementById('root');if(!mount)throw Error('Missing React root');createRoot(mount).render(<App/>);
