@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/releases':{'versions':[],'targets':[]},
                 'admin/operations':[{'id':'op','kind':'fixture','status':'completed','stage':'Готово','updated':now,'percent':100}],
                 'admin/guest-tickets':[],
+                'admin/game-rooms/presets':[],
                 'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
                 'admin/telegram':[],
@@ -101,6 +102,12 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path == 'admin/game-rooms/presets' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload['name']=='LAN preset' and payload['game']=='cs2' and 'hostId' not in payload,payload
+                    preset={**payload,'id':'f'*32,'updated':now}
+                    fixtures['admin/game-rooms/presets']=[preset]
+                    return route.fulfill(json=preset)
                 if path == 'admin/game-rooms/match-action' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload=={'hostId':pcid,'instance':'e'*32,'action':'restart','map':None,'value':None,'password':'fixture','confirmed':True},payload
@@ -109,6 +116,7 @@ with tempfile.TemporaryDirectory() as temp:
                     payload=route.request.post_data_json
                     assert payload['hostId']==pcid and payload['targetIds']==['b'*32] and payload['game']=='cs2' and payload['autoStart'] is True,payload
                     assert payload['preset']['cs2']['mode']=='competitive'
+                    assert payload['teams']==[{'stationId':pcid,'team':'a'},{'stationId':'b'*32,'team':'b'}],payload
                     plan={**payload,'id':'d'*32,'expires':now}
                     fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
                     return route.fulfill(json=plan)
@@ -260,6 +268,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('combobox',name='Хост комнаты',exact=True).select_option(value=pcid)
             page.get_by_role('checkbox',name='Запустить CS2 автоматически на свободном рабочем столе',exact=True).check()
             page.get_by_role('checkbox',name=re.compile('LAB-02')).check()
+            page.get_by_label('Название пресета',exact=True).fill('LAN preset')
+            page.get_by_role('button',name='Сохранить текущие настройки',exact=True).click()
+            page.get_by_text('LAN preset',exact=True).wait_for()
+            page.get_by_role('checkbox',name='Назначить команды',exact=True).check()
+            page.get_by_role('button',name='Разделить поровну',exact=True).click()
+            assert page.get_by_role('combobox',name='Команда LAB-01',exact=True).input_value()=='a'
+            assert page.get_by_role('combobox',name='Команда LAB-02',exact=True).input_value()=='b'
             page.get_by_role('button',name='Отправить задание хосту',exact=True).click()
             page.get_by_text('Ожидает свободный рабочий стол',exact=True).wait_for()
             fixtures['admin/game-rooms/control']['rooms']=[{'hostId':pcid,'hostName':'LAB-01','game':'cs2','name':'Матч F5','expires':now,'members':[]}]

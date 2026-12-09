@@ -139,7 +139,15 @@ try{
     const prepare={hostId:a.id,game:'cs2',name:'Test LAN',port:27015,durationMinutes:60,preset:{cs2:{mode:'competitive',maps:['de_mirage'],rounds:24,money:800,armor:0,bots:0,restart:true,rotate:false}},targetIds:[],confirmed:true};
     await call('admin/game-rooms/prepare','POST',a.token,prepare,401);
     await call('admin/game-rooms/prepare','POST',key,{...prepare,targetIds:[a.id]},400);
-    const plan=await call('admin/game-rooms/prepare','POST',key,{...prepare,autoStart:true});
+    const presetSave={name:'Test preset',game:prepare.game,preset:prepare.preset,port:27015,durationMinutes:60,confirmed:true};
+    await call('admin/game-rooms/presets','POST',a.token,presetSave,401);
+    const savedPreset=await call('admin/game-rooms/presets','POST',key,presetSave);
+    assert.equal((await call('admin/game-rooms/presets')).find(p=>p.id===savedPreset.id).name,'Test preset');
+    await call('admin/game-rooms/presets','POST',key,presetSave,409);
+    await call('admin/game-rooms/presets/delete','POST',key,{id:savedPreset.id,confirmed:true},204);
+    await call('admin/game-rooms/prepare','POST',key,{...prepare,teams:[{stationId:b.id,team:'a'}]},400);
+    const plan=await call('admin/game-rooms/prepare','POST',key,{...prepare,autoStart:true,teams:[{stationId:a.id,team:'a'}]});
+    assert.equal(plan.teams[0].stationId,a.id);
     assert.equal(plan.hostId,a.id);
     assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation.id,plan.id);
     assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).state,'pending');

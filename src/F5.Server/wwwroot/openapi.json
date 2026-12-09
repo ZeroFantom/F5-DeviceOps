@@ -9995,6 +9995,30 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Только CS2; однократная попытка запуска в свободном рабочем сеансе."
+                  },
+                  "teams": {
+                    "type": "array",
+                    "nullable": true,
+                    "maxItems": 21,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "stationId",
+                        "team"
+                      ],
+                      "properties": {
+                        "stationId": {
+                          "type": "string"
+                        },
+                        "team": {
+                          "type": "string",
+                          "enum": [
+                            "a",
+                            "b"
+                          ]
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -10099,6 +10123,165 @@
           },
           "429": {
             "description": "Команда выполняется"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/game-rooms/presets": {
+      "get": {
+        "summary": "Сохранённые игровые пресеты",
+        "description": "Административный список открытых игровых комнат.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ; структура зависит от указанного контракта."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить игровой пресет в SQLite",
+        "description": "Сохраняет параметры игры, порт и длительность без ПК, паролей и команд игроков.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "game",
+                  "preset",
+                  "port",
+                  "durationMinutes",
+                  "confirmed"
+                ],
+                "properties": {
+                  "game": {
+                    "type": "string",
+                    "enum": [
+                      "cs2",
+                      "minecraft",
+                      "dota2"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "port": {
+                    "type": "integer"
+                  },
+                  "durationMinutes": {
+                    "type": "integer",
+                    "enum": [
+                      15,
+                      30,
+                      60,
+                      120
+                    ]
+                  },
+                  "preset": {
+                    "type": "object"
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Операция принята или завершена без тела ответа согласно описанию."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "409": {
+            "description": "Пресет с таким именем уже существует"
+          },
+          "429": {
+            "description": "Лимит 100 пресетов"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/game-rooms/presets/delete": {
+      "post": {
+        "summary": "Удалить сохранённый игровой пресет",
+        "description": "Удаляет только шаблон, не текущие комнаты.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "confirmed"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Операция принята или завершена без тела ответа согласно описанию."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "404": {
+            "description": "Пресет не найден"
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
           }
         }
       }

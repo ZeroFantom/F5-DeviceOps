@@ -100,7 +100,7 @@ internal sealed partial class GuestExperience {
         var window=WindowBase(380,225,true);
         var title=Text("LAN PLAY  ·  ПРИГЛАШЕНИЕ",13);title.Foreground=Violet;
         var heading=Text(invitation.RoomName??GuestLanGames.Label(invitation.Game),22);
-        var from=Text(invitation.HostName+" приглашает вас · "+GuestLanGames.Label(invitation.Game),14);
+        var from=Text(invitation.HostName+" приглашает вас · "+GuestLanGames.Label(invitation.Game)+(invitation.Team==null?"":" · "+GuestLanTeams.Label(invitation.Game,invitation.Team)),14);
         var expiry=Text("Действует до "+invitation.Expires.ToLocalTime().ToString("HH:mm"),12);
         var launch=invitation.Game=="cs2"&&!invitation.Locked;
         var join=Btn(invitation.Locked?"Открыть комнату":launch?"Принять и запустить CS2":"Принять",()=>{window.Close();OpenLan(invitation.Id,launch);});
