@@ -20,7 +20,9 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     const string DefaultPasswordVariable="F5_NAS_PASSWORD";
     readonly SemaphoreSlim configWrites=new(1,1);
     static string? DefaultPassword()=>Environment.GetEnvironmentVariable(DefaultPasswordVariable);
-    internal static object DefaultProfile()=>new{root=DefaultRoot,user=DefaultUser,serverPasswordAvailable=!string.IsNullOrEmpty(DefaultPassword())};
+    // Explicit administrator configuration only; never discover or redirect credentials to a guessed NAS.
+    static string ConfiguredDefaultRoot()=>Root(Environment.GetEnvironmentVariable("F5_NAS_ROOT") is { Length: >0 } value?value:DefaultRoot);
+    internal static object DefaultProfile()=>new{root=ConfiguredDefaultRoot(),user=DefaultUser,serverPasswordAvailable=!string.IsNullOrEmpty(DefaultPassword())};
     readonly IDataProtector protector = protection.CreateProtector("F5.ClubStorage.v1");
     readonly SemaphoreSlim io = new(3);
     readonly object gate = new();
@@ -32,6 +34,16 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public record CreateFolder(string Path,string Name);
     static string ClubName(string? club) { if(string.IsNullOrWhiteSpace(club)||club.Trim().Length>80||club.Any(char.IsControl))throw new InvalidDataException("Укажите название клуба (1–80 символов).");return club.Trim(); }
     string ConfigPath(string club)=>Path.Combine(Dir,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ClubName(club).ToUpperInvariant())))+".json");
+    // Only expose fixed messages and numeric Win32 codes, never exception details or credentials.
+    internal static string? SmbFailure(int code)=>code switch{
+        53 or 67 or 1231 or 1232 or 11001 or 11002 => "SMB: сетевой путь недоступен. Проверьте DNS имени NAS, TCP 445 и маршруты VPN/Fixnet; при необходимости укажите проверенный IP или локальный DNS.",
+        64 or 121 or 1460 => "SMB: соединение прервано или истекло время ожидания. Проверьте маршрут и доступность TCP 445 при включённом VPN.",
+        5 or 65 or 86 or 1326 or 1909 => "SMB: доступ запрещён или учётные данные отклонены. Проверьте права и пароль.",
+        1219 => "SMB: конфликт сетевых подключений с разными учётными данными.",
+        _ => null
+    };
+    static int SmbCode(Exception error)=>error is Win32Exception native?native.NativeErrorCode:
+        (error.HResult & unchecked((int)0xffff0000))==unchecked((int)0x80070000)?error.HResult & 0xffff:0;
     static void WindowsOnly(){if(!OperatingSystem.IsWindows())throw new InvalidDataException("SMB через учётные данные поддерживается сервером F5 на Windows.");}
     static string Segment(string s){if(s.Length is <1 or >255||s is "." or ".."||s.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase)||s.EndsWith('.')||s.EndsWith(' ')||s.Any(c=>char.IsControl(c)||"<>:\"/\\|?*".Contains(c))||Regex.IsMatch(s,@"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\z)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))throw new InvalidDataException("Недопустимое имя файла или папки.");return s;}
     static string Root(string? value){if(value==null||!value.StartsWith(@"\\")||value.Length>260)throw new InvalidDataException(@"Укажите UNC-путь: \\server\share.");var parts=value.TrimEnd('\\')[2..].Split('\\');if(parts.Length!=2||!Regex.IsMatch(parts[0],@"\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z")||parts[0].EndsWith('.')||parts[0].Contains("..")||parts[1].EndsWith('$'))throw new InvalidDataException("Разрешён только корень именованного SMB-ресурса (без административных ресурсов).");return @"\\"+parts[0]+"\\"+Segment(parts[1]);}
@@ -58,7 +70,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
             if(File.Exists(ConfigPath(club)))throw new InvalidDataException("Хранилище уже настроено. Сохранённые реквизиты не заменены.");
             var password=DefaultPassword();
             if(string.IsNullOrEmpty(password))throw new InvalidDataException("Пароль NAS не задан на сервере. Введите его при первичной настройке.");
-            await SaveCore(new Config(club,DefaultRoot,DefaultUser,password),ct,progress);
+            await SaveCore(new Config(club,ConfiguredDefaultRoot(),DefaultUser,password),ct,progress);
         }finally{configWrites.Release();}
     }
     async Task SaveCore(Config req,CancellationToken ct,Action<string,int?> progress){WindowsOnly();var club=ClubName(req.Club);var root=Root(req.Root);if(string.IsNullOrWhiteSpace(req.User)||req.User.Length>256||req.User.Any(char.IsControl)||req.User.Count(c=>c=='\\')>1||req.User.StartsWith('\\')||req.User.EndsWith('\\')||string.IsNullOrEmpty(req.Password)||req.Password.Length>512)throw new InvalidDataException("Введите логин и пароль SMB.");var cfg=new Saved(club,root,req.User.Trim(),protector.Protect(req.Password),DateTimeOffset.UtcNow);
@@ -173,9 +185,9 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public static void Map(RouteGroupBuilder admin,ClubStorage storage,OperationTracker tracker,Store store){
         async Task<IResult> Track(HttpContext ctx,string kind,Func<Action<string,int?>,Task<IResult>> run){var id=ctx.Request.Headers["X-F5-Operation"].ToString();if(string.IsNullOrEmpty(id))id=Guid.NewGuid().ToString("N");if(!tracker.Start(id,kind))return Results.Conflict(new {error="Операция уже существует или лимит операций исчерпан."});bool ok=false;try{var r=await run((stage,pct)=>tracker.Update(id,stage,pct));ok=true;return r;}finally{tracker.End(id,ok);}}
         // Never log exception messages or request bodies: SMB errors can include sensitive identifiers.
-        async Task<IResult> Safe(Func<Task<IResult>> run){try{return await run();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}catch(UnauthorizedAccessException){return Results.Json(new {error="SMB: доступ запрещён. Проверьте права и учётные данные."},statusCode:403);}catch(Exception){return Results.Json(new {error="SMB недоступен или операция не завершилась. Проверьте NAS, права, сеть и настройки."},statusCode:502);}}
+        async Task<IResult> Safe(Func<Task<IResult>> run){try{return await run();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}catch(UnauthorizedAccessException){return Results.Json(new {error="SMB: доступ запрещён. Проверьте права и учётные данные."},statusCode:403);}catch(Exception e){var code=SmbCode(e);var message=SmbFailure(code);return Results.Json(new {error=message??"SMB недоступен или операция не завершилась. Проверьте NAS, права, сеть и настройки.",win32Code=code==0?(int?)null:code},statusCode:code is 5 or 65 or 86 or 1326 or 1909?403:502);}}
         admin.MapGet("/storage",()=>Results.Ok(storage.List()));
-        admin.MapGet("/storage/defaults",()=>Results.Ok(DefaultProfile()));
+        admin.MapGet("/storage/defaults",()=>Safe(()=>Task.FromResult<IResult>(Results.Ok(DefaultProfile()))));
         admin.MapPost("/storage/default",(HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{
             await storage.SaveDefault(store.RequireClub(),ctx.RequestAborted,progress);return Results.NoContent();
         })));
