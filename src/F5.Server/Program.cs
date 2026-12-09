@@ -22,6 +22,7 @@ if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAle
 if(args is ["--configure-guest-scenario-trust"]){Environment.ExitCode=ServerScenarioTrust.Run();return;}
 if(args is ["--backup-data"] or ["--backup-data","--interactive"]){try{Console.WriteLine("Резервная копия: "+ServerDataSafety.Backup(ServerDataSafety.DataDirectory()));}catch(Exception e){Console.Error.WriteLine("Резервная копия не создана: "+e.Message);Environment.ExitCode=1;}if(args.Length==2&&!Console.IsInputRedirected){Console.WriteLine("Нажмите Enter, чтобы закрыть окно.");Console.ReadLine();}return;}
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
+ServerWindowIcon.Apply();
 var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal)||(args.Length==0&&OperatingSystem.IsWindows()&&File.Exists(ManagedServerSettings.SettingsPath));
 ManagedServerSettings? hosted=null;
 if(serviceMode){
@@ -121,6 +122,16 @@ app.Use(async (ctx, next) => {
         else if((path.StartsWith("/api/v1/service/",StringComparison.Ordinal)||path.StartsWith("/api/v1/agent/",StringComparison.Ordinal)) && (path.EndsWith("/events",StringComparison.Ordinal)||path.Contains("/component-events/",StringComparison.Ordinal)))signals.Events();
     }
     if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e,diagnosticStore);}}
+});
+// The root and historical entry URL always serve React; never expose the retired admin scripts.
+app.Use(async (ctx,next)=>{
+    var path=ctx.Request.Path.Value??"";
+    if(path=="/"||path.Equals("/index.html",StringComparison.OrdinalIgnoreCase)){
+        ctx.Request.Path="/react/index.html";
+    }else if(new[]{"/app.js","/telegram-admin.js","/guest-support.js","/guest-scenarios.js","/scenario-studio.js","/scenario-graph.js","/scenario-studio.css","/visuals.js","/realtime.js"}.Contains(path,StringComparer.OrdinalIgnoreCase)){
+        ctx.Response.StatusCode=404;return;
+    }
+    await next();
 });
 app.UseDefaultFiles(); app.UseStaticFiles(new StaticFileOptions{OnPrepareResponse=ctx=>{
     var ext=Path.GetExtension(ctx.File.Name);

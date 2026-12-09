@@ -32,10 +32,11 @@ foreach ($part in $parts) {
         if ($actual -ne $version) { throw "Wrong version $part/$dll : $actual != $version" }
     }
 }
-foreach ($file in @('index.html','app.js','style.css','realtime.js','visuals.js','openapi.json','telegram-admin.js','telegram/index.html','telegram/mini.css','telegram/mini.js','guest-support.js','guest-scenarios.js','scenario-studio.css','scenario-studio.js','scenario-graph.js')) {
+foreach ($file in @('index.html','favicon.ico','f5-theme.css','style.css','openapi.json','staff/index.html','telegram/index.html','telegram/mini.css','telegram/mini.js')) {
     if (-not (Test-Path (Join-Path $out "server/wwwroot/$file") -PathType Leaf)) { throw "Missing web asset: $file" }
 }
 if (-not (Test-Path (Join-Path $out 'server/wwwroot/react/index.html') -PathType Leaf)) { throw 'Missing React entry point' }
+foreach ($old in @('app.js','telegram-admin.js','guest-support.js','guest-scenarios.js','scenario-studio.js','scenario-graph.js','scenario-studio.css','visuals.js','realtime.js')) { if (Test-Path (Join-Path $out "server/wwwroot/$old")) { throw "Retired admin asset shipped: $old" } }
 $reactAssets = Join-Path $out 'server/wwwroot/react/assets'
 if (@(Get-ChildItem $reactAssets -Filter '*.js' -File).Count -lt 1 -or @(Get-ChildItem $reactAssets -Filter '*.css' -File).Count -lt 1) { throw 'Missing React JS/CSS assets' }
 if ((Get-Content (Join-Path $out 'server/wwwroot/openapi.json') -Raw | ConvertFrom-Json).info.version -ne $version) { throw 'OpenAPI version mismatch' }
