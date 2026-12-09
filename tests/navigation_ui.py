@@ -169,9 +169,11 @@ try:
         assert page.locator('#hardwarePanel').is_hidden()
         assert page.locator('#logout').is_visible()
         page.locator('#add').click()
-        assert page.locator('#newClub').is_hidden()
-        assert page.locator('#newClubChoice').count()==0
-        page.locator('#enroll').evaluate('(d)=>d.close()')
+        page.locator('#deploymentPanel').wait_for()
+        assert page.locator('#enroll').count()==0
+        assert page.locator('#deployEnroll').count()==0
+        page.locator('#navFleet').click()
+        page.locator('#stationPanel').wait_for()
 
         screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navStaff':'staffPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
         assert page.locator('#mainNav button').count()==len(screens)
@@ -225,8 +227,11 @@ try:
         page.locator('#navDeployment').click()
         page.locator('#setupCheck').click()
         page.locator('#setupInterface option').filter(has_text='192.168.10.2').wait_for(state='attached')
-        page.locator('#setupManual').click()
-        assert page.locator('#deployMachines').evaluate('(e)=>document.activeElement===e')
+        assert page.locator('#setupManual').count()==0
+        assert page.locator('#deployMachines').count()==0
+        page.locator('#setupAuto').click()
+        assert page.locator('#bootstrapDownload').is_visible()
+        assert page.locator('#bootstrapAgentUser').evaluate('(e)=>document.activeElement===e')
         page.locator('#navTelegram').click()
         page.locator('#tgList').get_by_text('@test_bot',exact=True).wait_for()
         assert page.locator('#tgList .tg-connection-title').count()==1

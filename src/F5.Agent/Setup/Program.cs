@@ -42,7 +42,6 @@ sealed partial class SetupForm : F5Dialog {
         var subtitle=Ui.Text(Environment.MachineName+"  /  "+(Admin?"Администратор":"Обычный пользователь"),14);panel.Children.Add(subtitle);
         Grid.SetRow(commands,1);panel.Children.Add(commands);Grid.SetRow(output,2);panel.Children.Add(output);Grid.SetRow(progress,3);panel.Children.Add(progress);Body=panel;
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
-        Add("Установить компоненты ПК",Install);
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
         Add("Проверить переход со старой версии",MigrationCheck);
@@ -65,7 +64,7 @@ sealed partial class SetupForm : F5Dialog {
         Add("Удалить компоненты F5 с ПК",Remove);
         Add("Очистить настройки агента текущего пользователя",RemoveUser);
         Add("Открыть с правами администратора",()=>{if(!Admin)Process.Start(new ProcessStartInfo(Self,"--setup"){UseShellExecute=true,Verb="runas"});return Task.CompletedTask;});
-        Say("Для установки: регистрация ПК на сервере → установка с правами администратора из комплекта → агент в обычном сеансе. Для установки используйте только доверенный локальный комплект.");
+        Say("Первичное подключение выполняется через доверенный Updater клуба или удалённое развёртывание в веб-панели F5. Это окно предназначено для обслуживания и диагностики установленных компонентов.");
     }
     void Add(string name,Func<Task> run){var b=Ui.Button(name);b.Click+=async(_,_)=>{if(busy)return;busy=true;commands.IsEnabled=false;progress.IsIndeterminate=true;progress.IsVisible=true;try{await run();}catch(Exception e){Say("Ошибка: "+e.Message);}finally{commands.IsEnabled=true;busy=false;progress.IsVisible=false;}};Group(Category(name)).Children.Add(b);}
     void Say(string s){output.Text+=s+Environment.NewLine+Environment.NewLine;output.CaretIndex=output.Text.Length;}
@@ -80,10 +79,6 @@ sealed partial class SetupForm : F5Dialog {
     Task<string?> Pick(string filter)=>Ui.Pick(this,filter);
     sealed record Enrollment(int Schema,string Role,string Machine,string Server,string Id,string Token,bool AllowInsecureLab,string? AgentUser=null,string? AgentToken=null,string? ReleasePublicKey=null,SshProfile? Ssh=null,string? TlsPin=null);
     static Enrollment ReadEnrollment(string p){if(new FileInfo(p).Length>8192)throw new InvalidDataException("Файл регистрации слишком большой");var c=JsonSerializer.Deserialize<Enrollment>(File.ReadAllText(p),Json)??throw new InvalidDataException("Некорректный файл");if(c.Schema!=1||c.Role!="service"||!string.Equals(c.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(c.Id,"N",out _)||c.Token is not {Length:64}||!c.Token.All(Uri.IsHexDigit)||!Uri.TryCreate(c.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||(u.Scheme!="https"&&!(u.IsLoopback&&c.AllowInsecureLab))||u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Неверный ПК, роль, токен или адрес сервера");return c;}
-    async Task Install(){RequireAdmin();var file=await Pick("Регистрация службы (*.json)|*.json");if(file==null)return;var c=ReadEnrollment(file);if(c.AllowInsecureLab&&!await Confirm("HTTP localhost разрешён только в изолированной лаборатории. Продолжить?"))return;
-        if(!await Confirm("Установить F5 на "+Environment.MachineName+" из доверенного комплекта? Служба будет работать с системными правами. Стороннее ПО не изменяется."))return;
-        var ok=await InstallCore(c,Say);Say(ok?"Связь подтверждена. В обычном сеансе запустите агент и импортируйте его отдельный JSON.":"Служба создана, но актуальная связь не подтверждена. Проверьте диагностику, TLS и токен. Файлы сохранены.");
-    }
     // Only the administrator of the target may invoke the headless installation.
     // The enrollment is machine-bound and read from a protected temporary directory.
     public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c,null)?0:20;}catch{return 1;}}
