@@ -6924,6 +6924,9 @@
                           ]
                         }
                       }
+                    },
+                    "automaticReady": {
+                      "type": "boolean"
                     }
                   }
                 }
@@ -11648,6 +11651,179 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/bootstrap/bundle": {
+      "post": {
+        "summary": "Скачать Updater с автоматической регистрацией",
+        "description": "Авторизованный ZIP для клуба, срок 24 часа, до 100 уникальных ПК; разрешение передаётся в файле, не в URL.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ZIP",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Требуется HTTPS"
+          },
+          "409": {
+            "description": "Сервер не готов или лимит комплектов"
+          },
+          "429": {
+            "description": "Сервер занят"
+          },
+          "500": {
+            "description": "Ошибка сервера"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/bootstrap/bundle/revoke": {
+      "post": {
+        "summary": "Отозвать все выданные комплекты Updater",
+        "description": "Отзывает разрешения первичной регистрации, не затрагивая уже зарегистрированные ПК.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Отозваны"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Ошибка сервера"
+          }
+        }
+      }
+    },
+    "/api/bootstrap/auto": {
+      "post": {
+        "summary": "Автоматическая первичная регистрация",
+        "description": "Локальный HTTPS, действующее разрешение из Updater и уникальный nonce; отдельные токены агента и службы, без ручного одобрения.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ticket",
+                  "nonce",
+                  "machine",
+                  "version",
+                  "agentUser"
+                ],
+                "properties": {
+                  "ticket": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "nonce": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "machine": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "agentUser": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Регистрация"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "403": {
+            "description": "Источник или разрешение отклонены"
+          },
+          "409": {
+            "description": "Конфликт регистрации"
+          },
+          "429": {
+            "description": "Лимит"
+          },
+          "500": {
+            "description": "Ошибка сервера"
+          }
+        }
+      }
+    },
+    "/api/bootstrap/kit/{id}": {
+      "get": {
+        "summary": "Скачать комплект агента и службы",
+        "description": "Локальный HTTPS, индивидуальный токен службы и активная первичная регистрация. ZIP и SHA-256 в X-F5-SHA256.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ZIP",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Источник отклонён"
+          },
+          "409": {
+            "description": "Комплект не готов"
+          },
+          "429": {
+            "description": "Сервер занят"
+          },
+          "500": {
+            "description": "Ошибка сервера"
           }
         }
       }

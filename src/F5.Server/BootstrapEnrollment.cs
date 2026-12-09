@@ -12,6 +12,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     readonly Dictionary<string,Entry> pending=new(StringComparer.Ordinal);
     sealed record Entry(BootstrapPending View,BootstrapEnvelope? Envelope=null);
     readonly Uri? origin=BootstrapPairing.Origin(configuredOrigin);
+    readonly BootstrapBundles bundles=new(store,BootstrapPairing.Origin(configuredOrigin));
     BootstrapDefaults? defaults=Load(database);
     static bool User(string? s)=>s!=null&&Regex.IsMatch(s,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z");
     static BootstrapDefaults Validate(BootstrapDefaults d){
@@ -51,11 +52,18 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         return new{agentUser=User(agent)?agent:"USER",adminUser=User(admin)?admin:null,releasePublicKey,sshPublicKey=SshDeployment.SuggestedPublicKey()};
     }
     internal void Map(WebApplication app,RouteGroupBuilder admin){
-        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
+        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(pending.TryGetValue(r.Id??"",out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
+        admin.MapPost("/bootstrap/bundle",(HttpContext c)=>bundles.Download(c));
+        admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));
+        app.MapPost("/api/bootstrap/auto",(HttpContext c,BootstrapAutoRequest r)=>{
+            string? signingKey=null;try{signingKey=RemoteDeployment.TrustedKey()??defaults?.ReleasePublicKey;}catch{}
+            return bundles.Register(c,r,signingKey);
+        });
+        app.MapGet("/api/bootstrap/kit/{id}",(HttpContext c,string id)=>bundles.Kit(c,id));
         app.MapPost("/api/bootstrap/hello",(HttpContext c,BootstrapHello r)=>Hello(c,r));
     }
     async Task PrepareTrust(CancellationToken ct){
