@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/network-traffic/'+pcid:traffic,
                 'admin/network-traffic/'+pcid+'/limit':{'available':False,'state':'unavailable','mbps':None,'target':None,'detail':'Fixture'},
                 'admin/analytics':{'days':7,'from':now,'to':now,'stations':1,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},
-                'admin/bootstrap':{'ready':False,'origin':None,'defaults':None,'suggestions':{'agentUser':'USER'},'sshSetup':{'client':'missing','identity':'missing','hostTrust':'missing','reason':'openssh-client-missing'},'pending':[]},
+                'admin/bootstrap':{'ready':False,'automaticReady':False,'origin':None,'defaults':None,'suggestions':{'agentUser':'USER'},'sshSetup':{'client':'missing','identity':'missing','hostTrust':'missing','reason':'openssh-client-missing'},'pending':[]},
                 'admin/deployment/remote':{'ready':False,'version':'1.1.0','sshReady':False,'sshTrusted':[]},
                 'admin/storage/defaults':{'root':nasroot,'user':'fixture','serverPasswordAvailable':True},
                 'admin/storage/discovery':{'address':'192.168.9.252','candidates':[]},
@@ -99,7 +99,8 @@ with tempfile.TemporaryDirectory() as temp:
                 if not state['active']: return route.fulfill(status=401)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] == 'inventory'
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc')
+                    if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
@@ -150,6 +151,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1
+            page.get_by_role('button',name='Подсветка',exact=True).click()
+            page.get_by_role('button',name='Подсветка ПК',exact=True).click()
+            page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
+            assert page.get_by_role('textbox',name='HEX цвета').input_value()=='#38D6FF'
+            page.get_by_role('button',name='Выполнить · 1 ПК').click()
+            page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
             page.screenshot(path=str(root/'react-preview.png'),full_page=True)
             page.get_by_role('link',name='Центр операций').click()
             page.get_by_text('Завершено',exact=True).last.wait_for()
@@ -169,12 +177,11 @@ with tempfile.TemporaryDirectory() as temp:
                 assert not errors, errors
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Развёртывание',exact=True).click()
             page.get_by_role('button',name=re.compile('Первое подключение')).click()
-            page.get_by_text('Не установлен OpenSSH Client',exact=True).wait_for()
-            assert page.get_by_role('button',name='Подготовить SSH-ключ',exact=True).is_disabled()
-            fixtures['admin/bootstrap']['sshSetup']['client']='ready'
-            page.get_by_role('button',name='Обновить состояние',exact=True).click()
-            page.get_by_role('button',name='Подготовить SSH-ключ',exact=True).click()
-            page.get_by_text('SSH: Проверьте права каталога SSH. (trust-permissions)',exact=True).wait_for()
+            page.get_by_role('heading',name='Первое подключение через Updater').wait_for()
+            page.get_by_role('button',name='Скачать Updater клуба').wait_for()
+            assert page.get_by_role('button',name='Скачать Updater клуба').is_disabled()
+            assert page.get_by_role('button',name='Подготовить SSH-ключ').count()==0
+            assert page.get_by_label('Код с экрана Updater').count()==0
             page.get_by_role('button',name=re.compile('Удалённая установка')).click()
             page.get_by_role('heading',name='Найдите компьютер',exact=True).wait_for()
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Студия сценариев',exact=True).click()

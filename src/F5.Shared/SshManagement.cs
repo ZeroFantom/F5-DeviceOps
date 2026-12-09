@@ -22,7 +22,7 @@ public static class SshManagement {
         var b=Convert.FromBase64String(parts[1]);if(b.Length!=51||BinaryPrimitives.ReadUInt32BigEndian(b)!=11||Encoding.ASCII.GetString(b,4,11)!="ssh-ed25519"||BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(15))!=32)throw new InvalidDataException("Invalid SSH key");
         return p with{AdminUser=p.AdminUser.ToLowerInvariant(),PublicKey="ssh-ed25519 "+Convert.ToBase64String(b)};
     }
-    public static async Task<string?> Discover(Uri server,string id,string token,CancellationToken ct){
+    public static async Task<string?> Discover(Uri server,string id,string token,CancellationToken ct,string? tlsPin=null){
         if(server.Scheme!="https"||server.IsLoopback||!Guid.TryParseExact(id,"N",out _)||token is not {Length:64}||!token.All(Uri.IsHexDigit))return null;
         var candidates=(await Dns.GetHostAddressesAsync(server.DnsSafeHost,ct)).Where(a=>OnLink(a.ToString())).Distinct().Take(8).ToArray();
         foreach(var ip in candidates){
@@ -30,6 +30,7 @@ public static class SshManagement {
             using var handler=new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,ConnectCallback=async(ctx,cancel)=>{
                 var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);try{await socket.ConnectAsync(ip,ctx.DnsEndPoint.Port,cancel);return new NetworkStream(socket,true);}catch{socket.Dispose();throw;}
             }};
+            if(tlsPin!=null)handler.SslOptions.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.Verify(copy,errors,tlsPin);};
             using var http=new HttpClient(handler);
             try{
                 using var req=new HttpRequestMessage(HttpMethod.Get,new Uri(server,$"/api/v1/service/{id}/management-address"));req.Headers.Authorization=new("Bearer",token);

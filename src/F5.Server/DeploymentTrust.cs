@@ -5,14 +5,43 @@ using System.Runtime.Versioning;
 using F5.Shared;
 
 /// <summary>Локальная SSH-пара сервера, создаваемая мастером без внешних скриптов.</summary>
-/// <remarks>Не ротирует ключи, не создаёт пользователей и не доверяет удалённым хостам автоматически.</remarks>
+/// <remarks>Собственная пара F5; неисправная пара сохраняется, новая создаётся в отдельном защищённом каталоге.</remarks>
 internal static class DeploymentTrust
 {
     static readonly SemaphoreSlim Gate=new(1,1);
-    static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps-SshTrust");
-    internal static string? IdentityPath => Environment.GetEnvironmentVariable("F5_SSH_IDENTITY_FILE") is {Length:>0} p?p:Path.Combine(Root,"id_ed25519");
-    internal static string? KnownHostsPath => Environment.GetEnvironmentVariable("F5_SSH_KNOWN_HOSTS_FILE") is {Length:>0} p?p:Path.Combine(Root,"known_hosts");
-    static bool ExplicitIdentity => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_SSH_IDENTITY_FILE"));
+    static readonly Lazy<string> FirstRoot=new(SelectRoot);
+    static string? recoveredRoot;
+    static string LegacyRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps-SshTrust");
+    static string Root=>Volatile.Read(ref recoveredRoot)??FirstRoot.Value;
+    internal static string? IdentityPath=>Path.Combine(Root,"id_ed25519");
+    internal static string? KnownHostsPath=>Environment.GetEnvironmentVariable("F5_SSH_KNOWN_HOSTS_FILE") is {Length:>0} p?p:Path.Combine(Root,"known_hosts");
+
+    // Reuse only F5-owned protected pairs. Never use a user's .ssh, repair foreign ACLs,
+    // overwrite a private key, or delete an old identity when recovery is needed.
+    static string SelectRoot(){
+        var parent=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var scope=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ServerDataSafety.DataDirectory().ToUpperInvariant())))[..12].ToLowerInvariant();
+        var prefix=Path.Combine(parent,"F5-DeviceOps-SshTrust-"+scope);
+        if(!OperatingSystem.IsWindows())return prefix;
+        bool Valid(string dir){
+            try{
+                foreach(var name in new[]{"id_ed25519","id_ed25519.pub","known_hosts"})CheckProtectedFile(Path.Combine(dir,name),dir);
+                return new FileInfo(Path.Combine(dir,"id_ed25519")).Length is >0 and <=65536
+                    && new FileInfo(Path.Combine(dir,"id_ed25519.pub")).Length is >0 and <=1024
+                    && new FileInfo(Path.Combine(dir,"known_hosts")).Length<=1024*1024
+                    && SshManagement.Validate(new("admin",File.ReadAllText(Path.Combine(dir,"id_ed25519.pub")).Trim()))!=null;
+            }catch{return false;}
+        }
+        // Preserve the original managed pair on upgrade when it is actually valid.
+        if(Valid(LegacyRoot))return LegacyRoot;
+        string? free=null;
+        for(int i=0;i<32;i++){
+            var path=i==0?prefix:prefix+"-"+i;
+            if(Valid(path))return path;
+            if(free==null&&!Directory.Exists(path)&&!File.Exists(path))free=path;
+        }
+        return free??prefix+"-"+Guid.NewGuid().ToString("N");
+    }
 
     [SupportedOSPlatform("windows")]
     static void CheckAncestors(string path)
@@ -98,9 +127,9 @@ internal static class DeploymentTrust
         string identity="missing",hostTrust="missing",reason="ready";
         if(OperatingSystem.IsWindows())
         {
-            if(ExplicitIdentity||Directory.Exists(Root))
+            if(Directory.Exists(Root))
                 identity=SshDeployment.SuggestedPublicKey()!=null?"available":"review";
-            if(identity=="review")reason=ExplicitIdentity?"configured-key-unavailable":"managed-key-unavailable";
+            if(identity=="review")reason="managed-key-unavailable";
             else if(identity=="missing"&&client!="ready")reason="openssh-client-missing";
             try
             {
@@ -129,10 +158,16 @@ internal static class DeploymentTrust
         string? stage=null;
         try
         {
-            if(ExplicitIdentity||Directory.Exists(Root))
-            {
+            if(Directory.Exists(Root)||File.Exists(Root)){
                 var existing=SshDeployment.SuggestedPublicKey();
-                return existing==null?Conflict(ExplicitIdentity?"configured-key-unavailable":"managed-key-unavailable",ExplicitIdentity?"Проверьте F5_SSH_IDENTITY_FILE: доступность закрытого файла и соответствующего .pub в учётной записи службы. Ключ не заменён.":"Проверьте защищённый каталог SSH текущей учётной записи F5 Server: владельца, разрешения и наличие пары id_ed25519 / id_ed25519.pub. Ключ не заменён."):Results.Ok(new{publicKey=existing,created=false});
+                if(existing!=null)return Results.Ok(new{publicKey=existing,created=false});
+                var replacement=SelectRoot();
+                Volatile.Write(ref recoveredRoot,replacement);
+                if(Directory.Exists(Root)||File.Exists(Root)){
+                    existing=SshDeployment.SuggestedPublicKey();
+                    if(existing!=null)return Results.Ok(new{publicKey=existing,created=false});
+                    return Conflict("managed-key-unavailable","Не удалось выбрать защищённый каталог F5. Повторная подготовка выполняется автоматически.");
+                }
             }
             var parent=Path.GetDirectoryName(Root)!;
             if(!Directory.Exists(parent))return Conflict("profile-unavailable","Профиль Windows учётной записи F5 Server недоступен. Проверьте запуск сервера под настроенной учётной записью.");
@@ -162,7 +197,10 @@ internal static class DeploymentTrust
             if(!File.Exists(key)||new FileInfo(key).Length is <=0 or >65536||!File.Exists(key+".pub")||new FileInfo(key+".pub").Length is <=0 or >1024)
                 throw new IOException("Key pair incomplete");
             var pub=SshManagement.Validate(new("admin",File.ReadAllText(key+".pub").Trim())).PublicKey;
-            File.WriteAllText(Path.Combine(stage,"known_hosts"),"");
+            // Preserve already verified host pins only from a protected, F5-owned trust file.
+            var known="";
+            try{var legacy=Path.Combine(LegacyRoot,"known_hosts");CheckProtectedFile(legacy,LegacyRoot);if(new FileInfo(legacy).Length<=1024*1024)known=File.ReadAllText(legacy);}catch{}
+            File.WriteAllText(Path.Combine(stage,"known_hosts"),known);
             ProtectNewFile(key,stage);ProtectNewFile(key+".pub",stage);ProtectNewFile(Path.Combine(stage,"known_hosts"),stage);
             Directory.Move(stage,Root);stage=null;
             CheckProtectedDirectory(Root);CheckManagedFile(IdentityPath!);CheckManagedFile(IdentityPath!+".pub");

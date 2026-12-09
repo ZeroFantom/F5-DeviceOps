@@ -15,7 +15,7 @@ await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:true},'bad',401
 await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:false},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,agentUser:'admin'},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',d,key,204);
-const s=await req('/api/v1/admin/bootstrap');assert.equal(s.ready,false);assert.equal(s.defaults.club,d.club);assert.equal(s.suggestions,null);assert.deepEqual(s.pending,[]);
+const s=await req('/api/v1/admin/bootstrap');assert.equal(s.ready,false);assert.equal(s.origin,null);assert.equal(s.automaticReady,false);assert.equal(s.defaults.club,d.club);assert.equal(s.suggestions,null);assert.deepEqual(s.pending,[]);
 const code=randomBytes(16).toString('hex'),id=createHash('sha256').update(Buffer.from(code,'hex')).digest('hex').toUpperCase();
 await req('/api/bootstrap/hello','POST',{id,machine:'PC-BOOT',version:'0.9.9'},'',403);
 await req('/api/v1/admin/bootstrap/approve','POST',{id,code},key,409);
@@ -26,4 +26,9 @@ await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostnam
 await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostname:'PC01',confirmed:true},key,400);
 await req('/api/v1/admin/deployment/remote/execute','POST',{ip:'192.168.10.1',club:'LAB',channel:'SSH',request:{hostname:'PC01',confirmed:true}},'bad',401);
 await req('/api/v1/admin/deployment/remote/execute','POST',{ip:'192.168.10.1',club:'LAB',channel:'SSH',request:{hostname:'PC01',confirmed:true}},key,400);
+await req('/api/v1/admin/bootstrap/bundle','POST',{},'bad',401);
+await req('/api/v1/admin/bootstrap/bundle','POST',{},key,409);
+await req('/api/v1/admin/bootstrap/bundle/revoke','POST',{},key,204);
+await req('/api/bootstrap/auto','POST',{ticket:'A'.repeat(64),nonce:'B'.repeat(64),machine:'PC-BOOT',version:'1.1.0',agentUser:'USER'},'',403);
+await req('/api/bootstrap/kit/'+'a'.repeat(32),'GET',undefined,'bad',403);
 console.log('PASS: bootstrap settings admin authorization, HTTP denial, no grant without pending request and SSH readiness fail-closed');

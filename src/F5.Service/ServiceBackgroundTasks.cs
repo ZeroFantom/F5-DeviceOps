@@ -25,7 +25,7 @@ internal static class ServiceBackgroundTasks
     /// <summary>Обновляет разрешённый адрес управляющего SSH, сохраняя действующие ограничения.</summary>
     internal static async Task RefreshSsh(Uri u,ServiceSettings cfg,ILogger log,CancellationToken stoppingToken){
             while(!stoppingToken.IsCancellationRequested){
-                try{await Task.Delay(TimeSpan.FromMinutes(1),stoppingToken);if(!File.Exists(Path.Combine(Operations.Root,"managed-ssh.json")))continue;var ip=await SshManagement.Discover(u,cfg.Id,cfg.Token,stoppingToken);if(ip!=null)await ManagedSsh.Run(Operations.Root,"refresh",ip,null,stoppingToken);}
+                try{await Task.Delay(TimeSpan.FromMinutes(1),stoppingToken);if(!File.Exists(Path.Combine(Operations.Root,"managed-ssh.json")))continue;var ip=await SshManagement.Discover(u,cfg.Id,cfg.Token,stoppingToken,cfg.TlsPin);if(ip!=null)await ManagedSsh.Run(Operations.Root,"refresh",ip,null,stoppingToken);}
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
                 catch(Exception){log.LogWarning("Managed SSH address refresh was not confirmed.");}
             }

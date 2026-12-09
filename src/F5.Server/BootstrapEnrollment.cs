@@ -6,12 +6,13 @@ using System.Text.RegularExpressions;
 using F5.Shared;
 sealed record BootstrapApproval(string Id,string Code);
 sealed record SshIdentityPreparation(bool Confirm);
-sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin):BackgroundService {
+sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin,string? tlsPin=null):BackgroundService {
     const string Settings="bootstrap-defaults";
     readonly object gate=new();
     readonly Dictionary<string,Entry> pending=new(StringComparer.Ordinal);
     sealed record Entry(BootstrapPending View,BootstrapEnvelope? Envelope=null);
     readonly Uri? origin=BootstrapPairing.Origin(configuredOrigin);
+    readonly BootstrapBundles bundles=new(store,BootstrapPairing.Origin(configuredOrigin),tlsPin);
     BootstrapDefaults? defaults=Load(database);
     static bool User(string? s)=>s!=null&&Regex.IsMatch(s,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z");
     static BootstrapDefaults Validate(BootstrapDefaults d){
@@ -20,8 +21,10 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     }
     static BootstrapDefaults? Load(Database db){using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",Settings));return cmd.ExecuteScalar() is string json?Validate(Database.Decode<BootstrapDefaults>(json)):null;}
     IResult Configure(BootstrapDefaults d){try{d=Validate(d with{Club=store.RequireClub(d.Club)});lock(gate){using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, RSA ключ выпуска и публичный Ed25519 SSH."});}}
+    internal string? NetworkOrigin=>origin?.GetLeftPart(UriPartial.Authority);
+    internal string? TlsPin=>tlsPin;
     bool Ready=>origin!=null&&defaults!=null;
-    internal BootstrapDefaults? RemoteDefaults(){lock(gate)return Ready?defaults:null;}
+    internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(!Ready||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults! with{Ssh=defaults!.Ssh with{PublicKey=key}};}}
     string? Remote(HttpContext c){
         if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;
         var ip=a.MapToIPv4().ToString();return SshManagement.OnLink(ip)?ip:null;
@@ -51,14 +54,34 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         return new{agentUser=User(agent)?agent:"USER",adminUser=User(admin)?admin:null,releasePublicKey,sshPublicKey=SshDeployment.SuggestedPublicKey()};
     }
     internal void Map(WebApplication app,RouteGroupBuilder admin){
-        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
+        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(pending.TryGetValue(r.Id??"",out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
+        // Bind as a typed route handler: RequestDelegate would discard Task<IResult>.
+        admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)bundles.Download);
+        admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));
+        app.MapPost("/api/bootstrap/auto",(HttpContext c,BootstrapAutoRequest r)=>{
+            string? signingKey=null;try{signingKey=RemoteDeployment.TrustedKey()??defaults?.ReleasePublicKey;}catch{}
+            return bundles.Register(c,r,signingKey);
+        });
+        app.MapGet("/api/bootstrap/kit/{id}",(HttpContext c,string id)=>bundles.Kit(c,id));
         app.MapPost("/api/bootstrap/hello",(HttpContext c,BootstrapHello r)=>Hello(c,r));
     }
-    protected override async Task ExecuteAsync(CancellationToken ct){
+    async Task PrepareTrust(CancellationToken ct){
+        if(!OperatingSystem.IsWindows())return;
+        while(!ct.IsCancellationRequested){
+            try{
+                if(OpenSshClientSetup.State()=="ready"&&SshDeployment.SuggestedPublicKey()==null)
+                    _=await DeploymentTrust.Prepare(true,ct);
+            }catch(OperationCanceledException) when(ct.IsCancellationRequested){break;}
+            catch(Exception e){Console.Error.WriteLine("F5 managed SSH preparation: "+e.GetType().Name);}
+            await Task.Delay(TimeSpan.FromSeconds(30),ct);
+        }
+    }
+    protected override Task ExecuteAsync(CancellationToken ct)=>Task.WhenAll(PrepareTrust(ct),Discover(ct));
+    async Task Discover(CancellationToken ct){
         if(origin==null)return;
         try{
             using var udp=new UdpClient(new IPEndPoint(IPAddress.Any,BootstrapPairing.Port));

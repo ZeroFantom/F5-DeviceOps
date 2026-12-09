@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using F5.Shared;
 
 // Only directly attached private IPv4 networks. No remote login, credentials, or execution.
 sealed record LanHost(string Ip, string? Hostname, DateTimeOffset LastSeen, DateTimeOffset CheckedAt, bool Reachable, string[] Ports, string DeviceType="unknown", string NameSource="none", DateTimeOffset? TypeVerifiedAt=null, string? DeviceModel=null, string? TypeSource=null);
@@ -14,6 +15,7 @@ sealed class LanDiscovery : BackgroundService {
     readonly ConcurrentDictionary<string,LanHost> hosts=new();
     readonly object gate=new(); readonly string approvalFile;
     readonly List<DeploymentApproval> approvals;
+    readonly ConcurrentDictionary<string,SemaphoreSlim> probes=new();
     readonly bool enabled; readonly HashSet<string> excluded; readonly SemaphoreSlim scanRequest=new(0,1);
     internal bool RequestScan(){if(!enabled)return false;try{scanRequest.Release();}catch(SemaphoreFullException){}return true;}
     string[] networks=[]; DateTimeOffset? lastCycle; string state="Ожидание";
@@ -27,7 +29,8 @@ sealed class LanDiscovery : BackgroundService {
     static async Task<bool> Open(IPAddress ip,int port,CancellationToken stop){using var client=new TcpClient(AddressFamily.InterNetwork);using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(600);try{await client.ConnectAsync(ip,port,timeout.Token);return true;}catch(SocketException){return false;}catch(OperationCanceledException) when(!stop.IsCancellationRequested){return false;}}
     static async Task<bool> PingHost(IPAddress ip){try{using var p=new Ping();return (await p.SendPingAsync(ip,600)).Status==IPStatus.Success;}catch(PingException){return false;}catch(PlatformNotSupportedException){return false;}}
     async Task Probe(IPAddress ip,CancellationToken stop){
-        var address=ip.ToString();var ping=PingHost(ip);var tests=protocols.Select(async p=>(p.Name,Open:await Open(ip,p.Port,stop))).ToArray();
+        var address=ip.ToString();var probeGate=probes.GetOrAdd(address,_=>new SemaphoreSlim(1,1));await probeGate.WaitAsync(stop);try{
+        var ping=PingHost(ip);var tests=protocols.Select(async p=>(p.Name,Open:await Open(ip,p.Port,stop))).ToArray();
         var result=await Task.WhenAll(tests);bool reachable=await ping||result.Any(p=>p.Open);var now=DateTimeOffset.UtcNow;hosts.TryGetValue(address,out var previous);
         if(!reachable){if(previous!=null)hosts[address]=previous with{Reachable=false,CheckedAt=now,Ports=[]};return;}
         var ports=result.Where(p=>p.Open).Select(p=>p.Name).ToArray();
@@ -40,13 +43,22 @@ sealed class LanDiscovery : BackgroundService {
         if(peripheral!=null){type=peripheral.Type;verified=peripheral.Source=="http-fingerprint"?DateTimeOffset.UtcNow:null;}
         else if(previous!=null&&verified.HasValue&&now-verified.Value<TimeSpan.FromMinutes(10)&&dns!=null&&string.Equals(previous.Hostname,dns,StringComparison.OrdinalIgnoreCase)&&ports.SequenceEqual(previous.Ports)&&previous.DeviceType is "windows-workstation" or "windows-server")type=previous.DeviceType;else verified=null;
         hosts[address]=new(address,name,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow,true,ports,type,source,verified,peripheral?.Model,peripheral?.Source);
+        }finally{probeGate.Release();}
     }
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken){if(!enabled){lock(gate)state="Отключено";return;}while(!stoppingToken.IsCancellationRequested){try{var (nets,ips)=Targets();lock(gate){networks=nets;state=ips.Length==0?"Нет подходящей локальной сети":"Обновление";}var targets=ips.Select(x=>x.ToString()).ToHashSet();foreach(var k in hosts.Keys)if(!targets.Contains(k))hosts.TryRemove(k,out _);await Parallel.ForEachAsync(ips,new ParallelOptions{MaxDegreeOfParallelism=12,CancellationToken=stoppingToken},async (ip,ct)=>await Probe(ip,ct));foreach(var (k,v) in hosts)if(DateTimeOffset.UtcNow-v.LastSeen>TimeSpan.FromHours(24))hosts.TryRemove(k,out _);lock(gate){lastCycle=DateTimeOffset.UtcNow;state=ips.Length==0?"Нет подходящей локальной сети":"Наблюдение";}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception){lock(gate)state="Ошибка обнаружения; повтор в следующем цикле";}await scanRequest.WaitAsync(TimeSpan.FromSeconds(30),stoppingToken);}}
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken){if(!enabled){lock(gate)state="Отключено";return;}while(!stoppingToken.IsCancellationRequested){try{var (nets,ips)=Targets();lock(gate){networks=nets;state=ips.Length==0?"Нет подходящей локальной сети":"Обновление";}var targets=ips.Select(x=>x.ToString()).ToHashSet();foreach(var k in hosts.Keys)if(!targets.Contains(k))hosts.TryRemove(k,out _);await Parallel.ForEachAsync(ips.OrderBy(ip=>hosts.TryGetValue(ip.ToString(),out var h)&&IsPc(h)&&h.Reachable?0:1).ThenBy(ip=>hosts.TryGetValue(ip.ToString(),out var h)?h.CheckedAt:DateTimeOffset.MinValue),new ParallelOptions{MaxDegreeOfParallelism=24,CancellationToken=stoppingToken},async (ip,ct)=>await Probe(ip,ct));foreach(var (k,v) in hosts)if(DateTimeOffset.UtcNow-v.LastSeen>TimeSpan.FromHours(24))hosts.TryRemove(k,out _);lock(gate){lastCycle=DateTimeOffset.UtcNow;state=ips.Length==0?"Нет подходящей локальной сети":"Наблюдение";}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception){lock(gate)state="Ошибка обнаружения; повтор в следующем цикле";}await scanRequest.WaitAsync(TimeSpan.FromSeconds(5),stoppingToken);}}
     static bool IsPc(LanHost h)=>h.DeviceType is "windows-candidate" or "windows-workstation";
     internal void RecordType(string ip,string hostname,string type){if(type is not ("windows-workstation" or "windows-server"))return;if(hosts.TryGetValue(ip,out var h)&&IsPc(h)&&h.Reachable&&h.NameSource=="dns"&&string.Equals(h.Hostname,hostname,StringComparison.OrdinalIgnoreCase)&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2))hosts.TryUpdate(ip,h with{DeviceType=type,TypeVerifiedAt=DateTimeOffset.UtcNow},h);}
     // Unauthenticated hints for the administrator, never automatic credential targets.
     internal string[] NasCandidates(string host)=>hosts.Values.Where(h=>h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)&&h.Ports.Contains("SMB")&&h.Hostname!=null&&(string.Equals(h.Hostname,host,StringComparison.OrdinalIgnoreCase)||(!host.Contains('.')&&string.Equals(h.Hostname.Split('.')[0],host,StringComparison.OrdinalIgnoreCase)))).Select(h=>h.Ip).Distinct().Take(8).ToArray();
-    internal LanHost? FreshHost(string ip)=>hosts.TryGetValue(ip,out var h)&&IsPc(h)&&h.NameSource=="dns"&&h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)?h:null;
+    static bool NameForChannel(LanHost h,string? channel)=>h.Hostname!=null&&(h.NameSource=="dns"||channel=="SSH"&&h.NameSource=="netbios");
+    internal LanHost? FreshHost(string ip,string? channel=null)=>hosts.TryGetValue(ip,out var h)&&IsPc(h)&&NameForChannel(h,channel)&&h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)?h:null;
+    internal async Task<LanHost?> RefreshHost(string ip,string? channel,CancellationToken ct){
+        if(!enabled||!SshManagement.PrivateIp(ip)||!SshManagement.OnLink(ip)||excluded.Contains(ip))return null;
+        var (_,targets)=Targets();if(!targets.Any(a=>a.ToString()==ip))return null;
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(TimeSpan.FromSeconds(10));
+        try{await Probe(IPAddress.Parse(ip),limit.Token);return FreshHost(ip,channel);}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){return null;}
+    }
     internal string[] SshCandidates()=>hosts.Values.Where(h=>IsPc(h)&&h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)&&h.Ports.Contains("SSH")).Select(h=>h.Ip).ToArray();
     public object View(){lock(gate){var now=DateTimeOffset.UtcNow;return new {enabled,state,networks,lastCycle,hosts=hosts.Values.OrderBy(x=>Number(IPAddress.Parse(x.Ip))).Select(x=>x with{Reachable=x.Reachable&&now-x.CheckedAt<TimeSpan.FromMinutes(2)}).ToArray(),approvals=approvals.Select(x=>x.State=="approved"&&x.ExpiresAt<=now?x with{State="expired"}:x).ToArray()};}}
     void Save(){var tmp=approvalFile+".tmp";File.WriteAllText(tmp,JsonSerializer.Serialize(approvals));File.Move(tmp,approvalFile,true);}
@@ -56,7 +68,7 @@ sealed class LanDiscovery : BackgroundService {
         if(!req.Confirmed||req.Hosts is not {Length:>=1 and <=30}||req.Hosts.Any(h=>h==null)||req.Hosts.Select(h=>h.Ip).Distinct(StringComparer.Ordinal).Count()!=req.Hosts.Length)throw new InvalidDataException("Выберите 1–30 разных ПК и подтвердите планы.");
         lock(gate){var before=approvals.ToArray();var result=new List<DeploymentApproval>();try{foreach(var h in req.Hosts)result.Add(ApproveCore(h,false));Save();return result.ToArray();}catch{approvals.Clear();approvals.AddRange(before);throw;}}
     }
-    public DeploymentApproval Claim(string id){lock(gate){var i=approvals.FindIndex(a=>a.Id==id);if(i<0)throw new InvalidDataException("План не найден.");var a=approvals[i];var now=DateTimeOffset.UtcNow;if(a.State!="approved"||a.ExpiresAt<=now||a.Channel is not ("WinRM HTTPS" or "SSH"))throw new InvalidDataException("Требуется действующее одобрение WinRM HTTPS или SSH.");if(!hosts.TryGetValue(a.Ip,out var h)||!IsPc(h)||h.NameSource!="dns"||!h.Reachable||now-h.CheckedAt>TimeSpan.FromMinutes(2)||!h.Ports.Contains(a.Channel))throw new InvalidDataException("Нет свежего подтверждения выбранного канала.");approvals[i]=a with{State="running",Detail="Начато"};try{Save();}catch{approvals[i]=a;throw;}return approvals[i];}}
+    public DeploymentApproval Claim(string id){lock(gate){var i=approvals.FindIndex(a=>a.Id==id);if(i<0)throw new InvalidDataException("План не найден.");var a=approvals[i];var now=DateTimeOffset.UtcNow;if(a.State!="approved"||a.ExpiresAt<=now||a.Channel is not ("WinRM HTTPS" or "SSH"))throw new InvalidDataException("Требуется действующее одобрение WinRM HTTPS или SSH.");if(!hosts.TryGetValue(a.Ip,out var h)||!IsPc(h)||!NameForChannel(h,a.Channel)||!h.Reachable||now-h.CheckedAt>TimeSpan.FromMinutes(2)||!h.Ports.Contains(a.Channel))throw new InvalidDataException("Нет свежего подтверждения выбранного канала.");approvals[i]=a with{State="running",Detail="Начато"};try{Save();}catch{approvals[i]=a;throw;}return approvals[i];}}
     public void Associate(string id,string agentId){lock(gate){var i=approvals.FindIndex(a=>a.Id==id&&a.State=="running");if(i<0)throw new InvalidDataException("План больше не активен");approvals[i]=approvals[i] with{AgentId=agentId};Save();}}
     public void Finish(string id,string state,string detail){lock(gate){var i=approvals.FindIndex(a=>a.Id==id&&a.State=="running");if(i>=0){approvals[i]=approvals[i] with{State=state,Detail=detail};Save();}}}
     public DeploymentApproval? Find(string id){lock(gate)return approvals.Find(a=>a.Id==id);}

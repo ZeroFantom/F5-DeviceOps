@@ -14,14 +14,20 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
     static bool HostValid(string? host)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&Regex.IsMatch(host,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}(?:\.[A-Za-z0-9-]+)*\z");
     internal void Map(RouteGroupBuilder admin)=>admin.MapPost("/deployment/preflight",(HttpContext ctx,PreflightRequest r)=>Check(ctx,r));
     async Task<IResult> Check(HttpContext ctx,PreflightRequest r){
-        if(!ctx.Request.IsHttps||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
+        if(!AdminSessions.SameOrigin(ctx)||(!ctx.Request.IsHttps&&!(bootstrap.NetworkOrigin!=null&&ctx.Connection.RemoteIpAddress is {} local&&IPAddress.IsLoopback(local)))||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
         if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Проверка Windows-каналов доступна на Windows-сервере."});
-        var host=discovery.FreshHost(r.Ip);
-        if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен свежий результат обнаружения с тем же DNS-именем."});
+        var host=await discovery.RefreshHost(r.Ip,"SSH",ctx.RequestAborted);
+        if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Автоматическая проверка не подтвердила имя или доступность выбранного ПК."});
         if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется проверка канала или развёртывание."});
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(80));
-            var ips=await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token);
+            if(host.NameSource!="dns"){
+                var policy=bootstrap.RemoteDefaults();
+                var ssh=host.Ports.Contains("SSH")&&SshDeployment.Trusted(r.Ip)&&policy!=null?
+                    await SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,timeout.Token):"untrusted-key";
+                return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,"identity-required",ssh,"identity-required","identity-required",ssh=="windows-server"?"windows-server":ssh is "verified" or "read-only"?"windows-workstation":host.DeviceType));
+            }
+            var ips=(await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token)).Where(a=>a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork).ToArray();
             if(ips.Length==0||ips.Any(ip=>ip.ToString()!=r.Ip))return Results.Conflict(new{error="DNS не соответствует однозначно выбранному IPv4."});
             var ports=host.Ports;
             var input=new{host=r.Hostname,machine=r.Hostname.Split('.')[0],ip=r.Ip,winrm=ports.Contains("WinRM HTTPS"),wmi=ports.Contains("RPC / WMI"),smb=ports.Contains("SMB")};
@@ -52,7 +58,7 @@ $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if($r.host -notmatch '^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$' -or $r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}$'){exit 1}
 $address=[Net.IPAddress]::Parse($r.ip)
 if($address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $address.ToString() -ne $r.ip){exit 1}
-$resolved=@([Net.Dns]::GetHostAddresses($r.host))
+$resolved=@([Net.Dns]::GetHostAddresses($r.host)|Where-Object {$_.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork})
 if(-not $resolved.Count -or @($resolved|Where-Object {$_.ToString() -ne $r.ip}).Count){exit 1}
 $result=@{winrm='not-observed';wmi='not-observed';smb='not-observed';deviceType='unknown'}
 if($r.winrm){
