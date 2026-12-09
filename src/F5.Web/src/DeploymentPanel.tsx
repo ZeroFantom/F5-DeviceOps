@@ -6,7 +6,7 @@ import {useResource,StationSelect,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback} from './AdminUi';
 interface Club {name:string|null;conflict:boolean;existingClubs?:string[]}
-interface Remote {ready:boolean;version:string;sshReady:boolean;updaterFingerprint?:string|null;updaterKeyError?:string|null;clubPolicy?:{club:string;agentUser:string;sshAdmin:string}|null}
+interface Remote {ready:boolean;networkOrigin?:string|null;tlsPin?:string|null;version:string;sshReady:boolean;updaterFingerprint?:string|null;updaterKeyError?:string|null;clubPolicy?:{club:string;agentUser:string;sshAdmin:string}|null}
 interface Acceptance {id:string;name:string;club:string;expectedVersion:string;checkedAt:string;state:string;checks:{key:string;state:string;detail:string}[]}
 interface Enrollment {machine:string;name:string;club:string;id:string;token:string;serviceToken:string}
 const local=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
@@ -17,7 +17,7 @@ export function DeploymentPanel(props:PageProps){
  const generation=useRef(0),credentials=useRef<Enrollment[]>([]);
  useEffect(()=>()=>{generation.current++;credentials.current=[];},[]);
  const acceptance=useResource<Acceptance>(id?'/deployment/acceptance/'+encodeURIComponent(id):null,props);
- const allowed=location.protocol==='https:'||(local&&lab);
+ const allowed=!!remote.data?.networkOrigin||location.protocol==='https:'||(local&&lab);
  function clear(){if(results.length&&!window.confirm('Очистить выданные файлы? Токены больше нельзя будет получить из этой формы.'))return;generation.current++;credentials.current=[];setResults([]);}
  async function enroll(){if(!club.data?.name||club.data.conflict||!allowed||results.length)return;
   const rows=machines.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{const [machine,name]=x.split(';');return {machine:machine.trim(),name:(name||machine).trim(),club:club.data!.name};});
@@ -28,7 +28,7 @@ export function DeploymentPanel(props:PageProps){
  }
  function download(machine:string,role:'agent'|'service'){
   if(!allowed)return;const r=credentials.current.find(x=>x.machine===machine);if(!r)return;
-  const file={schema:1,role,machine:r.machine,server:location.origin,id:r.id,token:role==='agent'?r.token:r.serviceToken,allowInsecureLab:location.protocol!=='https:'&&lab};
+  const file={schema:1,role,machine:r.machine,server:remote.data?.networkOrigin||location.origin,tlsPin:remote.data?.tlsPin||null,id:r.id,token:role==='agent'?r.token:r.serviceToken,allowInsecureLab:!remote.data?.networkOrigin&&location.protocol!=='https:'&&lab};
   const url=URL.createObjectURL(new Blob([JSON.stringify(file,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=r.machine+'.'+role+'.enrollment.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  return <div className="settings-stack"><section className="panel"><div className="section-heading"><div><h2>Развёртывание F5</h2><p>Клуб: {club.data?.name||'не выбран'}</p></div><span className="muted">Автоматическое обновление состояния</span></div><Feedback error={club.error||remote.error||fleet.error||m.error} notice={m.notice}/>

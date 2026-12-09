@@ -6927,6 +6927,12 @@
                     },
                     "automaticReady": {
                       "type": "boolean"
+                    },
+                    "tlsPin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   }
                 }

@@ -5,16 +5,17 @@ import type {PageProps} from './TelemetryUi';
 import {useMutation,Feedback} from './AdminUi';
 interface Host {ip:string;hostname:string|null;nameSource:string;reachable:boolean;deviceType:string;ports:string[];checkedAt:string}
 interface Plan {id:string;ip:string;machine:string;club:string;channel:string;state:string;expiresAt:string;agentId?:string|null;detail?:string}
-interface Remote {ready:boolean;version:string;sshReady:boolean;sshTrusted:string[];updaterFingerprint?:string|null;clubPolicy?:{club:string;agentUser:string;sshAdmin:string}|null}
+interface Remote {ready:boolean;networkOrigin?:string|null;version:string;sshReady:boolean;sshTrusted:string[];updaterFingerprint?:string|null;clubPolicy?:{club:string;agentUser:string;sshAdmin:string}|null}
 interface Preflight {ip:string;hostname:string;checkedAt:string;winRm:string;ssh:string;wmi:string;smb:string;deviceType:string}
 interface Result {id:string;state:string;detail:string}
 interface Club {name:string|null;conflict:boolean}
 interface Operation {id:string;stage:string;status:string;percent:number|null}
-const secure=location.protocol==='https:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+const localAdmin=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
 export function RemoteDeploymentPanel(props:PageProps){
  const lan=useResource<{hosts:Host[];approvals:Plan[];enabled:boolean;state:string;lastCycle:string|null}>('/lan',props,2000),remote=useResource<Remote>('/deployment/remote',props,15000),m=useMutation(props),club=useResource<Club>('/server-club',props),operations=useResource<Operation[]>('/operations?limit=100',props,3000);
  const [selected,setSelected]=useState(''),[preflight,setPreflight]=useState<Preflight|null>(null),[policy,setPolicy]=useState(true),[updater,setUpdater]=useState(false),[agentUser,setAgentUser]=useState(''),[ip,setIp]=useState(()=>new URLSearchParams(location.hash.split('?')[1]||'').get('pc')||''),[transport,setTransport]=useState(''),[query,setQuery]=useState('');
  const user=useRef<HTMLInputElement>(null),password=useRef<HTMLInputElement>(null);
+ const secure=location.protocol==='https:'&&!localAdmin||localAdmin&&!!remote.data?.networkOrigin;
  const plans=lan.data?.approvals||[],plan=plans.find(p=>p.id===selected)||plans.find(p=>p.ip===ip&&['running','review'].includes(p.state)),host=lan.data?.hosts.find(h=>h.ip===(plan?.ip||ip)),r=remote.data;
  const candidates=(lan.data?.hosts||[]).filter(h=>h.reachable&&['windows-workstation','windows-candidate'].includes(h.deviceType)&&[h.ip,h.hostname||''].some(x=>x.toLowerCase().includes(query.toLowerCase())));
  const available=!!host?.reachable&&!!host.hostname&&['windows-workstation','windows-candidate'].includes(host.deviceType);
