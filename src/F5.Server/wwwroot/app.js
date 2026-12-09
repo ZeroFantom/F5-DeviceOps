@@ -670,7 +670,7 @@ function setAdminSession(data){
 function expireAdminSession(){if(!key)return;clearAdminUi();$('error').textContent='Сессия истекла. Войдите в аккаунт снова.';}
 async function restoreAdminSession(){
  const attempt=++authAttempt;$('connect').disabled=true;
- try{const r=await fetch('/api/v1/admin/session',{headers:{'X-F5-Session':'restore'},cache:'no-store'});if(attempt!==authAttempt||!r.ok)return;const data=await r.json();if(attempt!==authAttempt)return;setAdminSession(data);await refresh();}
+ try{const r=await fetch('/api/v1/admin/session',{headers:{'X-F5-Session':'restore'},cache:'no-store'});if(attempt!==authAttempt||r.status===204||!r.ok)return;const data=await r.json();if(attempt!==authAttempt)return;setAdminSession(data);await refresh();}
  catch(e){if(attempt===authAttempt&&key){clearAdminUi();$('error').textContent=e.message;}}
  finally{$('connect').disabled=false;}
 }

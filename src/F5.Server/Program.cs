@@ -122,7 +122,11 @@ app.Use(async (ctx, next) => {
     }
     if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e,diagnosticStore);}}
 });
-app.UseDefaultFiles(); app.UseStaticFiles();
+app.UseDefaultFiles(); app.UseStaticFiles(new StaticFileOptions{OnPrepareResponse=ctx=>{
+    var ext=Path.GetExtension(ctx.File.Name);
+    if(ext.Equals(".html",StringComparison.OrdinalIgnoreCase)||ext.Equals(".css",StringComparison.OrdinalIgnoreCase)||ext.Equals(".js",StringComparison.OrdinalIgnoreCase))
+        ctx.Context.Response.Headers.CacheControl="no-store";
+}});
 app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");

@@ -11,6 +11,9 @@ root=Path(__file__).resolve().parents[1]/'src/F5.Server/wwwroot'
 spec=json.loads((root/'openapi.json').read_text(encoding='utf-8'))
 class Quiet(SimpleHTTPRequestHandler):
     def log_message(self, *args): pass
+    def end_headers(self):
+        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        super().end_headers()
 server=ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,directory=str(root)))
 thread=Thread(target=server.serve_forever,daemon=True);thread.start()
 url=f'http://127.0.0.1:{server.server_port}'
@@ -19,6 +22,9 @@ try:
         browser=p.chromium.launch(headless=True)
         page=browser.new_page(viewport={'width':1440,'height':900})
         errors=[]
+        csp_errors=[]
+        page.expose_function('reportCsp',lambda message:csp_errors.append(message))
+        page.add_init_script("document.addEventListener('securitypolicyviolation',e=>window.reportCsp(e.violatedDirective+' '+e.blockedURI))")
         screenshot_dir=os.environ.get('F5_SCREENSHOT_DIR')
         def capture(name):
             if screenshot_dir:
@@ -45,7 +51,8 @@ try:
                 method=route.request.method
                 if method=='POST' and auth=='Bearer demo':session['active']=True
                 elif method=='DELETE' and auth=='Bearer f5-session:demo':session['active']=False;return route.fulfill(status=204)
-                elif method!='GET' or not session['active']:return route.fulfill(status=401)
+                elif method=='GET' and not session['active']:return route.fulfill(status=204)
+                elif method!='GET':return route.fulfill(status=401)
                 return route.fulfill(json={'token':'f5-session:demo','expiresAt':(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()})
             if auth!='Bearer f5-session:demo' or not session['active']:return route.fulfill(status=401)
             if k=='server-club' and route.request.method=='POST':
@@ -161,6 +168,8 @@ try:
 
         screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navStaff':'staffPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
         assert page.locator('#mainNav button').count()==len(screens)
+        assert page.locator('#mainNav').evaluate("el=>getComputedStyle(el).scrollbarWidth==='none' && getComputedStyle(el).overflowY==='auto'")
+        assert page.locator('#guestAiStatus').evaluate("el=>getComputedStyle(el).whiteSpace==='pre-line' && !el.hasAttribute('style')")
         assert page.locator('#mainNav button').evaluate_all("(nodes) => nodes.every(n => n.querySelectorAll('svg').length === 1 && getComputedStyle(n,'::before').content === 'none' && getComputedStyle(n,'::after').content === 'none' && n.getBoundingClientRect().height <= 40)")
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
@@ -464,6 +473,7 @@ try:
         page.locator('#login').wait_for()
         assert page.locator('#fleet').is_hidden()
         page.reload();page.locator('#connect').wait_for();assert not session['active']
+        assert not csp_errors,csp_errors
         assert not errors,errors
         staff=browser.new_page(viewport={'width':390,'height':844})
         staff_errors=[];staff.on('pageerror',lambda e:staff_errors.append(str(e)))
@@ -473,7 +483,7 @@ try:
             if route.request.url.endswith('/api/v1/auth/session') and method=='POST':
                 staff_session['role']='admin'
                 return route.fulfill(json={'token':'f5-session:staff','role':staff_session['role'],'name':'Сотрудник','expiresAt':(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()})
-            if k=='session' and method=='GET':return route.fulfill(status=401)
+            if k=='session' and method=='GET':return route.fulfill(status=204)
             if k=='session' and method=='DELETE':staff_session['role']=None;return route.fulfill(status=204)
             if route.request.headers.get('authorization')!='Bearer f5-session:staff' or not staff_session['role']:return route.fulfill(status=401)
             if k=='guest-tickets' and method=='GET':

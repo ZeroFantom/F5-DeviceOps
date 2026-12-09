@@ -42,7 +42,7 @@ body{background:radial-gradient(ellipse at 86% 0%,#241c34 0%,transparent 34%),va
 body{grid-template-columns:258px minmax(0,1fr)}
 aside{padding:23px 15px 14px;min-height:0;overflow:hidden;background:linear-gradient(180deg,#191e29,#141922 65%)}
 .brand{padding:0 10px 24px;flex-shrink:0}
-#mainNav{display:flex;flex-direction:column;gap:11px;overflow-y:auto;min-height:0;scrollbar-width:thin;padding:0 3px 8px}
+#mainNav{display:flex;flex-direction:column;gap:11px;overflow-y:auto;min-height:0;scrollbar-width:none;padding:0 3px 8px}
 .nav-group{display:grid;gap:2px}
 .nav-group h2{margin:0 8px 3px;color:#8591a5;font-size:10px;font-weight:650;letter-spacing:1px;text-transform:uppercase}
 #mainNav button{display:flex;align-items:center;gap:9px;padding:5px 8px;min-height:32px;border:1px solid transparent;border-radius:7px;text-align:left;min-width:0;color:#aab5c5;box-shadow:none}
@@ -156,7 +156,7 @@ table.table-card-view td[colspan]::before{display:none}
 .staff-account{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.staff-account input:not([type=checkbox]){min-width:120px;flex:1}.staff-account strong{min-width:100px}.staff-account label{display:flex;align-items:center;gap:6px}
 
 /* Navigation uses exactly one inline SVG; never revive legacy generated glyphs. */
-#mainNav button::before,#mainNav button::after{content:none;display:none}
+#mainNav button::before,#mainNav button::after,#mainNav button>span::before,#mainNav button>span::after,#mainNav button strong::before,#mainNav button strong::after{content:none!important;display:none!important}
 #mainNav button strong{font-size:13px;line-height:1.25}
 #mainNav button:focus-visible{outline:2px solid #b3a0ff;outline-offset:-2px}
 
@@ -214,3 +214,7 @@ textarea:focus-visible,input:focus-visible,select:focus-visible{outline:2px soli
 @media(max-width:600px){.deployment-filter,.deployment-flow,.field-grid,.scenario-upload,.analytics-filters,.analytics-feature .analytics-filters{grid-template-columns:minmax(0,1fr)}.deployment-filter .button-pair{grid-column:auto;flex-wrap:wrap}.button-pair>*{flex:1 1 100%}.analytics-grid{grid-template-columns:minmax(0,1fr)}.release-submit button,.form-actions button,.scenario-upload button{width:100%}.file-picker,.ops label.file-picker{grid-template-columns:34px minmax(0,1fr);padding:12px}.file-browse{grid-column:2;justify-self:start}.file-symbol{width:34px;height:34px}.release-selection button{width:100%}}
 /* Read-only deployment prerequisites. */
 .ssh-readiness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}.ssh-readiness>div{display:grid;gap:4px;padding:12px;border:1px solid var(--line);border-radius:9px;min-width:0;background:var(--panel)}.ssh-readiness strong{font-size:13px;color:var(--warn);overflow-wrap:anywhere}.ssh-readiness strong[data-ready="true"]{color:var(--green)}#bootstrapSshHint{font-size:12px;line-height:1.55;margin-bottom:8px}@media(max-width:600px){.ssh-readiness{grid-template-columns:minmax(0,1fr)}}
+
+/* Hide the sidebar track, not scrolling; keep keyboard and touch navigation usable. */
+#mainNav::-webkit-scrollbar{display:none;width:0;height:0}
+.multiline-status{white-space:pre-line}

@@ -20,7 +20,8 @@ internal sealed class AdminSessions(string adminKey,AdminAccounts? accounts=null
     }
     internal bool Authorize(HttpContext ctx,string bearer)=>bearer.StartsWith("f5-session:",StringComparison.Ordinal)?Find(ctx,bearer)!=null:KeyValid(bearer);
     internal IResult Restore(HttpContext ctx){
-        if(ctx.Request.Headers["X-F5-Session"].ToString()!="restore"||Find(ctx) is not {} s)return Results.Unauthorized();
+        if(ctx.Request.Headers["X-F5-Session"].ToString()!="restore"||!SameOrigin(ctx))return Results.Unauthorized();
+        if(Find(ctx) is not {} s)return Results.NoContent();
         return Results.Ok(new{token=s.Marker,expiresAt=s.ExpiresAt,accountId=s.AccountId,role="admin",name=s.AccountId==null?"Аварийный вход":accounts?.FindActive(s.AccountId)?.Name??"Администратор"});
     }
     internal IResult Login(HttpContext ctx,string bearer){
