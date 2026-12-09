@@ -25,7 +25,7 @@ def regular(path):
     return path.is_file() and not path.is_symlink() and not getattr(path, "is_junction", lambda: False)()
 
 
-def pe64(path):
+def installer_pe(path):
     with path.open("rb") as stream:
         if stream.read(2) != b"MZ":
             return False
@@ -37,7 +37,7 @@ def pe64(path):
         if not 64 <= offset <= path.stat().st_size - 6:
             return False
         stream.seek(offset)
-        return stream.read(6) == b"PE\x00\x00\x64\x86"
+        return stream.read(6) in (b"PE\x00\x00\x64\x86", b"PE\x00\x00\x4c\x01")
 
 
 def verify(dist, version):
@@ -54,7 +54,7 @@ def verify(dist, version):
         sha, name = match.groups()
         require(name in expected and name not in rows, "Unexpected or duplicate installer")
         path = dist / name
-        require(regular(path) and pe64(path), f"Invalid x64 PE: {name}")
+        require(regular(path) and installer_pe(path), f"Invalid Windows installer PE: {name}")
         require(digest(path) == sha.lower(), f"Checksum mismatch: {name}")
         rows[name] = {"name": name, "bytes": path.stat().st_size, "sha256": sha.lower()}
     require(set(rows) == expected, "Incomplete manifest")
@@ -70,6 +70,8 @@ def self_test():
         pe = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\x00\x00\x64\x86"
         for name in names:
             (dist / name).write_bytes(pe)
+        # Inno Setup can use an x86 stub while carrying x64 application binaries.
+        (dist / names[2]).write_bytes(pe[:-2] + b"\x4c\x01")
         manifest = dist / "SHA256SUMS.txt"
         valid = "".join(f"{digest(dist / name)}  {name}\n" for name in names)
         manifest.write_text(valid, encoding="ascii")
@@ -93,7 +95,7 @@ def self_test():
         (dist / names[0]).write_bytes(pe)
         (dist / names[1]).unlink()
         rejected()
-    print("PASS: exact three-package inventory, x64 headers and checksum failures")
+    print("PASS: exact three-package inventory, Windows PE headers and checksum failures")
 
 
 def main():
