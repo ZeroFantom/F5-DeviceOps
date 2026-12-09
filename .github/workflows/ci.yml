@@ -262,6 +262,18 @@ jobs:
             ${{ runner.temp }}/f5-kit-*/**/*.log
             ${{ runner.temp }}/f5-rc4-migration-*/**/*.log
           if-no-files-found: ignore
+      - name: Verify exact installer inventory and record pilot provenance
+        shell: pwsh
+        run: |
+          python tests/pilot_artifact.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Pilot artifact verifier self-test failed' }
+          python tests/pilot_artifact.py --dist dist --output pilot-provenance.json
+          if ($LASTEXITCODE -ne 0) { throw 'Pilot artifact verification failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F5-pilot-provenance
+          path: pilot-provenance.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: F5-DeviceOps-win-x64
