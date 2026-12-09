@@ -1,9 +1,12 @@
+import {checkResponse} from './openapi_response.mjs';
 import assert from 'node:assert/strict';
 const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275',key=process.env.F5_ADMIN_KEY;
 if(!key)throw Error('Missing CI administrator key');
 async function call(path,method='GET',body,status=200,token=key){
  const r=await fetch(base+'/api/v1/admin/'+path,{method,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
- assert.equal(r.status,status,path);const t=await r.text();return t?JSON.parse(t):null;
+ assert.equal(r.status,status,path);const t=await r.text(), value=t?JSON.parse(t):null;
+ if(status===200&&['server-club','station-groups','website-rules','website-rules/status'].includes(path))checkResponse(method.toLowerCase(),'/api/v1/admin/'+path,value);
+ return value;
 }
 assert.equal((await call('server-club')).name,null);
 await call('network-setup','GET',undefined,401,'invalid');

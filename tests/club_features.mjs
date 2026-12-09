@@ -1,3 +1,4 @@
+import {checkResponse} from './openapi_response.mjs';
 // Real isolated HTTP/SQLite integration: no real router, PC, browser policy or external network.
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -23,7 +24,9 @@ async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==
 async function call(path,method='GET',auth=key,body,expected=200){
     const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
     const raw=await res.text();assert.equal(res.status,expected,method+' '+path+' '+raw.slice(0,500));
-    return raw&&res.headers.get('content-type')?.includes('json')?JSON.parse(raw):null;
+    const value=raw&&res.headers.get('content-type')?.includes('json')?JSON.parse(raw):null;
+    if(expected===200&&['admin/server-club','admin/station-groups','admin/website-rules','admin/website-rules/status'].includes(path))checkResponse(method.toLowerCase(),'/api/v1/'+path,value);
+    return value;
 }
 try{
     await start();

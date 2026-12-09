@@ -3487,16 +3487,17 @@
         "summary": "Именованные группы зарегистрированных ПК",
         "responses": {
           "200": {
-            "description": "Успешно"
-          },
-          "400": {
-            "description": "Неверный запрос"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationGroupState"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Требуется ключ администратора"
-          },
-          "409": {
-            "description": "Конфликт ревизии"
+            "description": "Требуется авторизация администратора"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3512,16 +3513,30 @@
         "summary": "Сохранить состав групп с проверкой ревизии и клуба",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationGroupState"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Неверный запрос"
+            "description": "Неверные данные или отсутствует подтверждение"
           },
           "401": {
-            "description": "Требуется ключ администратора"
+            "description": "Требуется авторизация администратора"
           },
           "409": {
-            "description": "Конфликт ревизии"
+            "description": "Конфликт клуба или устаревшая ревизия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3537,54 +3552,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "confirm",
-                  "revision",
-                  "groups"
-                ],
-                "properties": {
-                  "confirm": {
-                    "type": "boolean"
-                  },
-                  "revision": {
-                    "type": "integer"
-                  },
-                  "groups": {
-                    "type": "array",
-                    "maxItems": 200,
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "id",
-                        "name",
-                        "club",
-                        "agentIds"
-                      ],
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string",
-                          "maxLength": 60
-                        },
-                        "club": {
-                          "type": "string",
-                          "maxLength": 80
-                        },
-                        "agentIds": {
-                          "type": "array",
-                          "minItems": 1,
-                          "maxItems": 100,
-                          "items": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
+                "$ref": "#/components/schemas/StationGroupUpdate"
               }
             }
           }
@@ -3596,13 +3564,17 @@
         "summary": "Текущий клуб сервера и конфликт старых регистраций",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubIdentity"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Требуется ключ администратора"
-          },
-          "409": {
-            "description": "Конфликт клуба"
+            "description": "Требуется авторизация администратора"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3618,13 +3590,30 @@
         "summary": "Однократно закрепить сервер за клубом",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubIdentity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные или отсутствует подтверждение"
           },
           "401": {
-            "description": "Требуется ключ администратора"
+            "description": "Требуется авторизация администратора"
           },
           "409": {
-            "description": "Конфликт клуба"
+            "description": "Конфликт клуба или устаревшая ревизия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3640,20 +3629,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "name",
-                  "confirm"
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "maxLength": 80
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                }
+                "$ref": "#/components/schemas/ServerClubRequest"
               }
             }
           }
@@ -3758,7 +3734,17 @@
         "summary": "Категории доменов и назначения",
         "responses": {
           "200": {
-            "description": "Правила"
+            "description": "Правила",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebsiteState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3774,13 +3760,30 @@
         "summary": "Сохранить категории с подтверждением и ревизией",
         "responses": {
           "200": {
-            "description": "Сохранено"
+            "description": "Сохранено",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebsiteState"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Ошибка данных"
+            "description": "Неверные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
           },
           "409": {
-            "description": "Конфликт ревизии"
+            "description": "Конфликт клуба или устаревшая ревизия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -3790,7 +3793,17 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebsiteUpdate"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/admin/website-rules/status": {
@@ -3798,7 +3811,20 @@
         "summary": "Подтверждение применения политик на ПК",
         "responses": {
           "200": {
-            "description": "Состояние"
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WebsiteStationStatus"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -13628,6 +13654,259 @@
           "stationId",
           "evaluatedAt",
           "recommendations"
+        ]
+      },
+      "ClubIdentity": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "existingClubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conflict": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "existingClubs",
+          "conflict"
+        ]
+      },
+      "ServerClubRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "confirm"
+        ]
+      },
+      "StationGroup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "club": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "agentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "tariffZone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "premium",
+                  "vip",
+                  "elite"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "club",
+          "agentIds"
+        ]
+      },
+      "StationGroupState": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationGroup"
+            },
+            "maxItems": 200
+          }
+        },
+        "required": [
+          "revision",
+          "groups"
+        ]
+      },
+      "StationGroupUpdate": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationGroup"
+            },
+            "maxItems": 200
+          }
+        },
+        "required": [
+          "confirm",
+          "revision",
+          "groups"
+        ]
+      },
+      "WebsiteCategory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "agentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "maxItems": 1000
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "domains",
+          "enabled",
+          "agentIds"
+        ]
+      },
+      "WebsiteState": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebsiteCategory"
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "revision",
+          "categories"
+        ]
+      },
+      "WebsiteUpdate": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebsiteCategory"
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "confirm",
+          "revision",
+          "categories"
+        ]
+      },
+      "WebsiteStationStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "applied",
+              "conflict",
+              "failed"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "revision"
         ]
       }
     }

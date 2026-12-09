@@ -38,3 +38,8 @@ export function checkResponse(method,path,value,status=200){
 }
 // A deliberately wrong fixture must be rejected.
 assert.throws(()=>checkSchema({history:'not array'},spec.components.schemas.HardwareView));
+
+// Contract regression fixtures: unknown tariff/state and missing required revision.
+assert.throws(()=>checkSchema({name:null,existingClubs:[]},spec.components.schemas.ClubIdentity));
+assert.throws(()=>checkSchema({revision:0,groups:[{id:'a'.repeat(32),name:'A',club:'B',agentIds:['b'.repeat(32)],tariffZone:'unknown'}]},spec.components.schemas.StationGroupState));
+assert.throws(()=>checkSchema({id:'a'.repeat(32),name:'PC',state:'unknown',revision:0},spec.components.schemas.WebsiteStationStatus));
