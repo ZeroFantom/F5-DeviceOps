@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/deployment/remote':{'ready':False,'version':'1.1.0','sshReady':False,'sshTrusted':[]},
                 'admin/storage/defaults':{'root':nasroot,'user':'fixture','serverPasswordAvailable':True},
                 'admin/storage/discovery':{'address':'192.168.9.252','candidates':[]},
-                'admin/storage/files':{'path':'','entries':[],'truncated':False},
+                'admin/storage/files':{'path':'','entries':[{'name':'example.txt','directory':False,'bytes':12,'modified':now}],'truncated':False},
                 'admin/assets':{'packages':0,'bytes':0,'quota':1073741824,'ttlHours':24,'scenarios':0,'nasWrites':0,'nasRestores':0,'nasFailures':0},
                 'admin/scenarios':[],
                 'admin/guest-scenarios':catalog,
@@ -114,6 +114,11 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
                 if path == 'admin/telegram/bot-fixture/diagnose' and method == 'POST':
                     return route.fulfill(json={'at':now,'steps':[{'key':'getMe','state':'ok','detail':'Токен действителен'},{'key':'webhook','state':'error','detail':'Активен webhook'}]})
+                if path == 'admin/storage/file-action' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'path':'example.txt','action':'rename','destination':'renamed.txt','expectedModified':now,'directory':False,'confirmed':True},payload
+                    fixtures['admin/storage/files']['entries'][0]['name']='renamed.txt'
+                    return route.fulfill(status=204)
                 if path == 'admin/storage/default' and method == 'POST':
                     state['saved'] = True
                     return route.fulfill(status=204)
@@ -201,6 +206,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Найден локальный IP: 192.168.9.252. TCP 445 доступен.').wait_for()
             page.get_by_role('button',name='Использовать серверный пароль').click()
             page.get_by_role('heading',name='Файлы NAS').wait_for()
+            page.get_by_role('button',name='Переименовать example.txt',exact=True).click()
+            page.get_by_label('Новое имя',exact=True).fill('renamed.txt')
+            page.get_by_role('button',name='Переименовать',exact=True).click()
+            page.get_by_role('button',name='Удалить renamed.txt',exact=True).wait_for()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
             # Visit all authenticated routes without requiring real hardware.

@@ -1832,6 +1832,82 @@
         ]
       }
     },
+    "/api/v1/admin/storage/file-action": {
+      "post": {
+        "summary": "Управление файлом или пустой папкой SMB",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Действие завершено"
+          },
+          "400": {
+            "description": "Недопустимый путь, операция или устаревшие сведения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Переименование, перемещение, копирование файлов до 2 ГиБ и удаление файлов/пустых папок. Только относительные пути в настроенном ресурсе, без перезаписи или рекурсивного удаления. Служебный каталог F5 защищён. Требуется подтверждение и актуальная дата изменения.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "action",
+                  "expectedModified",
+                  "directory",
+                  "confirmed"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "rename",
+                      "move",
+                      "copy",
+                      "delete"
+                    ]
+                  },
+                  "destination": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "expectedModified": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "directory": {
+                    "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/storage/folder": {
       "post": {
         "summary": "Создание папки",
