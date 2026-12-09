@@ -153,7 +153,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Нет компьютеров по текущему фильтру.').wait_for()
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('')
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
-            page.get_by_role('checkbox',name=re.compile('LAB-01')).check()
+            page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
+            assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
+            assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1
@@ -179,6 +181,11 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/agents']=[station]+[{**station,'id':f'{n:032x}','name':f'LAB-{n:02d}','online':False,'serviceOnline':True} for n in range(2,14)]
             page.get_by_role('button',name='Обновить',exact=True).first.click()
             pager=page.get_by_role('group',name='Страницы парка ПК')
+            pager.get_by_text('1–12 из 13',exact=True).wait_for()
+            page.get_by_role('button',name=re.compile('^Только Service')).click()
+            page.get_by_text('Показано 12 из 13',exact=False).wait_for()
+            assert page.locator('.fleet-tile[data-connection="service"]').count()==12
+            page.get_by_role('button',name=re.compile('^Все станции')).click()
             pager.get_by_text('1–12 из 13',exact=True).wait_for()
             pager.get_by_role('button',name='Следующая страница').click()
             page.get_by_role('button',name=re.compile('^LAB-13')).wait_for()
