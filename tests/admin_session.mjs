@@ -14,6 +14,7 @@ await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
 await req('/diagnostics/workers','GET',{},401);
 const diagnostics=await req('/diagnostics/workers','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
 checkResponse('get','/api/v1/admin/events',await (await req('/events?limit=1','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200)).json());
+checkResponse('get','/api/v1/admin/releases',await (await req('/releases','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200)).json());
 const workers=await diagnostics.json();checkResponse('get','/api/v1/admin/diagnostics/workers',workers);
 assert.equal(workers.length,7);assert.equal(new Set(workers.map(x=>x.name)).size,7);
 assert(workers.every(x=>['registered','running','failed','stopped'].includes(x.state)&&Number.isSafeInteger(x.failureCount)));

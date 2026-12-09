@@ -855,16 +855,17 @@
         "summary": "Каталог релизов и состояния",
         "responses": {
           "200": {
-            "description": "OK"
-          },
-          "204": {
-            "description": "No content"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseCatalog"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized"
-          },
-          "409": {
-            "description": "Conflict"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -875,18 +876,19 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Каталог наличия файлов и состояния назначений; наличие пакета не подтверждает криптографическую подпись."
       }
     },
     "/api/v1/admin/releases/assign": {
       "post": {
         "summary": "Назначение релиза выбранным ПК",
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
-            "description": "No content"
+            "description": "Назначение записано; тело отсутствует. Установка ещё не подтверждена."
+          },
+          "400": {
+            "description": "Некорректная версия, список станций или неизвестная станция"
           },
           "401": {
             "description": "Unauthorized"
@@ -904,22 +906,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "version": {
-                    "type": "string"
-                  },
-                  "agentIds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "required": [
-                  "version",
-                  "agentIds"
-                ]
+                "$ref": "#/components/schemas/ReleaseAssignment"
               }
             }
           }
@@ -935,17 +922,14 @@
       "delete": {
         "summary": "Отмена назначения до установки",
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
-            "description": "No content"
+            "description": "Назначение удалено; тело отсутствует"
           },
           "401": {
             "description": "Unauthorized"
           },
           "409": {
-            "description": "Conflict"
+            "description": "Назначение отсутствует или уже применяется"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -973,16 +957,20 @@
         "summary": "Получение назначенного релиза",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleasePoll"
+                }
+              }
+            }
           },
           "204": {
-            "description": "No content"
+            "description": "Нет активного назначения; тело отсутствует"
           },
           "401": {
             "description": "Unauthorized"
-          },
-          "409": {
-            "description": "Conflict"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -997,6 +985,11 @@
               "type": "string"
             }
           }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
         ]
       }
     },
@@ -1005,16 +998,35 @@
         "summary": "Получение подписанного файла релиза",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "Файл активного назначения",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
-          "204": {
-            "description": "No content"
+          "206": {
+            "description": "Частичный ответ на Range",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "401": {
             "description": "Unauthorized"
           },
-          "409": {
-            "description": "Conflict"
+          "404": {
+            "description": "Нет соответствующего активного назначения или файла"
+          },
+          "416": {
+            "description": "Недопустимый диапазон"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -1042,8 +1054,18 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "manifest.json",
+                "manifest.sig",
+                "bundle.zip"
+              ]
             }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
           }
         ]
       }
@@ -1052,17 +1074,14 @@
       "post": {
         "summary": "Отчёт Updater",
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
-            "description": "No content"
+            "description": "Отчёт принят; тело отсутствует"
           },
           "401": {
             "description": "Unauthorized"
           },
           "409": {
-            "description": "Conflict"
+            "description": "Неизвестное назначение, недопустимый переход, отчёт или занятый ПК"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -1083,27 +1102,16 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "version": {
-                    "type": "string"
-                  },
-                  "state": {
-                    "type": "string"
-                  },
-                  "detail": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "version",
-                  "state",
-                  "detail"
-                ]
+                "$ref": "#/components/schemas/ReleaseReport"
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/admin/agents/{id}/hardware/component-baseline": {
@@ -15483,6 +15491,145 @@
         },
         "required": [
           "address"
+        ]
+      },
+      "ReleaseTarget": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "waiting",
+              "downloading",
+              "applying",
+              "completed",
+              "failed",
+              "rolled-back"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state",
+          "detail",
+          "updated"
+        ]
+      },
+      "ReleaseCatalog": {
+        "type": "object",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseTarget"
+            }
+          }
+        },
+        "required": [
+          "versions",
+          "targets"
+        ]
+      },
+      "ReleaseAssignment": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+          },
+          "agentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "version",
+          "agentIds"
+        ]
+      },
+      "ReleasePoll": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "waiting",
+              "downloading",
+              "applying"
+            ]
+          },
+          "busy": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "state",
+          "busy"
+        ]
+      },
+      "ReleaseReport": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "downloading",
+              "applying",
+              "completed",
+              "failed",
+              "rolled-back"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "version",
+          "state",
+          "detail"
         ]
       }
     }

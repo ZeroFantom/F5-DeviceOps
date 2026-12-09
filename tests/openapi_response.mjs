@@ -56,3 +56,6 @@ assert.throws(()=>checkSchema({requestId:'a'.repeat(32),pid:123},spec.components
 
 assert.throws(()=>checkSchema({events:[]},spec.components.schemas.EventBatch));
 assert.throws(()=>checkSchema({id:'a'.repeat(32),at:'2026-01-01T00:00:00Z',code:'arbitrary'},spec.components.schemas.ClientEvent));
+
+assert.throws(()=>checkSchema({version:'1.1.0',state:'queued',detail:''},spec.components.schemas.ReleaseReport));
+assert.throws(()=>checkSchema({version:'../invalid',agentIds:['a'.repeat(32)]},spec.components.schemas.ReleaseAssignment));
