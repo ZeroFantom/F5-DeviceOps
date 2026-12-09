@@ -1,3 +1,4 @@
+import {stationFromHash} from './StationWorkspace';
 import {useEffect,useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
 import {useResource,Metrics,Rank,Trend,number,date} from './TelemetryUi';
@@ -8,7 +9,7 @@ interface Traffic {id:string;name:string;fresh:boolean;latest:{at:string;observe
 interface Limit {available:boolean;state:string;mbps:number|null;target:string|null;detail:string}
 const speed=(n:number|null|undefined)=>number(n,' Мбит/с');
 export function TrafficPanel(props:PageProps){
- const fleet=useResource<Traffic[]>('/network-traffic',props,10000),[id,setId]=useState(''),[rate,setRate]=useState(100),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const fleet=useResource<Traffic[]>('/network-traffic',props,10000),[id,setId]=useState(stationFromHash),[rate,setRate]=useState(100),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const rows=fleet.data||[];
  useEffect(()=>{if(fleet.data&&!fleet.data.some(x=>x.id===id))setId(fleet.data[0]?.id||'');},[fleet.data,id]);
  const path=id?'/network-traffic/'+encodeURIComponent(id):null;

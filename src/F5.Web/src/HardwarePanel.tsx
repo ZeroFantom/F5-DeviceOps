@@ -1,3 +1,4 @@
+import {stationFromHash} from './StationWorkspace';
 import {useEffect,useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
 import {useResource,StationSelect,Metrics,Trend,number,bytes,date} from './TelemetryUi';
@@ -10,7 +11,7 @@ interface Model {class:string;name:string}
 interface Hardware {latest:{at:string;sample:Sample}|null;history:Point[];health?:{score:number|null;coverage:number;state:string;factors:{key:string;label:string;score:number|null;coverage:number;detail:string}[]};inventory?:{at:string|null;online:boolean;error:string|null;devices:{class:string;name:string;status?:string}[];displays:{name:string;width:number;height:number;hertz:number|null;primary:boolean}[]};peripheralBaseline?:{state:string;expected:Model[];missing:Model[];added:Model[]};componentBaseline?:{state:string;categories:{key:string;state:string;expected:string[];current:string[]}[]};equipmentHistory?:{at:string;scope:string;kind:string;details:string[]}[]}
 const maximum=(values:(number|null)[])=>{const n=values.filter((x):x is number=>x!=null&&Number.isFinite(x));return n.length?Math.max(...n):null;};
 export function HardwarePanel(props:PageProps){
- const fleet=useResource<Station[]>('/agents',props,15000),[id,setId]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const fleet=useResource<Station[]>('/agents',props,15000),[id,setId]=useState(stationFromHash),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const stations=fleet.data||[];
  useEffect(()=>{if(fleet.data&&!fleet.data.some(x=>x.id===id))setId(fleet.data[0]?.id||'');},[fleet.data,id]);
  const detail=useResource<Hardware>(id?'/agents/'+encodeURIComponent(id)+'/hardware':null,props,15000),d=detail.data,s=d?.latest?.sample,h=d?.health,inv=d?.inventory;
