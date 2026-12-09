@@ -53,3 +53,6 @@ assert.throws(()=>checkSchema({state:'queued',summary:'wrong'},spec.components.s
 assert.throws(()=>checkSchema({at:'2026-01-01T00:00:00Z',state:'invalid'},spec.components.schemas.AiRuntime));
 assert.throws(()=>checkSchema({key:'unknown',state:'observed'},spec.components.schemas.RgbProcess));
 assert.throws(()=>checkSchema({requestId:'a'.repeat(32),pid:123},spec.components.schemas.ProcessClose));
+
+assert.throws(()=>checkSchema({events:[]},spec.components.schemas.EventBatch));
+assert.throws(()=>checkSchema({id:'a'.repeat(32),at:'2026-01-01T00:00:00Z',code:'arbitrary'},spec.components.schemas.ClientEvent));

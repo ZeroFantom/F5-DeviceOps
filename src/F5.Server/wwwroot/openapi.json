@@ -1939,10 +1939,18 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
-          },
-          "204": {
-            "description": "Принято"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EventRow"
+                  },
+                  "maxItems": 2000
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется авторизация"
@@ -1973,17 +1981,37 @@
               "maximum": 2000,
               "default": 200
             }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "OK"
-          },
-          "204": {
-            "description": "Принято"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EventRow"
+                  },
+                  "maxItems": 2000
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Станция не зарегистрирована"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -2000,17 +2028,43 @@
       "post": {
         "summary": "Пакет событий агента",
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
-            "description": "Принято"
+            "description": "Пакет принят; тело отсутствует. Повтор событий с теми же ID не создаёт дубликатов."
+          },
+          "400": {
+            "description": "Пакет не соответствует ограничениям или превышена частота отправки"
           },
           "401": {
             "description": "Требуется авторизация"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventBatch"
+              }
+            }
           }
         }
       }
@@ -2019,17 +2073,43 @@
       "post": {
         "summary": "Пакет событий службы",
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
-            "description": "Принято"
+            "description": "Пакет принят; тело отсутствует. Повтор событий с теми же ID не создаёт дубликатов."
+          },
+          "400": {
+            "description": "Пакет не соответствует ограничениям или превышена частота отправки"
           },
           "401": {
             "description": "Требуется авторизация"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventBatch"
+              }
+            }
           }
         }
       }
@@ -2272,16 +2352,26 @@
         ],
         "responses": {
           "204": {
-            "description": "Принято"
+            "description": "Пакет принят; тело отсутствует. Повтор событий с теми же ID не создаёт дубликатов."
           },
           "400": {
-            "description": "Некорректный источник или пакет"
+            "description": "Пакет не соответствует ограничениям или превышена частота отправки"
           },
           "401": {
             "description": "Требуется токен службы"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComponentEventBatch"
+              }
+            }
           }
         }
       }
@@ -2930,7 +3020,19 @@
         },
         "responses": {
           "200": {
-            "description": "Статус постановки задания"
+            "description": "Статус постановки задания",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BatchJobStatus"
+                  },
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              }
+            }
           },
           "400": {
             "description": "Некорректная команда"
@@ -2941,7 +3043,12 @@
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/admin/agents/admin-pin": {
@@ -6150,7 +6257,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EventRow"
+                  },
+                  "maxItems": 100
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется подходящая авторизация"
@@ -6627,7 +6745,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Адрес управления или null"
+            "description": "Адрес управления или null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagementAddress"
+                }
+              }
+            }
           },
           "401": {
             "description": "Неверный токен службы"
@@ -15151,6 +15276,213 @@
           "bootHealthReady",
           "gameNetworkReady",
           "browserRollbackReady"
+        ]
+      },
+      "ClientEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "started",
+              "connected",
+              "disconnected",
+              "job-started",
+              "job-completed",
+              "job-failed",
+              "job-declined",
+              "inventory-failed",
+              "inventory-completed",
+              "hardware-failed",
+              "software-failed",
+              "software-completed",
+              "device-tests-opened",
+              "device-tests-error",
+              "process-close-request",
+              "events-dropped",
+              "device-tests-defect",
+              "device-tests-passed",
+              "local-source-opened",
+              "local-rgb-applied",
+              "local-rgb-failed",
+              "ipc-timeout",
+              "ipc-invalid-frame",
+              "ipc-truncated-frame",
+              "ipc-upstream-failed",
+              "ipc-io-failed",
+              "ipc-unexpected-failure",
+              "journal-invalid-records",
+              "journal-read-failed",
+              "journal-write-failed",
+              "journal-delivery-rejected",
+              "journal-delivery-failed",
+              "component-spool-invalid",
+              "component-spool-read-failed",
+              "component-spool-delivery-rejected",
+              "component-spool-delivery-failed",
+              "component-spool-cleanup-failed",
+              "network-monitor-failed",
+              "result-delivery-failed",
+              "desktop-operation-failed",
+              "realtime-unavailable",
+              "realtime-wake-failed"
+            ]
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "code"
+        ]
+      },
+      "EventBatch": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientEvent"
+            },
+            "minItems": 1,
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "events"
+        ]
+      },
+      "ComponentEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "code": {
+            "type": "string",
+            "description": "Фиксированный код соответствующего Worker или Updater; проверяется ComponentEventSpool.CodeValid."
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "code"
+        ]
+      },
+      "ComponentEventBatch": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComponentEvent"
+            },
+            "minItems": 1,
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "events"
+        ]
+      },
+      "EventRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "server",
+              "agent",
+              "service",
+              "worker",
+              "updater"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "source",
+          "code",
+          "received"
+        ]
+      },
+      "ManagementAddress": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "address"
         ]
       }
     }

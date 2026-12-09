@@ -17,6 +17,17 @@ const pc=await call('admin/agents','POST',key,{name:'FIXES-MOCK-'+Date.now(),clu
 const a='agent/'+pc.id,s='service/'+pc.id;
 const batch=(kind,extra={})=>({agentIds:[pc.id],kind,...extra});
 try{
+ const event={id:'a'.repeat(32),at:new Date().toISOString(),code:'realtime-unavailable'};
+ await call(s+'/events','POST',pc.token,{events:[event]},401);
+ await call(s+'/events','POST',pc.serviceToken,{events:[]},400);
+ await call(s+'/events','POST',pc.serviceToken,{events:[event]},204);
+ const rows=await call('admin/agents/'+pc.id+'/events');
+ checkResponse('get','/api/v1/admin/agents/{id}/events',rows);
+ assert(rows.some(e=>e.id===event.id&&e.source==='service'&&e.code===event.code));
+ await call(s+'/management-address','GET',pc.token,undefined,401);
+ const address=await call(s+'/management-address','GET',pc.serviceToken);
+ checkResponse('get','/api/v1/service/{id}/management-address',address);
+ assert.equal(address.address,null);
  const snapshot={machine:'FIXES-MOCK',os:'Windows fixture',devices:[{class:'Mouse',name:'Test mouse',status:'OK'}],agentVersion:'0.3.1',maintenanceAllowed:true,elevated:false};
  await call(a+'/heartbeat','POST',pc.token,{snapshot});
  const job=await call('admin/agents/'+pc.id+'/jobs/device-test','POST');

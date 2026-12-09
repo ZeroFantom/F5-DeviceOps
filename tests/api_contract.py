@@ -113,3 +113,9 @@ for method, path in reviewed:
             assert "content" not in op["responses"][code], (method,path,code)
 print("Reviewed typed operations:", len(reviewed))
 print("Named schemas:", len(spec["components"]["schemas"]))
+
+# Events are acknowledged without a payload, never a JSON HTTP 200.
+for route in ['/api/v1/agent/{id}/events','/api/v1/service/{id}/events','/api/v1/service/{id}/component-events/{source}']:
+    op = documented[('post', route)]
+    assert '200' not in op['responses'] and 'content' not in op['responses']['204']
+    assert op['requestBody']['content']['application/json']['schema'] and op['security']
