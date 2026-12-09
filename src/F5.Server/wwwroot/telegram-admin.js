@@ -67,7 +67,7 @@ function closeAccounts(){closeReset();node('tgMyProfile').hidden=true;node('tgMy
 node('tgAccountManage').onclick=()=>{node('tgAccountPanel').hidden=false;node('tgAccountNotice').textContent='';loadAccounts();loadProfile();};
 node('tgAccountClose').onclick=closeAccounts;
 node('tgAccountCreate').onclick=async()=>{const name=node('tgAccountName').value.trim(),login=node('tgAccountLogin').value.trim(),password=node('tgAccountPassword').value;node('tgAccountPassword').value='';node('tgAccountCreate').disabled=true;try{await api('/accounts','POST',{name,login,password});node('tgAccountName').value='';node('tgAccountLogin').value='';node('tgAccountNotice').textContent='Аккаунт создан.';await loadAccounts();}catch(e){node('tgAccountNotice').textContent=e.message;}finally{node('tgAccountCreate').disabled=false;}};
-function clearTelegramAdmin(){closeAccounts();closeEmployees();closeHealth();closeEquipment();closeGuest();node('tgToken').value='';node('tgUsers').value='';node('tgList').replaceChildren();node('tgClub').value='';node('tgUrl').value=''}
+function clearTelegramAdmin(){closeAccounts();closeEmployees();closeHealth();closeEquipment();closeGuest();node('tgToken').value='';node('tgUsers').value='';node('tgList').replaceChildren();node('tgClub').value=''}
 node('logout').addEventListener('click',clearTelegramAdmin);
 document.addEventListener('f5-admin-session-ended',clearTelegramAdmin);
 })();
