@@ -14,7 +14,7 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
     static bool HostValid(string? host)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&Regex.IsMatch(host,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}(?:\.[A-Za-z0-9-]+)*\z");
     internal void Map(RouteGroupBuilder admin)=>admin.MapPost("/deployment/preflight",(HttpContext ctx,PreflightRequest r)=>Check(ctx,r));
     async Task<IResult> Check(HttpContext ctx,PreflightRequest r){
-        if(!ctx.Request.IsHttps||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
+        if(!AdminSessions.SameOrigin(ctx)||(!ctx.Request.IsHttps&&!(bootstrap.NetworkOrigin!=null&&ctx.Connection.RemoteIpAddress is {} local&&IPAddress.IsLoopback(local)))||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
         if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Проверка Windows-каналов доступна на Windows-сервере."});
         var host=await discovery.RefreshHost(r.Ip,"SSH",ctx.RequestAborted);
         if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен свежий результат обнаружения с тем же DNS-именем."});

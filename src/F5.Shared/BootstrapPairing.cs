@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace F5.Shared;
 // A server-issued batch authorization is carried in the downloaded Updater bundle.
 // It is not a user-entered pairing code and is never placed in a URL.
-public record BootstrapBundle(string Server,string Ticket,DateTimeOffset ExpiresAt,string Version);
+public record BootstrapBundle(string Server,string Ticket,DateTimeOffset ExpiresAt,string Version,string? TlsPin=null);
 public record BootstrapAutoRequest(string Ticket,string Nonce,string Machine,string Version,string AgentUser);
 public record BootstrapAutoGrant(string Server,string Machine,string Id,string ServiceToken,string AgentToken,string AgentUser,string? ReleasePublicKey);
 public record BootstrapHello(string Id,string Machine,string Version);

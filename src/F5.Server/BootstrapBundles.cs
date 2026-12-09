@@ -5,7 +5,7 @@ using System.Text.Json;
 using F5.Shared;
 
 /// <summary>Zero-touch first installation authorized by an admin-issued, short-lived club bundle.</summary>
-internal sealed class BootstrapBundles(Store store,Uri? origin){
+internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=null){
     const int Limit=100;
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     readonly object gate=new();
@@ -39,7 +39,7 @@ internal sealed class BootstrapBundles(Store store,Uri? origin){
             using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,true)){
                 AddUpdater(zip);
                 using var config=zip.CreateEntry("updater/F5-enrollment.json").Open();
-                JsonSerializer.Serialize(config,new BootstrapBundle(origin.AbsoluteUri,secret,expires,ReleaseVersion.Current),Json);
+                JsonSerializer.Serialize(config,new BootstrapBundle(origin.AbsoluteUri,secret,expires,ReleaseVersion.Current,tlsPin),Json);
             }
             stream.Position=0;var result=Results.File(stream,"application/zip","F5-Club-Updater.zip");stream=null;return result;
         }catch{if(hash!=null)lock(gate)tickets.Remove(hash);throw;}
