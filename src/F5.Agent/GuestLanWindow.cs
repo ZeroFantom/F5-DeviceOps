@@ -29,7 +29,12 @@ internal sealed class GuestLanWindow : Window {
     readonly TextBox dotaLobby=new(){Text="Матч F5",MaxLength=48};readonly CheckBox dotaBots=new(){Content="Заполнить свободные места ботами"};
     GuestLanRoomView[] allRooms=[],roomRows=[];GuestLanInvitation[] inviteRows=[];GuestLanPeer[] peerRows=[];
     readonly Dictionary<string,CheckBox> peerChecks=new(StringComparer.Ordinal);
-    readonly StackPanel peerList=new(){Spacing=7};
+    readonly WrapPanel peerList=new();
+    readonly StackPanel outgoingPanel=new(){Spacing=6};
+    readonly Dictionary<string,Border> peerCards=new(StringComparer.Ordinal);
+    GuestLanInviteStatus[] outgoing=[];
+    Button launchButton=null!;
+    string? joinedGame;
     readonly TextBlock connection=Label("Подключаемся к клубу…"),counts=Label("Комнаты · —"),ownRoom=Label("Нет опубликованной комнаты"),selectedCount=Label("Выбрано: 0");
     readonly DispatcherTimer refreshTimer=new(){Interval=TimeSpan.FromSeconds(4)};
     readonly TextBox peerSearch=new(){Watermark="Найти компьютер",MaxLength=80};
@@ -69,7 +74,7 @@ internal sealed class GuestLanWindow : Window {
         var left=new StackPanel{Spacing=8};left.Children.Add(Label("Комнаты клуба",20));left.Children.Add(search);left.Children.Add(filter);left.Children.Add(publicOnly);search.TextChanged+=(_,_)=>FilterRooms();filter.SelectionChanged+=(_,_)=>FilterRooms();publicOnly.IsCheckedChanged+=(_,_)=>FilterRooms();left.Children.Add(rooms);left.Children.Add(memberInfo);rooms.SelectionChanged+=(_,_)=>ShowMembers();left.Children.Add(joinPassword);
         var joinActions=new WrapPanel();joinActions.Children.Add(Button("Подключиться",Join));left.Children.Add(joinActions);
         left.Children.Add(Label("Приглашения",18));left.Children.Add(invitations);var invActions=new WrapPanel();invActions.Children.Add(Button("Принять",()=>Decide(true)));invActions.Children.Add(Button("Отклонить",()=>Decide(false)));left.Children.Add(invActions);
-        left.Children.Add(Label("Адрес и инструкции",18));left.Children.Add(guide);left.Children.Add(Button("Копировать",async()=>{if(Clipboard!=null)await Clipboard.SetTextAsync(copyValue??guide.Text??"");}));left.Children.Add(Button("Запустить CS2 и подключиться",LaunchJoin));var attendanceButtons=new WrapPanel();attendanceButtons.Children.Add(Button("Я вошёл в матч",()=>ReportAttendance(true)));attendanceButtons.Children.Add(Button("Я вышел из комнаты",()=>ReportAttendance(false)));left.Children.Add(attendanceButtons);left.Children.Add(Label("Состояние участников — подтверждение гостей, не данные самой игры."));
+        left.Children.Add(Label("Адрес и инструкции",18));left.Children.Add(guide);left.Children.Add(Button("Копировать",async()=>{if(Clipboard!=null)await Clipboard.SetTextAsync(copyValue??guide.Text??"");}));launchButton=Button("Запустить CS2 и подключиться",LaunchJoin);launchButton.IsVisible=false;left.Children.Add(launchButton);var attendanceButtons=new WrapPanel();attendanceButtons.Children.Add(Button("Я вошёл в матч",()=>ReportAttendance(true)));attendanceButtons.Children.Add(Button("Я вышел из комнаты",()=>ReportAttendance(false)));left.Children.Add(attendanceButtons);left.Children.Add(Label("Состояние участников — подтверждение гостей, не данные самой игры."));
         var right=new StackPanel{Spacing=11};right.Children.Add(Label("01  /  Выберите игру",20));
         var gameGrid=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*,*"),ColumnSpacing=8};
         var gameIndex=0;
@@ -104,7 +109,7 @@ internal sealed class GuestLanWindow : Window {
         inviteButton=Button("Пригласить друзей",Invite);inviteButton.IsEnabled=false;
         peerSearch.TextChanged+=(_,_)=>RenderPeers();
         extendDuration.SelectedIndex=2;
-        var friends=new StackPanel{Spacing=12,Children={Label("Моя комната",20),ownRoom,Label("Продлить на (мин)"),extendDuration,Button("Сервер работает · продлить",Extend),Button("Закрыть мою комнату",CloseRoom),Label("Кого пригласить?",20),Label("Отметьте компьютеры друзей. Можно выбрать до 20."),peerSearch,new ScrollViewer{Content=peerList,MaxHeight=280},selectedCount,inviteButton}};
+        var friends=new StackPanel{Spacing=12,Children={Label("Моя комната",20),ownRoom,Label("Участники и приглашения",18),outgoingPanel,Label("Продлить на (мин)"),extendDuration,Button("Сервер работает · продлить",Extend),Button("Закрыть мою комнату",CloseRoom),Label("Кого пригласить?",20),Label("Отметьте компьютеры друзей. Можно выбрать до 20."),peerSearch,new ScrollViewer{Content=peerList,MaxHeight=280},selectedCount,inviteButton}};
         tabs.Items.Add(new TabItem{Header="Комнаты",Content=Card(left)});
         tabs.Items.Add(new TabItem{Header="Создать",Content=Card(right)});
         tabs.Items.Add(new TabItem{Header="Моя комната и друзья",Content=Card(friends)});
@@ -147,9 +152,12 @@ internal sealed class GuestLanWindow : Window {
     Task ImportPreset(){var value=GuestPresetExchange.Import(presetText.Text);game.SelectedItem=value.Game;ApplyPreset(value.Preset);password.Text="";locked.IsChecked=false;hostGuide.Text=GuestGamePresets.Guide(value.Game,value.Preset);status.Text="Настройки загружены. Проверьте их перед созданием комнаты.";return Task.CompletedTask;}
     void FilterRooms(){var selected=rooms.SelectedIndex>=0&&rooms.SelectedIndex<roomRows.Length?roomRows[rooms.SelectedIndex].HostId:null;var term=(search.Text??"").Trim();var type=Selected(filter);roomRows=allRooms.Where(r=>r.Expires>DateTimeOffset.UtcNow&&(!publicOnly.IsChecked.GetValueOrDefault()||!r.Locked)&&(type=="Все игры"||r.Game==type)&&(term.Length==0||r.Name.Contains(term,StringComparison.OrdinalIgnoreCase)||r.HostName.Contains(term,StringComparison.OrdinalIgnoreCase))).ToArray();rooms.ItemsSource=roomRows.Select(x=>(x.Locked?"🔒 ":"")+x.Name+" · "+GuestLanGames.Label(x.Game)+" · "+x.HostName+" · адресов "+(x.Members?.Length??0)+" · до "+x.Expires.ToLocalTime().ToString("HH:mm")).ToArray();rooms.SelectedIndex=Array.FindIndex(roomRows,r=>r.HostId==selected);ShowMembers();}
     void ShowMembers(){if(rooms.SelectedIndex<0||rooms.SelectedIndex>=roomRows.Length){memberInfo.Text="Выберите комнату, чтобы увидеть участников.";joinPassword.IsVisible=false;return;}var row=roomRows[rooms.SelectedIndex];joinPassword.IsVisible=row.Locked&&row.HostId!=selfId;memberInfo.Text=string.Join("\n",new[]{"Хост: "+row.HostName}.Concat((row.Members??[]).Select(m=>m.Station+" · "+(m.State=="reported"?"подтвердил вход":"получил адрес"))));}
-    async Task ReportAttendance(bool joined){if(attendanceReceipt==null){status.Text="Сначала получите адрес комнаты.";return;}using var r=await send(HttpMethod.Post,"game-rooms/attendance",new GuestLanAttendanceUpdate(attendanceReceipt,joined,true));if(!r.IsSuccessStatusCode){attendanceReceipt=null;status.Text="Комната или подтверждение недоступны; получите свежий адрес.";return;}if(!joined){attendanceReceipt=null;receivedJoin=null;copyValue=null;guide.Text="";}await Refresh();status.Text=joined?"Ваш вход отмечен со слов гостя.":"Выход отмечен в каталоге; завершите игру самостоятельно.";}
+    async Task ReportAttendance(bool joined){if(attendanceReceipt==null){status.Text="Сначала получите адрес комнаты.";return;}using var r=await send(HttpMethod.Post,"game-rooms/attendance",new GuestLanAttendanceUpdate(attendanceReceipt,joined,true));if(!r.IsSuccessStatusCode){attendanceReceipt=null;status.Text="Комната или подтверждение недоступны; получите свежий адрес.";return;}if(!joined){attendanceReceipt=null;receivedJoin=null;joinedGame=null;copyValue=null;guide.Text="";}await Refresh();status.Text=joined?"Ваш вход отмечен со слов гостя.":"Выход отмечен в каталоге; завершите игру самостоятельно.";}
     void RefreshPeerSelection(){
-        var n=peerChecks.Values.Count(x=>x.IsChecked==true);
+        var n=peerChecks.Values.Count(x=>x.IsChecked==true&&x.IsEnabled);
+        foreach(var (id,card) in peerCards){var selected=peerChecks.TryGetValue(id,out var check)&&check.IsChecked==true&&check.IsEnabled;
+            card.Background=Brush.Parse(selected?"#42335B":"#272334");card.BorderBrush=Brush.Parse(selected?"#BCAEFF":"#393348");}
+        if(launchButton!=null){launchButton.IsVisible=joinedGame=="cs2";launchButton.IsEnabled=!busy&&!closed&&allowed()&&lobbyFresh&&receivedJoin!=null&&DateTimeOffset.UtcNow<joinUntil;}
         selectedCount.Text="Выбрано: "+n+" / 20";
         if(inviteButton!=null){inviteButton.Content=n==0?"Пригласить друзей":"Пригласить ("+n+")";inviteButton.IsEnabled=!busy&&!closed&&allowed()&&lobbyFresh&&n is >0 and <=20&&allRooms.Any(r=>r.HostId==selfId);}
         if(chatSendButton!=null)chatSendButton.IsEnabled=!busy&&!closed&&allowed()&&lobbyFresh&&SelectedChat()!=null&&!string.IsNullOrWhiteSpace(chatInput.Text);
@@ -189,15 +197,33 @@ internal sealed class GuestLanWindow : Window {
         if(chatInput.Text?.Trim()==text)chatInput.Text="";
         await ReadChat();
     }
+    static string InviteStatus(string? state)=>state switch{
+        "pending"=>"Ожидает ответа","accepted"=>"Принял · адрес получен","reported"=>"Подтвердил вход",
+        "declined"=>"Отклонил","expired"=>"Время истекло","unavailable"=>"Нет связи",_=>"В сети"};
+    void RenderOutgoing(){
+        outgoingPanel.Children.Clear();
+        foreach(var row in outgoing){
+            var label=Label(InviteStatus(row.State),12);
+            label.Foreground=Brush.Parse(row.State is "accepted" or "reported"?"#79DBB8":row.State=="pending"?"#E5BA87":"#B1AEC4");
+            outgoingPanel.Children.Add(new Border{Background=Brush.Parse("#272334"),CornerRadius=new CornerRadius(14),Padding=new Thickness(10),Child=new StackPanel{Spacing=3,Children={Label(row.Station,15),label}}});
+        }
+        if(outgoing.Length==0)outgoingPanel.Children.Add(Label("Пока никто не приглашён."));
+    }
     void RenderPeers(){
-        var term=(peerSearch.Text??"").Trim();
-        peerList.Children.Clear();
+        var term=(peerSearch.Text??"").Trim();peerList.Children.Clear();peerCards.Clear();
+        var states=outgoing.ToDictionary(x=>x.TargetId,x=>x.State,StringComparer.Ordinal);
+        // Keep only selection data; controls are recreated so a check never retains an old visual parent.
+        var selected=peerChecks.Where(x=>x.Value.IsChecked==true).Select(x=>x.Key).ToHashSet(StringComparer.Ordinal);
+        peerChecks.Clear();
         foreach(var peer in peerRows){
-            if(!peerChecks.TryGetValue(peer.Id,out var check)){
-                check=new CheckBox{Content=peer.Station+"   ·   В сети"};
-                check.IsCheckedChanged+=(_,_)=>RefreshPeerSelection();peerChecks.Add(peer.Id,check);
-            }
-            if(peer.Station.Contains(term,StringComparison.OrdinalIgnoreCase))peerList.Children.Add(check);
+            var state=states.GetValueOrDefault(peer.Id);
+            var canInvite=state is not ("pending" or "accepted" or "reported");
+            var check=new CheckBox{Content=peer.Station,IsEnabled=canInvite,IsChecked=canInvite&&selected.Contains(peer.Id)};
+            check.IsCheckedChanged+=(_,_)=>RefreshPeerSelection();peerChecks.Add(peer.Id,check);
+            if(!peer.Station.Contains(term,StringComparison.OrdinalIgnoreCase))continue;
+            var note=Label(InviteStatus(state),11);note.Foreground=Brush.Parse(state is "pending"?"#E5BA87":state is "declined" or "expired"?"#B1AEC4":"#79DBB8");
+            var card=new Border{Width=190,MinHeight=84,CornerRadius=new CornerRadius(16),BorderThickness=new Thickness(1),Padding=new Thickness(12),Margin=new Thickness(0,0,8,8),Child=new StackPanel{Spacing=5,Children={check,note}}};
+            peerCards[peer.Id]=card;peerList.Children.Add(card);
         }
         if(peerList.Children.Count==0)peerList.Children.Add(Label(peerRows.Length==0?"Нет доступных компьютеров":"Ничего не найдено"));
         RefreshPeerSelection();
@@ -227,11 +253,11 @@ internal sealed class GuestLanWindow : Window {
         selfId=lobby.SelfId;allRooms=lobby.Rooms;FilterRooms();inviteRows=lobby.Invitations;
         invitations.ItemsSource=inviteRows.Select(x=>(x.Locked?"🔒 ":"")+(x.RoomName??GuestLanGames.Label(x.Game))+" · "+x.HostName+" · до "+x.Expires.ToLocalTime().ToString("HH:mm")).ToArray();
         invitations.SelectedIndex=Array.FindIndex(inviteRows,x=>x.Id==inviteId);
-        if(!peerRows.SequenceEqual(lobby.Peers)){
-            peerRows=lobby.Peers;
-            foreach(var id in peerChecks.Keys.Where(id=>!peerRows.Any(p=>p.Id==id)).ToArray())peerChecks.Remove(id);
-            RenderPeers();
-        }else if(peerList.Children.Count==0)RenderPeers();
+        var nextOutgoing=lobby.Outgoing??[];
+        var changed=!outgoing.SequenceEqual(nextOutgoing);
+        outgoing=nextOutgoing;
+        if(changed||outgoingPanel.Children.Count==0)RenderOutgoing();
+        if(changed||!peerRows.SequenceEqual(lobby.Peers)||peerList.Children.Count==0){peerRows=lobby.Peers;RenderPeers();}
         var own=allRooms.FirstOrDefault(x=>x.HostId==selfId);
         ownRoom.Text=own==null?"Нет опубликованной комнаты":own.Name+" · "+GuestLanGames.Label(own.Game)+" · до "+own.Expires.ToLocalTime().ToString("HH:mm");
         counts.Text="Комнат: "+allRooms.Length+"  ·  Друзей в сети: "+peerRows.Length+"  ·  Приглашений: "+inviteRows.Length;
@@ -260,7 +286,7 @@ internal sealed class GuestLanWindow : Window {
     Task LaunchJoin(){if(receivedJoin==null||DateTimeOffset.UtcNow>=joinUntil){status.Text="Сначала получите свежий адрес комнаты.";return Task.CompletedTask;}var result=GuestSteamLan.Join(receivedJoin,allowed);status.Text=result.Message;receivedJoin=null;return Task.CompletedTask;}
     async Task ShowJoin(HttpResponseMessage r){
         var join=await r.Content.ReadFromJsonAsync<GuestLanJoin>();var instruction=join==null?null:GuestLanGames.Instruction(join.Game,join.Address,join.Port);if(instruction==null){status.Text="Адрес не подтверждён.";return;}
-        attendanceReceipt=join!.Receipt;receivedJoin=join;joinUntil=DateTimeOffset.UtcNow.AddSeconds(30);guide.Text=instruction;var value=GuestLanGames.ConnectText(join!.Game,join.Address,join.Port)!;
+        attendanceReceipt=join!.Receipt;joinedGame=join.Game;receivedJoin=join;joinUntil=DateTimeOffset.UtcNow.AddSeconds(30);guide.Text=instruction;var value=GuestLanGames.ConnectText(join!.Game,join.Address,join.Port)!;
         copyValue=value;if(Clipboard!=null)await Clipboard.SetTextAsync(value);status.Text="Адрес получен. Завершите подключение в игре.";
     }
     async Task Decide(bool accept){
@@ -275,9 +301,9 @@ internal sealed class GuestLanWindow : Window {
     async Task CloseRoom(){using var r=await send(HttpMethod.Post,"game-rooms/close",new GuestLanDecision(false,true));r.EnsureSuccessStatusCode();await Refresh();status.Text="Комната закрыта в каталоге; игровой сервер остановите в игре.";}
     async Task Invite(){
         if(!allRooms.Any(x=>x.HostId==selfId)){status.Text="Сначала опубликуйте свою комнату.";return;}
-        var ids=peerChecks.Where(x=>x.Value.IsChecked==true).Select(x=>x.Key).ToArray();
+        var ids=peerChecks.Where(x=>x.Value.IsChecked==true&&x.Value.IsEnabled).Select(x=>x.Key).ToArray();
         if(ids.Length is <1 or >20){status.Text="Выберите от 1 до 20 компьютеров.";return;}
         using var r=await send(HttpMethod.Post,"game-rooms/invite-peers",new GuestLanPeerInvite(ids,true));
-        r.EnsureSuccessStatusCode();foreach(var check in peerChecks.Values)check.IsChecked=false;status.Text="Приглашения отправлены на 2 минуты.";
+        r.EnsureSuccessStatusCode();foreach(var check in peerChecks.Values)check.IsChecked=false;await Refresh();status.Text="Приглашения отправлены на 2 минуты.";
     }
 }

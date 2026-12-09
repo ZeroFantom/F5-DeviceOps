@@ -6,15 +6,20 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
     sealed record Room(string Host,string Club,string Game,string Address,int Port,DateTimeOffset Expires,string Name,GuestGamePreset Preset,byte[]? Salt,byte[]? Hash);
     sealed record Invitation(string Id,string Host,string Target,DateTimeOffset Expires);
     readonly object gate=new();readonly Dictionary<string,Room> rooms=new();readonly Dictionary<string,Invitation> invites=new();
-    readonly Dictionary<string,(DateTimeOffset Since,int Count)> attempts=new();readonly GuestLanAttendance attendance=new();readonly GuestLanChat chat=new();
+    readonly Dictionary<string,(DateTimeOffset Since,int Count)> attempts=new();readonly GuestLanAttendance attendance=new();readonly GuestLanChat chat=new();readonly GuestLanInviteHistory inviteHistory=new();
     static byte[] PasswordHash(string password,byte[] salt)=>Rfc2898DeriveBytes.Pbkdf2(password,salt,600000,HashAlgorithmName.SHA256,32);
     static bool PasswordValid(string? password)=>password==null||password.Length is >=4 and <=64&&!password.Any(char.IsControl);
     static bool PasswordMatches(Room r,string? password)=>r.Hash==null||password!=null&&PasswordValid(password)&&CryptographicOperations.FixedTimeEquals(r.Hash,PasswordHash(password,r.Salt!));
     static bool Eq(string? a,string? b)=>a!=null&&b!=null&&string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
     bool Ready(string id,string club)=>Eq(store.ClubOf(id),club)&&support.State(id).Enabled&&store.Views().Any(a=>a.Id==id&&a.Online);
     void Prune(DateTimeOffset now){foreach(var id in attempts.Where(x=>now-x.Value.Since>=TimeSpan.FromMinutes(1)).Select(x=>x.Key).ToArray())attempts.Remove(id);foreach(var id in rooms.Where(x=>x.Value.Expires<=now||!Ready(x.Key,x.Value.Club)).Select(x=>x.Key).ToArray())RemoveHost(id);
-        foreach(var id in invites.Where(x=>x.Value.Expires<=now||!rooms.TryGetValue(x.Value.Host,out var r)||!Ready(x.Value.Target,r.Club)).Select(x=>x.Key).ToArray())invites.Remove(id);attendance.Prune(now,(host,target)=>rooms.TryGetValue(host,out var r)&&Ready(target,r.Club));}
-    void RemoveHost(string host){rooms.Remove(host);chat.Remove(host);attendance.RemoveHost(host);foreach(var id in invites.Where(x=>x.Value.Host==host).Select(x=>x.Key).ToArray())invites.Remove(id);}
+        inviteHistory.Prune(now);
+        foreach(var item in invites.Values.Where(x=>x.Expires<=now||!rooms.TryGetValue(x.Host,out var r)||!Ready(x.Target,r.Club)).ToArray()){
+            invites.Remove(item.Id);
+            if(rooms.ContainsKey(item.Host))inviteHistory.Remember(item.Host,item.Target,item.Expires<=now?"expired":"unavailable",now);
+        }
+        attendance.Prune(now,(host,target)=>rooms.TryGetValue(host,out var r)&&Ready(target,r.Club));}
+    void RemoveHost(string host){rooms.Remove(host);chat.Remove(host);inviteHistory.RemoveHost(host);attendance.RemoveHost(host);foreach(var id in invites.Where(x=>x.Value.Host==host).Select(x=>x.Key).ToArray())invites.Remove(id);}
     internal IResult Open(string host,string? observed,GuestLanOpen req){
         var club=store.ClubOf(host);
         if(!req.Confirmed||club==null||!GuestLanGames.ValidDuration(req.DurationMinutes)||!GuestLanGames.Valid(req.Game,req.Port)||!GuestLanGames.PrivateIPv4(observed)||req.LocalAddresses==null||req.LocalAddresses.Length>16||!req.LocalAddresses.Contains(observed!,StringComparer.Ordinal)||!Ready(host,club))return Results.BadRequest(new{error="Требуется активный ПК в локальной сети и совпадение его адреса с прямым подключением к серверу."});
@@ -37,8 +42,11 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         if(!req.Confirmed||req.TargetIds==null||req.TargetIds.Length is <1 or >20||req.TargetIds.Any(x=>!Guid.TryParseExact(x,"N",out _))||req.TargetIds.Distinct().Count()!=req.TargetIds.Length||!Guid.TryParseExact(req.HostId,"N",out _))return Results.BadRequest(new{error="Выберите до 20 разных ПК."});
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);if(!rooms.TryGetValue(req.HostId,out var room)||scope!=null&&!Eq(scope,room.Club))return Results.NotFound(new{error="Хост не открыл игровую комнату."});
             if(req.TargetIds.Any(x=>x==room.Host||!Ready(x,room.Club)))return Results.BadRequest(new{error="Все участники должны быть на связи, в том же клубе и с включённой поддержкой."});
-            if(invites.Count+req.TargetIds.Length>2000||req.TargetIds.Any(x=>invites.Values.Count(i=>i.Target==x)>=5))return Results.StatusCode(429);
-            foreach(var target in req.TargetIds){if(invites.Values.Any(i=>i.Host==room.Host&&i.Target==target))continue;
+            var members=attendance.For(room.Host).Select(x=>x.Target).ToHashSet(StringComparer.Ordinal);
+            var targets=req.TargetIds.Where(x=>!members.Contains(x)&&!invites.Values.Any(i=>i.Host==room.Host&&i.Target==x)).ToArray();
+            if(invites.Count+targets.Length>2000||targets.Any(x=>invites.Values.Count(i=>i.Target==x)>=5))return Results.StatusCode(429);
+            foreach(var target in targets){
+                inviteHistory.Clear(room.Host,target);
                 var id=Guid.NewGuid().ToString("N");invites[id]=new(id,room.Host,target,now.AddMinutes(2));}
             return Results.NoContent();}
     }
@@ -60,7 +68,16 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
                 .Take(1000).Select(x=>new GuestLanPeer(x.Id,x.Name)).ToArray();
             var chatRooms=rooms.Values.Where(r=>Eq(r.Club,club)&&ChatMember(r,id))
                 .Select(r=>new GuestLanChatRoom(r.Host,r.Name)).OrderBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ToArray();
-            return new(id,roomsView,pending,peers,chatRooms);
+            var outgoing=Array.Empty<GuestLanInviteStatus>();
+            if(rooms.TryGetValue(id,out var own)&&Eq(own.Club,club)){
+                var names=store.Views().Where(x=>Eq(x.Club,club)).ToDictionary(x=>x.Id,x=>x.Name);
+                string Name(string target)=>names.GetValueOrDefault(target,"ПК");
+                outgoing=attendance.For(id).Where(x=>names.ContainsKey(x.Target)).Select(x=>new GuestLanInviteStatus(x.Target,Name(x.Target),x.Reported?"reported":"accepted"))
+                    .Concat(invites.Values.Where(x=>x.Host==id&&names.ContainsKey(x.Target)).Select(x=>new GuestLanInviteStatus(x.Target,Name(x.Target),"pending",x.Expires)))
+                    .Concat(inviteHistory.For(id,Name).Where(x=>names.ContainsKey(x.TargetId)))
+                    .DistinctBy(x=>x.TargetId).OrderBy(x=>x.Station,StringComparer.OrdinalIgnoreCase).ToArray();
+            }
+            return new(id,roomsView,pending,peers,chatRooms,outgoing);
         }
     }
     bool ChatMember(Room room,string id)=>Ready(id,room.Club)&&(room.Host==id||attendance.For(room.Host).Any(x=>x.Target==id));
@@ -85,7 +102,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         if(!req.Confirmed)return Results.BadRequest();
         lock(gate){Prune(DateTimeOffset.UtcNow);if(!invites.TryGetValue(id,out var i)||i.Target!=target||!rooms.TryGetValue(i.Host,out var room))return Results.NotFound();
             if(req.Accept&&room.Hash!=null)return Results.Conflict(new{error="Закрытая комната: подключитесь через список комнат и пароль."});
-            if(!req.Accept){invites.Remove(id);return Results.NoContent();}var result=Issue(room,target,DateTimeOffset.UtcNow);if(result is IStatusCodeHttpResult{StatusCode:200})invites.Remove(id);return result;}
+            if(!req.Accept){invites.Remove(id);inviteHistory.Remember(i.Host,target,"declined",DateTimeOffset.UtcNow);return Results.NoContent();}var result=Issue(room,target,DateTimeOffset.UtcNow);if(result is IStatusCodeHttpResult{StatusCode:200})invites.Remove(id);return result;}
     }
     IResult Join(string target,GuestLanJoinRequest req){
         if(!req.Confirmed||!Guid.TryParseExact(req.HostId,"N",out _)||!PasswordValid(req.Password))return Results.BadRequest();
@@ -97,10 +114,10 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
                 foreach(var invite in invites.Values.Where(i=>i.Host==room.Host&&i.Target==target).ToArray())invites.Remove(invite.Id);
             return result;}
     }
-    IResult Issue(Room room,string target,DateTimeOffset now){var receipt=attendance.Issue(room.Host,target,now);return receipt==null?Results.StatusCode(429):Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port,receipt));}
+    IResult Issue(Room room,string target,DateTimeOffset now){var receipt=attendance.Issue(room.Host,target,now);if(receipt==null)return Results.StatusCode(429);inviteHistory.Clear(room.Host,target);return Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port,receipt));}
     IResult Attendance(string target,GuestLanAttendanceUpdate req){if(!req.Confirmed||!Guid.TryParseExact(req.Receipt,"N",out _))return Results.BadRequest();lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return attendance.Update(target,req.Receipt,req.Joined,now)?Results.NoContent():Results.NotFound();}}
     internal static void SelfTest(){
-        GuestLanAttendance.SelfTest();GuestLanChat.SelfTest();
+        GuestLanAttendance.SelfTest();GuestLanChat.SelfTest();GuestLanInviteHistory.SelfTest();
         var salt=RandomNumberGenerator.GetBytes(32);var room=new Room("host","club","cs2","192.168.1.2",27015,DateTimeOffset.UtcNow.AddMinutes(1),"Тест",GuestGamePresets.Default("cs2"),salt,PasswordHash("test123",salt));
         if(!PasswordMatches(room,"test123")||PasswordMatches(room,"wrong")||PasswordMatches(room,null)||!PasswordMatches(room with{Hash=null,Salt=null},null))throw new InvalidOperationException("Room password contract failed");
         Console.WriteLine("PASS: password protected room directory");

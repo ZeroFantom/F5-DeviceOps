@@ -130,7 +130,7 @@ try{
     await call(guestPath(a)+'game-rooms/invite-peers','POST',b.token,{targetIds:[b.id],confirmed:true},401);
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[],confirmed:true},400);
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[b.id],confirmed:true},404);
-    assert.deepEqual(lobby.chatRooms,[]);
+    assert.deepEqual(lobby.chatRooms,[]);assert.deepEqual(lobby.outgoing,[]);
     const chatPath=guestPath(a)+'game-rooms/chat/'+b.id;
     await call(chatPath,'GET',b.token,undefined,401);
     await call(chatPath,'GET',a.token,undefined,404);
