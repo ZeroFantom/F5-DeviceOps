@@ -2,6 +2,7 @@ import {useEffect,useState,useRef} from 'react';
 import type {FormEvent} from 'react';
 import {readAdmin,writeAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
+import {NasFiles} from './NasFiles';
 
 interface NasProfile { root:string;user:string;serverPasswordAvailable:boolean }
 interface NasConfig { club:string;root:string;user:string;updated:string }
@@ -56,7 +57,7 @@ export function NasStoragePanel({session,onExpire}:Props){
     try{await writeAdmin<null>('/storage/default',session);const rows=await readAdmin<NasConfig[]>('/storage',session);setSaved(rows.find(x=>x.club===club.name)||null);setNotice('NAS подключён с защищённым серверным паролем.');}
     catch(e){handleError(e);}finally{setBusy(false);}
   }
-  return <section className="panel nas-panel"><header><div><h2>Сетевое хранилище</h2><p>F5 Server сам определяет адрес NAS через локальную сеть. Fixnet отключать не нужно.</p></div></header>
+  return <div className="settings-stack"><section className="panel nas-panel"><header><div><h2>Сетевое хранилище</h2><p>F5 Server сам определяет адрес NAS через локальную сеть. Fixnet отключать не нужно.</p></div></header>
     {loading?<p role="status">Загрузка настроек…</p>:<form onSubmit={save} className="nas-form">
       <p>Клуб: {club?.name||'не выбран'} · {saved?'Настройки сохранены':'Первичное подключение'}</p>
       <label>Сетевая папка<input value={root} onChange={e=>setRoot(e.target.value)} placeholder="\\truenas\SMBAdmin" required disabled={busy}/></label>
@@ -72,7 +73,7 @@ export function NasStoragePanel({session,onExpire}:Props){
       <label>Пароль<input ref={password} type="password" autoComplete="new-password" required disabled={busy}/></label>
       <div className="toolbar"><button disabled={busy||!club?.name||club.conflict}>{busy?'Подключение…':'Проверить и сохранить'}</button>
       {!saved&&profile?.serverPasswordAvailable&&root===profile.root&&user===profile.user&&<button type="button" className="secondary" onClick={useDefault} disabled={busy||!club?.name||club.conflict}>Использовать серверный пароль</button>}
-      <a href="/#storage">Файлы и остальные операции</a></div>
+      </div>
       {notice&&<p role="status" className="online">{notice}</p>}
-    </form>}{error&&<p role="alert">{error}</p>}</section>;
+    </form>}{error&&<p role="alert">{error}</p>}</section>{saved&&club?.name&&!club.conflict&&<NasFiles key={saved.updated} club={club.name} session={session} onExpire={onExpire}/>}</div>;
 }
