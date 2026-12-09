@@ -1,4 +1,4 @@
-"""Static React preview, strict CSP and isolated fake API. No real credentials."""
+"""React RC4: isolated API fixtures, strict CSP, navigation, NAS, mutations and SignalR."""
 import json
 import re
 import shutil
@@ -31,15 +31,57 @@ with tempfile.TemporaryDirectory() as temp:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page(viewport={'width': 1440, 'height': 850})
-            errors = []
+            errors, unexpected, sockets, commands = [], [], [], []
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.expose_function('cspViolation', lambda message: errors.append(message))
             page.add_init_script("document.addEventListener('securitypolicyviolation',e=>window.cspViolation(e.violatedDirective+' '+e.blockedURI))")
             token = 'f5-session:fixture'
+            now = datetime.now(timezone.utc).isoformat()
             expires = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
+            pcid = 'a' * 32
+            nasroot = r'\\truenas\SMBAdmin'
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None}
+            traffic = {'id':pcid,'name':'LAB-01','fresh':False,'latest':None,'history':[],'country':None,'region':None}
+            catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
+            state = {'active':False,'saved':False}
+            fixtures = {
+                'admin/agents':[station],
+                'admin/station-groups':{'revision':0,'groups':[]},
+                'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
+                'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
+                'admin/website-rules':{'revision':0,'categories':[]},
+                'admin/website-rules/status':[],
+                'admin/network-traffic':[traffic],
+                'admin/network-traffic/'+pcid:traffic,
+                'admin/network-traffic/'+pcid+'/limit':{'available':False,'state':'unavailable','mbps':None,'target':None,'detail':'Fixture'},
+                'admin/analytics':{'days':7,'from':now,'to':now,'stations':1,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},
+                'admin/deployment/remote':{'ready':False,'version':'1.1.0','sshReady':False,'sshTrusted':[]},
+                'admin/storage/defaults':{'root':nasroot,'user':'fixture','serverPasswordAvailable':True},
+                'admin/storage/discovery':{'address':'192.168.9.252','candidates':[]},
+                'admin/storage/files':{'path':'','entries':[],'truncated':False},
+                'admin/assets':{'packages':0,'bytes':0,'quota':1073741824,'ttlHours':24,'scenarios':0,'nasWrites':0,'nasRestores':0,'nasFailures':0},
+                'admin/scenarios':[],
+                'admin/guest-scenarios':catalog,
+                'admin/guest-scenario-catalog':catalog,
+                'admin/guest-scenario-drafts':[],
+                'admin/guest-scenario-graph-drafts':[],
+                'admin/guest-scenario-library':{'keyId':None,'scenarios':[]},
+                'admin/guest-graph-library':{'keyId':None,'graphs':[]},
+                'admin/releases':{'versions':[],'targets':[]},
+                'admin/operations':[{'id':'op','kind':'fixture','status':'completed','stage':'Готово','updated':now,'percent':100}],
+                'admin/guest-tickets':[],
+                'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
+                'admin/telegram':[],
+                'admin/accounts':[],
+                'admin/accounts/me':{'personal':False},
+            }
             def mock(route):
-                path = route.request.url.split('?')[0].split('/api/v1/', 1)[1]
+                url = route.request.url.split('?')[0]
+                if url.endswith('/api/openapi.json'):
+                    return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
+                path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
                 if path == 'admin/session':
                     if method == 'GET':
@@ -52,52 +94,88 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'auth/session' and method == 'POST':
                     state['active'] = True
                     return route.fulfill(json=session)
-                assert method == 'GET'
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
-                if path == 'admin/agents':
-                    return route.fulfill(json=[{'id':'one','name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True}])
-                if path == 'admin/operations':
-                    return route.fulfill(json=[{'id':'op','kind':'fixture','status':'completed','stage':'Готово'}])
-                if path == 'admin/events':
-                    return route.fulfill(json=[{'id':'event','kind':'audit','message':'Fixture event'}])
+                if path == 'admin/jobs/batch' and method == 'POST':
+                    payload = route.request.post_data_json
+                    assert payload['agentIds'] == [pcid] and payload['kind'] == 'inventory'
+                    commands.append(payload)
+                    return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
+                if path == 'admin/storage/default' and method == 'POST':
+                    state['saved'] = True
+                    return route.fulfill(status=204)
+                if path == 'admin/storage' and method == 'GET':
+                    return route.fulfill(json=[{'club':'Fixture','root':nasroot,'user':'fixture','updated':now}] if state['saved'] else [])
+                if method == 'GET' and path in fixtures:
+                    return route.fulfill(json=fixtures[path])
+                unexpected.append(method+' '+path)
                 return route.fulfill(status=404)
-            state = {'active': False}
+            def websocket(ws):
+                sockets.append(ws)
+                def receive(data):
+                    if not isinstance(data,str): return
+                    for frame in data.split('\x1e'):
+                        if not frame: continue
+                        value=json.loads(frame)
+                        if value.get('protocol')=='json':
+                            ws.send('{}\x1e')
+                        elif value.get('target')=='SubscribeAdmin':
+                            assert value['arguments']==[token]
+                            ws.send(json.dumps({'type':3,'invocationId':'subscribe','result':True})+'\x1e')
+                        elif value.get('type')==6:
+                            ws.send('{"type":6}\x1e')
+                ws.on_message(receive)
             page.route('**/api/**', mock)
+            page.route_web_socket('**/hubs/f5',websocket)
+            page.on('dialog',lambda dialog:dialog.accept())
             page.goto(f'http://127.0.0.1:{server.server_port}/react/')
             page.get_by_role('heading', name='Вход в F5 DeviceOps').wait_for()
             page.locator('input[name=login]').fill('fixture')
             page.locator('input[name=secret]').fill('test-only')
             page.get_by_role('button', name='Войти').click()
-            page.get_by_text('LAB-01', exact=True).wait_for()
+            page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
+            page.get_by_text('SignalR · в сети',exact=True).wait_for()
             assert page.locator('nav a').count() == 16
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
-            page.get_by_role('textbox', name='Поиск').fill('missing')
-            page.get_by_text('Нет данных по текущему фильтру.').wait_for()
-            page.get_by_role('textbox', name='Поиск').fill('')
-            page.get_by_text('LAB-01', exact=True).wait_for()
-            page.screenshot(path=str(root/'react-preview.png'), full_page=True)
-            page.get_by_role('link', name='Центр операций').click()
-            page.get_by_text('completed · Готово').wait_for()
-            page.get_by_role('link', name='Журнал событий').click()
-            page.get_by_text('Fixture event').wait_for()
-            page.get_by_role('link', name='Хранилище').click()
-            assert page.get_by_role('link', name='Открыть раздел').get_attribute('href') == '/#storage'
+            page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('missing')
+            page.get_by_text('Нет компьютеров по текущему фильтру.').wait_for()
+            page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('')
+            page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
+            page.get_by_role('checkbox',name=re.compile('LAB-01')).check()
+            page.get_by_role('button',name='Выполнить · 1 ПК').click()
+            page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            assert len(commands)==1
+            page.screenshot(path=str(root/'react-preview.png'),full_page=True)
+            page.get_by_role('link',name='Центр операций').click()
+            page.get_by_text('Завершено',exact=True).last.wait_for()
+            page.get_by_role('link',name='Журнал событий').click()
+            page.get_by_text('Fixture event',exact=True).wait_for()
+            page.get_by_role('link',name='Хранилище').click()
+            page.get_by_text('Найден локальный IP: 192.168.9.252. TCP 445 доступен.').wait_for()
+            page.get_by_role('button',name='Использовать серверный пароль').click()
+            page.get_by_role('heading',name='Файлы NAS').wait_for()
             page.reload()
-            page.get_by_role('button', name='Выйти').wait_for()
+            page.get_by_role('button',name='Выйти').wait_for()
+            # Visit all authenticated routes without requiring real hardware.
+            for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
+                page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
+                page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
+                page.wait_for_timeout(350)
+                assert not errors, errors
             page.set_viewport_size({'width':390,'height':844})
-            page.get_by_role('button', name='Разделы').click()
-            page.get_by_role('link', name='Рабочие станции').click()
-            page.get_by_text('LAB-01', exact=True).wait_for()
+            page.get_by_role('button',name='Разделы').click()
+            page.get_by_role('link',name='Рабочие станции',exact=True).click()
+            page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             assert page.locator('nav').is_hidden()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
-            page.get_by_role('button', name='Выйти').click()
-            page.get_by_role('heading', name='Вход в F5 DeviceOps').wait_for()
+            page.get_by_role('button',name='Выйти').click()
+            page.get_by_role('heading',name='Вход в F5 DeviceOps').wait_for()
             assert not state['active']
+            assert sockets and not unexpected, unexpected
             assert not errors, errors
             browser.close()
     finally:
         server.shutdown()
         server.server_close()
-print('PASS: React preview build, hashed assets, CSP, session, 16 single-icon routes, three read-only pages, mobile and logout')
+print('PASS: React RC4 hashed assets, CSP, session, SignalR, 16 routes, batch request, NAS discovery, mobile and logout')
