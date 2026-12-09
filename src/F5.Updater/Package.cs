@@ -93,7 +93,8 @@ static class Package {
     /// <exception cref="IOException">Каталог или обязательный файл отсутствует.</exception>
     /// <exception cref="InvalidDataException">Версия или имя сборки не соответствует ожидаемым.</exception>
     /// <remarks>Проверка состава и версии не заменяет проверку SHA-256 всех файлов.</remarks>
-    internal static void RequireComponent(string path,string part,string version,bool bootstrap=false){
+    internal static void RequireComponent(string path,string part,string version)=>RequireComponent(path,part,version,false);
+    internal static void RequireComponent(string path,string part,string version,bool bootstrap){
         if((!Parts.Contains(part,StringComparer.Ordinal)&&!(bootstrap&&part=="updater"))||!Directory.Exists(path))throw new IOException("Missing component directory: "+part);
         var name=part=="agent"?"F5.Agent":part=="service"?"F5.Service":"F5.Updater";
         foreach(var file in new[]{name+".exe",name+".dll",name+".deps.json",name+".runtimeconfig.json","F5.Shared.dll","coreclr.dll","hostfxr.dll","hostpolicy.dll"})
