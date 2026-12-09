@@ -6883,7 +6883,8 @@
                       "required": [
                         "client",
                         "identity",
-                        "hostTrust"
+                        "hostTrust",
+                        "reason"
                       ],
                       "properties": {
                         "client": {
@@ -6910,6 +6911,16 @@
                             "empty",
                             "missing",
                             "review"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "ready",
+                            "configured-key-unavailable",
+                            "managed-key-unavailable",
+                            "openssh-client-missing",
+                            "windows-required"
                           ]
                         }
                       }
@@ -11384,7 +11395,26 @@
             "description": "Нет авторизации"
           },
           "409": {
-            "description": "Ключ не подготовлен, существующий ключ не заменён"
+            "description": "Ключ не подготовлен, существующий ключ не заменён",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "code"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "description": "Непредвиденная ошибка"
