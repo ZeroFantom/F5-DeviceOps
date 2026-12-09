@@ -131,6 +131,16 @@ try{
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[],confirmed:true},400);
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[b.id],confirmed:true},404);
     assert.deepEqual(lobby.chatRooms,[]);assert.deepEqual(lobby.outgoing,[]);
+    const prepare={hostId:a.id,game:'cs2',name:'Test LAN',port:27015,durationMinutes:60,preset:{cs2:{mode:'competitive',maps:['de_mirage'],rounds:24,money:800,armor:0,bots:0,restart:true,rotate:false}},targetIds:[],confirmed:true};
+    await call('admin/game-rooms/prepare','POST',a.token,prepare,401);
+    await call('admin/game-rooms/prepare','POST',key,{...prepare,targetIds:[a.id]},400);
+    const plan=await call('admin/game-rooms/prepare','POST',key,prepare);
+    assert.equal(plan.hostId,a.id);
+    assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation.id,plan.id);
+    assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).state,'pending');
+    await call('admin/game-rooms/prepare','POST',key,prepare,409);
+    await call('admin/game-rooms/control-action','POST',key,{hostId:a.id,action:'cancel',planId:plan.id,confirmed:true},204);
+    assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation,null);
     const chatPath=guestPath(a)+'game-rooms/chat/'+b.id;
     await call(chatPath,'GET',b.token,undefined,401);
     await call(chatPath,'GET',a.token,undefined,404);

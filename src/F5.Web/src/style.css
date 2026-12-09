@@ -84,3 +84,5 @@ body{background:var(--f5-atmosphere)}.shell{background:var(--f5-atmosphere)}.sid
 
 /* Website policies: report diagnostics and local rule matcher. */
 .website-diagnostics{display:grid;gap:14px}.website-diagnostics td{vertical-align:top}.website-diagnostics td small{display:block;color:var(--muted);max-width:290px;white-space:normal;margin-top:5px;font-size:12px}.website-domain-list{display:grid;gap:4px;max-height:180px;overflow:auto;overflow-wrap:anywhere;font-size:12px;margin:6px 0}.website-check{display:grid;gap:8px}.website-check p{margin:0}.website-check .form-grid{margin:0}.website-diagnostics .fleet-summary-card{min-height:84px}
+
+.room-game-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}.room-game-cards button[aria-pressed=true]{border-color:var(--accent);background:#392d54;color:var(--fg)}

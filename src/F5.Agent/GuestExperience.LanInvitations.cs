@@ -44,16 +44,27 @@ internal sealed partial class GuestExperience {
     async Task PollLanInvitations(){
         lanChecking=true;
         try{
-            using var response=await send(HttpMethod.Get,"game-rooms/invitations",null);
+            using var response=await send(HttpMethod.Get,"game-rooms/lobby",null);
             if(!response.IsSuccessStatusCode)return;
-            var pending=await response.Content.ReadFromJsonAsync<GuestLanInvitation[]>()??[];
+            var lobby=await response.Content.ReadFromJsonAsync<GuestLanLobby>();if(lobby==null)return;var pending=lobby.Invitations;
             if(!LanAvailable||!DesktopForeground()||lanWindow!=null||notice!=null||lanInvitationNotice!=null)return;
+            if(lobby.Preparation is {} plan&&plan.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(plan.Id)){ShowLanPreparation(plan);return;}
             var invitation=pending.Where(x=>x.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(x.Id)).OrderBy(x=>x.Expires).FirstOrDefault();
             if(invitation!=null)ShowLanInvitation(invitation);
         }catch{/* Retry on next scheduled desktop tick, no guest error spam. */}
         finally{lanChecking=false;}
     }
 
+    void ShowLanPreparation(GuestLanHostPlan plan){
+        if(!Guid.TryParseExact(plan.Id,"N",out _))return;
+        var window=WindowBase(390,235,true);
+        window.Content=Card(new StackPanel{Spacing=8,Children={Text("LAN PLAY · ЗАДАНИЕ АДМИНИСТРАТОРА",13),Text(plan.Name,22),Text(GuestLanGames.Label(plan.Game)+" · "+plan.TargetIds.Length+" приглашений",14),Text("Настройки уже готовы. Откройте игру и подтвердите запуск.",12),new WrapPanel{Children={Btn("Подготовить комнату",()=>{window.Close();OpenLan();}),Btn("Позже",()=>window.Close())}}}},20);
+        lanShown[plan.Id]=plan.Expires;lanInvitationNotice=window;
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+        timer.Tick+=(_,_)=>{if(!LanAvailable||DateTimeOffset.UtcNow>=plan.Expires)window.Close();};
+        window.Closed+=(_,_)=>{timer.Stop();if(ReferenceEquals(lanInvitationNotice,window))lanInvitationNotice=null;};
+        window.Show();Place(window,top:true);timer.Start();
+    }
     void ShowLanInvitation(GuestLanInvitation invitation){
         if(!Guid.TryParseExact(invitation.Id,"N",out _))return;
         var window=WindowBase(380,225,true);
