@@ -15,6 +15,12 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public const long MaxUpload = 2L * 1024 * 1024 * 1024;
     public const long MaxBrowserDownload = 512L * 1024 * 1024;
     const int MaxEntries = 2000;
+    internal const string DefaultRoot=@"\\truenas\SMBAdmin";
+    internal const string DefaultUser="f5admin";
+    const string DefaultPasswordVariable="F5_NAS_PASSWORD";
+    readonly SemaphoreSlim configWrites=new(1,1);
+    static string? DefaultPassword()=>Environment.GetEnvironmentVariable(DefaultPasswordVariable);
+    internal static object DefaultProfile()=>new{root=DefaultRoot,user=DefaultUser,serverPasswordAvailable=!string.IsNullOrEmpty(DefaultPassword())};
     readonly IDataProtector protector = protection.CreateProtector("F5.ClubStorage.v1");
     readonly SemaphoreSlim io = new(3);
     readonly object gate = new();
@@ -42,7 +48,20 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         using(token){return await WindowsIdentity.RunImpersonatedAsync(token,action);}
     }finally{io.Release();}}
     Task<T> With<T>(string club,Func<Saved,Task<T>> action,CancellationToken ct){WindowsOnly();var cfg=Read(club);return Run(cfg,protector.Unprotect(cfg.Secret),()=>action(cfg),ct);}
-    public async Task Save(Config req,CancellationToken ct,Action<string,int?> progress){WindowsOnly();var club=ClubName(req.Club);var root=Root(req.Root);if(string.IsNullOrWhiteSpace(req.User)||req.User.Length>256||req.User.Any(char.IsControl)||req.User.Count(c=>c=='\\')>1||req.User.StartsWith('\\')||req.User.EndsWith('\\')||string.IsNullOrEmpty(req.Password)||req.Password.Length>512)throw new InvalidDataException("Введите логин и пароль SMB.");var cfg=new Saved(club,root,req.User.Trim(),protector.Protect(req.Password),DateTimeOffset.UtcNow);
+    public async Task Save(Config req,CancellationToken ct,Action<string,int?> progress){
+        await configWrites.WaitAsync(ct);
+        try{await SaveCore(req,ct,progress);}finally{configWrites.Release();}
+    }
+    public async Task SaveDefault(string club,CancellationToken ct,Action<string,int?> progress){
+        await configWrites.WaitAsync(ct);
+        try{
+            if(File.Exists(ConfigPath(club)))throw new InvalidDataException("Хранилище уже настроено. Сохранённые реквизиты не заменены.");
+            var password=DefaultPassword();
+            if(string.IsNullOrEmpty(password))throw new InvalidDataException("Пароль NAS не задан на сервере. Введите его при первичной настройке.");
+            await SaveCore(new Config(club,DefaultRoot,DefaultUser,password),ct,progress);
+        }finally{configWrites.Release();}
+    }
+    async Task SaveCore(Config req,CancellationToken ct,Action<string,int?> progress){WindowsOnly();var club=ClubName(req.Club);var root=Root(req.Root);if(string.IsNullOrWhiteSpace(req.User)||req.User.Length>256||req.User.Any(char.IsControl)||req.User.Count(c=>c=='\\')>1||req.User.StartsWith('\\')||req.User.EndsWith('\\')||string.IsNullOrEmpty(req.Password)||req.Password.Length>512)throw new InvalidDataException("Введите логин и пароль SMB.");var cfg=new Saved(club,root,req.User.Trim(),protector.Protect(req.Password),DateTimeOffset.UtcNow);
         // NEW_CREDENTIALS alone does not validate the credentials. Test actual directory access before saving.
         progress("Проверка учётных данных и доступа к SMB",10);
         await Run(cfg,req.Password,()=>{
@@ -145,7 +164,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
             var n=await f.ReadAsync(buffer.AsMemory(0,(int)Math.Min(left,buffer.Length)),ct);if(n==0)throw new IOException("Incomplete GGUF");await ctx.Response.Body.WriteAsync(buffer.AsMemory(0,n),ct);left-=n;}
         return true;
     },ct);
-    public void Forget(string club){lock(gate){File.Delete(ConfigPath(club));}}
+    public async Task Forget(string club,CancellationToken ct){await configWrites.WaitAsync(ct);try{lock(gate){File.Delete(ConfigPath(club));}}finally{configWrites.Release();}}
     public Task<Folder> Browse(string club,string? relative,CancellationToken ct)=>With(club,cfg=>{var p=Resolve(cfg,relative);var rows=new List<Entry>();bool truncated=false;foreach(var entry in new DirectoryInfo(p).EnumerateFileSystemInfos()){ct.ThrowIfCancellationRequested();if((entry.Attributes&FileAttributes.ReparsePoint)!=0||entry.Name.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase))continue;if(rows.Count==MaxEntries){truncated=true;break;}rows.Add(new(entry.Name,entry is DirectoryInfo,entry is FileInfo f?f.Length:null,entry.LastWriteTimeUtc));}return Task.FromResult(new Folder(relative??"",rows.OrderByDescending(x=>x.Directory).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray(),truncated));},ct);
     public Task<bool> Mkdir(string club,CreateFolder req,CancellationToken ct)=>With(club,cfg=>{var p=Path.Combine(Resolve(cfg,req.Path),Segment(req.Name));if(File.Exists(p)||Directory.Exists(p))throw new InvalidDataException("Объект с таким именем уже существует.");Directory.CreateDirectory(p);return Task.FromResult(true);},ct);
     public Task<bool> Upload(string club,string? relative,string name,HttpRequest request,CancellationToken ct,Action<string,int?> progress)=>With(club,async cfg=>{if(request.ContentLength is not long length||length<0||length>MaxUpload)throw new InvalidDataException("Нужен известный размер файла, не более 2 ГиБ.");var folder=Resolve(cfg,relative);var target=Path.Combine(folder,Segment(name));if(File.Exists(target)||Directory.Exists(target))throw new InvalidDataException("Файл уже существует. Перезапись запрещена.");var temp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");try{await using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,true)){await Copy(request.Body,file,length,progress,ct);if(file.Length!=length)throw new InvalidDataException("Неполная загрузка.");await file.FlushAsync(ct);}File.Move(temp,target,false);return true;}finally{try{File.Delete(temp);}catch{}}},ct);
@@ -156,8 +175,12 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         // Never log exception messages or request bodies: SMB errors can include sensitive identifiers.
         async Task<IResult> Safe(Func<Task<IResult>> run){try{return await run();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}catch(UnauthorizedAccessException){return Results.Json(new {error="SMB: доступ запрещён. Проверьте права и учётные данные."},statusCode:403);}catch(Exception){return Results.Json(new {error="SMB недоступен или операция не завершилась. Проверьте NAS, права, сеть и настройки."},statusCode:502);}}
         admin.MapGet("/storage",()=>Results.Ok(storage.List()));
+        admin.MapGet("/storage/defaults",()=>Results.Ok(DefaultProfile()));
+        admin.MapPost("/storage/default",(HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{
+            await storage.SaveDefault(store.RequireClub(),ctx.RequestAborted,progress);return Results.NoContent();
+        })));
         admin.MapPost("/storage",(Config req,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{await storage.Save(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted,progress);return Results.NoContent();})));
-        admin.MapDelete("/storage",(string club)=>Safe(()=>{storage.Forget(store.RequireClub(club));return Task.FromResult(Results.NoContent());}));
+        admin.MapDelete("/storage",(string club,HttpContext ctx)=>Safe(async()=>{await storage.Forget(store.RequireClub(club),ctx.RequestAborted);return Results.NoContent();}));
         admin.MapGet("/storage/files",(string club,string? path,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-browse",async progress=>{progress("Чтение каталога",null);return Results.Ok(await storage.Browse(store.RequireClub(club),path,ctx.RequestAborted));})));
         admin.MapPost("/storage/folder",(string club,CreateFolder req,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-mkdir",async progress=>{progress("Создание каталога",null);await storage.Mkdir(store.RequireClub(club),req,ctx.RequestAborted);return Results.NoContent();})));
         admin.MapPost("/storage/upload",(string club,string? path,string name,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-upload",async progress=>{var limit=ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();if(limit is {IsReadOnly:false})limit.MaxRequestBodySize=MaxUpload;await storage.Upload(store.RequireClub(club),path,name,ctx.Request,ctx.RequestAborted,progress);return Results.NoContent();})));

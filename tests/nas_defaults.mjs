@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+const base=(process.env.F5_TEST_URL||'http://127.0.0.1:5275')+'/api/v1/admin';
+const key=process.env.F5_ADMIN_KEY;
+assert(key);
+const unauthorized=await fetch(base+'/storage/defaults');
+assert.equal(unauthorized.status,401);
+const headers={Authorization:'Bearer '+key};
+const response=await fetch(base+'/storage/defaults',{headers});
+assert.equal(response.status,200);
+const profile=await response.json();
+assert.equal(profile.root,'\\\\truenas\\SMBAdmin');
+assert.equal(profile.user,'f5admin');
+assert.equal(typeof profile.serverPasswordAvailable,'boolean');
+assert.deepEqual(Object.keys(profile).sort(),['root','serverPasswordAvailable','user']);
+const denied=await fetch(base+'/storage/default',{method:'POST'});
+assert.equal(denied.status,401);
+console.log('PASS: authenticated NAS defaults, no secret in response');

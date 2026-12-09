@@ -1,0 +1,26 @@
+namespace F5.Shared;
+
+// Built-in catalog: no remote executable content, no installer scenarios, no arbitrary UI selectors.
+public static class GuestScenarioCatalog {
+    public const int Revision=1, MaxSteps=4, MaxNodes=160, MaxDepth=8, MaxCandidates=24;
+    public sealed record Dialog(string Id,string Name,string Policy,string[] Titles,string[] Tabs,string[] Buttons);
+    public static Dialog? Find(string? id)=>id switch{
+        "sound"=>new("sound","Окно звука","windowExploration",["Sound","Звук"],["Playback","Воспроизведение","Recording","Запись","Sounds","Звуки","Communications","Связь"],["Properties","Свойства"]),
+        "mouse"=>new("mouse","Окно мыши","windowExploration",["Mouse Properties","Свойства: Мышь","Свойства мыши","Мышь"],["Buttons","Кнопки мыши","Кнопки","Pointers","Указатели","Pointer Options","Параметры указателя","Wheel","Колесико","Колёсико","Колесо","Hardware","Оборудование"],[]),
+        _=>null};
+    public static Dialog[] List()=>[Find("sound")!,Find("mouse")!];
+    public static string? Canonical(string? id,string? type,string? name){
+        var dialog=Find(id);if(dialog==null||name==null)return null;
+        return (type=="tab"?dialog.Tabs:type=="button"?dialog.Buttons:Array.Empty<string>()).FirstOrDefault(n=>n.Equals(name,StringComparison.OrdinalIgnoreCase));
+    }
+    public static bool Title(string? id,string title)=>Find(id)?.Titles.Contains(title,StringComparer.Ordinal)==true;
+    public static void SelfTest(){
+        void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest scenario catalog contract failed");}
+        Assert(List().Length==2&&Find("browser")==null&&Find("update-ghub")==null);
+        Assert(Canonical("sound","tab","запись")=="Запись"&&Canonical("mouse","tab","Параметры указателя")!=null);
+        Assert(Canonical("sound","button","Применить")==null&&Canonical("mouse","button","OK")==null&&Canonical("sound","edit","Запись")==null);
+        Assert(Title("sound","Звук")&&!Title("mouse","Звук"));
+        var copy=Find("sound")!;copy.Tabs[0]="Injected";Assert(Canonical("sound","tab","Injected")==null);
+        Console.WriteLine("PASS: built-in guest scenario catalog isolation, exact UI scope, limits");
+    }
+}

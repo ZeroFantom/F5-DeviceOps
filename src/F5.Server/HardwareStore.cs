@@ -70,6 +70,12 @@ sealed class HardwareStore(Database database) {
         if(reading?.At!=expected||models.Length!=ComponentInventory.Keys.Length)return false;
         Database.Put(c,t,"settings",ComponentKey(a.Id),Database.Json(new ComponentBaseline(now,expected,models)));EquipmentHistory.Reset(c,t,a.Id,"components",expected,now);t.Commit();return true;
     }
+    /// <summary>Актуальная диагностика станции без чтения 24-часовой истории.</summary>
+    internal HardwareView ReadRecommendationInput(AgentView a,DateTimeOffset now){
+        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",a.Id));
+        var reading=cmd.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;var inv=Inventory(a);
+        return new(reading,[],inv,HealthAssessment.Evaluate(reading,inv,now,a.Jobs),Compare(a.Id,inv,now),CompareComponents(a,reading,now));
+    }
     public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id)};}
     EquipmentHistoryEvent[] ReadEquipmentHistory(string id){
         using var c=database.Open();return EquipmentHistory.Read<EquipmentHistoryState>(c,null,EquipmentHistory.Key(id))?.Events??[];

@@ -26,14 +26,17 @@ internal static class RgbLocal {
         if(response.StatusCode==System.Net.HttpStatusCode.Forbidden)throw new InvalidOperationException("SignalRGB API: доступ запрещён (проверьте Pro и локальные настройки).");
         response.EnsureSuccessStatusCode();var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());if(!doc.RootElement.TryGetProperty("status",out var status)||status.GetString()!="ok"){doc.Dispose();throw new InvalidOperationException("SignalRGB API не подтвердил операцию.");}return doc;
     }
-    internal static async Task<string> Signal(string mode,int value){
+    internal static async Task<string> Signal(string mode,int value,Func<bool>? permitted=null,CancellationToken ct=default){
+        bool Allowed()=>!ct.IsCancellationRequested&&(permitted?.Invoke()??true);
+        if(!Allowed())throw new OperationCanceledException();
         var watch=Observe();if(!Seen(watch,"signalrgb")||Names.Keys.Where(k=>k!="signalrgb").Any(k=>!Clear(watch,k)))throw new InvalidOperationException("SignalRGB не обнаружен или возможен конфликт с другим контроллером.");
         if(mode is not ("brightness" or "on" or "off")||value is <0 or >100)throw new InvalidOperationException("Некорректная операция SignalRGB.");
-        using var beforeResponse=await Http.GetAsync("lighting");using var before=await Read(beforeResponse);
+        using var beforeResponse=await Http.GetAsync("lighting",ct);using var before=await Read(beforeResponse);
         var attribute=mode=="brightness"?"global_brightness":"enabled";object expected=mode=="brightness"?(object)value:mode=="on";
+        var latest=Observe();if(!Allowed()||!Seen(latest,"signalrgb")||Names.Keys.Where(k=>k!="signalrgb").Any(k=>!Clear(latest,k)))throw new InvalidOperationException("SignalRGB: разрешение или единственный контроллер не подтверждены.");
         using var patch=new HttpRequestMessage(HttpMethod.Patch,"lighting/"+attribute){Content=JsonContent.Create(new Dictionary<string,object>{{attribute,expected}})};
-        using var response=await Http.SendAsync(patch);using var applied=await Read(response);
-        using var afterResponse=await Http.GetAsync("lighting");using var after=await Read(afterResponse);
+        using var response=await Http.SendAsync(patch,ct);using var applied=await Read(response);
+        using var afterResponse=await Http.GetAsync("lighting",ct);using var after=await Read(afterResponse);
         var actual=after.RootElement.GetProperty("data").GetProperty("attributes").GetProperty(attribute);
         if(mode=="brightness"?actual.GetInt32()!=value:actual.GetBoolean()!=(mode=="on"))throw new InvalidOperationException("SignalRGB: новое состояние не подтверждено чтением.");
         return "SignalRGB API подтвердил "+(mode=="brightness"?"яркость "+value+"%":mode=="on"?"включение":"выключение")+" для всех управляемых устройств. Проверьте визуально.";

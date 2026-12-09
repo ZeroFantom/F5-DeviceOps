@@ -29,6 +29,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'architecture_097 failed' }
           python tests/release_099.py
           if ($LASTEXITCODE -ne 0) { throw 'release_099 failed' }
+      - name: Inventory REST API documentation
+        run: python tests/api_contract.py
+      - name: Inventory exception handlers
+        run: python tests/exception_inventory.py --output exception-inventory.json
+      - name: Upload exception inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: F5-exception-inventory
+          path: exception-inventory.json
+      - name: Compile XML documentation inventory
+        shell: pwsh
+        run: |
+          dotnet build F5.DeviceOps.slnx -c Release --no-incremental -p:GenerateDocumentationFile=true -v:minimal *> xml-doc-build.log
+          if ($LASTEXITCODE -ne 0) { Get-Content xml-doc-build.log -Tail 100; throw 'XML documentation build failed' }
+          python tests/xml_doc_inventory.py --log xml-doc-build.log --output xml-doc-inventory.json
+          if ($LASTEXITCODE -ne 0) { throw 'XML documentation inventory failed' }
+      - name: Upload XML documentation inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: F5-xml-documentation
+          path: |
+            xml-doc-inventory.json
+            src/F5.*/bin/Release/*/F5.*.xml
       - name: Parse PowerShell scripts
         shell: pwsh
         run: |
@@ -61,6 +84,26 @@ jobs:
       - name: Publish four applications
         shell: pwsh
         run: ./scripts/Build.ps1 -SelfContained
+      - name: Verify safe API exception diagnostics
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --api-diagnostics-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'API diagnostics self-test failed' }
+      - name: Verify background worker diagnostics
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --worker-diagnostics-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Worker diagnostics self-test failed' }
+      - name: Verify persistent diagnostic journal
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --diagnostic-store-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic store self-test failed' }
+      - name: Verify station diagnostic projection
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --station-diagnostics-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Station diagnostic projection failed' }
       - name: Validate network package preparation
         shell: pwsh
         run: |
@@ -94,8 +137,26 @@ jobs:
       - name: Validate guest AI resource profiles
         shell: pwsh
         run: |
-          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --guest-profile-self-test -Wait -PassThru
-          if ($test.ExitCode -ne 0) { throw "Guest AI profile test failed" }
+          $stdout=Join-Path $env:RUNNER_TEMP 'f5-guest-test.stdout'
+          $stderr=Join-Path $env:RUNNER_TEMP 'f5-guest-test.stderr'
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --guest-profile-self-test -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+          Get-Content $stdout,$stderr
+          if ($test.ExitCode -ne 0) { throw "Guest AI profile test failed: $($test.ExitCode)" }
+      - name: Verify isolated guest UIA watchdog
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --guest-uia-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Guest UIA watchdog self-test failed: $($test.ExitCode)" }
+      - name: Verify isolated installer watchdog
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --installer-uia-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Installer UIA watchdog failed: $($test.ExitCode)" }
+      - name: Verify isolated Studio UIA watchdog
+        shell: pwsh
+        run: |
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --studio-uia-self-test -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Studio UIA watchdog failed: $($test.ExitCode)" }
       - name: Validate scenario restrictions
         shell: pwsh
         run: |
@@ -114,6 +175,8 @@ jobs:
       - name: Check browser JavaScript
         run: |
           node --check src/F5.Server/wwwroot/app.js
+          node --check src/F5.Server/wwwroot/staff/staff.js
+          if ($LASTEXITCODE -ne 0) { throw 'Staff portal JavaScript invalid' }
           node --check src/F5.Server/wwwroot/realtime.js
           node --check src/F5.Server/wwwroot/visuals.js
           node tests/visuals.cjs
@@ -137,6 +200,10 @@ jobs:
             if (-not $ready) { throw 'Server did not start' }
             node tests/admin_session.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Administrator session contract failed' }
+            node tests/admin_accounts.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Personal administrator account contract failed' }
+            node tests/nas_defaults.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'NAS defaults contract failed' }
             node tests/server_club.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Single club contract failed' }
             node tests/fixes_api.mjs
@@ -157,8 +224,14 @@ jobs:
         run: node tests/database_migration.mjs out/server/F5.Server.exe
       - name: Offline server data backup and registration recovery
         run: node tests/server_backup.mjs out/server/F5.Server.exe
+      - name: Published RC4 server migration and isolated rollback
+        shell: pwsh
+        timeout-minutes: 8
+        run: ./scripts/Test-Rc4ServerMigration.ps1
       - name: Real club groups, policy, traffic and analytics API
         run: node tests/club_features.mjs out/server/F5.Server.exe
+      - name: Verify offline scenario MCP transport
+        run: node tests/scenario_mcp.mjs out/server/F5.Server.exe
       - name: Synthetic fleet API load test (100 PCs)
         run: node tests/api_load.mjs out/server/F5.Server.exe
       - name: Real Windows client service and IPC smoke
@@ -185,8 +258,22 @@ jobs:
         if: always()
         with:
           name: F5-installer-test-logs
-          path: ${{ runner.temp }}/f5-kit-*/**/*.log
+          path: |
+            ${{ runner.temp }}/f5-kit-*/**/*.log
+            ${{ runner.temp }}/f5-rc4-migration-*/**/*.log
           if-no-files-found: ignore
+      - name: Verify exact installer inventory and record pilot provenance
+        shell: pwsh
+        run: |
+          python tests/pilot_artifact.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Pilot artifact verifier self-test failed' }
+          python tests/pilot_artifact.py --dist dist --output pilot-provenance.json
+          if ($LASTEXITCODE -ne 0) { throw 'Pilot artifact verification failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F5-pilot-provenance
+          path: pilot-provenance.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: F5-DeviceOps-win-x64

@@ -5,15 +5,13 @@ using F5.Shared;
 
 static class Operations {
     internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
+    /// <summary>Выполняет только разрешённую операцию службы с сохранённым маркером задания.</summary>
     internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware) {
         if(!MaintenanceJobs.Privileged(j.Kind)||!MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("declined","Недопустимое или устаревшее задание.");
         if(File.Exists(Path.Combine(Root,"automation","studio.claim")))return new("declined","Выполняется запись сценария или требуется ручная проверка.");
         if(MaintenanceJobs.Restart(j.Kind))return await RestartOperation.Run(j,progress);
-        var dir=Path.Combine(Root,"journal");Directory.CreateDirectory(dir);var f=Path.Combine(dir,j.Id+".json");
-        if(File.Exists(f))return JsonSerializer.Deserialize<JobResult>(File.ReadAllText(f))??new("failed","Прерванное задание.");
-        if(DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(30)||j.Created>DateTimeOffset.UtcNow.AddMinutes(2))return new("declined","Срок начала задания истёк.");
-        // Durable marker before side effects: never replay an interrupted installation.
-        using(var stream=new FileStream(f,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,new JobResult("failed","Предыдущее выполнение прервано. Проверьте компьютер вручную."));stream.Flush(true);}
+        return await DurableJobJournal.Run(Path.Combine(Root,"journal"),j.Id,async () =>
+        {
         JobResult result;
         try { if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
             "update-software-scan"=>await refreshSoftware(),
@@ -31,7 +29,9 @@ static class Operations {
             "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j.Kind,j.Id,central,progress),
             _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }}
         catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
-        File.WriteAllText(f+".tmp",JsonSerializer.Serialize(result));File.Move(f+".tmp",f,true);return result;
+            return result;
+        },()=>DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(30)||j.Created>DateTimeOffset.UtcNow.AddMinutes(2)
+            ? new JobResult("declined","Срок начала задания истёк.") : null);
     }
     static string Browser(int mode,bool privacy=false,string? jobId=null){
         using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);

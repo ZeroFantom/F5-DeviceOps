@@ -14,7 +14,8 @@ internal static class SteamGameVerification {
     internal static bool Supports(string kind)=>Get(kind)!=null;
     static bool Title(Rule r,string title)=>new[]{r.Game,r.Game+" - Properties","Properties - "+r.Game,r.Game+" – Properties","Properties – "+r.Game,r.Game+" — Свойства","Свойства — "+r.Game,r.Game+" - Свойства","Свойства - "+r.Game}.Contains(title,StringComparer.OrdinalIgnoreCase);
     static bool Button(string name)=>new[]{"Verify integrity of game files","Verify integrity of game files…","Verify integrity of game files...","Проверить целостность файлов игры","Проверить целостность файлов игры…","Проверить целостность файлов игры...","Проверить целостность файлов"}.Contains(name.Trim(),StringComparer.OrdinalIgnoreCase);
-    internal static Outcome TryInvoke(string kind,CancellationToken ct){
+    /// <summary>Вызывает только фиксированную кнопку проверки после повторного согласия родителя.</summary>
+    internal static Outcome TryInvoke(string kind,CancellationToken ct,Func<bool> allowed){
         var rule=Get(kind);if(rule==null)return new(false,"Игра не поддерживается.");
         using var identity=WindowsIdentity.GetCurrent();
         if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!Automation.Program.DesktopReady())return new(false,"Требуется обычный разблокированный локальный сеанс.");
@@ -40,7 +41,9 @@ internal static class SteamGameVerification {
         using var current=Process.GetProcessById(pid);
         if(current.SessionId!=session||current.StartTime.ToUniversalTime()!=candidates[pid]||!Automation.Program.DesktopReady()||GameRunning()||!Title(rule,window.Name)||!Button(buttons[0].Name)||!buttons[0].IsEnabled||buttons[0].IsOffscreen)return new(false,"Состояние окна или сеанса изменилось. Нажатие не выполнено.");
         ct.ThrowIfCancellationRequested();
-        buttons[0].Patterns.Invoke.Pattern.Invoke();
+        var pattern=buttons[0].Patterns.Invoke.Pattern;
+        if(!Automation.Program.DesktopReady()||GameRunning()||!allowed())return new(false,"Разрешение отозвано. Нажатие не выполнено.");
+        ct.ThrowIfCancellationRequested();pattern.Invoke();
         return new(true,"FlaUI: кнопка проверки вызвана. Дождитесь окончания в Steam и вручную проверьте запуск.");
     }
     internal static void SelfTest(){

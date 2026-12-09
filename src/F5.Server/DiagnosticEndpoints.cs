@@ -1,0 +1,32 @@
+using F5.Shared;
+
+/// <summary>Административные маршруты чтения диагностических данных.</summary>
+/// <remarks>Регистрация только в существующей административной группе; ошибки хранилища
+/// обрабатываются общим ApiDiagnostics, а ошибки входного фильтра возвращают 400.</remarks>
+internal static class DiagnosticEndpoints
+{
+    /// <summary>Регистрирует журналы, фоновые задачи и рекомендации без изменения политик станции.</summary>
+    internal static void Map(RouteGroupBuilder admin,StationDiagnostics stationDiagnostics,DiagnosticStore diagnosticStore,
+        WorkerDiagnostics workerDiagnostics,Store store,HardwareStore hardware,SoftwareStore software,
+        VendorCatalog vendorCatalog,NetworkTrafficStore traffic)
+    {
+        admin.MapGet("/diagnostics/stations", (string? stationId, string? component, string? severity, int? limit) =>
+        {
+            if (StationDiagnostics.FilterError(stationId, component, severity) is {} error) return Results.BadRequest(new { error });
+            return Results.Ok(stationDiagnostics.Read(stationId, component, severity, limit ?? 100));
+        });
+        admin.MapGet("/diagnostics/recommendations/{id}",(string id)=>{
+            if(!Guid.TryParseExact(id,"N",out _))return Results.BadRequest(new {error="Неверный ID станции."});
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} pc)return Results.NotFound();
+            var now=DateTimeOffset.UtcNow;var sw=software.ReadAssessments(id,vendorCatalog.View(),now);
+            return Results.Ok(StationRecommendations.Evaluate(pc,hardware.ReadRecommendationInput(pc,now),sw.Sample,sw.Assessments,traffic.Read(pc,false),now));
+        });
+        admin.MapGet("/diagnostics/workers", () => Results.Ok(workerDiagnostics.Snapshot()));
+        admin.MapGet("/diagnostics/errors", (string? severity, string? errorId, int? limit) =>
+        {
+            if (DiagnosticStore.FilterError(severity, errorId) is {} error) return Results.BadRequest(new { error });
+            var view = diagnosticStore.Read(severity, errorId, limit ?? 100);
+            return Results.Ok(new { entries = view.Entries.Select(e => new { e.Id, e.At, e.Severity, e.Code, e.Component, e.Context, e.ErrorId, e.Status, recommendation = DiagnosticStore.Recommendation(e.Code) }), view.DroppedSinceStart, view.RetentionDays, view.MaxEntries });
+        });
+    }
+}

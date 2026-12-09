@@ -1,0 +1,136 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Security.Principal;
+using System.Text.Json;
+using F5.Shared;
+
+namespace F5.AgentInternal.Automation;
+
+internal static partial class Program
+{
+    private sealed record InstallerWorkerMessage(string Kind, string? Text = null, bool Finished = false);
+    private static readonly TimeSpan InstallerBudget = TimeSpan.FromMinutes(36);
+    private static readonly TimeSpan InstallerSilence = TimeSpan.FromSeconds(45);
+
+    /// <summary>Запускает один изолированный исполнитель для уже захваченного задания.</summary>
+    /// <remarks>Не повторяет установку. При отказе внешний claim сохраняется; дерево установщика не завершается.</remarks>
+    private static bool IsolatedInstall(string id, Action<string> progress) =>
+        RunInstallerChild(id, progress, InstallerBudget, TimeSpan.FromSeconds(80), InstallerSilence).GetAwaiter().GetResult();
+
+    private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
+        TimeSpan startup, TimeSpan silence)
+    {
+        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail"))
+            throw new InvalidDataException("Invalid worker job");
+        var channel = "F5.Install." + Guid.NewGuid().ToString("N");
+        await using var pipe = new NamedPipeServerStream(channel, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var owner = Process.GetCurrentProcess();
+        var info = new ProcessStartInfo(Environment.ProcessPath ?? throw new IOException("Agent executable unavailable"))
+        { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "--installer-uia-worker", owner.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            owner.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture), id, channel })
+            info.ArgumentList.Add(arg);
+        using var overall = new CancellationTokenSource(budget);
+        using var child = Process.Start(info) ?? throw new IOException("Installer worker did not start");
+        void Kill(){try{if(!child.HasExited)child.Kill();}catch{}}
+        using var kill = overall.Token.Register(Kill);
+        try
+        {
+            using var connect = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
+            connect.CancelAfter(TimeSpan.FromSeconds(10));
+            await pipe.WaitForConnectionAsync(connect.Token).ConfigureAwait(false);
+            bool initial = true;
+            while (true)
+            {
+                using var read = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
+                read.CancelAfter(initial ? startup : silence);
+                var message = await LocalTransport.Read<InstallerWorkerMessage>(pipe, read.Token).ConfigureAwait(false);
+                initial = false;
+                if (message.Kind == "pulse") continue;
+                if (message.Kind == "progress" && message.Text is { Length: >0 and <=450 })
+                {
+                    progress(message.Text);
+                    continue;
+                }
+                if (message.Kind != "result") throw new InvalidDataException("Invalid installer worker reply");
+                await child.WaitForExitAsync(read.Token).ConfigureAwait(false);
+                return child.ExitCode == 0 && message.Finished;
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+        {
+            throw new IOException("FlaUI: исполнитель не подтвердил завершение. Установка могла продолжиться; требуется ручная проверка.");
+        }
+        finally
+        {
+            Kill();
+            if (!child.WaitForExit(2000)) throw new IOException("FlaUI: завершение исполнителя не подтверждено.");
+        }
+    }
+
+    /// <summary>Вход установочного процесса. Использует только защищённый claim, точный пакет и прежние правила подписи.</summary>
+    internal static int InstallerWorker(string parentId, string parentStarted, string id, string channel)
+    {
+        if (!int.TryParse(parentId,out var pid) || !long.TryParse(parentStarted,out var ticks) ||
+            !channel.StartsWith("F5.Install.",StringComparison.Ordinal) || !Guid.TryParseExact(channel[11..],"N",out _)) return 2;
+        try
+        {
+            using var parent = Process.GetProcessById(pid);
+            using var self = Process.GetCurrentProcess();
+            if (parent.StartTime.ToUniversalTime().Ticks != ticks || parent.SessionId != self.SessionId ||
+                !string.Equals(parent.MainModule?.FileName,Environment.ProcessPath,StringComparison.OrdinalIgnoreCase)) return 3;
+            using var pipe = new NamedPipeClientStream(".",channel,PipeDirection.Out,PipeOptions.Asynchronous);
+            pipe.Connect(5000);
+            using var watchdog = new Timer(_=>Environment.Exit(124),null,TimeSpan.FromSeconds(80),Timeout.InfiniteTimeSpan);
+            using var overall = new Timer(_=>Environment.Exit(124),null,InstallerBudget,Timeout.InfiniteTimeSpan);
+            _=Task.Run(()=>{try{parent.WaitForExit();}catch{} Environment.Exit(125);});
+            void Send(InstallerWorkerMessage message) =>
+                LocalTransport.Write(pipe,message,CancellationToken.None).GetAwaiter().GetResult();
+            void Pulse(){watchdog.Change(InstallerSilence,Timeout.InfiniteTimeSpan);Send(new("pulse"));}
+            void Progress(string text){Pulse();Send(new("progress",text.Length>450?text[..450]:text));}
+            if(id=="test-hang"){Pulse();Thread.Sleep(Timeout.Infinite);return 9;}
+            if(id=="test-result"){Send(new("result",Finished:true));return 0;}
+            if(id=="test-fail"){Send(new("result",Finished:false));return 0;}
+            using var identity=WindowsIdentity.GetCurrent();
+            if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!DesktopReady()||
+                !Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||
+                !Guid.TryParseExact(id,"N",out _))return 4;
+            var claim=Path.Combine(Queue,id+".claimed.json");
+            var r=InstallerProtocol.Read<InstallerRequest>(claim);
+            if(!InstallerProtocol.Valid(r)||r.Id!=id||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))return 4;
+            // Do not allow a second child for the same claimed ID, even after the first child exits.
+            using(var mark=new FileStream(Path.Combine(Queue,id+".execution.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {JsonSerializer.Serialize(mark,new{Id=id,Started=DateTimeOffset.UtcNow});mark.Flush(true);}
+            var file=Path.Combine(Root,"packages",id,"installer.exe");
+            Verify(file,r);
+            if(r.Expires<DateTimeOffset.UtcNow||!DesktopReady())return 4;
+            Pulse();
+            ComponentEventSpool.Add(Root,"worker","worker-verified",id);
+            var scenario=LoadScenario(r.Kind,r.Sha256,id,out var fromCentral);
+            if(r.Kind=="update-steam"&&scenario==null)return 4;
+            Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
+            // Pulse is issued from the actual executor loop, not an independent heartbeat thread.
+            var outcome=scenario==null?RunInstaller(file,r.Kind,Progress,Pulse):Replay(file,scenario,Progress,Pulse);
+            Send(new("result",Finished:outcome));
+            return 0;
+        }
+        catch{return 5;}
+    }
+
+    /// <summary>Проверяет изолированный процесс и отсутствие ложного успеха без запуска установщика.</summary>
+    internal static async Task InstallerWatchdogSelfTest()
+    {
+        var budget=TimeSpan.FromSeconds(12);var initial=TimeSpan.FromSeconds(8);
+        var silence=TimeSpan.FromSeconds(2);
+        if(!await RunInstallerChild("test-result",_=>{},budget,initial,silence)||
+            await RunInstallerChild("test-fail",_=>{},budget,initial,silence))
+            throw new InvalidOperationException("Installer child result contract failed");
+        var watch=Stopwatch.StartNew();
+        try{await RunInstallerChild("test-hang",_=>{},budget,initial,silence);throw new InvalidOperationException("Hanging installer worker accepted");}
+        catch(IOException){}
+        if(watch.Elapsed>budget+TimeSpan.FromSeconds(3))throw new InvalidOperationException("Installer watchdog deadline failed");
+        if(!await RunInstallerChild("test-result",_=>{},budget,initial,silence))
+            throw new InvalidOperationException("Installer child recovery failed");
+    }
+}

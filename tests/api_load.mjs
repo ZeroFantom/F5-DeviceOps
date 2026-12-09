@@ -1,3 +1,4 @@
+import {checkResponse} from './openapi_response.mjs';
 // Isolated synthetic fleet. Never connects to real PCs or executes maintenance commands.
 // Usage: node tests/api_load.mjs out/server/F5.Server.exe
 import assert from 'node:assert/strict';
@@ -22,7 +23,7 @@ let launchError;child.on('error',e=>launchError=e);
 try{
  let ready=false;for(let i=0;i<80;i++){if(launchError)throw launchError;if(child.exitCode!==null)throw Error('server exited');try{ready=(await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok';if(ready)break;}catch{}await sleep(250);}assert(ready,'startup timeout');
  await call('admin/server-club','POST',key,{name:'SYNTHETIC',confirm:true});
- const count=100;const pcs=await call('admin/deployment/enroll','POST',key,Array.from({length:count},(_,i)=>({machine:`LAB-${i}`,name:`LAB-${i}`,club:'SYNTHETIC'})));assert.equal(pcs.length,count);
+ const count=100;const pcs=await call('admin/deployment/enroll','POST',key,Array.from({length:count},(_,i)=>({machine:`LAB-${i}`,name:`LAB-${i}`,club:'SYNTHETIC'})));assert.equal(pcs.length,count);checkResponse('post','/api/v1/admin/deployment/enroll',pcs);
  const start=performance.now();
  for(let round=0;round<4;round++){
    await pool(pcs,12,async(pc,i)=>{
@@ -31,7 +32,7 @@ try{
      const b=await call(`service/${pc.id}/heartbeat`,'POST',pc.serviceToken,{version:'0.9.2',automationReady:false},'serviceHeartbeat');assert.equal(b.job,null);
      if(round===0)await call(`service/${pc.id}/hardware`,'POST',pc.serviceToken,{cpu:'Fixture',cpuLoad:20,ramTotal:16000000000,ramFree:8000000000,gpus:[],disks:[],volumes:[],warnings:[]},'hardware');
    });
-   const view=await call('admin/agents','GET',key,undefined,'fleet');assert.equal(view.length,count);assert(view.every(a=>a.online&&a.serviceOnline));
+   const view=await call('admin/agents','GET',key,undefined,'fleet');assert.equal(view.length,count);checkResponse('get','/api/v1/admin/agents',view);assert(view.every(a=>a.online&&a.serviceOnline));
  }
  const stats=Object.fromEntries(Object.entries(samples).map(([k,v])=>{v.sort((a,b)=>a-b);return [k,{count:v.length,p50Ms:+v[Math.floor(v.length*.5)].toFixed(2),p95Ms:+v[Math.floor((v.length-1)*.95)].toFixed(2),maxMs:+v.at(-1).toFixed(2)}];}));
  console.log(JSON.stringify({pcs:count,elapsedMs:Math.round(performance.now()-start),stats},null,2));

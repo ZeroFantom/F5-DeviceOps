@@ -25,7 +25,8 @@ function Check-Tree([string]$actual) {
         if (-not (Test-Path $other -PathType Leaf) -or (Get-FileHash -LiteralPath $other).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) { throw "Missing or different $relative" }
     }
 }
-function Test-StandaloneServer {
+$script:standaloneKey=$null
+function Test-StandaloneServer([switch]$Restored) {
     $data=Join-Path $logs 'server-data'
     $work=Join-Path $logs 'different-working-directory'
     $null=New-Item -ItemType Directory -Force -Path $work
@@ -35,7 +36,8 @@ function Test-StandaloneServer {
     $p=$null
     try {
         $env:F5_DATA_DIR=$data
-        $env:F5_ADMIN_KEY=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')
+        if(-not $script:standaloneKey){$script:standaloneKey=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')}
+        $env:F5_ADMIN_KEY=$script:standaloneKey
         $env:F5_VENDOR_CATALOG='false'
         $env:F5_LAN_DISCOVERY='false'
         $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -55,6 +57,20 @@ function Test-StandaloneServer {
         $schema=Invoke-RestMethod "$url/openapi.json" -TimeoutSec 5
         if($schema.info.version -ne $version){throw 'Standalone API schema version mismatch'}
         if(-not (Test-Path $data -PathType Container)){throw 'Standalone server data directory missing'}
+        $headers=@{Authorization="Bearer $env:F5_ADMIN_KEY"}
+        $marker=Join-Path $logs 'standalone-station-id.txt'
+        if($Restored){
+            $id=(Get-Content -LiteralPath $marker -Raw).Trim()
+            $club=Invoke-RestMethod "$url/api/v1/admin/server-club" -Headers $headers -TimeoutSec 5
+            if($club.name -ne 'INSTALLER-LAB'){throw 'Club lost after reinstall'}
+            $stations=@(Invoke-RestMethod "$url/api/v1/admin/agents" -Headers $headers -TimeoutSec 5)
+            if(@($stations | Where-Object { $_.id -eq $id -and $_.name -eq 'Installer fixture' }).Count -ne 1){throw 'Registration lost after reinstall'}
+        }else{
+            $null=Invoke-RestMethod "$url/api/v1/admin/server-club" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"name":"INSTALLER-LAB","confirm":true}' -TimeoutSec 5
+            $station=Invoke-RestMethod "$url/api/v1/admin/agents" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"name":"Installer fixture","club":"INSTALLER-LAB"}' -TimeoutSec 5
+            if($station.id -notmatch '^[a-fA-F0-9]{32}$'){throw 'Fixture registration failed'}
+            [IO.File]::WriteAllText($marker,$station.id)
+        }
     }finally{
         if($null -ne $p){if(-not $p.HasExited){Stop-Process -Id $p.Id -Force;$p.WaitForExit()};$p.Dispose()}
         foreach($name in $names){[Environment]::SetEnvironmentVariable($name,$saved[$name],'Process')}
@@ -88,12 +104,19 @@ try {
     foreach($name in @('agent','service','updater','F5.Agent.exe','F5.Service.exe','F5.Updater.exe')){if(Test-Path (Join-Path $serverDir $name)){throw "Unexpected client component in standalone server: $name"}}
     if(Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue){throw 'Unexpected service registration'}
     Test-StandaloneServer
+    # Explicit reinstall with the same isolated data directory. Never use a real club profile.
+    $uninstall=Start-Process -FilePath (Join-Path $serverDir 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+    if($uninstall.ExitCode -ne 0 -or (Test-Path (Join-Path $serverDir 'F5.Server.exe'))){throw 'Standalone uninstall before reinstall failed'}
+    if(-not (Test-Path (Join-Path $logs 'server-data/deviceops.sqlite3') -PathType Leaf)){throw 'Server database removed'}
+    $reinstall=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -Wait -PassThru
+    if($reinstall.ExitCode -ne 0){throw 'Standalone reinstall failed'}
+    Test-StandaloneServer -Restored
     foreach($file in @($exe,$bootstrap,$serverExe)){
         $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
         $line="$hash  $([IO.Path]::GetFileName($file))"
         if($line -notin @(Get-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt'))){throw "Missing checksum: $file"}
     }
-    Write-Host 'PASS: full kit, client bootstrap and standalone server; independent web startup and SHA-256 verified'
+    Write-Host 'PASS: three installers, independent server startup, uninstall/reinstall data preservation and SHA-256 verified'
 } finally {
     $serverUninstaller=Join-Path $serverDir 'unins000.exe'
     if(Test-Path $serverUninstaller -PathType Leaf){

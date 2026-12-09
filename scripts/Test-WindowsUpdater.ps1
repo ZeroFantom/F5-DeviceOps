@@ -4,8 +4,8 @@ Set-StrictMode -Version Latest
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Requires a disposable GitHub-hosted Windows runner'}
 $root=Split-Path $PSScriptRoot -Parent
 $version=([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
-$previous='0.9.9';$target='1.0.0'
-if($version -notin @($previous,$target)){throw 'Review the upgrade fixture versions'}
+$previous='1.0.0';$target=$version
+if($version -ne '1.1.0'){throw 'Review the upgrade fixture versions'}
 $svc='F5DeviceOpsService'
 $serviceRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
 $agentRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'
@@ -163,7 +163,7 @@ try{
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during upgrade'
     Run-Updater 'idempotent' 'completed'
     Wait-Heartbeat $target
-    Write-Host 'PASS: signed 0.9.9 to 1.0.0 upgrade, real SCM heartbeat, preserved settings and no-op retry'
+    Write-Host "PASS: signed $previous to $target upgrade, real SCM heartbeat, preserved settings and no-op retry"
 }finally{
     try{
         if($created){

@@ -14,15 +14,65 @@ sealed partial class SetupForm {
     static string VersionAt(string path)=>AssemblyName.GetAssemblyName(Path.Combine(path,"F5.Shared.dll")).Version?.ToString(3)??throw new InvalidDataException("Версия не определена");
     static string BackupOf(UpgradePlan p)=>Path.Combine(Root,"migration-"+p.Id);
     static (string Name,string Live)[] UpgradeParts(UpgradePlan p)=>p.HasUpdater?[("service",Path.Combine(Root,"bin")),("agent",Agent),("updater",Path.Combine(UpdaterRoot,"bin"))]:[("service",Path.Combine(Root,"bin")),("agent",Agent)];
-    static bool SupportedPrevious(string v)=>v is "0.9.4" or "0.9.5" or "0.9.6" or "0.9.7" or "0.9.8" or "0.9.9" || v==ReleaseVersion.Current;
+    static bool SupportedPrevious(string v)=>v is "0.9.4" or "0.9.5" or "0.9.6" or "0.9.7" or "0.9.8" or "0.9.9" or "1.0.0" || v==ReleaseVersion.Current;
     static void CheckNoMigration(){if(File.Exists(MigrationMarker))throw new IOException("Есть незавершённый переход F5. Откройте восстановление прерванной миграции из установочного комплекта.");}
     static dynamic? ExistingTask(string name){dynamic folder=TaskFolder();foreach(dynamic t in folder.GetTasks(1))if(string.Equals((string)t.Name,name,StringComparison.OrdinalIgnoreCase))return t;return null;}
     static bool? TaskEnabled(string name){dynamic? t=ExistingTask(name);return t==null?null:(bool)t.Enabled;}
     static void SetTask(string name,bool? enabled){if(enabled==null)return;dynamic? t=ExistingTask(name);if(t==null)throw new IOException("Отсутствует задача F5: "+name);t.Enabled=enabled.Value;}
-    static void CheckUpdaterIdle(){if(Process.GetProcessesByName("F5.Updater").Length!=0)throw new IOException("Дождитесь завершения Updater.");if(File.Exists(Path.Combine(UpdaterRoot,"transaction.json")))throw new IOException("Незавершённая транзакция Updater; сначала восстановите её прежней версией.");}
-    static void WriteMigration<T>(string file,T value){var tmp=file+".tmp";using(var stream=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,value);stream.Flush(true);}File.Move(tmp,file,true);}
+    static void CheckUpdaterIdle(){var processes=Process.GetProcessesByName("F5.Updater");try{if(processes.Length!=0)throw new IOException("Дождитесь завершения Updater.");}finally{foreach(var process in processes)process.Dispose();}if(File.Exists(Path.Combine(UpdaterRoot,"transaction.json")))throw new IOException("Незавершённая транзакция Updater; сначала восстановите её прежней версией.");}
+    /// <summary>Читает ограниченный служебный файл миграции без перехода по ссылке.</summary>
+    static string ReadMigrationText(string file,int limit=65536){
+        NoLink(file);
+        using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(stream.Length<1||stream.Length>limit)throw new InvalidDataException("Недопустимый размер служебного файла");
+        using var reader=new StreamReader(stream);return reader.ReadToEnd();
+    }
+    static T ReadMigration<T>(string file)=>JsonSerializer.Deserialize<T>(ReadMigrationText(file))??throw new InvalidDataException("Некорректный журнал миграции");
+    /// <summary>Записывает журнал или версию через новый временный файл с подтверждением записи.</summary>
+    static void WriteMigrationFile(string file,Action<FileStream> write){
+        if(File.Exists(file))NoLink(file);
+        var tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){write(stream);stream.Flush(true);}
+            File.Move(tmp,file,true);
+        }finally{try{File.Delete(tmp);}catch{/* Не скрывать исходный отказ. */}}
+    }
+    static void WriteMigration<T>(string file,T value)=>WriteMigrationFile(file,stream=>JsonSerializer.Serialize(stream,value));
+    /// <summary>До первой замены проверяет все источники восстановления и конфликты карантина.</summary>
+    static void CheckRestoreSources((string Name,string Live)[] parts,string backup,Action<string,string> verify){
+        foreach(var part in parts){
+            var old=Path.Combine(backup,part.Name);
+            var quarantine=Path.Combine(backup,"failed-"+part.Name);
+            if(Directory.Exists(old)&&Directory.Exists(part.Live)&&Directory.Exists(quarantine))
+                throw new IOException("Конфликт карантина: "+part.Name);
+            var source=Directory.Exists(old)?old:part.Live;
+            if(!Directory.Exists(source))throw new IOException("Нет исходного компонента: "+part.Name);
+            CheckTree(source);verify(source,part.Name);
+        }
+    }
+    static void CheckMigrationRestore(UpgradePlan p){
+        var backup=BackupOf(p);
+        CheckRestoreSources(UpgradeParts(p),backup,(source,name)=>{
+            var version=VersionAt(source);
+            if(name=="updater"){
+                if(!SupportedPrevious(version)||UpdaterBuild(source)!=version)throw new IOException("Неполная резервная копия Updater");
+            }else if(version!=p.Previous||!File.Exists(Path.Combine(source,"F5."+name+".exe"))||
+                AssemblyName.GetAssemblyName(Path.Combine(source,"F5."+name+".dll")).Version?.ToString(3)!=version)
+                throw new IOException("Не подтверждён исходный компонент: "+name);
+        });
+        if(p.HasUpdater&&ReadMigrationText(Path.Combine(backup,"version.old"),256).Trim()!=p.Previous)
+            throw new IOException("Резервный маркер версии не соответствует исходной версии");
+        if(p.LegacyAutomation&&Directory.Exists(Path.Combine(backup,"automation-bin"))&&Directory.Exists(Path.Combine(Root,"automation-bin")))
+            throw new IOException("Конфликт старой автоматизации");
+    }
+    /// <summary>Проверяет метку heartbeat по версии и допустимому времени.</summary>
+    static bool MigrationHealthMarker(string path,string version,DateTimeOffset now){
+        try{using var d=JsonDocument.Parse(ReadMigrationText(path,8192));var utc=d.RootElement.GetProperty("utc").GetDateTimeOffset();
+            return d.RootElement.GetProperty("version").GetString()==version&&utc>=now.AddSeconds(-45)&&utc<=now.AddSeconds(5);
+        }catch{return false;}
+    }
     static void CheckMigrationPaths(UpgradePlan p){if(!Guid.TryParseExact(p.Id,"N",out _)||!SupportedPrevious(p.Previous)||p.Target!=ReleaseVersion.Current)throw new InvalidDataException("Неподдерживаемый журнал миграции");CheckTree(Root);if(Directory.Exists(Agent))CheckTree(Agent);if(!Directory.Exists(BackupOf(p)))throw new IOException("Резервная копия отсутствует");}
-    static bool VersionHealthy(string version){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var utc=d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==version&&Math.Abs((DateTimeOffset.UtcNow-utc).TotalSeconds)<45;}catch{return false;}}
+    static bool VersionHealthy(string version){try{using var service=new System.ServiceProcess.ServiceController(ServiceName);return service.Status==System.ServiceProcess.ServiceControllerStatus.Running&&MigrationHealthMarker(Path.Combine(Root,"service-health.json"),version,DateTimeOffset.UtcNow);}catch{return false;}}
     async Task WaitVersion(string version){for(int i=0;i<30;i++){await Task.Delay(2000);if(VersionHealthy(version))return;}throw new IOException("Heartbeat версии "+version+" не подтверждён.");}
     static FileStream OpenMaintenanceLock(string path)=>new(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
     static async Task StartService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);sc.Refresh();if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Running){if(sc.Status==System.ServiceProcess.ServiceControllerStatus.Stopped)sc.Start();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Running,TimeSpan.FromSeconds(30)));}}
@@ -31,10 +81,11 @@ sealed partial class SetupForm {
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(!Directory.Exists(Root)||!Directory.Exists(Agent)||!File.Exists(Path.Combine(Root,"settings.json")))throw new IOException("Нужна существующая установка F5.");
         CheckTree(Root);CheckTree(Agent);CheckUpdaterIdle();
-        var previous=VersionAt(Path.Combine(Root,"bin"));if(!SupportedPrevious(previous)||VersionAt(Agent)!=previous||Version.Parse(previous)>Version.Parse(ReleaseVersion.Current))throw new IOException("Поддерживаются согласованные версии 0.9.4–0.9.9 и текущая версия; понижение не разрешено.");
+        var previous=VersionAt(Path.Combine(Root,"bin"));if(!SupportedPrevious(previous)||VersionAt(Agent)!=previous||Version.Parse(previous)>Version.Parse(ReleaseVersion.Current))throw new IOException("Поддерживаются согласованные версии 0.9.4–0.9.9, 1.0.0 и текущая версия; понижение не разрешено.");
         var hasUpdater=Directory.Exists(Path.Combine(UpdaterRoot,"bin"));var updaterEnabled=TaskEnabled(UpdaterTask);var workerEnabled=TaskEnabled(WorkerTask);
         if(updaterEnabled!=null&&!hasUpdater)throw new IOException("Обнаружен старый ненативный Updater. Сначала завершите переход на C# Updater.");
         if(hasUpdater&&(!File.Exists(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"))||!File.Exists(UpdaterVersion)||!File.Exists(Path.Combine(UpdaterRoot,"release-public.xml"))))throw new IOException("Неполная установка Updater; требуется диагностика.");
+        if(hasUpdater&&ReadMigrationText(UpdaterVersion,256).Trim()!=previous)throw new IOException("Маркер установленной версии не соответствует компонентам; требуется диагностика.");
         var p=new UpgradePlan(Guid.NewGuid().ToString("N"),previous,ReleaseVersion.Current,hasUpdater,updaterEnabled,workerEnabled,Directory.Exists(Path.Combine(Root,"automation-bin")));
         var parts=UpgradeParts(p);foreach(var part in parts){var source=Path.Combine(Kit,part.Name);CheckTree(source);if(VersionAt(source)!=p.Target||!File.Exists(Path.Combine(source,"F5."+part.Name+".exe")))throw new IOException("Неполный комплект "+part.Name);}
         if(!Idle()||!await Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? ПК должен быть свободен, задания на сервере завершены, агент и Worker закрыты. Сохраняются настройки и токены. Старый Worker будет отключён; настройте его заново после перехода."))return;
@@ -57,15 +108,47 @@ sealed partial class SetupForm {
             Stage(5,"6/6. Завершение перехода…");SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");Say("Готово. Резервные бинарники: "+backup+". Запустите агент в обычном сеансе; Worker настройте заново при необходимости.");
         }catch(Exception e){ComponentEventSpool.Add(Root,"updater","migration-review");Say("Переход не подтверждён: "+e.GetType().Name+". Журнал сохранён. Выполните «Восстановить прерванную миграцию» после проверки, что нет активных задач.");throw;}finally{gate?.Dispose();}
     }
-    static void WriteVersion(string value){var tmp=UpdaterVersion+".migration.tmp";using(var stream=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None)){var bytes=System.Text.Encoding.UTF8.GetBytes(value);stream.Write(bytes);stream.Flush(true);}File.Move(tmp,UpdaterVersion,true);}
+    static void WriteVersion(string value)=>WriteMigrationFile(UpdaterVersion,stream=>stream.Write(System.Text.Encoding.UTF8.GetBytes(value)));
     async Task RecoverMigration(){
         RequireAdmin();RequireExternalKit();if(!File.Exists(MigrationMarker)){Say("Незавершённый переход не найден.");return;}
-        using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));var p=JsonSerializer.Deserialize<UpgradePlan>(File.ReadAllText(MigrationMarker))??throw new InvalidDataException("Некорректный журнал");CheckMigrationPaths(p);
+        using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));var p=ReadMigration<UpgradePlan>(MigrationMarker);CheckMigrationPaths(p);
+        CheckMigrationRestore(p);
         if(!Idle()||!await Confirm("Восстановить прежние компоненты "+p.Previous+" из резервной копии? Закройте агент и Worker, завершите задания."))return;
         SetTask(UpdaterTask,p.UpdaterEnabled==null?null:false);SetTask(WorkerTask,p.WorkerEnabled==null?null:false);
         using var runLock=p.HasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();
-        using(var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"))){if(!Idle())throw new IOException("Активные процессы F5");Say("Остановка службы и восстановление прежних файлов…");await StopService();var backup=BackupOf(p);
-            await Task.Run(()=>{foreach(var part in UpgradeParts(p).Reverse())DirectorySwap.Restore(part.Live,Path.Combine(backup,part.Name),Path.Combine(backup,"failed-"+part.Name));if(p.LegacyAutomation){var old=Path.Combine(backup,"automation-bin");if(Directory.Exists(old)){if(Directory.Exists(Path.Combine(Root,"automation-bin")))throw new IOException("Конфликт старой автоматизации");Directory.Move(old,Path.Combine(Root,"automation-bin"));}}Protect(Agent,true);if(p.HasUpdater)WriteVersion(File.ReadAllText(Path.Combine(backup,"version.old")));});File.Delete(Path.Combine(Root,"service-health.json"));}
+        using(var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"))){if(!Idle())throw new IOException("Активные процессы F5");CheckMigrationRestore(p);Say("Остановка службы и восстановление прежних файлов…");await StopService();var backup=BackupOf(p);
+            await Task.Run(()=>{foreach(var part in UpgradeParts(p).Reverse())DirectorySwap.Restore(part.Live,Path.Combine(backup,part.Name),Path.Combine(backup,"failed-"+part.Name));if(p.LegacyAutomation){var old=Path.Combine(backup,"automation-bin");if(Directory.Exists(old)){if(Directory.Exists(Path.Combine(Root,"automation-bin")))throw new IOException("Конфликт старой автоматизации");Directory.Move(old,Path.Combine(Root,"automation-bin"));}}Protect(Agent,true);if(p.HasUpdater)WriteVersion(ReadMigrationText(Path.Combine(backup,"version.old"),256).Trim());});File.Delete(Path.Combine(Root,"service-health.json"));}
         Say("Проверка связи прежней версии…");await StartService();await WaitVersion(p.Previous);SetTask(WorkerTask,p.WorkerEnabled);SetTask(UpdaterTask,p.UpdaterEnabled);File.Delete(MigrationMarker);ComponentEventSpool.Add(Root,"updater","migration-restored");Say("Прежняя версия восстановлена; heartbeat подтверждён.");
+    }
+
+    internal static void MigrationMetadataSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-migration-metadata-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        try{
+            var marker=Path.Combine(root,"marker.json");var now=DateTimeOffset.UtcNow;
+            WriteMigration(marker,new{version="1.0.0",utc=now});
+            if(!MigrationHealthMarker(marker,"1.0.0",now)||MigrationHealthMarker(marker,"1.1.0",now))throw new Exception("Migration heartbeat version");
+            WriteMigration(marker,new{version="1.0.0",utc=now.AddSeconds(20)});
+            if(MigrationHealthMarker(marker,"1.0.0",now))throw new Exception("Future migration heartbeat");
+            File.WriteAllText(marker,new string('x',65537));
+            bool rejected=false;try{ReadMigrationText(marker);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Oversized migration metadata");
+            var blocked=Path.Combine(root,"blocked");Directory.CreateDirectory(blocked);
+            rejected=false;try{WriteMigration(blocked,new{version="1.0.0"});}catch(Exception e) when(e is IOException or UnauthorizedAccessException){rejected=true;}
+            if(!rejected||Directory.GetFiles(root,"blocked.*.tmp").Length!=0)throw new Exception("Migration marker write failure");
+            var backup=Path.Combine(root,"backup");Directory.CreateDirectory(backup);
+            var parts=new[]{("service",Path.Combine(root,"service")),("agent",Path.Combine(root,"agent"))};
+            foreach(var part in parts)Directory.CreateDirectory(part.Item2);
+            Directory.CreateDirectory(Path.Combine(backup,"service"));
+            var checkedParts=new List<string>();
+            rejected=false;try{CheckRestoreSources(parts,backup,(source,name)=>{
+                checkedParts.Add(name);if(name=="agent")throw new InvalidDataException("Fixture invalid original");
+            });}catch(InvalidDataException){rejected=true;}
+            if(!rejected||checkedParts.Count!=2||!Directory.Exists(parts[0].Item2)||!Directory.Exists(Path.Combine(backup,"service")))
+                throw new Exception("Migration preflight changed original components");
+            Directory.CreateDirectory(Path.Combine(backup,"failed-service"));
+            rejected=false;try{CheckRestoreSources(parts,backup,(_,_)=>{});}catch(IOException){rejected=true;}
+            if(!rejected)throw new Exception("Migration quarantine conflict accepted");
+            Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight");
+        }finally{Directory.Delete(root,true);}
     }
 }

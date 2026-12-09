@@ -21,9 +21,13 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
     internal bool CanLoad(long freeMiB)=>freeMiB>=MinimumRamMiB;
     internal bool MustStop(long freeMiB)=>freeMiB<StopRamMiB;
     internal string Gpu(long freeMiB)=>!Gaming&&freeMiB>=4096?"max":"off";
-    // A conservative UTF-8 byte budget, not an actual tokenizer. Qwen uses byte-level BPE.
+    // Conservative UTF-8 byte estimate, not the actual Qwen tokenizer.
+    internal int InputBudget(int output,int reserve=128)=>Math.Min(Context-output-reserve,Input>0?Input:Context);
+    internal bool Fits(string system,string input,int output,int reserve=128)=>output>0&&
+        (long)Encoding.UTF8.GetByteCount(system)+Encoding.UTF8.GetByteCount(input)<=InputBudget(output,reserve);
+    internal static string SupportInput(string question,IEnumerable<string> fragments)=>"Материалы:\n"+string.Join("\n\n",fragments)+"\n\nВопрос: "+question;
     internal string[] Fit(string system,string question,IEnumerable<string> ranked){
-        int remaining=Math.Min(Context-Output-128,Input>0?Input:Context)-Encoding.UTF8.GetByteCount(system)-Encoding.UTF8.GetByteCount("Материалы:\n\n\nВопрос: "+question);
+        int remaining=InputBudget(Output)-Encoding.UTF8.GetByteCount(system)-Encoding.UTF8.GetByteCount(SupportInput(question,[]));
         var selected=new List<string>();
         foreach(var fragment in ranked){if(selected.Count>=Fragments)break;int bytes=Encoding.UTF8.GetByteCount(fragment)+4;if(bytes>remaining)continue;selected.Add(fragment);remaining-=bytes;}
         return selected.ToArray();
@@ -41,7 +45,17 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
         Assert(Select(false,AiResourceProfiles.Enhanced).Model==AiResourceProfiles.Enhanced.Model&&Select(false,AiResourceProfiles.Enhanced).Context==8192&&Select(true,AiResourceProfiles.Enhanced)==Game);
         Assert(Select(false,AiResourceProfiles.Balanced)==Desktop);
         Assert(Select(false,AiResourceProfiles.Economy).Output==128&&Select(false,AiResourceProfiles.Economy with{Context=99999})==Desktop);
-        GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestMcp.SelfTest().GetAwaiter().GetResult();
+        Assert(Game.InputBudget(128)==1792&&Desktop.InputBudget(384)==3584);
+        Assert(Desktop.Fits("sys",new string('x',3581),384)&&!Desktop.Fits("sys",new string('x',3582),384));
+        Assert(!(Desktop with{Input=100}).Fits("sys",new string('я',50),64));
+        foreach(var p in new[]{Game,Desktop,Select(false,AiResourceProfiles.Enhanced)}){
+            var fragments=p.Fit(GuestPrompt.System,"Правила посещения",Enumerable.Repeat("Правила клуба: уточните у администратора.",20));
+            Assert(fragments.Length>0&&p.Fits(GuestPrompt.System,SupportInput("Правила посещения",fragments),p.Output));
+            Console.WriteLine($"AI budget {p.Name}: context={p.Context}, output={p.Output}, estimated-input-bytes={p.InputBudget(p.Output)}, system-bytes={Encoding.UTF8.GetByteCount(GuestPrompt.System)}, selected-fixture-fragments={fragments.Length}");
+        }
+        GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestAiAudit.SelfTest();GuestPlanner.SelfTest();GuestAudio.SelfTest();GuestDisplay.SelfTest();GuestDisplayPreview.SelfTest();GuestPeripheral.SelfTest();GuestWindowExplorer.SelfTest();GuestTimer.SelfTest();GuestFloating.SelfTest();
+        if(!GuestExperience.NoticeAllowed("center",false)||GuestExperience.NoticeAllowed("toast",false)||!GuestExperience.NoticeAllowed("toast",true)||GuestExperience.NoticeAllowed("unknown",true))throw new InvalidOperationException("Guest notification display policy failed");
+        GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");
         Console.WriteLine("PASS: guest profile switching, RAM/VRAM thresholds, output and context budget");return 0;
     }

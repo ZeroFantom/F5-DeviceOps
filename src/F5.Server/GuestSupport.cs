@@ -6,7 +6,8 @@ using F5.Shared;
 
 sealed class GuestSupport {
     readonly object gate=new();
-    readonly string configPath,knowledgePath,networkPath;
+    readonly string configPath,knowledgePath,networkPath,automationPath,displayPath,peripheralPath,explorationPath;
+    readonly HashSet<string> uiAutomation,displayChanges,peripheralChanges,windowExploration;
     readonly HashSet<string> networkTools;
     readonly HashSet<string> enabled;
     readonly Dictionary<string,List<GuestNotice>> queues=new();
@@ -20,17 +21,21 @@ sealed class GuestSupport {
     public GuestSupport(string root){
         configPath=Path.Combine(root,"guest-support.json");knowledgePath=Path.Combine(root,"guest-knowledge.json");networkPath=Path.Combine(root,"guest-network-tools.json");networkTools=new HashSet<string>(Read<string[]>(networkPath)??[],StringComparer.Ordinal);
         enabled=new HashSet<string>(Read<string[]>(configPath)??[],StringComparer.Ordinal);
+        automationPath=Path.Combine(root,"guest-ui-automation.json");uiAutomation=new HashSet<string>(Read<string[]>(automationPath)??[],StringComparer.Ordinal);
+        displayPath=Path.Combine(root,"guest-display-changes.json");displayChanges=new HashSet<string>(Read<string[]>(displayPath)??[],StringComparer.Ordinal);
+        peripheralPath=Path.Combine(root,"guest-peripheral-changes.json");peripheralChanges=new HashSet<string>(Read<string[]>(peripheralPath)??[],StringComparer.Ordinal);
+        explorationPath=Path.Combine(root,"guest-window-exploration.json");windowExploration=new HashSet<string>(Read<string[]>(explorationPath)??[],StringComparer.Ordinal);
         knowledge=Read<GuestKnowledge>(knowledgePath)??new([]);
     }
     static T? Read<T>(string path) where T:class {try{return File.Exists(path)?JsonSerializer.Deserialize<T>(File.ReadAllText(path),Json):null;}catch{return null;}}
     static void Save<T>(string path,T value){var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(value,Json));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
     bool Enabled(string id){lock(gate)return enabled.Contains(id);}
     void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in queues.Keys.ToArray()){queues[id].RemoveAll(n=>n.Expires<=now);if(queues[id].Count==0)queues.Remove(id);}foreach(var id in centerSent.Where(x=>now-x.Value>TimeSpan.FromMinutes(2)).Select(x=>x.Key).ToArray())centerSent.Remove(id);}
-    public GuestState State(string id){lock(gate){Prune();return new(enabled.Contains(id),queues.TryGetValue(id,out var q)?q.ToArray():[],enabled.Contains(id)&&networkTools.Contains(id));}}
+    public GuestState State(string id){lock(gate){Prune();return new(enabled.Contains(id),queues.TryGetValue(id,out var q)?q.ToArray():[],enabled.Contains(id)&&networkTools.Contains(id),UiAutomation:enabled.Contains(id)&&uiAutomation.Contains(id),DisplayChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&displayChanges.Contains(id),PeripheralChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&peripheralChanges.Contains(id),WindowExploration:enabled.Contains(id)&&uiAutomation.Contains(id)&&windowExploration.Contains(id));}}
     void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
     public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer){
-        admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),networkTools=State(id).NetworkTools,sources=Sources()}):Results.NotFound());
+        admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),networkTools=State(id).NetworkTools,uiAutomation=State(id).UiAutomation,displayChanges=State(id).DisplayChanges,peripheralChanges=State(id).PeripheralChanges,windowExploration=State(id).WindowExploration,sources=Sources()}):Results.NotFound());
         admin.MapPost("/guest-support/config",(Config req)=>{
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
                 lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
@@ -43,6 +48,30 @@ sealed class GuestSupport {
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });
+        admin.MapPost("/guest-support/ui-automation",(Config req)=>{
+            try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Требуется подтверждение."});
+                lock(gate){var next=new HashSet<string>(uiAutomation);foreach(var id in ids){if(req.Enabled){if(!enabled.Contains(id))return Results.BadRequest(new{error="Сначала включите поддержку."});next.Add(id);}else next.Remove(id);}Save(automationPath,next.ToArray());uiAutomation.Clear();uiAutomation.UnionWith(next);}
+                foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
+            }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
+        admin.MapPost("/guest-support/display-changes",(Config req)=>{
+            try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Требуется подтверждение."});
+                lock(gate){var next=new HashSet<string>(displayChanges);foreach(var id in ids){if(req.Enabled){if(!enabled.Contains(id)||!uiAutomation.Contains(id))return Results.BadRequest(new{error="Сначала включите поддержку и гостевые сценарии."});next.Add(id);}else next.Remove(id);}Save(displayPath,next.ToArray());displayChanges.Clear();displayChanges.UnionWith(next);}
+                foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
+            }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
+        admin.MapPost("/guest-support/peripheral-changes",(Config req)=>{
+            try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Требуется подтверждение."});
+                lock(gate){var next=new HashSet<string>(peripheralChanges);foreach(var id in ids){if(req.Enabled){if(!enabled.Contains(id)||!uiAutomation.Contains(id))return Results.BadRequest(new{error="Сначала включите поддержку и гостевые сценарии."});next.Add(id);}else next.Remove(id);}Save(peripheralPath,next.ToArray());peripheralChanges.Clear();peripheralChanges.UnionWith(next);}
+                foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
+            }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
+        admin.MapPost("/guest-support/window-exploration",(Config req)=>{
+            try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Требуется подтверждение."});
+                lock(gate){var next=new HashSet<string>(windowExploration);foreach(var id in ids){if(req.Enabled){if(!enabled.Contains(id)||!uiAutomation.Contains(id))return Results.BadRequest(new{error="Сначала включите поддержку и гостевые сценарии."});next.Add(id);}else next.Remove(id);}Save(explorationPath,next.ToArray());windowExploration.Clear();windowExploration.UnionWith(next);}
+                foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
+            }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
         admin.MapPost("/guest-support/notice",(NoticeRequest req)=>{
             try{var ids=Targets(req.AgentIds,store);var text=req.Text?.Trim();if(!req.Confirmed||req.Kind is not ("center" or "toast")||string.IsNullOrWhiteSpace(text)||text.Length>1000||text.Any(c=>char.IsControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))return Results.BadRequest(new{error="Подтвердите сообщение длиной 1–1000 символов и выберите тип."});
                 var result=new List<object>();var online=store.Views().Where(a=>a.Online).Select(a=>a.Id).ToHashSet();
@@ -50,8 +79,10 @@ sealed class GuestSupport {
                     if(!online.Contains(id)){result.Add(new{id,status="offline"});continue;}
                     if(req.Kind=="center"&&centerSent.TryGetValue(id,out var last)&&now-last<TimeSpan.FromMinutes(1)){result.Add(new{id,status="cooldown"});continue;}
                     if(!queues.TryGetValue(id,out var q))queues[id]=q=[];
+                    // A normal toast replaces the pending toast; serious notices retain their independent cooldown.
+                    if(req.Kind=="toast")q.RemoveAll(x=>x.Kind=="toast");
                     if(q.Count>=3){result.Add(new{id,status="busy"});continue;}
-                    q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,now.AddMinutes(2)));if(req.Kind=="center")centerSent[id]=now;result.Add(new{id,status="queued"});signals.Wake(id,false);
+                    q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,req.Kind=="toast"?now.AddSeconds(20):now.AddMinutes(2)));if(req.Kind=="center")centerSent[id]=now;result.Add(new{id,status="queued"});signals.Wake(id,false);
                 }}return Results.Ok(result);
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });

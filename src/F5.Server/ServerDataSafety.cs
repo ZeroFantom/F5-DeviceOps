@@ -8,7 +8,7 @@ internal static class ServerDataSafety {
     const string LockName=".server-instance.lock",Backups=".backups";
     static void CheckLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылки в каталоге данных не поддерживаются для резервной копии.");}
     internal static FileStream Lock(string root){
-        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(root);CheckLink(root);
         var path=Path.Combine(root,LockName);if(File.Exists(path))CheckLink(path);
         try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
         catch(IOException e){throw new IOException("Каталог данных занят другим экземпляром F5 Server или резервным копированием.",e);}
@@ -39,9 +39,19 @@ internal static class ServerDataSafety {
         using(var from=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=database,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString()))
         using(var to=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(target,"deviceops.sqlite3"),Pooling=false}.ToString())){
             from.Open();to.Open();from.BackupDatabase(to);
-            using var check=to.CreateCommand();check.CommandText="PRAGMA quick_check";if(!string.Equals(check.ExecuteScalar() as string,"ok",StringComparison.Ordinal))throw new IOException("SQLite backup integrity check failed");
+            using var check=to.CreateCommand();check.CommandText="PRAGMA quick_check";
+            using var rows=check.ExecuteReader();
+            if(!rows.Read()||!string.Equals(rows.GetString(0),"ok",StringComparison.Ordinal)||rows.Read())
+                throw new IOException("SQLite backup integrity check failed");
         }
-        using(var done=new FileStream(Path.Combine(target,".backup-complete.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(done,new{version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});done.Flush(true);}
+        // Publish the completion marker only after the copy and integrity check succeeded.
+        var marker=Path.Combine(target,".backup-complete.json");var temp=marker+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            using(var done=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                JsonSerializer.Serialize(done,new{version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});done.Flush(true);
+            }
+            File.Move(temp,marker,false);
+        }finally{try{File.Delete(temp);}catch{/* Preserve the original backup failure. */}}
         return target;
     }
 }

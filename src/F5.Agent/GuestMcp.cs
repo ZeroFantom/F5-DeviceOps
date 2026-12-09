@@ -12,7 +12,8 @@ internal sealed record GuestActionResult(bool Ok,string Message);
 
 // Private in-process MCP tools bridge. No socket, external client, service token,
 // arbitrary command execution, elevation or administrative tool is exposed.
-internal sealed class GuestMcp {
+/// <summary>Закрытый локальный MCP-диспетчер с проверкой разрешённого действия и согласия.</summary>
+internal sealed partial class GuestMcp {
     internal const string Protocol="2025-11-25";
     internal const string Denied="Извините, это действие недоступно гостям. Пожалуйста, обратитесь к администратору.";
     static readonly Regex Verb=new(@"(?i)\b(?:откро(?:й|йте|ть)|запусти(?:ть|те)?|включи(?:ть|те)?|поменяй(?:те)?|измени(?:ть|те)?|сделай(?:те)?|поставь(?:те)?|перекрась(?:те)?)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
@@ -20,53 +21,6 @@ internal sealed class GuestMcp {
     static readonly Regex Address=new(@"(?i)(?:https?://[^\s<>""'«»]+|(?<![@\w])(?:[a-z0-9а-яё](?:[a-z0-9а-яё-]*[a-z0-9а-яё])?\.)+(?:[a-zа-яё]{2,})(?:/[^\s<>""'«»]*)?)",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static readonly (string Stem,string Hex)[] Colors=[("красн","#FF0000"),("зелён","#00FF00"),("зелен","#00FF00"),("сини","#0000FF"),("голуб","#00BFFF"),("фиолет","#A020F0"),("розов","#FF69B4"),("бел","#FFFFFF"),("оранж","#FFA500"),("жёлт","#FFFF00"),("желт","#FFFF00"),("бирюз","#40E0D0"),("чёрн","#000000"),("черн","#000000")];
     static bool Has(string s,string t)=>s.Contains(t,StringComparison.OrdinalIgnoreCase);
-    internal static bool ValidUrl(string? value){
-        if(value==null||value.Length>500||value.Any(char.IsControl)||value.Contains('\\')||!Uri.TryCreate(value,UriKind.Absolute,out var u)||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.HostNameType!=UriHostNameType.Dns||u.IsLoopback)return false;
-        var host=u.IdnHost.TrimEnd('.');return host.Contains('.')&&!IPAddress.TryParse(host,out _)&&!new[]{".local",".localhost",".internal",".lan",".home",".test",".invalid",".onion"}.Any(s=>host.EndsWith(s,StringComparison.OrdinalIgnoreCase))&&!host.Equals("localhost",StringComparison.OrdinalIgnoreCase);
-    }
-    internal static bool Network(string name)=>name is "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp";
-    internal static (GuestAction? Action,string? Message) Interpret(string text){
-        try{
-            var s=text.Trim().ToLowerInvariant();
-            if(Block.IsMatch(s))return (null,Denied);
-            if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
-            if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
-                return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
-            if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:(?:включи(?:те)?|запусти(?:те)?)\s+)?(?:apex(?: legends)?|апекс(?: легендс)?)\s+через\s+(?:warp|варп|уорп)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
-                return (new("apex_warp",null,"Подключить утверждённый резервный WARP для Apex"),null);
-            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не подключа","не соединя","не пуска","не заходит","не входит","не грузит","не находит матч","не видно сервер","unable to connect","бесконечная загрузка","черный экран","чёрный экран","не работает в россии","сетевой фикс","почини apex","почини апекс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
-                return (new("apex_network_fix",null,"Запустить утверждённый сетевой профиль Apex (Zapret)"),null);
-            if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не запуска","не открыва","ошиб","вылет","античит","anti-cheat","eac","почин","фикс","не работает"}.Any(v=>Has(s,v)))
-                return (null,ApexHelp);
-            if(!Verb.IsMatch(s))return (null,null);
-            if(Regex.IsMatch(s,@"\b(?:не|нельзя)\s+(?:откро|запусти|включи|поменяй|измени|сделай|поставь)",RegexOptions.IgnoreCase))return (null,null);
-            if(Regex.IsMatch(s,@"^\s*(?:как|почему|можно ли|зачем|что будет)",RegexOptions.IgnoreCase))return (null,null);
-            if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
-            var actions=new List<GuestAction>();
-            if(Has(s,"браузер")||Has(s,"сайт")||Has(s,"страниц")||Has(s,"ссылк")||Address.IsMatch(text)){
-                if(Has(s,"file:")||Has(s,"javascript:")||Has(s,"data:")||Has(s,"chrome:")||Has(s,"ms-settings:")||Has(s,"ftp:")||Has(s,"http://")||Has(s,"\\")||Regex.IsMatch(s,@"\b(?:[a-z]:/|localhost)\b",RegexOptions.IgnoreCase))return (null,"Пожалуйста, укажите обычную публичную HTTPS-ссылку.");
-                var addresses=Address.Matches(text).Select(m=>m.Value.TrimEnd('.',',','!','?',')',']')).Distinct().ToArray();
-                if(addresses.Length>1)return (null,"Пожалуйста, укажите одну страницу за раз.");
-                string? url=addresses.Length==0?null:addresses[0];
-                if(url!=null&&!url.Contains("://"))url="https://"+url;
-                if(url!=null&&!ValidUrl(url))return (null,"Пожалуйста, укажите обычную публичную HTTPS-ссылку.");
-                if(url==null&&!Has(s,"браузер"))return (null,"Пожалуйста, пришлите адрес страницы.");
-                actions.Add(url==null?new("open_browser",null,"Открыть браузер на странице F5"):new("open_page",url,"Открыть "+url));
-            }
-            if(Has(s,"warp")||Has(s,"варп")||Has(s,"уорп"))actions.Add(new("warp_connect",null,"Включить WARP"));
-            if(Has(s,"fixnet")||Has(s,"фикснет")||Has(s,"фикс нет"))actions.Add(new("fixnet_launch",null,"Запустить Fixnet"));
-            if(Has(s,"zapret")||Has(s,"запрет"))actions.Add(new("zapret_start",null,"Включить Zapret"));
-            if(Has(s,"подсвет")||Has(s,"rgb")){
-                var hex=Regex.Match(text,@"(?i)#[0-9a-f]{6}(?![0-9a-f])").Value.ToUpperInvariant();
-                var colors=Colors.Where(c=>Has(s,c.Stem)).Select(c=>c.Hex).Distinct().ToArray();
-                if(hex.Length==0&&colors.Length==1)hex=colors[0];
-                if(hex.Length==0||colors.Length>1)return (null,"Пожалуйста, укажите один цвет подсветки, например синий.");
-                actions.Add(new(Has(s,"мыш")?"rgb_mouse":"rgb_pc",hex,(Has(s,"мыш")?"Изменить подсветку мыши: ":"Изменить подсветку ПК: ")+hex));
-            }
-            if(actions.Count>1)return (null,"Пожалуйста, попросите выполнить только одно действие за раз.");
-            return actions.Count==1?(actions[0],null):(null,null);
-        }catch(RegexMatchTimeoutException){return (null,Denied);}
-    }
     internal const string ApexHelp="Если игра открывается, но не подключается к серверам, скажите «Apex не подключается к серверам». Если окно игры вообще не появляется, уточните код ошибки и лаунчер (Steam или EA app). В Steam откройте свойства Apex Legends → Установленные файлы → Проверить целостность файлов. В EA app: Библиотека → Apex Legends → Управление → Восстановить. Проверка может загрузить файлы; в клубе согласуйте её с администратором. Если ошибка античита сохраняется, обратитесь к администратору. Источник: https://help.ea.com/en/articles/apex-legends/error-codes/";
     static bool Allowed(GuestAction a,bool network)=>a.Name switch {
         "open_browser" or "apex_launch"=>a.Value==null,
@@ -77,145 +31,79 @@ internal sealed class GuestMcp {
     };
     static object Tool(string name,string description,string? arg=null)=>new{name,description,inputSchema=new{type="object",properties=arg==null?new Dictionary<string,object>():new Dictionary<string,object>{{arg,new{type="string"}}},required=arg==null?Array.Empty<string>():new[]{arg},additionalProperties=false}};
     static object[] Tools(bool network)=>network?
-        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Включить Zapret"),Tool("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК"),Tool("apex_warp","Подключить утверждённый резервный WARP для Apex")]:
+        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Запустить утверждённый профиль Zapret для Discord и YouTube на текущем ПК"),Tool("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК"),Tool("apex_warp","Подключить утверждённый резервный WARP для Apex")]:
         [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color")];
     static JsonElement Envelope(JsonElement id,object result)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,result});
     static JsonElement Error(JsonElement id,int code,string message)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,error=new{code,message}});
     static JsonElement ToolResult(JsonElement id,GuestActionResult result)=>Envelope(id,new{content=new[]{new{type="text",text=result.Message}},isError=!result.Ok});
-    bool initialized;
+    bool initialized,ready;
     // Private caller only. Confirmation is held by the host, never read from model-generated JSON.
     async Task<JsonElement> Dispatch(JsonElement request,GuestAction? approved,bool network,Func<bool> allowed,CancellationToken ct,bool dryRun=false){
+        if(request.ValueKind!=JsonValueKind.Object)
+            return Error(JsonSerializer.SerializeToElement<object?>(null),-32600,"Invalid request");
         var id=request.TryGetProperty("id",out var i)?i:JsonSerializer.SerializeToElement<object?>(null);
         try{
-            if(request.GetProperty("jsonrpc").GetString()!="2.0")return Error(id,-32600,"Invalid request");
+            if(id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)||
+                request.EnumerateObject().GroupBy(p=>p.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1)||
+                request.EnumerateObject().Any(p=>p.Name is not ("jsonrpc" or "id" or "method" or "params"))||
+                !request.TryGetProperty("jsonrpc",out var version)||version.ValueKind!=JsonValueKind.String||version.GetString()!="2.0"||
+                !request.TryGetProperty("method",out var methodValue)||methodValue.ValueKind!=JsonValueKind.String)
+                return Error(id,-32600,"Invalid request");
             var method=request.GetProperty("method").GetString();
             if(method=="initialize"){
+                if(initialized)return Error(id,-32600,"Already initialized");
+                if(!request.TryGetProperty("params",out var init)||init.ValueKind!=JsonValueKind.Object||
+                    init.EnumerateObject().GroupBy(p=>p.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1)||
+                    init.EnumerateObject().Any(p=>p.Name is not ("protocolVersion" or "capabilities" or "clientInfo"))||
+                    !init.TryGetProperty("protocolVersion",out var protocol)||protocol.ValueKind!=JsonValueKind.String||protocol.GetString()!=Protocol||
+                    !init.TryGetProperty("capabilities",out var caps)||caps.ValueKind!=JsonValueKind.Object||
+                    !init.TryGetProperty("clientInfo",out var client)||client.ValueKind!=JsonValueKind.Object)
+                    return Error(id,-32602,"Invalid initialization");
                 initialized=true;
-                return Envelope(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="F5 Guest Tools",version="0.9.9"}});
+                return Envelope(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="F5 Guest Tools",version=ReleaseVersion.Current}});
             }
-            if(method=="notifications/initialized")return Envelope(id,new{});
-            if(!initialized)return Error(id,-32002,"Not initialized");
-            if(method=="tools/list")return Envelope(id,new{tools=Tools(network)});
+            // Private host acknowledgement, not an externally exposed notification transport.
+            if(method=="notifications/initialized"){
+                if(!initialized||ready)return Error(id,-32002,"Invalid initialization state");
+                if(!EmptyParams(request))return Error(id,-32602,"Invalid parameters");
+                ready=true;return Envelope(id,new{});
+            }
+            if(!ready)return Error(id,-32002,"Not ready");
+            if(method=="tools/list")return EmptyParams(request)?Envelope(id,new{tools=Tools(network)}):Error(id,-32602,"Invalid parameters");
             if(method!="tools/call")return Error(id,-32601,"Method not found");
-            var args=request.GetProperty("params");var name=args.GetProperty("name").GetString();
+            var args=request.GetProperty("params");
+            if(args.ValueKind!=JsonValueKind.Object||args.EnumerateObject().Count()!=2||
+                !args.TryGetProperty("name",out var toolName)||toolName.ValueKind!=JsonValueKind.String||
+                !args.TryGetProperty("arguments",out _))return Error(id,-32602,"Invalid parameters");
+            var name=toolName.GetString();
             var values=args.GetProperty("arguments");
-            if(values.ValueKind!=JsonValueKind.Object||approved==null||approved.Name!=name||!Allowed(approved,network)||!allowed())return ToolResult(id,new(false,Denied));
+            if(values.ValueKind!=JsonValueKind.Object||approved==null||approved.Name!=name||!Allowed(approved,network))return ToolResult(id,new(false,Denied));
             var argName=name=="open_page"?"url":name is "rgb_pc" or "rgb_mouse"?"color":null;
             var count=values.EnumerateObject().Count();
             if(argName==null?count!=0:count!=1||!values.TryGetProperty(argName,out var val)||val.ValueKind!=JsonValueKind.String||val.GetString()!=approved.Value)return ToolResult(id,new(false,Denied));
             ct.ThrowIfCancellationRequested();
+            // Re-evaluate the host-owned permission only after matching the exact approved arguments.
+            if(!allowed())return ToolResult(id,new(false,Denied));
+            ct.ThrowIfCancellationRequested();
             return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct));
         }catch(OperationCanceledException){throw;}catch{return Error(id,-32602,"Invalid parameters");}
     }
+    static bool EmptyParams(JsonElement request)=>!request.TryGetProperty("params",out var p)||p.ValueKind==JsonValueKind.Null||
+        p.ValueKind==JsonValueKind.Object&&!p.EnumerateObject().Any();
+    static JsonElement InitializeRequest()=>Request("initialize",new{protocolVersion=Protocol,capabilities=new{},clientInfo=new{name="F5 Guest",version=ReleaseVersion.Current}});
     static JsonElement Request(string method,object? args=null)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id=1,method,@params=args});
     internal async Task<GuestActionResult> Invoke(GuestAction approved,bool network,Func<bool> allowed,CancellationToken ct){
-        await Dispatch(Request("initialize",new{protocolVersion=Protocol,capabilities=new{},clientInfo=new{name="F5 Guest",version="0.9.9"}}),null,network,allowed,ct);
-        await Dispatch(Request("notifications/initialized"),null,network,allowed,ct);
-        var tools=await Dispatch(Request("tools/list"),null,network,allowed,ct);
-        if(!tools.GetProperty("result").GetProperty("tools").EnumerateArray().Any(t=>t.GetProperty("name").GetString()==approved.Name))return new(false,Denied);
+        var session=new GuestMcp(); // Each confirmation has its own lifecycle.
+        ct.ThrowIfCancellationRequested();
+        if(!(await session.Dispatch(InitializeRequest(),null,network,allowed,ct)).TryGetProperty("result",out _)||
+            !(await session.Dispatch(Request("notifications/initialized"),null,network,allowed,ct)).TryGetProperty("result",out _))
+            return new(false,Denied);
+        var tools=await session.Dispatch(Request("tools/list"),null,network,allowed,ct);
+        if(!tools.TryGetProperty("result",out var catalog)||!catalog.GetProperty("tools").EnumerateArray().Any(t=>t.GetProperty("name").GetString()==approved.Name))return new(false,Denied);
         var args=new Dictionary<string,string>();if(approved.Name=="open_page")args["url"]=approved.Value!;else if(approved.Name is "rgb_pc" or "rgb_mouse")args["color"]=approved.Value!;
-        var reply=await Dispatch(Request("tools/call",new{name=approved.Name,arguments=args}),approved,network,allowed,ct);
+        var reply=await session.Dispatch(Request("tools/call",new{name=approved.Name,arguments=args}),approved,network,allowed,ct);
         if(!reply.TryGetProperty("result",out var result))return new(false,"К сожалению, не удалось выполнить действие. Пожалуйста, обратитесь к администратору.");
         return new(!result.GetProperty("isError").GetBoolean(),result.GetProperty("content")[0].GetProperty("text").GetString()??Denied);
     }
-    static async Task<GuestActionResult> Execute(GuestAction a,CancellationToken ct){
-        try{
-            ct.ThrowIfCancellationRequested();
-            var pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            switch(a.Name){
-                case "apex_launch": {
-                    // Guest session only, fixed app ID. No process termination, elevation, validation or repair.
-                    using var self=Process.GetCurrentProcess();var session=self.SessionId;
-                    var running=Process.GetProcessesByName("r5apex");
-                    try{if(running.Any(p=>p.SessionId==session))return new(true,"Процесс Apex уже запущен. Если окно не появилось, обратитесь к администратору.");}finally{foreach(var p in running)p.Dispose();}
-                    var steam=Process.GetProcessesByName("steam");
-                    try{if(!steam.Any(p=>p.SessionId==session))return new(false,"Сначала откройте Steam и войдите в свой аккаунт. "+ApexHelp);}finally{foreach(var p in steam)p.Dispose();}
-                    var roots=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam"),@"C:\SteamLibrary",@"D:\SteamLibrary",@"C:\Steam",@"D:\Steam",@"D:\Games\Steam",@"D:\Games"};
-                    if(!roots.Any(root=>File.Exists(Path.Combine(root,"steamapps","appmanifest_1172470.acf"))&&File.Exists(Path.Combine(root,"steamapps","common","Apex Legends","r5apex.exe"))))return new(false,"Установка Apex не подтверждена в стандартных папках Steam. "+ApexHelp);
-                    Process.Start(new ProcessStartInfo("steam://run/1172470"){UseShellExecute=true})?.Dispose();
-                    return new(true,"Запрос на запуск Apex передан Steam. Если игра не открылась, сообщите код ошибки.");
-                }
-                case "open_browser":
-                case "open_page":
-                    Process.Start(new ProcessStartInfo(a.Name=="open_browser"?"https://f5center.com/":a.Value!){UseShellExecute=true})?.Dispose();
-                    return new(true,"Открываю браузер. Пожалуйста, проверьте окно.");
-                case "rgb_pc":
-                case "rgb_mouse":
-                    var result=await Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",DateTimeOffset.UtcNow,Color:a.Value));
-                    return result.State=="completed"?new(true,"Запрос на изменение подсветки выполнен. Пожалуйста, проверьте цвет."):new(false,"К сожалению, изменить подсветку не удалось. Пожалуйста, обратитесь к администратору.");
-                case "fixnet_launch":
-                    var fix=Path.Combine(pf,"Fixnet","Fixnet.exe");
-                    if(!File.Exists(fix))return new(false,"Fixnet не найден. Пожалуйста, обратитесь к администратору.");
-                    Process.Start(new ProcessStartInfo(fix){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(fix)!})?.Dispose();
-                    return new(true,"Запрос на запуск Fixnet отправлен. Проверьте окно приложения.");
-                case "warp_connect":
-                    var warp=Path.Combine(pf,"Cloudflare","Cloudflare WARP","warp-cli.exe");
-                    if(!File.Exists(warp))return new(false,"WARP не найден. Пожалуйста, обратитесь к администратору.");
-                    if(!await RunFixed(warp,"connect",ct))return new(false,"Не удалось включить WARP. Пожалуйста, обратитесь к администратору.");
-                    return new(true,"WARP принял запрос на подключение. Проверьте состояние соединения.");
-                case "apex_warp":
-                    if(!F5.Network.WarpFallback.Ready())return new(false,"Резервный WARP не утверждён на этом ПК. Обратитесь к администратору.");
-                    return new(true,await F5.Network.WarpFallback.Run(ct));
-                case "apex_network_fix":
-                    if(!F5.Network.ApexNetwork.Ready())return new(false,"Сетевой профиль Apex не утверждён на этом ПК. Обратитесь к администратору.");
-                    return new(true,await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct));
-                case "zapret_start":
-                    // Fixed, already installed service only; ordinary user's existing Windows ACL decides.
-                    // Never create a service, change its configuration, grant permissions or invoke UAC.
-                    using(var service=new ServiceController("zapret")){
-                        if(service.Status==ServiceControllerStatus.Running)return new(true,"Zapret уже запущен.");
-                        if(service.Status!=ServiceControllerStatus.Stopped)return new(false,"Состояние Zapret меняется. Пожалуйста, попробуйте позже.");
-                        await Task.Run(()=>service.Start(),ct);
-                        return new(true,"Запрос на запуск Zapret отправлен. Подключение может восстановиться не сразу.");
-                    }
-                default:return new(false,Denied);
-            }
-        }catch(OperationCanceledException){throw;}catch{return new(false,"К сожалению, выполнить действие не удалось. Возможно, потребуется помощь администратора.");}
-    }
-    static async Task<bool> RunFixed(string exe,string arg,CancellationToken ct){
-        var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};start.ArgumentList.Add(arg);
-        using var child=Process.Start(start);if(child==null)return false;
-        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(TimeSpan.FromSeconds(15));
-        try{var output=child.StandardOutput.ReadToEndAsync(limit.Token);var errors=child.StandardError.ReadToEndAsync(limit.Token);await child.WaitForExitAsync(limit.Token);await output;await errors;return child.ExitCode==0;}
-        catch{try{if(!child.HasExited)child.Kill();}catch{}ct.ThrowIfCancellationRequested();return false;}
-    }
-    internal static async Task SelfTest(){
-        void Assert(bool test){if(!test)throw new InvalidOperationException("Guest MCP policy test failed");}
-        Assert(Interpret("Открой браузер").Action?.Name=="open_browser");
-        Assert(Interpret("Запусти Apex").Action?.Name=="apex_launch");
-        Assert(Interpret("Apex не запускается").Message==ApexHelp);
-        Assert(Interpret("Apex не подключается к серверам").Action?.Name=="apex_network_fix");
-        Assert(Interpret("Почему Apex не подключается к серверам?").Action==null);
-        Assert(Interpret("Apex матч закончился").Action==null);
-        Assert(Interpret("Apex не пускает в матч").Action?.Name=="apex_network_fix");
-        Assert(!Tools(false).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains("apex_network_fix")));
-        Assert(Network("apex_network_fix")&&!Allowed(new("apex_network_fix",null,""),false));
-        Assert(!Allowed(new("apex_network_fix","ALT11",""),true));
-        Assert(ApexNetworkPolicy.SelfTest()&&WarpConnectionPolicy.SelfTest());
-        Assert(Interpret("Apex через WARP").Action?.Name=="apex_warp");
-        Assert(Network("apex_warp")&&!Allowed(new("apex_warp",null,""),false));
-        Assert(!Allowed(new("apex_warp","proxy",""),true));
-        Assert(Interpret("Не запускай Apex").Action==null);
-        Assert(Interpret("Запусти Apex и перезагрузи ПК").Action==null);
-        Assert(!Allowed(new("apex_launch","arbitrary",""),true));
-        Assert(Interpret("Открой сайт youtube.com").Action?.Value=="https://youtube.com");
-        Assert(Interpret("Включи WARP").Action?.Name=="warp_connect");
-        Assert(Interpret("Запусти Fixnet").Action?.Name=="fixnet_launch");
-        Assert(Interpret("Включи Zapret").Action?.Name=="zapret_start");
-        Assert(Interpret("Поменяй подсветку мыши на синий").Action?.Value=="#0000FF");
-        Assert(Interpret("Перезагрузи ПК").Action==null&&Interpret("Перезагрузи ПК в BIOS").Message==Denied);
-        Assert(Interpret("Как открыть браузер?").Action==null&&Interpret("Не включи WARP").Action==null);
-        Assert(!ValidUrl("file:///C:/Windows")&&!ValidUrl("https://127.0.0.1")&&!ValidUrl("https://x.local")&&!ValidUrl("https://a.com:8080")&&!ValidUrl("https://a@b.com"));
-        Assert(!Allowed(new("restart-pc",null,""),true)&&!Allowed(new("restart-firmware",null,""),true)&&!Allowed(new("warp_connect",null,""),false));
-        var m=new GuestMcp();var ct=CancellationToken.None;
-        await m.Dispatch(Request("initialize"),null,false,()=>true,ct,true);
-        var rgb=new GuestAction("rgb_pc","#FF0000","");
-        var call=Request("tools/call",new{name="rgb_pc",arguments=new{color="#FF0000"}});
-        Assert((await m.Dispatch(call,rgb,false,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean()==false);
-        Assert((await m.Dispatch(call,null,false,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
-        Assert((await m.Dispatch(call,rgb,false,()=>false,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
-        Assert((await m.Dispatch(Request("tools/call",new{name="rgb_pc",arguments=new{color="#00FF00"}}),rgb,false,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
-        Assert(!Tools(false).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains("warp_connect")));
-        Console.WriteLine("PASS: guest MCP tool allowlist, consent, validation and denied restart");
-    }
+
 }

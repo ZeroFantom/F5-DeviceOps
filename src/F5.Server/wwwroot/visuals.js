@@ -98,15 +98,15 @@
  }
  function reset(id){const s=states.get(id);if(s){s.page=0;s.refresh();}}
  function init(){
-  const cards=new Set(['rows','lanRows','storageRows','eventRows','softwareRows','launcherRows','gameRows','processRows']);
-  const tableColumns={lanRows:[1,2,3,4,5],eventRows:[0,1,2],storageRows:[0,1,2],softwareRows:[0,1,2,3,4],launcherRows:[0,1,2],gameRows:[0,1],processRows:[0,1,2]};
-  const extraSearch=new Set(['groupList','lanApprovals','eventRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','tgEmployeeRows','softwareRows','launcherRows','gameRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks','webRulesList','webRulesStatus']);
-  for(const id of ['rows','pcMap','groupList','lanRows','lanApprovals','eventRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','endpoints','tgEmployeeRows','softwareRows','launcherRows','gameRows','processRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks','webRulesList','webRulesStatus'])paginate(id,{size:25,cards:cards.has(id),search:extraSearch.has(id),columns:tableColumns[id]||[]});
+  const cards=new Set(['rows','lanRows','storageRows','eventRows','operationRows','ticketRows','softwareRows','launcherRows','gameRows','processRows']);
+  const tableColumns={lanRows:[1,2,3,4,5],eventRows:[0,1,2],operationRows:[0,1,2,4],ticketRows:[0,1,2,3,4],storageRows:[0,1,2],softwareRows:[0,1,2,3,4],launcherRows:[0,1,2],gameRows:[0,1],processRows:[0,1,2]};
+  const extraSearch=new Set(['groupList','lanApprovals','eventRows','operationRows','ticketRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','tgEmployeeRows','softwareRows','launcherRows','gameRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks','webRulesList','webRulesStatus']);
+  for(const id of ['rows','pcMap','groupList','lanRows','lanApprovals','eventRows','operationRows','ticketRows','storageRows','releaseTargets','scenarioList','fleetEquipmentRows','history','devices','endpoints','tgEmployeeRows','softwareRows','launcherRows','gameRows','processRows','hwInventory','hwStorage','hwFactors','gameDiagnosticRows','bootstrapRequests','desktopTasks','webRulesList','webRulesStatus'])paginate(id,{size:25,cards:cards.has(id),search:extraSearch.has(id),columns:tableColumns[id]||[]});
   const rankings=['trafficRanking','trafficApps','trafficRouting','analyticsTraffic','analyticsPeak','analyticsGameStarts','analyticsGames','analyticsApps','analyticsRunning','analyticsAppStarts','analyticsActivity','analyticsGameStations','analyticsAppActivity','analyticsReach'];
   for(const id of rankings)paginate(id,{size:10,search:true,rank:true});
   for(const [id,targets] of [['analyticsPc',rankings.filter(x=>x.startsWith('analytics'))],['analyticsDays',rankings.filter(x=>x.startsWith('analytics'))],['analyticsGame',['analyticsGameStations']],['analyticsGameMetric',['analyticsGameStations']],['trafficPc',['trafficApps','trafficRouting']],['processFilter',['processRows']]]){const control=document.getElementById(id);if(control)control.addEventListener(control.tagName==='INPUT'?'input':'change',()=>targets.forEach(reset));}
   document.addEventListener('f5-admin-session-ended',()=>{for(const state of states.values()){state.clear?.();state.page=0;state.refresh();}});
-  for(const [id,target] of [['club','rows'],['groupFilter','rows'],['search','rows'],['healthSort','rows'],['stationStatus','rows'],['equipmentFilter','fleetEquipmentRows'],['lanFilter','lanRows'],['lanTransport','lanRows'],['lanShowOther','lanRows'],['eventPc','eventRows'],['storageClub','storageRows'],['apiSearch','endpoints'],['apiVerb','endpoints']]){
+  for(const [id,target] of [['club','rows'],['groupFilter','rows'],['search','rows'],['healthSort','rows'],['stationStatus','rows'],['equipmentFilter','fleetEquipmentRows'],['lanFilter','lanRows'],['lanTransport','lanRows'],['lanShowOther','lanRows'],['eventPc','eventRows'],['operationStatus','operationRows'],['storageClub','storageRows'],['apiSearch','endpoints'],['apiVerb','endpoints']]){
    const control=document.getElementById(id);if(control)for(const ev of ['input','change'])control.addEventListener(ev,()=>{reset(target);if(target==='rows')reset('pcMap');});
   }
  }
@@ -126,7 +126,7 @@
   const clubs=new Map();for(const a of agents){if(!clubs.has(a.club))clubs.set(a.club,[]);clubs.get(a.club).push(a);}
   const rows=[...clubs.entries()].sort((a,b)=>a[0].localeCompare(b[0],'ru')),signature=JSON.stringify([agents.map(a=>[a.id,a.name,a.club,a.online,a.serviceOnline,a.health?.state,a.jobs?.at(-1)?.state]),stationGroups]);
   if(root.dataset.signature===signature)return;root.dataset.signature=signature;root._topologyResize?.disconnect();root.replaceChildren();
-  if(!rows.length){root.append(make('p','Нет зарегистрированных станций.'));return;}
+  if(!rows.length){const empty=make('div',null,'topology-empty');empty.append(make('strong','Нет зарегистрированных станций.'),make('small','Схема появится после подключения первого ПК к F5 Server.'));root.append(empty);return;}
   const surface=make('div',null,'grouped-topology'),server=make('div',null,'topology-hub'),branches=make('div',null,'topology-branches');
   const edges=svg('svg',{class:'topology-connections','aria-hidden':true});surface.append(edges);
   server.append(make('strong','F5 Server'),make('small',agents.length+' зарегистрировано'));surface.append(server,branches);

@@ -1,3 +1,4 @@
+import {checkResponse} from './openapi_response.mjs';
 // Independent JSON contract check on isolated CI server. No real service execution.
 import assert from 'node:assert/strict';
 const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275';
@@ -5,12 +6,28 @@ const key=process.env.F5_ADMIN_KEY;
 if(!key)throw Error('F5_ADMIN_KEY required');
 async function call(path,method='GET',token=key,body,expected=200){
  const r=await fetch(base+'/api/v1/'+path,{method,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
- assert.equal(r.status,expected,path+' HTTP status');const t=await r.text();return t?JSON.parse(t):null;
+ assert.equal(r.status,expected,path+' HTTP status');const t=await r.text(), value=t?JSON.parse(t):null;
+ if(expected===200&&method==='POST'){
+   const template=path.replace(/^(agent|service)\/[a-f0-9]{32}\/heartbeat$/i,'$1/{id}/heartbeat').replace(/^admin\/agents\/[a-f0-9]{32}\/jobs\/[^/]+$/i,'admin/agents/{id}/jobs/{kind}');
+   if(['admin/agents','admin/jobs/batch','admin/agents/{id}/jobs/{kind}','agent/{id}/heartbeat','service/{id}/heartbeat'].includes(template))checkResponse('post','/api/v1/'+template,value);
+ }
+ return value;
 }
 const pc=await call('admin/agents','POST',key,{name:'FIXES-MOCK-'+Date.now(),club:'LAB'});
 const a='agent/'+pc.id,s='service/'+pc.id;
 const batch=(kind,extra={})=>({agentIds:[pc.id],kind,...extra});
 try{
+ const event={id:'a'.repeat(32),at:new Date().toISOString(),code:'realtime-unavailable'};
+ await call(s+'/events','POST',pc.token,{events:[event]},401);
+ await call(s+'/events','POST',pc.serviceToken,{events:[]},400);
+ await call(s+'/events','POST',pc.serviceToken,{events:[event]},204);
+ const rows=await call('admin/agents/'+pc.id+'/events');
+ checkResponse('get','/api/v1/admin/agents/{id}/events',rows);
+ assert(rows.some(e=>e.id===event.id&&e.source==='service'&&e.code===event.code));
+ await call(s+'/management-address','GET',pc.token,undefined,401);
+ const address=await call(s+'/management-address','GET',pc.serviceToken);
+ checkResponse('get','/api/v1/service/{id}/management-address',address);
+ assert.equal(address.address,null);
  const snapshot={machine:'FIXES-MOCK',os:'Windows fixture',devices:[{class:'Mouse',name:'Test mouse',status:'OK'}],agentVersion:'0.3.1',maintenanceAllowed:true,elevated:false};
  await call(a+'/heartbeat','POST',pc.token,{snapshot});
  const job=await call('admin/agents/'+pc.id+'/jobs/device-test','POST');
@@ -18,7 +35,7 @@ try{
  const result={state:'completed',summary:'Mock device result'};
  await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
  await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
- let fleet=await call('admin/agents');assert(Array.isArray(fleet));let view=fleet.find(x=>x.id===pc.id);
+ let fleet=await call('admin/agents');assert(Array.isArray(fleet));checkResponse('get','/api/v1/admin/agents',fleet);let view=fleet.find(x=>x.id===pc.id);
  assert(view?.online,'heartbeat');assert.equal(view.snapshot.devices[0].name,'Test mouse');assert.equal(view.jobs.at(-1).state,'completed');assert.equal(view.jobs.at(-1).result,result.summary);
  console.log('PASS: independent JSON fleet snapshot and job persistence');
  const rollback='admin/agents/'+pc.id+'/browser-privacy/rollback';

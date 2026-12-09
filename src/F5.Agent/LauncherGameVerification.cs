@@ -28,7 +28,8 @@ internal static class LauncherGameVerification {
         if(r.Menu)buttons=buttons.Concat(scope.FindAllDescendants(cf=>cf.ByControlType(ControlType.MenuItem)));
         return buttons.Where(e=>Action(r,e,pid)).ToArray();
     }
-    internal static SteamGameVerification.Outcome TryInvoke(string kind,CancellationToken ct){
+    /// <summary>Запускает только разрешённую проверку файлов с повторной проверкой согласия.</summary>
+    internal static SteamGameVerification.Outcome TryInvoke(string kind,CancellationToken ct,Func<bool> allowed){
         var rule=Get(kind);if(rule==null)return new(false,"Лаунчер не поддерживается.");
         using var identity=WindowsIdentity.GetCurrent();if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!Automation.Program.DesktopReady())return new(false,"Требуется обычный разблокированный локальный сеанс.");
         using var self=Process.GetCurrentProcess();int session=self.SessionId;
@@ -44,7 +45,9 @@ internal static class LauncherGameVerification {
         if(actions.Length!=1)return new(false,"Элемент проверки не распознан однозначно. Продолжите вручную.");
         ct.ThrowIfCancellationRequested();using var current=Process.GetProcessById(pid);
         if(current.SessionId!=session||current.StartTime.ToUniversalTime()!=candidates[pid]||!Automation.Program.DesktopReady()||GameRunning(rule,session)||GuestResources.GameRunning()||window.IsOffscreen||!(Exact(rule.Titles,window.Name)||Exact(rule.Scopes,window.Name))||!Scope(rule,scope,pid)||!Action(rule,actions[0],pid))return new(false,"Окно, игра или сеанс изменились. Вызов отменён.");
-        ct.ThrowIfCancellationRequested();actions[0].Patterns.Invoke.Pattern.Invoke();
+        ct.ThrowIfCancellationRequested();var pattern=actions[0].Patterns.Invoke.Pattern;
+        if(!Automation.Program.DesktopReady()||GameRunning(rule,session)||GuestResources.GameRunning()||!allowed())return new(false,"Разрешение отозвано. Нажатие не выполнено.");
+        ct.ThrowIfCancellationRequested();pattern.Invoke();
         return new(true,rule.Menu?"FlaUI: вызван Scan and Repair. Проверьте окно Battle.net и подтвердите начало проверки вручную.":"FlaUI: вызвана кнопка Verify. Дождитесь окончания в Epic Games Launcher и проверьте запуск вручную.");
     }
     internal static void SelfTest(){

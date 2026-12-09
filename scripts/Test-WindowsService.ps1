@@ -83,6 +83,11 @@ try {
     Require ((PipeCall $a.id $b.token 'GET' 'software').Status -eq 401) 'Other PC token accepted'
     Require ((PipeCall $b.id $b.token 'GET' 'software').Status -eq 403) 'Other PC ID accepted'
     Require ((PipeCall $a.id $a.token 'GET' '../admin/agents').Status -eq 403) 'Arbitrary IPC route accepted'
+    Require ((PipeCall $a.id $a.token 'POST' '' '{}').Status -eq 403) 'Empty IPC route accepted'
+    # Send a truncated frame and close; another listener must still serve a valid request.
+    $broken = [IO.Pipes.NamedPipeClientStream]::new('.', 'F5.DeviceOps.Agent.v1', [IO.Pipes.PipeDirection]::InOut)
+    try { $broken.Connect(3000); $header = [BitConverter]::GetBytes([int]8); $broken.Write($header,0,4); $broken.WriteByte(123); $broken.Flush() } finally { $broken.Dispose() }
+    Require ((PipeCall $a.id $a.token 'GET' 'software').Status -eq 200) 'IPC failed after a truncated frame'
     Require ((PipeCall $a.id $a.token 'WAIT' 'wake' '0').Status -eq 200) 'Local wake channel failed'
     Require (-not (Get-Service 'F5DeviceOpsServer' -ErrorAction SilentlyContinue)) 'Unexpected server service'
     # Restart the server with the same isolated database and credentials, without restarting the client service.
