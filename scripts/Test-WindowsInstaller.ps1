@@ -3,16 +3,16 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
 $version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
-$kit = Join-Path $env:ProgramFiles "F5 DeviceOps\$version"
+$kit = Join-Path $env:ProgramFiles "F5 DeviceOps\Current"
 $dist = Join-Path $root 'dist'
 $exe = Join-Path $dist "F5-DeviceOps-$version-win-x64-Setup.exe"
 $zip = Join-Path $dist "F5-DeviceOps-$version-win-x64-portable.zip"
 $bootstrap = Join-Path $dist "F5-DeviceOps-$version-win-x64-Updater.exe"
-$bootstrapDir = Join-Path $env:ProgramFiles "F5 DeviceOps Bootstrap\$version"
+$bootstrapDir = Join-Path $env:ProgramFiles "F5 DeviceOps Bootstrap\Current"
 $serverExe = Join-Path $dist "F5-DeviceOps-$version-win-x64-Server.exe"
 $build=(Get-Content -LiteralPath (Join-Path $root 'out/server/build-id.txt') -Raw).Trim()
 if($build -notmatch '^[a-f0-9]{16}$'){throw 'Invalid server build ID'}
-$serverDir = Join-Path $env:ProgramFiles "F5 DeviceOps Server\$version-$build"
+$serverDir = Join-Path $env:ProgramFiles "F5 DeviceOps Server\Current"
 $logs = Join-Path $env:RUNNER_TEMP "f5-kit-$version"
 if ((Test-Path $kit) -or (Test-Path $serverDir) -or (Test-Path $bootstrapDir)) { throw 'Test requires a clean runner; never replace an existing kit' }
 if (Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue) { throw 'Test requires a clean runner without F5 services' }
@@ -53,7 +53,13 @@ function Test-StandaloneServer([switch]$Restored) {
         }
         if(-not $ready){throw 'Standalone server health check failed'}
         $page=Invoke-WebRequest "$url/" -TimeoutSec 5
-        if($page.StatusCode -ne 200 -or $page.Content -notmatch 'F5 DeviceOps'){throw 'Standalone web root unavailable'}
+        if($page.StatusCode -ne 200 -or $page.Content -notmatch 'id="root"' -or $page.Content -notmatch '/favicon.ico'){throw 'Standalone web root unavailable'}
+        $icon=Invoke-WebRequest "$url/favicon.ico" -TimeoutSec 5
+        if($icon.StatusCode -ne 200 -or $icon.RawContentLength -lt 100){throw 'Missing favicon'}
+        foreach($old in @('app.js','scenario-studio.js','scenario-graph.js')) {
+            $r=Invoke-WebRequest "$url/$old" -TimeoutSec 5 -SkipHttpErrorCheck
+            if($r.StatusCode -ne 404){throw "Retired admin interface still served: $old"}
+        }
         $schema=Invoke-RestMethod "$url/openapi.json" -TimeoutSec 5
         if($schema.info.version -ne $version){throw 'Standalone API schema version mismatch'}
         if(-not (Test-Path $data -PathType Container)){throw 'Standalone server data directory missing'}
@@ -65,6 +71,7 @@ function Test-StandaloneServer([switch]$Restored) {
             if($actualKey -cne $script:standaloneKey){throw 'Persistent key changed after reinstall'}
         }else{$script:standaloneKey=$actualKey}
         $headers=@{Authorization="Bearer $actualKey"}
+        if(-not (Invoke-RestMethod "$url/api/v1/admin/deployment/remote" -Headers $headers -TimeoutSec 5).ready){throw 'Standalone remote deployment payload not ready'}
         $marker=Join-Path $logs 'standalone-station-id.txt'
         if($Restored){
             $id=(Get-Content -LiteralPath $marker -Raw).Trim()
@@ -110,7 +117,14 @@ try {
     }
     foreach($name in @('agent','service','updater','F5.Agent.exe','F5.Service.exe','F5.Updater.exe')){if(Test-Path (Join-Path $serverDir $name)){throw "Unexpected client component in standalone server: $name"}}
     if(Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue){throw 'Unexpected service registration'}
+    foreach($part in @('agent','service','updater')) {
+        $component=Join-Path $serverDir ('deployment-kit/'+$part+'/F5.'+$part+'.exe')
+        if(-not (Test-Path $component -PathType Leaf)){throw "Missing deployment payload: $part"}
+    }
     Test-StandaloneServer
+    $upgrade=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -Wait -PassThru
+    if($upgrade.ExitCode -ne 0){throw 'In-place server upgrade failed'}
+    Test-StandaloneServer -Restored
     # Explicit reinstall with the same isolated data directory. Never use a real club profile.
     $uninstall=Start-Process -FilePath (Join-Path $serverDir 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
     if($uninstall.ExitCode -ne 0 -or (Test-Path (Join-Path $serverDir 'F5.Server.exe'))){throw 'Standalone uninstall before reinstall failed'}

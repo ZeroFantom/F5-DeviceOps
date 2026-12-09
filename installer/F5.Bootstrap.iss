@@ -3,11 +3,11 @@
   #error ReleaseVersion required
 #endif
 [Setup]
-AppId=F5.DeviceOps.Bootstrap.{#ReleaseVersion}
+AppId=F5.DeviceOps.Bootstrap.Stable
 AppName=F5 DeviceOps Updater / Bootstrap
 AppVersion={#ReleaseVersion}
 AppPublisher=F5 DeviceOps
-DefaultDirName={autopf}\F5 DeviceOps Bootstrap\{#ReleaseVersion}
+DefaultDirName={autopf}\F5 DeviceOps Bootstrap\Current
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes

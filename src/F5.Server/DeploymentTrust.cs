@@ -40,7 +40,13 @@ internal static class DeploymentTrust
     internal static void CheckManagedFile(string path)
     {
         if(!string.Equals(Path.GetDirectoryName(path),Root,StringComparison.OrdinalIgnoreCase))return;
-        CheckProtectedDirectory(Root);
+        CheckProtectedFile(path,Root);
+    }
+
+    [SupportedOSPlatform("windows")]
+    static void CheckProtectedFile(string path,string directory)
+    {
+        CheckProtectedDirectory(directory);
         CheckAncestors(path);
         using var identity=WindowsIdentity.GetCurrent();
         var owner=identity.User??throw new InvalidOperationException("No Windows identity");
@@ -66,15 +72,36 @@ internal static class DeploymentTrust
         CheckProtectedDirectory(path);
     }
 
+    // Newly generated files can inherit the elevated token's default owner (Administrators).
+    // Only files created inside this operation's protected staging directory are normalized.
+    [SupportedOSPlatform("windows")]
+    static void ProtectNewFile(string path,string directory)
+    {
+        CheckProtectedDirectory(directory);
+        CheckAncestors(path);
+        if(!string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),Path.GetFullPath(directory),StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Unexpected staging file path");
+        using var identity=WindowsIdentity.GetCurrent();
+        var owner=identity.User??throw new InvalidOperationException("No Windows identity");
+        var acl=new FileSecurity();
+        acl.SetOwner(owner);acl.SetAccessRuleProtection(true,false);
+        foreach(var sid in new[]{owner,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)})
+            acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(acl);
+        CheckProtectedFile(path,directory);
+    }
+
     /// <summary>Состояние локальных предпосылок SSH без путей, секретов и сетевых проб.</summary>
     internal static object Status()
     {
         var client=OpenSshClientSetup.State();
-        string identity="missing",hostTrust="missing";
+        string identity="missing",hostTrust="missing",reason="ready";
         if(OperatingSystem.IsWindows())
         {
             if(ExplicitIdentity||Directory.Exists(Root))
                 identity=SshDeployment.SuggestedPublicKey()!=null?"available":"review";
+            if(identity=="review")reason=ExplicitIdentity?"configured-key-unavailable":"managed-key-unavailable";
+            else if(identity=="missing"&&client!="ready")reason="openssh-client-missing";
             try
             {
                 var path=KnownHostsPath!;
@@ -87,14 +114,17 @@ internal static class DeploymentTrust
             }
             catch{hostTrust="review";}
         }
-        return new{client,identity,hostTrust};
+        if(!OperatingSystem.IsWindows())reason="windows-required";
+        return new{client,identity,hostTrust,reason};
     }
+
+    static IResult Conflict(string code,string message)=>Results.Conflict(new{error=message,code});
 
     /// <summary>Создаёт одну SSH-пару в защищённом каталоге либо возвращает существующий публичный ключ.</summary>
     internal static async Task<IResult> Prepare(bool confirmed,CancellationToken ct)
     {
         if(!confirmed)return Results.BadRequest(new{error="Подтвердите подготовку ключа SSH."});
-        if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Подготовка ключа требует F5 Server на Windows."});
+        if(!OperatingSystem.IsWindows())return Conflict("windows-required","Подготовка ключа требует F5 Server на Windows.");
         await Gate.WaitAsync(ct);
         string? stage=null;
         try
@@ -102,15 +132,16 @@ internal static class DeploymentTrust
             if(ExplicitIdentity||Directory.Exists(Root))
             {
                 var existing=SshDeployment.SuggestedPublicKey();
-                return existing==null?Results.Conflict(new{error="Существующий SSH-ключ не подтверждён. Автоматическая замена запрещена."}):Results.Ok(new{publicKey=existing,created=false});
+                return existing==null?Conflict(ExplicitIdentity?"configured-key-unavailable":"managed-key-unavailable",ExplicitIdentity?"Проверьте F5_SSH_IDENTITY_FILE: доступность закрытого файла и соответствующего .pub в учётной записи службы. Ключ не заменён.":"Проверьте защищённый каталог SSH текущей учётной записи F5 Server: владельца, разрешения и наличие пары id_ed25519 / id_ed25519.pub. Ключ не заменён."):Results.Ok(new{publicKey=existing,created=false});
             }
             var parent=Path.GetDirectoryName(Root)!;
+            if(!Directory.Exists(parent))return Conflict("profile-unavailable","Профиль Windows учётной записи F5 Server недоступен. Проверьте запуск сервера под настроенной учётной записью.");
             CheckAncestors(parent);
             var data=ServerDataSafety.DataDirectory().TrimEnd(Path.DirectorySeparatorChar);
             if(Root.Equals(data,StringComparison.OrdinalIgnoreCase)||Root.StartsWith(data+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
-                return Results.Conflict(new{error="Каталог доверия не должен находиться в каталоге данных F5."});
+                return Conflict("trust-inside-data","Каталог доверия не должен находиться в каталоге данных F5. Проверьте конфигурацию сервера.");
             var exe=Path.Combine(Environment.SystemDirectory,"OpenSSH","ssh-keygen.exe");
-            if(!File.Exists(exe))return Results.Conflict(new{error="На сервере нужен штатный компонент Windows OpenSSH Client."});
+            if(!File.Exists(exe))return Conflict("openssh-client-missing","На компьютере F5 Server запустите «Пуск → F5 DeviceOps Server → Подготовить OpenSSH Client», подтвердите UAC, затем обновите состояние.");
             CheckAncestors(exe);
             stage=Root+".new-"+Guid.NewGuid().ToString("N");
             CreateProtected(stage);
@@ -132,6 +163,7 @@ internal static class DeploymentTrust
                 throw new IOException("Key pair incomplete");
             var pub=SshManagement.Validate(new("admin",File.ReadAllText(key+".pub").Trim())).PublicKey;
             File.WriteAllText(Path.Combine(stage,"known_hosts"),"");
+            ProtectNewFile(key,stage);ProtectNewFile(key+".pub",stage);ProtectNewFile(Path.Combine(stage,"known_hosts"),stage);
             Directory.Move(stage,Root);stage=null;
             CheckProtectedDirectory(Root);CheckManagedFile(IdentityPath!);CheckManagedFile(IdentityPath!+".pub");
             return Results.Ok(new{publicKey=pub,created=true});
@@ -140,7 +172,7 @@ internal static class DeploymentTrust
         catch(Exception e)
         {
             Console.Error.WriteLine("SSH identity preparation failed: "+e.GetType().Name);
-            return Results.Conflict(new{error="Подготовка ключа не подтверждена. Проверьте OpenSSH Client и права текущей учётной записи сервера."});
+            return e is UnauthorizedAccessException?Conflict("trust-permissions","Недостаточно прав или владелец SSH-каталога не соответствует учётной записи F5 Server. Не удаляйте ключи и не открывайте доступ всем пользователям."):Conflict("key-generation-failed","Подготовка ключа не подтверждена. Проверьте OpenSSH Client, профиль и журнал F5 Server. Существующие ключи не заменены.");
         }
         finally
         {

@@ -1,41 +1,52 @@
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {writeAdmin} from './api';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 import {useMutation,Feedback} from './AdminUi';
-interface Host {ip:string;hostname:string|null;nameSource:string;reachable:boolean;deviceType:string;ports:string[]}
+interface Host {ip:string;hostname:string|null;nameSource:string;reachable:boolean;deviceType:string;ports:string[];checkedAt:string}
 interface Plan {id:string;ip:string;machine:string;club:string;channel:string;state:string;expiresAt:string;agentId?:string|null;detail?:string}
 interface Remote {ready:boolean;version:string;sshReady:boolean;sshTrusted:string[];updaterFingerprint?:string|null;clubPolicy?:{club:string;agentUser:string;sshAdmin:string}|null}
 interface Preflight {ip:string;hostname:string;checkedAt:string;winRm:string;ssh:string;wmi:string;smb:string;deviceType:string}
-interface Result {state:string;detail:string}
+interface Result {id:string;state:string;detail:string}
+interface Club {name:string|null;conflict:boolean}
+interface Operation {id:string;stage:string;status:string;percent:number|null}
 const secure=location.protocol==='https:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
 export function RemoteDeploymentPanel(props:PageProps){
- const lan=useResource<{hosts:Host[];approvals:Plan[]}>('/lan',props,5000),remote=useResource<Remote>('/deployment/remote',props,15000),m=useMutation(props);
- const [selected,setSelected]=useState(''),[preflight,setPreflight]=useState<Preflight|null>(null),[policy,setPolicy]=useState(true),[updater,setUpdater]=useState(false),[agentUser,setAgentUser]=useState('');
+ const lan=useResource<{hosts:Host[];approvals:Plan[]}>('/lan',props,5000),remote=useResource<Remote>('/deployment/remote',props,15000),m=useMutation(props),club=useResource<Club>('/server-club',props),operations=useResource<Operation[]>('/operations?limit=100',props,3000);
+ const [selected,setSelected]=useState(''),[preflight,setPreflight]=useState<Preflight|null>(null),[policy,setPolicy]=useState(true),[updater,setUpdater]=useState(false),[agentUser,setAgentUser]=useState(''),[ip,setIp]=useState(()=>new URLSearchParams(location.hash.split('?')[1]||'').get('pc')||''),[transport,setTransport]=useState(''),[query,setQuery]=useState('');
  const user=useRef<HTMLInputElement>(null),password=useRef<HTMLInputElement>(null);
- const plans=lan.data?.approvals||[],plan=plans.find(p=>p.id===selected),host=lan.data?.hosts.find(h=>h.ip===plan?.ip),r=remote.data;
- const ssh=plan?.channel==='SSH',eligible=!!plan&&plan.state==='approved'&&Date.parse(plan.expiresAt)>Date.now()&&!!host?.reachable&&!!host.hostname&&host.nameSource==='dns'&&['windows-workstation','windows-candidate'].includes(host.deviceType)&&host.ports.includes(plan.channel)&&['SSH','WinRM HTTPS'].includes(plan.channel);
- const trusted=!!r?.ready&&(!ssh||r.sshReady&&r.sshTrusted.includes(plan!.ip)&&!!r.clubPolicy);
- const valid=secure&&eligible&&trusted;
+ const plans=lan.data?.approvals||[],plan=plans.find(p=>p.id===selected)||plans.find(p=>p.ip===ip&&['running','review'].includes(p.state)),host=lan.data?.hosts.find(h=>h.ip===(plan?.ip||ip)),r=remote.data;
+ const candidates=(lan.data?.hosts||[]).filter(h=>h.reachable&&['windows-workstation','windows-candidate'].includes(h.deviceType)&&[h.ip,h.hostname||''].some(x=>x.toLowerCase().includes(query.toLowerCase())));
+ const fresh=!!host?.reachable&&!!host.hostname&&host.nameSource==='dns'&&Date.now()-Date.parse(host.checkedAt)<120000&&['windows-workstation','windows-candidate'].includes(host.deviceType);
+ useEffect(()=>{if(host&&!transport&&!selected)setTransport(host.ports.includes('WinRM HTTPS')?'WinRM HTTPS':host.ports.includes('SSH')?'SSH':'');},[host,transport,selected]);
+ const existing=host&&plans.find(p=>p.ip===host.ip&&(p.state==='running'||p.state==='review'||p.state==='approved'&&Date.parse(p.expiresAt)>Date.now()));
+ const op=operations.data?.find(x=>x.id===plan?.id);
+ const activeChannel=plan?.channel||transport,ssh=activeChannel==='SSH',eligible=!!plan&&plan.state==='approved'&&Date.parse(plan.expiresAt)>Date.now()&&fresh&&!!host?.hostname&&host.hostname.split('.')[0].toLowerCase()===plan.machine.toLowerCase()&&host.ports.includes(plan.channel)&&['SSH','WinRM HTTPS'].includes(plan.channel);
+ const trusted=!!r?.ready&&(!ssh||r.sshReady&&!!host&&r.sshTrusted.includes(host.ip)&&!!r.clubPolicy);
+ const direct=!!host&&fresh&&!plan&&!existing&&!!club.data?.name&&!club.data.conflict&&['SSH','WinRM HTTPS'].includes(transport)&&host.ports.includes(transport);
+ const valid=secure&&(eligible||direct)&&trusted&&!lan.error&&!remote.error&&preflight?.deviceType!=='windows-server';
+ function choose(h:Host){const p=plans.find(p=>p.ip===h.ip&&(p.state==='running'||p.state==='review'||p.state==='approved'&&Date.parse(p.expiresAt)>Date.now()));select(p?.id||'');setIp(h.ip);setTransport(p?.channel||(h.ports.includes('WinRM HTTPS')?'WinRM HTTPS':h.ports.includes('SSH')?'SSH':''));}
  function select(id:string){if(user.current)user.current.value='';if(password.current)password.current.value='';setSelected(id);setPreflight(null);setPolicy(true);setUpdater(false);setAgentUser('');}
- async function check(){if(!plan||!host?.hostname||!secure||!window.confirm('Проверить каналы управления '+host.hostname+' · '+host.ip+' без установки?'))return;
+ async function check(){if(!host?.hostname||!fresh||!secure||!window.confirm('Проверить каналы управления '+host.hostname+' · '+host.ip+' без установки?'))return;
   await m.run(async()=>{setPreflight(await writeAdmin<Preflight>('/deployment/preflight',props.session,{ip:host.ip,hostname:host.hostname,confirmed:true}));lan.refresh();});
  }
- async function execute(){if(!valid||!plan||!host?.hostname)return;
+ async function execute(){if(!valid||!host?.hostname)return;
   const username=ssh?'':user.current?.value.trim()||'',secret=ssh?'':password.current?.value||'',useClubPolicy=ssh||policy&&!!r?.clubPolicy,account=useClubPolicy?'':agentUser.trim(),fingerprint=!ssh&&updater?r?.updaterFingerprint:null;
   if(Boolean(username)!==Boolean(secret)||account&&!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,19}$/.test(account)){m.setError('Проверьте реквизиты Windows и имя локального пользователя.');return;}
-  if(!window.confirm('Установить F5 на '+plan.machine+' ('+plan.ip+') по '+plan.channel+'? Подтвердите свободный ПК и окно обслуживания.'))return;
+  const machine=host.hostname.split('.')[0];if(!/^[A-Za-z0-9][A-Za-z0-9-]{0,14}$/.test(machine)){m.setError('Некорректное имя Windows.');return;}
+  if(!window.confirm('Установить F5 на '+machine+' ('+host.ip+') по '+activeChannel+'? Убедитесь, что ПК свободен.'))return;
   if(fingerprint&&!window.confirm('Подтвердите доверенный отпечаток ключа: '+fingerprint))return;
   if(user.current)user.current.value='';if(password.current)password.current.value='';
-  await m.run(async()=>{try{const result=await writeAdmin<Result>('/lan/approvals/'+encodeURIComponent(plan.id)+'/execute',props.session,{hostname:host.hostname,username,password:secret,confirmed:true,agentUser:account||null,updaterFingerprint:fingerprint||null,useClubPolicy});m.setNotice(result.detail);}finally{lan.refresh();}});
+  await m.run(async()=>{try{const request={hostname:host.hostname,username,password:secret,confirmed:true,agentUser:account||null,updaterFingerprint:fingerprint||null,useClubPolicy};const result=plan?await writeAdmin<Result>('/lan/approvals/'+encodeURIComponent(plan.id)+'/execute',props.session,request):await writeAdmin<Result>('/deployment/remote/execute',props.session,{ip:host.ip,club:club.data!.name,channel:activeChannel,request});setSelected(result.id);if(result.state==='completed')m.setNotice(result.detail);else m.setError(result.detail);}finally{lan.refresh();}});
  }
  async function enrollment(p:Plan){if(!secure||!window.confirm('Выдать новый токен первого подключения '+p.machine+'? Предыдущий неиспользованный токен будет отозван.'))return;
   await m.run(async()=>{const result=await writeAdmin<unknown>('/lan/approvals/'+encodeURIComponent(p.id)+'/agent-enrollment',props.session);const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=p.machine+'.agent.enrollment.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);});
  }
- return <section className="panel settings-form"><div className="section-heading"><div><h2>Удалённая установка</h2><p>WinRM HTTPS или SSH с проверенным ключом ПК. Только локальные одобренные станции.</p></div><button className="secondary" disabled={m.busy} onClick={()=>{lan.refresh();remote.refresh();}}>Обновить</button></div>
- <Feedback error={lan.error||remote.error||m.error} notice={m.notice}/>{!secure&&<p role="alert">Откройте панель по доверенному сетевому HTTPS. Публичный IP не нужен.</p>}
- <label>Одобрение<select value={selected} disabled={m.busy} onChange={e=>select(e.target.value)}><option value="">Выберите план</option>{plans.map(p=><option key={p.id} value={p.id}>{p.machine} · {p.channel} · {p.state}</option>)}</select></label><a href="#network">Обнаружить и одобрить ПК</a>
- {plan&&<div className="settings-card"><h3>{plan.machine} · {plan.ip}</h3><p>{plan.club} · {plan.channel} · {plan.state} · до {date(plan.expiresAt)}</p><p>{plan.detail}</p><p>DNS: {host?.hostname||'нет свежих данных'} · комплект {r?.version||'—'}</p>
+ return <section className="panel settings-form"><div className="section-heading"><div><h2>Удалённая установка</h2><p>WinRM HTTPS или SSH с проверенным ключом ПК. Выберите доступный ПК и запустите установку.</p></div><button className="secondary" disabled={m.busy} onClick={()=>{lan.refresh();remote.refresh();}}>Обновить</button></div>
+ <Feedback error={lan.error||remote.error||club.error||m.error} notice={m.notice}/>{!secure&&<p role="alert">Откройте панель по доверенному сетевому HTTPS. Публичный IP не нужен.</p>}
+ <div className="wizard-next"><span className="eyebrow">01 / ВЫБОР ПК</span><h3>Найдите компьютер</h3><div className="toolbar"><input aria-label="Поиск компьютера для установки" placeholder="Имя или IP" value={query} onChange={e=>setQuery(e.target.value)}/><button className="secondary" disabled={m.busy} onClick={()=>void m.run(async()=>{await writeAdmin('/lan/scan',props.session);lan.refresh();m.setNotice('Сканирование запрошено. Список обновится автоматически.');})}>Сканировать LAN</button></div><div className="table-scroll"><table><thead><tr><th>Компьютер</th><th>Каналы</th><th>Действие</th></tr></thead><tbody>{candidates.map(h=><tr key={h.ip}><td>{h.hostname||'Без DNS-имени'}<small className="cell-detail">{h.ip} · {date(h.checkedAt)}</small></td><td>{h.ports.filter(c=>c==='SSH'||c==='WinRM HTTPS').join(' / ')||'Нет удалённой установки'}</td><td><button className="secondary" disabled={m.busy} onClick={()=>choose(h)}>Выбрать ПК</button></td></tr>)}</tbody></table>{!candidates.length&&<p>Пока нет обнаруженных Windows-ПК. Проверьте сеть и запустите сканирование.</p>}</div><details><summary>История установок</summary><label>План<select value={selected} disabled={m.busy} onChange={e=>{select(e.target.value);setIp('');}}><option value="">Выберите установку</option>{plans.map(p=><option key={p.id} value={p.id}>{p.machine} · {p.channel} · {p.state}</option>)}</select></label></details></div>
+ {host&&!plan&&<div className="settings-card settings-form"><span className="eyebrow">02 / ПРОВЕРКА КАНАЛА</span><h3>{host.hostname||'Неизвестный ПК'} · {host.ip}</h3>{!fresh&&<p className="feedback error">Нужен свежий результат LAN с проверенным DNS-именем. Повторите сканирование.</p>}<label>Канал подключения<select value={transport} disabled={m.busy} onChange={e=>{setTransport(e.target.value);setPreflight(null);}}><option value="">Выберите канал</option>{['WinRM HTTPS','SSH'].filter(c=>host.ports.includes(c)).map(c=><option key={c}>{c}</option>)}</select></label>{!host.ports.some(c=>c==='SSH'||c==='WinRM HTTPS')&&<p>На ПК нет готового канала управления. Используйте «Первое подключение» через Updater.</p>}{transport==='SSH'&&(!r?.sshReady||!r.sshTrusted.includes(host.ip))&&<p className="feedback">SSH ещё не готов: нужна политика клуба, ключ сервера и проверенный Ed25519 host key этого ПК в known_hosts. Открытый порт 22 недостаточен.</p>}<button className="secondary" disabled={m.busy||!secure||!fresh} onClick={()=>void check()}>Проверить канал без установки</button>{preflight&&<p>{preflight.deviceType} · WinRM {preflight.winRm} · SSH {preflight.ssh} · {date(preflight.checkedAt)}</p>}{activeChannel==='WinRM HTTPS'&&<><label>Пользователь Windows (пусто — Kerberos)<input ref={user} autoComplete="off" disabled={m.busy}/></label><label>Пароль<input ref={password} type="password" autoComplete="new-password" disabled={m.busy}/></label>{!r?.clubPolicy&&<label>Пользователь агента<input value={agentUser} onChange={e=>setAgentUser(e.target.value)} disabled={m.busy}/></label>}</>}<button disabled={m.busy||!valid} onClick={()=>void execute()}>Развернуть ПК</button></div>}
+ {plan&&<div className="settings-card settings-form"><span className="eyebrow">УСТАНОВКА И ПРИЁМКА</span><h3>{plan.machine} · {plan.ip}</h3><p>{plan.club} · {plan.channel} · {plan.state} · до {date(plan.expiresAt)}</p><p>{plan.detail}</p>{op&&<div className="diagnostic-row"><strong>{op.stage} · {op.status}</strong>{op.percent!=null&&<progress value={op.percent} max={100}/>}</div>}{!valid&&plan.state==='approved'&&<p className="feedback">{!secure?'Нужен сетевой HTTPS.':!eligible?'Срок подготовки истёк или изменились данные LAN.':!trusted?'Комплект или доверие SSH ещё не готовы.':'Обновите состояние сервера.'}</p>}<p>DNS: {host?.hostname||'нет свежих данных'} · комплект {r?.version||'—'}</p>
  <button className="secondary" disabled={m.busy||!secure||!host?.reachable||host.nameSource!=='dns'||!host.hostname} onClick={()=>void check()}>Предварительная проверка</button>
  {preflight&&<p>{preflight.deviceType} · WinRM {preflight.winRm} · SSH {preflight.ssh} · WMI {preflight.wmi} · SMB {preflight.smb} · {date(preflight.checkedAt)}</p>}
  {plan.state==='approved'&&<><label className="check-label"><input type="checkbox" checked={!!ssh||policy&&!!r?.clubPolicy} disabled={m.busy||!!ssh||!r?.clubPolicy} onChange={e=>setPolicy(e.target.checked)}/>Использовать общую политику клуба</label>
@@ -43,5 +54,5 @@ export function RemoteDeploymentPanel(props:PageProps){
  <button disabled={m.busy||!valid||preflight?.deviceType==='windows-server'} onClick={()=>void execute()}>Запустить установку</button></>}
  {plan.state==='review'&&<button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Подтвердить ручную проверку результата '+plan.machine+'?'))void m.run(async()=>{await writeAdmin('/lan/approvals/'+encodeURIComponent(plan.id)+'/reviewed',props.session);lan.refresh();});}}>Проверено вручную</button>}
  {['completed','reviewed'].includes(plan.state)&&plan.agentId&&<button className="secondary" disabled={m.busy||!secure} onClick={()=>void enrollment(plan)}>Файл восстановления агента</button>}</div>}
- <p>Пакетная установка и управление доверенными ключами пока доступны в основной панели.</p><a href="/#network">Расширенные настройки развёртывания</a></section>;
+ </section>;
 }

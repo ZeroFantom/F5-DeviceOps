@@ -75,3 +75,21 @@
 #graphStudio #graphDescription{width:100%;resize:vertical;min-height:75px;border:1px solid #554373;border-radius:8px;background:#171426;color:#eee8ff;padding:9px;font:inherit;font-size:12px}
 #graphStudio #graphSaveState[data-state=ok]{color:#79e3bc}#graphStudio #graphSaveState[data-state=error]{color:#ffb1b8}
 #graphStudio .graph-trace{border-left:2px solid #7768a3;padding-left:9px;margin:6px 0;font-size:12px}
+
+/* Studio uses the exact same surface/accent scale as the operations workspace. */
+:is(#scenarioStudio,#graphStudio){background:var(--f5-canvas);color:var(--f5-text);--studio-line:var(--f5-line);--studio-muted:var(--f5-muted)}
+:is(#scenarioStudio,#graphStudio)::backdrop{background:var(--f5-canvas)}
+:is(#scenarioStudio,#graphStudio) header{background:linear-gradient(110deg,var(--f5-rail),#1f1b34,var(--f5-rail));border-color:var(--f5-line)}
+:is(#scenarioStudio,#graphStudio) :is(.studio-palette,.studio-inspector){background:linear-gradient(155deg,var(--f5-surface),var(--f5-rail));border-color:var(--f5-line)}
+:is(#scenarioStudio,#graphStudio) .studio-center{background:radial-gradient(ellipse at 18% 82%,#6a39852a,transparent 55%),radial-gradient(ellipse at 85% 12%,#255b8b2a,transparent 50%),var(--f5-inset)}
+:is(#scenarioStudio,#graphStudio) .studio-canvas-tools{background:var(--f5-raised);border-color:var(--f5-line)}
+:is(#scenarioStudio,#graphStudio) :is(button,input,select,textarea,.studio-file){border-color:var(--f5-line);background:var(--f5-inset);color:var(--f5-text);border-radius:var(--f5-control-radius)}
+:is(#scenarioStudio,#graphStudio) :is(button,.studio-file):hover{background:var(--f5-raised);border-color:var(--f5-accent)}
+:is(#scenarioStudio,#graphStudio) .studio-primary{background:var(--f5-accent);color:var(--f5-accent-ink);border-color:var(--f5-accent)}
+:is(#scenarioStudio,#graphStudio) .studio-mark{background:linear-gradient(140deg,#cbbaff,var(--f5-accent-strong));color:var(--f5-accent-ink);box-shadow:0 0 24px #a18dff40}
+:is(#scenarioStudio,#graphStudio) .studio-kicker{color:var(--f5-accent)}
+:is(#scenarioStudio,#graphStudio) .studio-note,:is(#scenarioStudio,#graphStudio) .studio-ai{background:var(--f5-raised);border-color:var(--f5-line);color:var(--f5-muted)}
+:is(#scenarioStudio,#graphStudio) .studio-node,#graphStudio .graph-card{background:linear-gradient(135deg,var(--f5-raised),var(--f5-surface));border-color:#625e90;color:var(--f5-text);box-shadow:var(--f5-shadow)}
+:is(#scenarioStudio,#graphStudio) .studio-node[aria-pressed=true],#graphStudio .graph-card[data-selected=true]{border-color:var(--f5-focus);background:linear-gradient(135deg,#342b50,var(--f5-surface));box-shadow:0 0 0 2px #a08bf940,0 0 24px #a08bf934}
+#graphStudio .graph-card[data-kind=condition]{border-color:var(--f5-warn)}#graphStudio .graph-card[data-kind=end]{border-color:var(--f5-good)}
+:is(#scenarioStudio,#graphStudio) .studio-footer{background:var(--f5-rail);border-color:var(--f5-line)}

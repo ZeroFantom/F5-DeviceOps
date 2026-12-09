@@ -6883,7 +6883,8 @@
                       "required": [
                         "client",
                         "identity",
-                        "hostTrust"
+                        "hostTrust",
+                        "reason"
                       ],
                       "properties": {
                         "client": {
@@ -6910,6 +6911,16 @@
                             "empty",
                             "missing",
                             "review"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "ready",
+                            "configured-key-unavailable",
+                            "managed-key-unavailable",
+                            "openssh-client-missing",
+                            "windows-required"
                           ]
                         }
                       }
@@ -11384,7 +11395,26 @@
             "description": "Нет авторизации"
           },
           "409": {
-            "description": "Ключ не подготовлен, существующий ключ не заменён"
+            "description": "Ключ не подготовлен, существующий ключ не заменён",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "code"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "description": "Непредвиденная ошибка"
@@ -11512,6 +11542,112 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/deployment/remote/execute": {
+      "post": {
+        "summary": "Развернуть доступный локальный ПК",
+        "description": "Одна команда администратора. Сервер самостоятельно создаёт запись операции и выполняет проверенный процесс WinRM HTTPS или SSH; отдельное одобрение не требуется.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ip",
+                  "club",
+                  "channel",
+                  "request"
+                ],
+                "properties": {
+                  "ip": {
+                    "type": "string"
+                  },
+                  "club": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": [
+                      "SSH",
+                      "WinRM HTTPS"
+                    ]
+                  },
+                  "request": {
+                    "type": "object",
+                    "required": [
+                      "hostname",
+                      "confirmed"
+                    ],
+                    "properties": {
+                      "hostname": {
+                        "type": "string"
+                      },
+                      "confirmed": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "username": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "maxLength": 256
+                      },
+                      "password": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "writeOnly": true,
+                        "format": "password",
+                        "maxLength": 1024
+                      },
+                      "agentUser": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "updaterFingerprint": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "useClubPolicy": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат операции"
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует HTTPS"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "ПК или доверенный канал недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
           }
         }
       }
