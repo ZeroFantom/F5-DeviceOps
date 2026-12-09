@@ -126,7 +126,7 @@
   const clubs=new Map();for(const a of agents){if(!clubs.has(a.club))clubs.set(a.club,[]);clubs.get(a.club).push(a);}
   const rows=[...clubs.entries()].sort((a,b)=>a[0].localeCompare(b[0],'ru')),signature=JSON.stringify([agents.map(a=>[a.id,a.name,a.club,a.online,a.serviceOnline,a.health?.state,a.jobs?.at(-1)?.state]),stationGroups]);
   if(root.dataset.signature===signature)return;root.dataset.signature=signature;root._topologyResize?.disconnect();root.replaceChildren();
-  if(!rows.length){root.append(make('p','Нет зарегистрированных станций.'));return;}
+  if(!rows.length){const empty=make('div',null,'topology-empty');empty.append(make('strong','Нет зарегистрированных станций.'),make('small','Схема появится после подключения первого ПК к F5 Server.'));root.append(empty);return;}
   const surface=make('div',null,'grouped-topology'),server=make('div',null,'topology-hub'),branches=make('div',null,'topology-branches');
   const edges=svg('svg',{class:'topology-connections','aria-hidden':true});surface.append(edges);
   server.append(make('strong','F5 Server'),make('small',agents.length+' зарегистрировано'));surface.append(server,branches);

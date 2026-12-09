@@ -17,7 +17,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host,string machine)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&host.Split('.')[0].Equals(machine,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(host,@"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z");
     static bool Ready(){try{return OperatingSystem.IsWindows()&&Parts.All(p=>File.Exists(Path.Combine(Kit,p,"F5."+p+".exe"))&&AssemblyName.GetAssemblyName(Path.Combine(Kit,p,"F5.Shared.dll")).Version?.ToString(3)==ReleaseVersion.Current);}catch{return false;}}
-    static string? TrustedKey(){
+    static internal static string? TrustedKey(){
         var path=Environment.GetEnvironmentVariable("F5_RELEASE_PUBLIC_KEY_FILE");
         if(string.IsNullOrWhiteSpace(path))return null;
         if(!Path.IsPathFullyQualified(path)||!File.Exists(path)||new FileInfo(path).Length>4096)throw new InvalidDataException("Некорректный файл доверенного ключа выпуска на сервере.");

@@ -19,6 +19,15 @@ sealed class SshDeployment {
         var exe=LocalFile(Path.Combine(Environment.SystemDirectory,"OpenSSH","ssh.exe"),100*1024*1024);
         return new(exe,LocalFile(Environment.GetEnvironmentVariable("F5_SSH_IDENTITY_FILE"),65536),LocalFile(Environment.GetEnvironmentVariable("F5_SSH_KNOWN_HOSTS_FILE"),1024*1024));
     }
+    /// <summary>Читает только публичный companion-файл настроенного SSH identity; не раскрывает закрытый ключ.</summary>
+    internal static string? SuggestedPublicKey(){
+        try{
+            var identity=Environment.GetEnvironmentVariable("F5_SSH_IDENTITY_FILE");
+            if(string.IsNullOrWhiteSpace(identity))return null;
+            var pub=LocalFile(identity+".pub",1024);
+            return SshManagement.Validate(new("admin",File.ReadAllText(pub).Trim())).PublicKey;
+        }catch{return null;}
+    }
     internal static bool Ready(){try{_ = Settings();return true;}catch{return false;}}
     internal static string[] Pins(string ip,IEnumerable<string> lines){
         if(!SshManagement.PrivateIp(ip))throw new InvalidDataException("Недопустимый IPv4.");

@@ -197,6 +197,9 @@ try:
         assert 'Нет совпадений' in rank_tools.inner_text()
         page.locator('[data-list="analyticsGames"]').get_by_role('button',name='Сбросить').click()
         assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==10
+        assert page.locator('#analyticsGames .rank-index').first.count()==1
+        assert page.locator('#analyticsGame').is_disabled()
+        assert page.locator('#analyticsGame').inner_text()=='Нет игр'
         capture('analytics-desktop')
         page.locator('#navTraffic').click();page.locator('#trafficPanel').wait_for()
         page.wait_for_function("document.getElementById('trafficCount').textContent==='0 / 0'")
@@ -412,7 +415,21 @@ try:
         page.locator('#groupList').get_by_text('Групп пока нет.',exact=False).wait_for()
         assert data['station-groups']['groups']==[] and len(data['agents'])==3
 
-        page.locator('#navReleases').click();page.locator('#releaseChoose').click()
+        page.locator('#navDeployment').click();page.locator('#deploymentPanel').wait_for()
+        assert page.locator('#bootstrapAgentUser').input_value()=='USER'
+        assert page.locator('#bootstrapReleaseKey').evaluate("(e)=>parseFloat(getComputedStyle(e).paddingLeft)")>=10
+        assert page.locator('#bootstrapAdminUser').input_value()==''
+        capture('deployment-desktop')
+        page.locator('#navJobs').click();page.locator('#assetsPanel').wait_for()
+        assert page.locator('#scenarioFileName').inner_text()=='Выбрать JSON сценария'
+        page.locator('#scenarioFile').set_input_files({'name':'test.json','mimeType':'application/json','buffer':b'{}'})
+        assert page.locator('#scenarioFileName').inner_text()=='test.json'
+        assert page.locator('#publishScenario').is_disabled()
+        capture('assets-desktop')
+        page.locator('#navReleases').click();page.locator('#releasePanel').wait_for()
+        assert page.locator('#assignRelease').is_disabled()
+        capture('releases-desktop')
+        page.locator('#releaseChoose').click()
         page.locator('#stationPanel').wait_for()
         assert page.url.endswith('#stations')
         page.go_back();page.locator('#releasePanel').wait_for()
