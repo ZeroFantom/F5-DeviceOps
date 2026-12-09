@@ -43,7 +43,7 @@ internal static class EntryPoint {
             if(Directory.Exists(installed)||File.Exists(registered)){using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))return 3;}
             return Setup.Program.RunMode([]);
         }
-        if(args is ["--managed-install",_])return Setup.Program.RunMode(args);
+        if(args is ["--managed-install",_] or ["--managed-install-stdin"])return Setup.Program.RunMode(args);
         if(args.Any(x=>x is not ("--tray" or "--managed")))return 2;
         Tray=args.Contains("--tray");Managed=args.Contains("--managed");
         using var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\F5DeviceOpsAgent.Reveal");

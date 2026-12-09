@@ -15,6 +15,7 @@ namespace F5.AgentInternal.Setup;
 internal static class Program {
     [STAThread] internal static int RunMode(string[] args){
         if(args.Length==2&&args[0]=="--managed-install")return SetupForm.ManagedInstall(args[1]).GetAwaiter().GetResult();
+        if(args is ["--managed-install-stdin"])return SetupForm.ManagedInstallFromStdin().GetAwaiter().GetResult();
         if(args.Length!=0)return 2;
         return EntryPoint.RunWindow(()=>new SetupForm());
     }
@@ -86,6 +87,18 @@ sealed partial class SetupForm : F5Dialog {
     // Only the administrator of the target may invoke the headless installation.
     // The enrollment is machine-bound and read from a protected temporary directory.
     public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c,null)?0:20;}catch{return 1;}}
+    /// <summary>Получает полномочия от повышенного Updater через унаследованный stdin, без временного файла.</summary>
+    internal static async Task<int> ManagedInstallFromStdin(){
+        try{
+            RequireAdmin();
+            using var input=Console.OpenStandardInput();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var grant=await ManagedInstallChannel.ReadAsync(input,Environment.MachineName,timeout.Token);
+            var c=new Enrollment(1,"service",grant.Machine,grant.Server,grant.Id,grant.ServiceToken,false,
+                grant.AgentUser,grant.AgentToken,grant.ReleasePublicKey,TlsPin:grant.TlsPin);
+            return await InstallCore(c,null)?0:20;
+        }catch{return 1;}
+    }
     static async Task<bool> InstallCore(Enrollment c,Action<string>? report){
         RequireAdmin();if(!LocalTls.ValidPin(c.TlsPin)||c.TlsPin!=null&&!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Invalid server TLS pin");SecurityIdentifier? agentSid=null;if(c.AgentUser!=null||c.AgentToken!=null){if(c.AllowInsecureLab||c.AgentUser==null||c.AgentToken is not {Length:64}||!c.AgentToken.All(Uri.IsHexDigit)||c.AgentToken==c.Token)throw new InvalidDataException("Некорректная отдельная регистрация агента");agentSid=ResolveAgentUser(c.AgentUser);}
         string? releaseKey=null;if(c.ReleasePublicKey!=null){if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Updater требует доверенного HTTPS.");releaseKey=ReleaseTrust.PublicKey(c.ReleasePublicKey);var source=Path.Combine(Kit,"updater");if(!File.Exists(Path.Combine(source,"F5.Updater.exe"))||AssemblyName.GetAssemblyName(Path.Combine(source,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new InvalidDataException("Неполный комплект Updater");CheckTree(source);}

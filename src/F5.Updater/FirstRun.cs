@@ -94,11 +94,19 @@ internal static class FirstRun {
             }
             if(!downloaded)return 6;
             Package.Extract(archive,extracted,ReleaseVersion.Current,true);
-            var file=Path.Combine(root,"enrollment.json");
-            File.WriteAllText(file,JsonSerializer.Serialize(new{schema=1,role="service",machine=grant.Machine,server=grant.Server,id=grant.Id,token=grant.ServiceToken,allowInsecureLab=false,agentUser=grant.AgentUser,agentToken=grant.AgentToken,releasePublicKey=releaseKey,tlsPin=bundle.TlsPin},Json));
-            var agent=Path.Combine(extracted,"agent","F5.Agent.exe");var start=new ProcessStartInfo(agent){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(agent)!};start.ArgumentList.Add("--managed-install");start.ArgumentList.Add(file);
+            var installGrant=new ManagedInstallGrant(grant.Machine,grant.Server,grant.Id,grant.ServiceToken,
+                grant.AgentUser,grant.AgentToken,releaseKey,bundle.TlsPin);
+            if(!ManagedInstallChannel.Valid(installGrant,Environment.MachineName))throw new InvalidDataException("Invalid installation grant");
+            var agent=Path.Combine(extracted,"agent","F5.Agent.exe");
+            var start=new ProcessStartInfo(agent){UseShellExecute=false,RedirectStandardInput=true,WorkingDirectory=Path.GetDirectoryName(agent)!};
+            start.ArgumentList.Add("--managed-install-stdin");
             Console.WriteLine("Регистрация готова. Установка и запуск агента...");
-            using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");await p.WaitForExitAsync();
+            using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");
+            using(var sendTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(30))){
+                try{await ManagedInstallChannel.WriteAsync(p.StandardInput.BaseStream,installGrant,sendTimeout.Token);}
+                finally{p.StandardInput.Close();}
+            }
+            await p.WaitForExitAsync();
             Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":"Установка не подтверждена. Код "+p.ExitCode);
             return p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}
