@@ -131,6 +131,11 @@ try{
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[],confirmed:true},400);
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[b.id],confirmed:true},404);
     assert.deepEqual(lobby.chatRooms,[]);assert.deepEqual(lobby.outgoing,[]);
+    const match={hostId:a.id,instance:uuid(),action:'restart',password:'fixture',confirmed:true};
+    await call('admin/game-rooms/match-action','POST',a.token,match,401);
+    await call('admin/game-rooms/match-action','POST',key,{...match,action:'quit'},400);
+    await call('admin/game-rooms/match-action','POST',key,{...match,action:'map',map:'de_mirage;quit'},400);
+    await call('admin/game-rooms/match-action','POST',key,match,409);
     const prepare={hostId:a.id,game:'cs2',name:'Test LAN',port:27015,durationMinutes:60,preset:{cs2:{mode:'competitive',maps:['de_mirage'],rounds:24,money:800,armor:0,bots:0,restart:true,rotate:false}},targetIds:[],confirmed:true};
     await call('admin/game-rooms/prepare','POST',a.token,prepare,401);
     await call('admin/game-rooms/prepare','POST',key,{...prepare,targetIds:[a.id]},400);

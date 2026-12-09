@@ -10023,6 +10023,86 @@
         }
       }
     },
+    "/api/v1/admin/game-rooms/match-action": {
+      "post": {
+        "summary": "Управление текущим матчем CS2 через настроенный RCON",
+        "description": "Только текущая комната и фиксированные действия. Пароль не сохраняется. RCON не шифрует LAN. Ответ RCON не подтверждает значение настройки; смена карты дополнительно проверяется A2S.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "hostId",
+                  "instance",
+                  "action",
+                  "password",
+                  "confirmed"
+                ],
+                "properties": {
+                  "hostId": {
+                    "type": "string"
+                  },
+                  "instance": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "map",
+                      "restart",
+                      "bots",
+                      "rounds",
+                      "money",
+                      "armor"
+                    ]
+                  },
+                  "map": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "value": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "maxLength": 128
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат попытки, включая неопределённое состояние"
+          },
+          "400": {
+            "description": "Недопустимая команда"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "Комната изменилась"
+          },
+          "429": {
+            "description": "Команда выполняется"
+          }
+        }
+      }
+    },
     "/api/v1/admin/game-rooms/control-action": {
       "post": {
         "summary": "Отменить подготовку или закрыть каталог комнаты",

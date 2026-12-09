@@ -101,6 +101,10 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path == 'admin/game-rooms/match-action' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'hostId':pcid,'instance':'e'*32,'action':'restart','map':None,'value':None,'password':'fixture','confirmed':True},payload
+                    return route.fulfill(json={'state':'sent','action':'restart','detail':'Тестовый ответ'})
                 if path == 'admin/game-rooms/prepare' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload['hostId']==pcid and payload['targetIds']==['b'*32] and payload['game']=='cs2' and payload['autoStart'] is True,payload
@@ -258,6 +262,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('checkbox',name=re.compile('LAB-02')).check()
             page.get_by_role('button',name='Отправить задание хосту',exact=True).click()
             page.get_by_text('Ожидает свободный рабочий стол',exact=True).wait_for()
+            fixtures['admin/game-rooms/control']['rooms']=[{'hostId':pcid,'hostName':'LAB-01','game':'cs2','name':'Матч F5','expires':now,'members':[]}]
+            fixtures['admin/game-rooms/control']['matchControls']=[{'hostId':pcid,'instance':'e'*32,'busy':False}]
+            page.get_by_role('button',name='Обновить',exact=True).click()
+            page.get_by_text('Управление матчем CS2',exact=True).click()
+            page.get_by_role('combobox',name='Действие матча',exact=True).select_option('restart')
+            page.get_by_label('Пароль RCON',exact=True).fill('fixture')
+            page.get_by_role('button',name='Выполнить в матче',exact=True).click()
+            page.get_by_text('Ответ RCON получен: Тестовый ответ',exact=True).wait_for()
             for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
