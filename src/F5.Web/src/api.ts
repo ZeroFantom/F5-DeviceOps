@@ -10,7 +10,7 @@ async function request<T>(path: string, {method='GET',token,body,signal,headers=
     headers:{...headers,...(token?{Authorization:'Bearer '+token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},
     ...(body!==undefined?{body:JSON.stringify(body)}:{})});
   if(!response.ok){let message: string|undefined;try{const data=await response.json();if(typeof data.error==='string')message=data.error;}catch{}throw new ApiError(response.status,message);}
-  return (response.status===204?null:await response.json()) as T;
+  const content=await response.text();return (content.trim()?JSON.parse(content):null) as T;
 }
 function validate(value: Session|null): Session {
   if(!value||typeof value.token!=='string'||!value.token.startsWith('f5-session:')||value.role!=='admin'||!Number.isFinite(Date.parse(value.expiresAt))||Date.parse(value.expiresAt)<=Date.now())throw new Error('Некорректная сессия сервера');
