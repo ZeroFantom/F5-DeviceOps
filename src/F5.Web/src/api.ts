@@ -27,3 +27,5 @@ export function logout(session: Session){return request<null>('/api/v1/admin/ses
 export function readAdmin<T>(path: string,session: Session,signal?: AbortSignal){return request<T>('/api/v1/admin'+path,{token:session.token,signal});}
 export function writeAdmin<T>(path: string,session: Session,body?: unknown,signal?: AbortSignal){return request<T>('/api/v1/admin'+path,{method:'POST',token:session.token,body,signal});}
 export function messageOf(error: unknown){return error instanceof Error?error.message:'Не удалось выполнить запрос';}
+
+export function deleteAdmin(path:string,session:Session){return request<null>('/api/v1/admin'+path,{method:'DELETE',token:session.token});}
