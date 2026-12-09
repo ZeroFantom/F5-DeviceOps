@@ -87,6 +87,9 @@ begin
     Started := Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="F5 DeviceOps LAN HTTPS" program="' + ExpandConstant('{app}\F5.Server.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Started := Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall add rule name="F5 DeviceOps LAN HTTPS" dir=in action=allow protocol=TCP localport=5275 remoteip=LocalSubnet profile=any program="' + ExpandConstant('{app}\F5.Server.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     if not Started or (ResultCode <> 0) then Log('F5 LAN HTTPS firewall rule could not be prepared');
+    Started := Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="F5 DeviceOps LAN Discovery" program="' + ExpandConstant('{app}\F5.Server.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Started := Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall add rule name="F5 DeviceOps LAN Discovery" dir=in action=allow protocol=UDP localport=5276 remoteip=LocalSubnet profile=any program="' + ExpandConstant('{app}\F5.Server.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if not Started or (ResultCode <> 0) then Log('F5 LAN Discovery firewall rule could not be prepared');
   end;
   if CurStep = ssPostInstall then RetirePrevious('F5.DeviceOps.Server.', ExpandConstant('{autopf}\F5 DeviceOps Server'), True);
   if (CurStep = ssPostInstall) and (not WizardSilent) and WizardIsTaskSelected('opensshclient') and NeedsOpenSshClient() then
@@ -111,5 +114,8 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var ResultCode: Integer;
 begin
   if CurUninstallStep = usUninstall then
+  begin
     Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="F5 DeviceOps LAN HTTPS" program="' + ExpandConstant('{app}\F5.Server.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="F5 DeviceOps LAN Discovery" program="' + ExpandConstant('{app}\F5.Server.exe') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 end;

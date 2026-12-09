@@ -6,7 +6,7 @@ record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTi
 /// <remarks>Сериализует изменения под локальной блокировкой; сохраняет записи через Database.
 /// Не отвечает за HTTP-маршрутизацию, запуск фоновых задач или транспорт.</remarks>
 sealed class Store {
-    readonly object gate = new(); readonly Database database; readonly List<AgentRecord> records;
+    readonly object gate = new(); readonly Database database; readonly List<AgentRecord> records; readonly StationRecoveryLedger? recovery;
     readonly Dictionary<string,PinGrant> pinGrants=new(StringComparer.Ordinal);
     /// <summary>Сигнал об изменении состояния; подписчик не должен блокировать хранилище.</summary>
     public Action? Changed {get;set;}
@@ -16,11 +16,40 @@ sealed class Store {
     public string OnlineSignature(){lock(gate){var now=DateTimeOffset.UtcNow;return string.Join(";",records.Select(a=>a.Id+":"+(a.LastSeen is {} t&&now-t<TimeSpan.FromSeconds(45)?"1":"0")+(ServiceOnline(a)?"1":"0")));}}
     /// <summary>Загружает зарегистрированные станции из SQLite до обслуживания запросов.</summary>
     /// <param name="database">Инициализированное хранилище сервера.</param>
-    public Store(Database database) { this.database=database; using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM agents ORDER BY rowid");using var r=cmd.ExecuteReader();records=[];while(r.Read())records.Add(Database.Decode<AgentRecord>(r.GetString(0))); }
+    public Store(Database database,StationRecoveryLedger? recovery=null) {
+        this.database=database;this.recovery=recovery;records=[];
+        using(var c=database.Open())using(var cmd=Database.Command(c,null,"SELECT payload FROM agents ORDER BY rowid"))using(var r=cmd.ExecuteReader())
+            while(r.Read())records.Add(Database.Decode<AgentRecord>(r.GetString(0)));
+        if(recovery==null)return;
+        var saved=recovery.Read();
+        if(records.Count==0&&saved is {Stations.Length:>0}&&ClubState().Name==null){
+            if(saved.Pending)throw new InvalidDataException("Recovery ledger has an interrupted identity change; restore the original database.");
+            var restored=saved.Stations.Select(a=>a.Restore()).ToArray();
+            using(var c=database.Open())using(var t=c.BeginTransaction()){
+                foreach(var a in restored)Database.Put(c,t,"agents",a.Id,Database.Json(a));
+                Database.Put(c,t,"settings",ClubSetting,Database.Json(new ServerClubSetting(restored[0].Club)));t.Commit();
+            }
+            records.AddRange(restored);
+        }
+        recovery.Complete(records);
+    }
+    // If finalizing the ledger fails, the durable pending marker prevents unsafe restoration.
+    void FinishRecovery(IEnumerable<AgentRecord> next){
+        if(recovery==null)return;
+        try{recovery.Complete(next);}catch(Exception e){Console.Error.WriteLine("Station identity ledger pending: "+e.GetType().Name);}
+    }
     void Save(AgentRecord a){SaveMany([a]);var i=records.FindIndex(x=>x.Id==a.Id);if(i>=0)records[i]=a;}
     static AgentRecord Copy(AgentRecord a)=>a with{Jobs=new List<Job>(a.Jobs)};
     AgentRecord ExpiredCopy(AgentRecord a){if(!a.Jobs.Any(j=>j.State is "queued" or "delivered"))return a;var copy=Copy(a);if(Expire(copy)){Save(copy);return copy;}return a;}
-    void SaveMany(IEnumerable<AgentRecord> changed){using var c=database.Open();using var t=c.BeginTransaction();foreach(var a in changed)Database.Put(c,t,"agents",a.Id,Database.Json(a));t.Commit();}
+    void SaveMany(IEnumerable<AgentRecord> changed){
+        var updates=changed.ToArray();
+        var identityChange=recovery!=null&&updates.Any(a=>records.Find(x=>x.Id==a.Id) is not {} old||StationIdentity.From(old)!=StationIdentity.From(a));
+        if(identityChange)recovery!.Begin(records);
+        using(var c=database.Open())using(var t=c.BeginTransaction()){
+            foreach(var a in updates)Database.Put(c,t,"agents",a.Id,Database.Json(a));t.Commit();
+        }
+        if(identityChange)FinishRecovery(records.Where(a=>!updates.Any(x=>x.Id==a.Id)).Concat(updates));
+    }
     /// <summary>Возвращает снимок списка станций с актуализацией истёкших заданий.</summary>
     /// <returns>Представления станций без хешей токенов регистрации.</returns>
     public AgentView[] Views() { lock(gate) { for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]); return records.Select(a=>new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45), ServiceOnline(a), a.ServiceLastSeen, a.ServiceVersion, ServiceOnline(a)&&a.AutomationReady,ServiceOnline(a)&&a.FirmwareRestartReady,ServiceOnline(a)&&a.FixesReady,ServiceOnline(a)&&a.ApexNetworkReady,ServiceOnline(a)&&a.ZapretStageReady,ServiceOnline(a)&&a.WarpFallbackReady,a.AdminPin!=null,a.LastSeen is {} pinSeen&&DateTimeOffset.UtcNow-pinSeen<TimeSpan.FromSeconds(45)&&a.PinProtection,a.LastSeen is {} toolSeen&&DateTimeOffset.UtcNow-toolSeen<TimeSpan.FromSeconds(45)&&a.StationTools,ServiceOnline(a)&&a.WindowsHealthReady,ServiceOnline(a)&&a.WindowsServicingReady,ServiceOnline(a)&&a.StorageHealthReady,BootHealthReady:ServiceOnline(a)&&a.BootHealthReady,GameNetworkReady:ServiceOnline(a)&&a.GameNetworkReady,BrowserRollbackReady:ServiceOnline(a)&&a.BrowserRollbackReady)).ToArray(); } }
@@ -53,7 +82,7 @@ sealed class Store {
         foreach(var r in rows){var id=Guid.NewGuid().ToString("N");var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));created.Add(new(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken)));results.Add(new(r.Machine,r.Name,r.Club,id,token,serviceToken));}
         SaveMany(created);records.AddRange(created);return results.ToArray();
     } }
-    public string? ReissueInitialAgentToken(string id){lock(gate){var i=records.FindIndex(a=>a.Id==id&&a.LastSeen==null&&a.Snapshot==null);if(i<0)return null;var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var old=records[i];records[i]=old with{TokenHash=Secrets.Hash(token)};try{Save(records[i]);}catch{records[i]=old;throw;}return token;}}
+    public string? ReissueInitialAgentToken(string id){lock(gate){var i=records.FindIndex(a=>a.Id==id&&a.LastSeen==null&&a.Snapshot==null);if(i<0)return null;var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var old=records[i];Save(old with{TokenHash=Secrets.Hash(token)});return token;}}
     // Updater and deployment checks do not materialize the full fleet or copy its histories.
     public bool PcBusy(string id){lock(gate){var a=records.Find(x=>x.Id==id);return a==null||ExpiredCopy(a).Jobs.Any(j=>j.State is "queued" or "delivered");}}
     public bool PcServiceOnline(string id,string? version=null){lock(gate){var a=records.Find(x=>x.Id==id);return a!=null&&ServiceOnline(a)&&(version==null||a.ServiceVersion==version);}}
@@ -115,7 +144,7 @@ sealed class Store {
     /// <param name="action">Доверенный обработчик записи.</param>
     /// <returns>Результат обработчика или HTTP 401.</returns>
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}
-    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiPerformance.Key(id)));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
+    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; recovery?.Begin(records); using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiPerformance.Key(id)));t.Commit();}records.RemoveAll(a=>a.Id==id);FinishRecovery(records);pinGrants.Remove(id);removed?.Invoke();return true; } }
     public object[] Batch(BatchJob req) { lock(gate) { return req.AgentIds.Distinct().Select(id => {
         var a=records.Find(x=>x.Id==id);
         object Status(string status)=>new {id,status,jobId=(string?)null};

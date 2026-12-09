@@ -32,7 +32,7 @@ namespace F5.AgentInternal;
 /// <summary>Главное окно Agent: построение интерфейса и общий жизненный цикл.</summary>
 /// <remarks>Функциональные области вынесены в partial-файлы. Состояние и порядок инициализации полей сохранены.</remarks>
 internal sealed partial class LocalWindow : Window {
-    static readonly IBrush Canvas=Brush.Parse("#0B0E16"), Surface=Brush.Parse("#151A29"), Violet=Brush.Parse("#AC9BFF"), Accent=Brush.Parse("#AC9BFF"), Ink=Brush.Parse("#E6EAF3"), Muted=Brush.Parse("#A2ADC4"), Green=Brush.Parse("#79DBB8"), Line=Brush.Parse("#30394E");
+    static readonly IBrush Canvas=Brush.Parse("#101019"), Surface=Brush.Parse("#1B1A28"), Violet=Brush.Parse("#BCAEFF"), Accent=Brush.Parse("#BCAEFF"), Ink=Brush.Parse("#F0EFF7"), Muted=Brush.Parse("#B1AEC4"), Green=Brush.Parse("#79DBB8"), Line=Brush.Parse("#353246");
     readonly IClassicDesktopStyleApplicationLifetime desktop;
     readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent");
     
@@ -41,8 +41,9 @@ internal sealed partial class LocalWindow : Window {
     readonly UsageCollector usageCollector=new();
     readonly TextBlock status=Label("Ожидание регистрации",12,Muted), stage=Label("Готов к работе",13,Ink), detail=Label("Нет активных заданий",14,Muted), inventory=Label("Устройства ещё не проверены",14,Ink);
     readonly ProgressBar progress=new(){Minimum=0,Maximum=100,Height=5,IsVisible=false};
-    readonly StackPanel nav=new(){Spacing=3}, page=new(){Spacing=12};
+    readonly StackPanel nav=new(){Spacing=5}, page=new(){Spacing=16};
     readonly Dictionary<string,Control> pages=new();
+    readonly Dictionary<string,Button> navigationButtons=new();
     readonly ComboBox[] checks=DeviceTests.Names.Select(_=>new ComboBox{ItemsSource=new[]{"Не проверено","Исправно","Неисправно"},SelectedIndex=0,MinWidth=185}).ToArray();
     readonly TextBlock rgbWatchLabel=Label("Наблюдение RGB: ожидание данных",13,Muted);
     RgbWatch? rgbWatch;DateTimeOffset rgbSent;
@@ -66,7 +67,7 @@ internal sealed partial class LocalWindow : Window {
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1060;Height=740;MinWidth=790;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(Send,folder,()=>!exiting&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
-        var root=new Grid{RowDefinitions=new RowDefinitions("44,*,48")};shell=new Border{Background=Canvas,CornerRadius=new CornerRadius(18),BorderBrush=Line,BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
+        var root=new Grid{RowDefinitions=new RowDefinitions("52,*,54")};shell=new Border{Background=Canvas,CornerRadius=new CornerRadius(18),BorderBrush=Line,BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Margin=new Thickness(10,0,10,0),Background=Brushes.Transparent};
         var dragRegion=new Border{Background=Brushes.Transparent,Padding=new Thickness(12,0),Child=Label("F5  /  DEVICEOPS     •     LOCAL STATION",14,Violet)};
         if(dragRegion.Child is TextBlock title)title.VerticalAlignment=VerticalAlignment.Center;
@@ -79,7 +80,7 @@ internal sealed partial class LocalWindow : Window {
         var close=Caption("×","Закрыть в трей",MinimizeToTray);close.Foreground=Brush.Parse("#FF9EAC");chrome.Children.Add(close);
         PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty)maximize.Content=WindowState==WindowState.Maximized?"❐":"□";};
         Grid.SetColumn(chrome,1);head.Children.Add(chrome);root.Children.Add(head);
-        var body=new Grid{ColumnDefinitions=new ColumnDefinitions("210,*")};adminBody=body;Grid.SetRow(body,1);root.Children.Add(body);var left=new StackPanel{Margin=new Thickness(16),Spacing=14};left.Children.Add(Label("СТАНЦИЯ",11,Muted));left.Children.Add(Label(Environment.MachineName,20,Ink));left.Children.Add(nav);body.Children.Add(new Border{Background=Surface,Child=left});var scroll=new ScrollViewer{Content=page,Margin=new Thickness(26,12,26,10)};Grid.SetColumn(scroll,1);body.Children.Add(scroll);
+        var body=new Grid{ColumnDefinitions=new ColumnDefinitions("228,*")};adminBody=body;Grid.SetRow(body,1);root.Children.Add(body);var left=new StackPanel{Margin=new Thickness(16),Spacing=14};left.Children.Add(Label("СТАНЦИЯ",11,Muted));left.Children.Add(Label(Environment.MachineName,20,Ink));left.Children.Add(nav);body.Children.Add(new Border{Background=Surface,CornerRadius=new CornerRadius(16),Margin=new Thickness(10,4,0,4),Child=new ScrollViewer{Content=left,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled}});var scroll=new ScrollViewer{Content=page,Margin=new Thickness(26,12,26,10)};Grid.SetColumn(scroll,1);body.Children.Add(scroll);
         var footer=new StackPanel{Spacing=5,Margin=new Thickness(20,5,20,8)};var labels=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*")};labels.Children.Add(status);Grid.SetColumn(stage,1);labels.Children.Add(stage);footer.Children.Add(labels);footer.Children.Add(progress);Grid.SetRow(footer,2);root.Children.Add(footer);
         var pinPanel=new StackPanel{Spacing=13,MaxWidth=390};
         var brandMark=new Border{Width=46,Height=46,CornerRadius=new CornerRadius(14),Background=Accent,HorizontalAlignment=HorizontalAlignment.Left,Child=new TextBlock{Text="F5",FontSize=21,FontWeight=FontWeight.Bold,Foreground=Canvas,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
@@ -147,10 +148,10 @@ internal sealed partial class LocalWindow : Window {
         Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(!IsActive&&recoveryDialog?.IsActive!=true&&(adminSession!=null||checkingPin))LockAdmin();});PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible)LockAdmin();};RefreshActivity();
     }
     static TextBlock Label(string text,double size,IBrush brush)=>new(){Text=text,FontSize=size,Foreground=brush,TextWrapping=TextWrapping.Wrap};
-    Button Btn(string label,Func<Task> run,bool primary=false,bool guard=true){var b=new Button{Content=label,CornerRadius=new CornerRadius(10),Padding=new Thickness(13,10),Margin=new Thickness(0,0,5,4),Background=primary?Accent:Surface,Foreground=primary?Canvas:Ink};b.Click+=async(_,_)=>{try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}};return b;}
+    Button Btn(string label,Func<Task> run,bool primary=false,bool guard=true){var b=new Button{Content=label,CornerRadius=new CornerRadius(14),Padding=new Thickness(16,11),Margin=new Thickness(0,0,5,4),Background=primary?Accent:Surface,Foreground=primary?Canvas:Ink,BorderThickness=new Thickness(primary?0:1),BorderBrush=Line};b.Click+=async(_,_)=>{try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}};return b;}
     Window? recoveryDialog;CancellationTokenSource? recoveryAutomation;
-    StackPanel New(string name){var panel=new StackPanel{Spacing=12};panel.Children.Add(Label(name,24,Violet));pages.Add(name,panel);var item=Btn(name,()=>{Navigate(name);return Task.CompletedTask;});item.Padding=new Thickness(10,6);item.Margin=new Thickness(0);item.HorizontalAlignment=HorizontalAlignment.Stretch;nav.Children.Add(item);return panel;}
-    void Navigate(string name){page.Children.Clear();page.Children.Add(pages[name]);if(IsVisible){page.Opacity=.65;page.Transitions=new Transitions{new DoubleTransition{Property=OpacityProperty,Duration=TimeSpan.FromMilliseconds(160)}};page.Opacity=1;}}
+    StackPanel New(string name){var panel=new StackPanel{Spacing=12};var heading=Label(name,27,Ink);heading.FontWeight=FontWeight.SemiBold;panel.Children.Add(heading);pages.Add(name,panel);var item=Btn(name,()=>{Navigate(name);return Task.CompletedTask;});item.Padding=new Thickness(13,9);item.Margin=new Thickness(0);item.HorizontalAlignment=HorizontalAlignment.Stretch;item.HorizontalContentAlignment=HorizontalAlignment.Left;item.BorderThickness=new Thickness(0);navigationButtons.Add(name,item);nav.Children.Add(item);return panel;}
+    void Navigate(string name){foreach(var (key,item) in navigationButtons){var selected=key==name;item.Background=selected?Brush.Parse("#39304F"):Brushes.Transparent;item.Foreground=selected?Violet:Muted;item.FontWeight=selected?FontWeight.SemiBold:FontWeight.Normal;}page.Children.Clear();page.Children.Add(pages[name]);if(IsVisible){page.Opacity=.65;page.Transitions=new Transitions{new DoubleTransition{Property=OpacityProperty,Duration=TimeSpan.FromMilliseconds(160)}};page.Opacity=1;}}
     internal bool HasTray=>tray!=null;
     internal void InitTray(){try{using var stream=typeof(LocalWindow).Assembly.GetManifestResourceStream("F5.Agent.f5.ico");if(stream==null)return;tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText="F5 DeviceOps",IsVisible=true};var menu=new NativeMenu();var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();TrayIcon.SetIcons(Avalonia.Application.Current!,new TrayIcons{tray});}catch{tray=null;}}
     internal void Reveal(){if(exiting)return;if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;Show();Activate();}
