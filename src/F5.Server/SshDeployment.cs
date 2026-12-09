@@ -85,7 +85,7 @@ sealed class SshDeployment {
             await Line(Enc(new{machine,ip,id,sha,size=f.Length}));await proc.StandardInput.FlushAsync(ct.Token);
             if(!await identity.Task.WaitAsync(TimeSpan.FromSeconds(45),ct.Token))throw new IOException("SSH identity check failed");
             // Enrollment secrets are sent only after host key, machine, IP and admin checks.
-            await Line(Convert.ToBase64String(Encoding.UTF8.GetBytes(enrollment)));
+            await Line(enrollment);
             progress("SSH: передача проверенного комплекта",45);
             var buffer=new byte[48*1024];int n;while((n=await f.ReadAsync(buffer,ct.Token))>0)await Line(Convert.ToBase64String(buffer,0,n));
             await Line("F5:END");proc.StandardInput.Close();
@@ -158,12 +158,23 @@ try{
     [Console]::WriteLine('F5:VERIFY')
     if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
     Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
-    $registration=Join-Path $stage 'enrollment.json'
-    [IO.File]::WriteAllBytes($registration,$enrollment)
     [Console]::WriteLine('F5:INSTALL')
     $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
-    $p=Start-Process -FilePath $setup -ArgumentList @('--managed-install',('"'+$registration+'"')) -Wait -PassThru
-    $rc=$p.ExitCode
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
 }catch{$rc=1}finally{
     if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
 }

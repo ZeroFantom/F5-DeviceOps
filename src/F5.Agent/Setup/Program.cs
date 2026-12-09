@@ -95,7 +95,7 @@ sealed partial class SetupForm : F5Dialog {
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var grant=await ManagedInstallChannel.ReadAsync(input,Environment.MachineName,timeout.Token);
             var c=new Enrollment(1,"service",grant.Machine,grant.Server,grant.Id,grant.ServiceToken,false,
-                grant.AgentUser,grant.AgentToken,grant.ReleasePublicKey,TlsPin:grant.TlsPin);
+                grant.AgentUser,grant.AgentToken,grant.ReleasePublicKey,Ssh:grant.Ssh,TlsPin:grant.TlsPin);
             return await InstallCore(c,null)?0:20;
         }catch{return 1;}
     }

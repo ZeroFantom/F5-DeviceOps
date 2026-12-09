@@ -68,6 +68,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         string? releaseKey=null;
         if(req.UpdaterFingerprint!=null){try{releaseKey=TrustedKey();if(releaseKey==null||!ReleaseTrust.Fingerprint(releaseKey).Equals(req.UpdaterFingerprint,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Доверенный ключ выпуска изменился или не настроен. Обновите страницу и сверьте отпечаток."});}catch{return Results.Conflict(new{error="Доверенный публичный ключ выпуска недействителен."});}}
         SshProfile? ssh=null;string? sshUser=null;if(req.UseClubPolicy){var policy=bootstrap.RemoteDefaults();if(policy==null||!policy.Club.Equals(proposed.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Общие параметры другого клуба или не настроены."});req=req with{AgentUser=policy.AgentUser};releaseKey=policy.ReleasePublicKey;ssh=overSsh?null:policy.Ssh;sshUser=policy.Ssh.AdminUser;}
+        if(string.IsNullOrWhiteSpace(req.AgentUser))return Results.BadRequest(new{error="Укажите существующего локального пользователя Agent или используйте политику клуба. Установка только службы больше не поддерживается этим способом."});
         if(!Ready())return Results.Conflict(new{error="Нужен Windows-сервер с доверенным комплектом текущей версии рядом с F5.Server."});
         if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется развёртывание другого ПК."});
         var claimed=false;string? stage=null;string? agentId=null;bool done=false;string detail="Не подтверждено";
@@ -84,7 +85,11 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
             stage=Path.Combine(dataDir,"deployment-stage",id);Directory.CreateDirectory(stage);var archive=Path.Combine(stage,"kit.zip");var sha=await Task.Run(()=>Package(archive));
             operations.Update(id,"Регистрация индивидуальных токенов",15);
             var r=store.CreateBatch([new(plan.Machine,plan.Machine,plan.Club)])[0];agentId=r.Id;discovery.Associate(id,r.Id);
-            var enrollment=JsonSerializer.Serialize(new{schema=1,role="service",machine=plan.Machine,server=origin,id=r.Id,token=r.ServiceToken,allowInsecureLab=false,agentUser=req.AgentUser,agentToken=req.AgentUser==null?null:r.Token,releasePublicKey=releaseKey,ssh,tlsPin=bootstrap.TlsPin},Json);
+            var grant=new ManagedInstallGrant(plan.Machine,origin,r.Id,r.ServiceToken,req.AgentUser!,r.Token,releaseKey,bootstrap.TlsPin,ssh);
+            using var frame=new MemoryStream();await ManagedInstallChannel.WriteAsync(frame,grant,CancellationToken.None);
+            // Base64 is transport encoding inside the authenticated remoting channel, not encryption.
+            var enrollment=Convert.ToBase64String(frame.GetBuffer(),0,checked((int)frame.Length));
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(frame.GetBuffer());
             var input=JsonSerializer.Serialize(new{hostname=req.Hostname,ip=plan.Ip,machine=plan.Machine,username=req.Username,password=req.Password,archive,sha,operation=id,enrollment},Json);
             operations.Update(id,overSsh?"Подключение SSH":"Подключение WinRM HTTPS",20);
             var exit=overSsh?await SshDeployment.Run(stage,archive,sha,id,plan.Ip,plan.Machine,sshUser!,enrollment,(message,percent)=>operations.Update(id,message,percent)):await RunBridge(input,id);
@@ -145,20 +150,32 @@ try {
   Copy-Item -LiteralPath $r.archive -Destination (Join-Path $stage 'kit.zip') -ToSession $s -ErrorAction Stop
   [Console]::WriteLine('F5:VERIFY')
   Invoke-Command -Session $s -ScriptBlock {
-    param($stage,$sha,$enrollment)
+    param($stage,$sha)
     $zip=Join-Path $stage 'kit.zip'
     if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $sha){throw 'hash mismatch'}
     Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
-    [IO.File]::WriteAllText((Join-Path $stage 'enrollment.json'),$enrollment,[Text.UTF8Encoding]::new($false))
-  } -ArgumentList $stage,$r.sha,$r.enrollment
+  } -ArgumentList $stage,$r.sha
   [Console]::WriteLine('F5:INSTALL')
   $rc=Invoke-Command -Session $s -ScriptBlock {
-    param($stage)
+    param($stage,$encoded)
     $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
-    $enrollment=Join-Path $stage 'enrollment.json'
-    $p=Start-Process -FilePath $setup -ArgumentList @('--managed-install',('"'+$enrollment+'"')) -Wait -PassThru
-    $p.ExitCode
-  } -ArgumentList $stage
+    $enrollment=[Convert]::FromBase64String($encoded)
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+  } -ArgumentList $stage,$r.enrollment
 } catch { $rc=1 } finally {
   if($s){
     if($stage){if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')};try{Invoke-Command -Session $s -ScriptBlock {param($p) Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop} -ArgumentList $stage}catch{$rc=1}}

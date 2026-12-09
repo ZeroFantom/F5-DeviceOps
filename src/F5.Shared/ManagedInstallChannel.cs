@@ -6,7 +6,7 @@ namespace F5.Shared;
 
 /// <summary>Полномочия установки, передаваемые только в унаследованный канал stdin.</summary>
 public sealed record ManagedInstallGrant(string Machine,string Server,string Id,string ServiceToken,
-    string AgentUser,string AgentToken,string? ReleasePublicKey,string? TlsPin);
+    string AgentUser,string AgentToken,string? ReleasePublicKey,string? TlsPin,SshProfile? Ssh=null);
 
 public static class ManagedInstallChannel {
     const int MaxBytes=8192;
@@ -21,7 +21,8 @@ public static class ManagedInstallChannel {
         grant.AgentUser is {Length:>0 and <=20}&&
         System.Text.RegularExpressions.Regex.IsMatch(grant.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z")&&
         LocalTls.ValidPin(grant.TlsPin)&&
-        (grant.ReleasePublicKey==null||grant.ReleasePublicKey.Length<=4096);
+        (grant.ReleasePublicKey==null||grant.ReleasePublicKey.Length<=4096)&&ValidSsh(grant.Ssh);
+    static bool ValidSsh(SshProfile? ssh){try{if(ssh!=null)_=SshManagement.Validate(ssh);return true;}catch{return false;}}
 
     /// <summary>Отправляет один ограниченный по размеру кадр, не создавая регистрационный файл.</summary>
     public static async Task WriteAsync(Stream output,ManagedInstallGrant grant,CancellationToken ct){
