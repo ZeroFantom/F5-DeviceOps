@@ -26,4 +26,9 @@ await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostnam
 await req('/api/v1/admin/deployment/preflight','POST',{ip:'192.168.10.1',hostname:'PC01',confirmed:true},key,400);
 await req('/api/v1/admin/deployment/remote/execute','POST',{ip:'192.168.10.1',club:'LAB',channel:'SSH',request:{hostname:'PC01',confirmed:true}},'bad',401);
 await req('/api/v1/admin/deployment/remote/execute','POST',{ip:'192.168.10.1',club:'LAB',channel:'SSH',request:{hostname:'PC01',confirmed:true}},key,400);
+await req('/api/v1/admin/bootstrap/bundle','POST',{},'bad',401);
+await req('/api/v1/admin/bootstrap/bundle','POST',{},key,409);
+await req('/api/v1/admin/bootstrap/bundle/revoke','POST',{},key,204);
+await req('/api/bootstrap/auto','POST',{ticket:'A'.repeat(64),nonce:'B'.repeat(64),machine:'PC-BOOT',version:'1.1.0',agentUser:'USER'},'',403);
+await req('/api/bootstrap/kit/'+'a'.repeat(32),'GET',undefined,'bad',403);
 console.log('PASS: bootstrap settings admin authorization, HTTP denial, no grant without pending request and SSH readiness fail-closed');

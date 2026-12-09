@@ -67,9 +67,9 @@ static class Package {
     /// <param name="name">Недоверенное имя ZIP-записи.</param>
     /// <returns>Абсолютный путь внутри разрешённого компонента.</returns>
     /// <exception cref="InvalidDataException">Недопустимое имя, компонент или выход за пределы корня.</exception>
-    internal static string EntryPath(string root,string name){
+    internal static string EntryPath(string root,string name,bool bootstrap=false){
         var n=name.Replace('\\','/');var s=n.TrimEnd('/').Split('/');
-        if(n.StartsWith('/')||s.Length<2||!Parts.Contains(s[0],StringComparer.Ordinal)||s.Any(x=>x.Length==0||x is "." or ".."||x.EndsWith('.')||x.EndsWith(' ')||x.Any(c=>c<32||":*?\"<>|".Contains(c))||Regex.IsMatch(x.Split('.')[0],@"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\z",RegexOptions.IgnoreCase)))throw new InvalidDataException("Invalid ZIP entry");
+        if(n.StartsWith('/')||s.Length<2||(!Parts.Contains(s[0],StringComparer.Ordinal)&&!(bootstrap&&s[0]=="updater"))||s.Any(x=>x.Length==0||x is "." or ".."||x.EndsWith('.')||x.EndsWith(' ')||x.Any(c=>c<32||":*?\"<>|".Contains(c))||Regex.IsMatch(x.Split('.')[0],@"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\z",RegexOptions.IgnoreCase)))throw new InvalidDataException("Invalid ZIP entry");
         var path=Path.GetFullPath(Path.Combine(root,Path.Combine(s)));if(!path.StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("ZIP traversal");return path;
     }
     /// <summary>Извлекает проверяемые компоненты в staging с ограничениями размера и путей.</summary>
@@ -79,11 +79,12 @@ static class Package {
     /// <exception cref="InvalidDataException">Недопустимый архив, путь, объём или версия.</exception>
     /// <exception cref="IOException">Ошибка извлечения или отсутствующий обязательный файл.</exception>
     /// <remarks>Не заменяет действующие компоненты; неполный staging должен быть проверен или удалён вызывающим кодом.</remarks>
-    internal static void Extract(string archive,string root,string version){
+    internal static void Extract(string archive,string root,string version,bool bootstrap=false){
         Directory.CreateDirectory(root);using var z=ZipFile.OpenRead(archive);long total=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if(z.Entries.Count>30000)throw new InvalidDataException("Too many ZIP entries");
-        foreach(var e in z.Entries){var path=EntryPath(root,e.FullName);if(!seen.Add(path)||((e.ExternalAttributes>>16)&0xF000)==0xA000||((e.ExternalAttributes&0x400)!=0))throw new InvalidDataException("Duplicate or linked ZIP entry");checked{total+=e.Length;}if(total>MaxExpanded)throw new InvalidDataException("Expanded archive exceeds limit");if(e.FullName.EndsWith('/')||e.FullName.EndsWith('\\')){Directory.CreateDirectory(path);continue;}Directory.CreateDirectory(Path.GetDirectoryName(path)!);e.ExtractToFile(path,false);}
+        foreach(var e in z.Entries){var path=EntryPath(root,e.FullName,bootstrap);if(!seen.Add(path)||((e.ExternalAttributes>>16)&0xF000)==0xA000||((e.ExternalAttributes&0x400)!=0))throw new InvalidDataException("Duplicate or linked ZIP entry");checked{total+=e.Length;}if(total>MaxExpanded)throw new InvalidDataException("Expanded archive exceeds limit");if(e.FullName.EndsWith('/')||e.FullName.EndsWith('\\')){Directory.CreateDirectory(path);continue;}Directory.CreateDirectory(Path.GetDirectoryName(path)!);e.ExtractToFile(path,false);}
         foreach(var part in Parts)RequireComponent(Path.Combine(root,part),part,version);
+        if(bootstrap)RequireComponent(Path.Combine(root,"updater"),"updater",version,true);
     }
     /// <summary>Проверяет наличие обязательных файлов и версию компонента перед заменой или откатом.</summary>
     /// <param name="path">Каталог проверяемого компонента.</param>
@@ -92,9 +93,9 @@ static class Package {
     /// <exception cref="IOException">Каталог или обязательный файл отсутствует.</exception>
     /// <exception cref="InvalidDataException">Версия или имя сборки не соответствует ожидаемым.</exception>
     /// <remarks>Проверка состава и версии не заменяет проверку SHA-256 всех файлов.</remarks>
-    internal static void RequireComponent(string path,string part,string version){
-        if(!Parts.Contains(part,StringComparer.Ordinal)||!Directory.Exists(path))throw new IOException("Missing component directory: "+part);
-        var name=part=="agent"?"F5.Agent":"F5.Service";
+    internal static void RequireComponent(string path,string part,string version,bool bootstrap=false){
+        if((!Parts.Contains(part,StringComparer.Ordinal)&&!(bootstrap&&part=="updater"))||!Directory.Exists(path))throw new IOException("Missing component directory: "+part);
+        var name=part=="agent"?"F5.Agent":part=="service"?"F5.Service":"F5.Updater";
         foreach(var file in new[]{name+".exe",name+".dll",name+".deps.json",name+".runtimeconfig.json","F5.Shared.dll","coreclr.dll","hostfxr.dll","hostpolicy.dll"})
             if(!File.Exists(Path.Combine(path,file)))throw new IOException("Incomplete component: "+part+"/"+file);
         foreach(var assembly in new[]{name,"F5.Shared"}){
