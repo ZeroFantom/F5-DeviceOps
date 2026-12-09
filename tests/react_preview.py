@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
-            assert page.locator('nav a').count() == 16
+            assert page.locator('nav a').count() == 17
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('missing')
@@ -162,12 +162,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
             # Visit all authenticated routes without requiring real hardware.
-            for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
+            for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
                 page.wait_for_timeout(350)
                 assert not errors, errors
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Развёртывание',exact=True).click()
+            page.get_by_role('button',name=re.compile('Первое подключение')).click()
             page.get_by_text('Не установлен OpenSSH Client',exact=True).wait_for()
             assert page.get_by_role('button',name='Подготовить SSH-ключ',exact=True).is_disabled()
             fixtures['admin/bootstrap']['sshSetup']['client']='ready'
@@ -176,8 +177,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('SSH: Проверьте права каталога SSH. (trust-permissions)',exact=True).wait_for()
             page.get_by_role('button',name=re.compile('Удалённая установка')).click()
             page.get_by_role('heading',name='Найдите компьютер',exact=True).wait_for()
-            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Пакеты и сценарии',exact=True).click()
-            page.get_by_role('button',name='Граф',exact=True).click()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Студия сценариев',exact=True).click()
             page.get_by_role('button',name='+ Действие',exact=True).click()
             node=page.get_by_role('button',name='Действие 1, вход',exact=True)
             node.wait_for()

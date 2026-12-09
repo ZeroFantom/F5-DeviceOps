@@ -1,4 +1,4 @@
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {writeAdmin} from './api';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
@@ -13,11 +13,12 @@ interface Operation {id:string;stage:string;status:string;percent:number|null}
 const secure=location.protocol==='https:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
 export function RemoteDeploymentPanel(props:PageProps){
  const lan=useResource<{hosts:Host[];approvals:Plan[]}>('/lan',props,5000),remote=useResource<Remote>('/deployment/remote',props,15000),m=useMutation(props),club=useResource<Club>('/server-club',props),operations=useResource<Operation[]>('/operations?limit=100',props,3000);
- const [selected,setSelected]=useState(''),[preflight,setPreflight]=useState<Preflight|null>(null),[policy,setPolicy]=useState(true),[updater,setUpdater]=useState(false),[agentUser,setAgentUser]=useState(''),[ip,setIp]=useState(''),[transport,setTransport]=useState(''),[query,setQuery]=useState('');
+ const [selected,setSelected]=useState(''),[preflight,setPreflight]=useState<Preflight|null>(null),[policy,setPolicy]=useState(true),[updater,setUpdater]=useState(false),[agentUser,setAgentUser]=useState(''),[ip,setIp]=useState(()=>new URLSearchParams(location.hash.split('?')[1]||'').get('pc')||''),[transport,setTransport]=useState(''),[query,setQuery]=useState('');
  const user=useRef<HTMLInputElement>(null),password=useRef<HTMLInputElement>(null);
  const plans=lan.data?.approvals||[],plan=plans.find(p=>p.id===selected),host=lan.data?.hosts.find(h=>h.ip===(plan?.ip||ip)),r=remote.data;
  const candidates=(lan.data?.hosts||[]).filter(h=>h.reachable&&['windows-workstation','windows-candidate'].includes(h.deviceType)&&[h.ip,h.hostname||''].some(x=>x.toLowerCase().includes(query.toLowerCase())));
  const fresh=!!host?.reachable&&!!host.hostname&&host.nameSource==='dns'&&Date.now()-Date.parse(host.checkedAt)<120000&&['windows-workstation','windows-candidate'].includes(host.deviceType);
+ useEffect(()=>{if(host&&!transport&&!selected)setTransport(host.ports.includes('WinRM HTTPS')?'WinRM HTTPS':host.ports.includes('SSH')?'SSH':'');},[host,transport,selected]);
  const existing=host&&plans.find(p=>p.ip===host.ip&&(p.state==='running'||p.state==='review'||p.state==='approved'&&Date.parse(p.expiresAt)>Date.now()));
  const op=operations.data?.find(x=>x.id===plan?.id);
  const activeChannel=plan?.channel||transport,ssh=activeChannel==='SSH',eligible=!!plan&&plan.state==='approved'&&Date.parse(plan.expiresAt)>Date.now()&&fresh&&!!host?.hostname&&host.hostname.split('.')[0].toLowerCase()===plan.machine.toLowerCase()&&host.ports.includes(plan.channel)&&['SSH','WinRM HTTPS'].includes(plan.channel);
