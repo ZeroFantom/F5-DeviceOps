@@ -72,6 +72,25 @@ internal static class DeploymentTrust
         CheckProtectedDirectory(path);
     }
 
+    // Newly generated files can inherit the elevated token's default owner (Administrators).
+    // Only files created inside this operation's protected staging directory are normalized.
+    [SupportedOSPlatform("windows")]
+    static void ProtectNewFile(string path,string directory)
+    {
+        CheckProtectedDirectory(directory);
+        CheckAncestors(path);
+        if(!string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),Path.GetFullPath(directory),StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Unexpected staging file path");
+        using var identity=WindowsIdentity.GetCurrent();
+        var owner=identity.User??throw new InvalidOperationException("No Windows identity");
+        var acl=new FileSecurity();
+        acl.SetOwner(owner);acl.SetAccessRuleProtection(true,false);
+        foreach(var sid in new[]{owner,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)})
+            acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(acl);
+        CheckProtectedFile(path,directory);
+    }
+
     /// <summary>Состояние локальных предпосылок SSH без путей, секретов и сетевых проб.</summary>
     internal static object Status()
     {
@@ -144,7 +163,7 @@ internal static class DeploymentTrust
                 throw new IOException("Key pair incomplete");
             var pub=SshManagement.Validate(new("admin",File.ReadAllText(key+".pub").Trim())).PublicKey;
             File.WriteAllText(Path.Combine(stage,"known_hosts"),"");
-            CheckProtectedFile(key,stage);CheckProtectedFile(key+".pub",stage);CheckProtectedFile(Path.Combine(stage,"known_hosts"),stage);
+            ProtectNewFile(key,stage);ProtectNewFile(key+".pub",stage);ProtectNewFile(Path.Combine(stage,"known_hosts"),stage);
             Directory.Move(stage,Root);stage=null;
             CheckProtectedDirectory(Root);CheckManagedFile(IdentityPath!);CheckManagedFile(IdentityPath!+".pub");
             return Results.Ok(new{publicKey=pub,created=true});
