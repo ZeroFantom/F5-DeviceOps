@@ -59,7 +59,8 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(pending.TryGetValue(r.Id??"",out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
-        admin.MapPost("/bootstrap/bundle",(HttpContext c)=>bundles.Download(c));
+        // Bind as a typed route handler: RequestDelegate would discard Task<IResult>.
+        admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)bundles.Download);
         admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));
         app.MapPost("/api/bootstrap/auto",(HttpContext c,BootstrapAutoRequest r)=>{
             string? signingKey=null;try{signingKey=RemoteDeployment.TrustedKey()??defaults?.ReleasePublicKey;}catch{}

@@ -202,9 +202,9 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
             if(candidates.Length==0)candidates=await NasLocalDns.FindCandidates(host,ctx.RequestAborted);
             return Results.Ok(new {address=(string?)null,candidates});
         }));
-        admin.MapPost("/storage/default",(HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{
+        admin.MapPost("/storage/default",(Func<HttpContext,Task<IResult>>)((HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{
             await storage.SaveDefault(store.RequireClub(),ctx.RequestAborted,progress);return Results.NoContent();
-        })));
+        }))));
         admin.MapPost("/storage",(Config req,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{await storage.Save(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted,progress);return Results.NoContent();})));
         admin.MapDelete("/storage",(string club,HttpContext ctx)=>Safe(async()=>{await storage.Forget(store.RequireClub(club),ctx.RequestAborted);return Results.NoContent();}));
         admin.MapGet("/storage/files",(string club,string? path,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-browse",async progress=>{progress("Чтение каталога",null);return Results.Ok(await storage.Browse(store.RequireClub(club),path,ctx.RequestAborted));})));
