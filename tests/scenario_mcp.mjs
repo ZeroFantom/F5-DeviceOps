@@ -18,9 +18,17 @@ try{
  assert.equal((await rpc('tools/list')).error.code,-32002);
  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'ci',version:'1'}});
  assert.equal(init.result.protocolVersion,'2025-11-25');
+ send({jsonrpc:'2.0',method:'notifications/initialized',params:42});
+ assert.equal((await rpc('tools/list')).error.code,-32002);
  send({jsonrpc:'2.0',method:'notifications/initialized'});
  const tools=(await rpc('tools/list')).result.tools;
  assert.deepEqual(tools.map(t=>t.name),['f5_scenario_catalog','f5_scenario_draft']);
+ assert.equal((await rpc('tools/list',{cursor:'invalid'})).error.code,-32602);
+ assert.equal((await rpc('tools/list',{_meta:{}})).result.tools.length,2);
+ assert.equal((await rpc('tools/call',{name:'f5_scenario_catalog',arguments:{},extra:true})).error.code,-32602);
+ assert.equal((await rpc('tools/call',{name:'f5_scenario_catalog',arguments:{},_meta:42})).error.code,-32602);
+ send({jsonrpc:'2.0',method:'tools/call',params:{name:'f5_scenario_catalog',arguments:{}}});
+ assert.ok((await rpc('ping')).result);
  const call=async(name,args={})=>await rpc('tools/call',{name,arguments:args});
  const data=r=>JSON.parse(r.result.content[0].text);
  assert.equal(data(await call('f5_scenario_catalog')).maxSteps,4);

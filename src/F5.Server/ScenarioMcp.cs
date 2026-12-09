@@ -24,7 +24,8 @@ internal sealed class ScenarioMcp {
     static object ToolResult(JsonElement? id,object data,bool failed=false)=>Result(id,new{content=new[]{new{type="text",text=JsonSerializer.Serialize(data,Json)}},isError=failed});
     static bool Exact(JsonElement element,params string[] names)=>element.ValueKind==JsonValueKind.Object&&element.EnumerateObject().Count()==names.Length&&names.All(n=>element.TryGetProperty(n,out _));
     static object? Call(JsonElement? id,JsonElement parameters){
-        if(!parameters.TryGetProperty("name",out var tool)||tool.ValueKind!=JsonValueKind.String)return Error(id,-32602,"Invalid tool name");
+        if(parameters.EnumerateObject().Any(p=>p.Name is not ("name" or "arguments" or "_meta"))||!parameters.TryGetProperty("name",out var tool)||tool.ValueKind!=JsonValueKind.String)return Error(id,-32602,"Invalid tool name");
+        if(parameters.TryGetProperty("_meta",out var meta)&&meta.ValueKind!=JsonValueKind.Object)return Error(id,-32602,"Invalid metadata");
         if(!parameters.TryGetProperty("arguments",out var args))args=JsonSerializer.SerializeToElement(new{});
         switch(tool.GetString()){
             case "f5_scenario_catalog":
@@ -46,7 +47,11 @@ internal sealed class ScenarioMcp {
         if(id is {} i&&i.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))return Error(null,-32600,"Invalid request ID");
         if(root.EnumerateObject().GroupBy(x=>x.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1)||!root.TryGetProperty("jsonrpc",out var version)||version.ValueKind!=JsonValueKind.String||version.GetString()!="2.0"||!root.TryGetProperty("method",out var method)||method.ValueKind!=JsonValueKind.String)return Error(id,-32600,"Invalid request");
         var m=method.GetString();
-        if(id==null){if(m=="notifications/initialized"&&initialized)ready=true;return null;}
+        if(id==null){
+            // Notifications never execute tools or produce responses. Only a valid initialized notification advances the lifecycle.
+            if(m=="notifications/initialized"&&initialized&&(!root.TryGetProperty("params",out var notice)||notice.ValueKind==JsonValueKind.Object))ready=true;
+            return null;
+        }
         if(m=="ping")return Result(id,new{});
         if(m=="initialize"){
             if(initialized)return Error(id,-32600,"Already initialized");
@@ -54,7 +59,12 @@ internal sealed class ScenarioMcp {
             initialized=true;return Result(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="F5 Scenario Authoring",version="1.1.0"},instructions="Offline authoring only. No signing, publishing, station access or execution."});
         }
         if(!ready)return Error(id,-32002,"Initialize first");
-        if(m=="tools/list")return Result(id,new{tools=Tools()});
+        if(m=="tools/list"){
+            if(root.TryGetProperty("params",out var list)&&
+                (list.ValueKind!=JsonValueKind.Object||list.EnumerateObject().GroupBy(x=>x.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1)||
+                 list.EnumerateObject().Any(p=>p.Name!="_meta"||p.Value.ValueKind!=JsonValueKind.Object)))return Error(id,-32602,"Invalid list parameters");
+            return Result(id,new{tools=Tools()});
+        }
         if(m!="tools/call")return Error(id,-32601,"Method not found");
         if(!root.TryGetProperty("params",out var args)||args.ValueKind!=JsonValueKind.Object||args.EnumerateObject().GroupBy(x=>x.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1))return Error(id,-32602,"Invalid params");
         return Call(id,args);
