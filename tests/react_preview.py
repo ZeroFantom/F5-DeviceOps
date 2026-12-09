@@ -189,10 +189,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Завершение 2',exact=True).wait_for()
             page.get_by_role('button',name='+ Условие',exact=True).click()
             page.get_by_role('button',name='Условие 3',exact=True).wait_for()
-            entry=page.get_by_label('Вход',exact=True)
+            entry=page.get_by_role('combobox',name='Входной узел',exact=True)
             entry.locator('option').nth(2).wait_for(state='attached')
             values=entry.locator('option').evaluate_all("nodes=>nodes.map(n=>n.value).filter(Boolean)")
-            assert len(values)==2 and all(v.startswith('node-') for v in values)
+            assert len(values)==2 and all(v.startswith('node-') for v in values), values
             entry.select_option(values[1])
             page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
             page.get_by_role('button',name='Линейный редактор',exact=True).click()
