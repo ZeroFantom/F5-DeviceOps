@@ -1,6 +1,6 @@
 // Real server data exclusion and offline backup test. No production data.
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readdir,readFile,stat} from 'node:fs/promises';
+import {mkdtemp,rm,readdir,readFile,stat,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -19,7 +19,7 @@ async function start(data){
  for(let i=0;i<80;i++){if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok')return;}catch{}await sleep(250);}throw Error('startup timeout');
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const done=once(p,'exit');p.kill();await done;}
-async function backup(){const p=spawn(exe,['--backup-data'],{cwd:dirname(exe),env:env(root),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+async function backup(data=root){const p=spawn(exe,['--backup-data'],{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
 async function request(path,method='GET',body,token=key,status=200){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
 const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
 const uuid=()=>randomUUID().replaceAll('-','');
@@ -58,5 +58,13 @@ try{
  const originalDrafts=JSON.parse(await readFile(join(root,'guest-scenario-drafts.json'),'utf8'));
  assert.equal(originalDrafts.find(x=>x.key===draft.key).revision,draft.revision,'restore must not mutate original');
  assert.deepEqual(await readFile(join(root,'admin-accounts.json')),originalAccountFile);
+ // A corrupt database must not receive the completed marker.
+ const damaged=join(root,'damaged-fixture');await mkdir(damaged);
+ const invalid=Buffer.from('not a SQLite database');await writeFile(join(damaged,'deviceops.sqlite3'),invalid);
+ assert.notEqual(await backup(damaged),0,'corrupt database backup accepted');
+ assert.deepEqual(await readFile(join(damaged,'deviceops.sqlite3')),invalid,'source modified');
+ const failed=join(damaged,'.backups');for(const name of await readdir(failed)){
+   assert(!(await readdir(join(failed,name))).includes('.backup-complete.json'),'failed backup marked complete');
+ }
  console.log('PASS: offline SQLite + JSON backup, live refusal, restored agent token, accounts, groups, ideas, linear and graph drafts, isolated edits');
 }finally{await stop();await rm(root,{recursive:true,force:true});}
