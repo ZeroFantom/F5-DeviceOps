@@ -2474,6 +2474,47 @@
         ]
       }
     },
+    "/api/v1/admin/telegram/{id}/diagnose": {
+      "post": {
+        "summary": "Проверить Telegram без изменения настроек",
+        "responses": {
+          "200": {
+            "description": "Успешно"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "404": {
+            "description": "Бот не найден"
+          },
+          "409": {
+            "description": "Конфигурация изменилась во время проверки"
+          },
+          "429": {
+            "description": "Проверка уже выполняется или слишком частая"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "getMe, getWebhookInfo, последние состояния получения обновлений и ответа в чат. URL webhook, токены и исходные ответы Telegram не возвращаются."
+      }
+    },
     "/api/v1/admin/telegram/{id}": {
       "delete": {
         "summary": "Отключить бота клуба",

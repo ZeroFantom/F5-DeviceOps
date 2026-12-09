@@ -112,6 +112,8 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
                     assert route.request.post_data_json == {'confirm':True}
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
+                if path == 'admin/telegram/bot-fixture/diagnose' and method == 'POST':
+                    return route.fulfill(json={'at':now,'steps':[{'key':'getMe','state':'ok','detail':'Токен действителен'},{'key':'webhook','state':'error','detail':'Активен webhook'}]})
                 if path == 'admin/storage/default' and method == 'POST':
                     state['saved'] = True
                     return route.fulfill(status=204)
@@ -207,6 +209,11 @@ with tempfile.TemporaryDirectory() as temp:
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
                 page.wait_for_timeout(350)
                 assert not errors, errors
+            fixtures['admin/telegram']=[{'id':'bot-fixture','club':'Fixture','username':'fixture_bot','employees':[],'connection':{'at':now,'state':'online'},'delivery':{'at':now,'state':'error','detail':'Ошибка отправки ответа'}}]
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Telegram',exact=True).click()
+            page.get_by_role('button',name='Проверить API',exact=True).click()
+            page.get_by_text('Активен webhook',exact=True).wait_for()
+            page.get_by_text('Ошибка отправки ответа',exact=True).wait_for()
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Развёртывание',exact=True).click()
             page.get_by_role('button',name=re.compile('Первое подключение')).click()
             page.get_by_role('heading',name='Первое подключение через Updater').wait_for()
