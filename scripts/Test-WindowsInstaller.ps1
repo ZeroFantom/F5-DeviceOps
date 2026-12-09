@@ -36,8 +36,8 @@ function Test-StandaloneServer([switch]$Restored) {
     $p=$null
     try {
         $env:F5_DATA_DIR=$data
-        if(-not $script:standaloneKey){$script:standaloneKey=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')}
-        $env:F5_ADMIN_KEY=$script:standaloneKey
+        # Exercise the actual on-disk admin.key path, rather than bypassing it with an environment key.
+        [Environment]::SetEnvironmentVariable('F5_ADMIN_KEY',$null,'Process')
         $env:F5_VENDOR_CATALOG='false'
         $env:F5_LAN_DISCOVERY='false'
         $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -57,7 +57,14 @@ function Test-StandaloneServer([switch]$Restored) {
         $schema=Invoke-RestMethod "$url/openapi.json" -TimeoutSec 5
         if($schema.info.version -ne $version){throw 'Standalone API schema version mismatch'}
         if(-not (Test-Path $data -PathType Container)){throw 'Standalone server data directory missing'}
-        $headers=@{Authorization="Bearer $env:F5_ADMIN_KEY"}
+        $keyPath=Join-Path $data 'admin.key'
+        if(-not (Test-Path -LiteralPath $keyPath -PathType Leaf)){throw 'Server did not create its persistent key'}
+        $actualKey=(Get-Content -LiteralPath $keyPath -Raw).Trim()
+        if($actualKey.Length -ne 64){throw 'Invalid persistent key length'}
+        if($Restored){
+            if($actualKey -cne $script:standaloneKey){throw 'Persistent key changed after reinstall'}
+        }else{$script:standaloneKey=$actualKey}
+        $headers=@{Authorization="Bearer $actualKey"}
         $marker=Join-Path $logs 'standalone-station-id.txt'
         if($Restored){
             $id=(Get-Content -LiteralPath $marker -Raw).Trim()

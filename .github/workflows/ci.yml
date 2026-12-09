@@ -84,6 +84,11 @@ jobs:
       - name: Publish four applications
         shell: pwsh
         run: ./scripts/Build.ps1 -SelfContained
+      - name: Verify persistent administrator key and sharing contention
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --admin-key-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Administrator key self-test failed' }
       - name: Verify safe API exception diagnostics
         shell: pwsh
         run: |

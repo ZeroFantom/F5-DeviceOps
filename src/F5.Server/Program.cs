@@ -8,6 +8,7 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
+if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}
 if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
 if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
@@ -31,17 +32,22 @@ if(serviceMode){
 var builder = serviceMode?WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory}):WebApplication.CreateBuilder(new WebApplicationOptions{Args=args,ContentRootPath=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"wwwroot"))?AppContext.BaseDirectory:null});
 
 var dataDir = ServerDataSafety.DataDirectory();
-using var dataLock=ServerDataSafety.Lock(dataDir);
-var key = Environment.GetEnvironmentVariable("F5_ADMIN_KEY");
-if (string.IsNullOrWhiteSpace(key)) {
-    var path=Path.Combine(dataDir,"admin.key");
-    if(!File.Exists(path)) {
-        try { using var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None); using var w=new StreamWriter(f); w.Write(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))); }
-        catch(IOException) when(File.Exists(path)) { }
-    }
-    key=File.ReadAllText(path).Trim();
+FileStream dataLock;
+try{dataLock=ServerDataSafety.Lock(dataDir);}
+catch(Exception e) when(e is IOException or UnauthorizedAccessException){
+    Console.Error.WriteLine("Не удалось открыть каталог данных F5 Server. Закройте другие экземпляры сервера или резервное копирование и проверьте доступ к каталогу.");
+    Environment.ExitCode=1;return;
 }
-if(key.Length<32) throw new InvalidOperationException("Некорректный ключ администратора (минимум 32 символа).");
+using var ownedDataLock=dataLock;
+string key;
+try{
+    var supplied=Environment.GetEnvironmentVariable("F5_ADMIN_KEY");
+    key=string.IsNullOrWhiteSpace(supplied)?ServerAdminKey.LoadOrCreate(dataDir):supplied;
+    if(key.Length<32)throw new InvalidDataException("Некорректный ключ администратора (минимум 32 символа).");
+}catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException){
+    Console.Error.WriteLine("Не удалось прочитать или создать admin.key. Закройте программу, удерживающую файл, и повторите запуск. Проверьте права доступа и целостность ключа. Не удаляйте существующий ключ.");
+    Environment.ExitCode=1;return;
+}
 var database = new Database(dataDir);
 var rgbProfiles=new ClubRgbProfiles(database);
 builder.Services.AddSingleton(database);
