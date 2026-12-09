@@ -99,7 +99,8 @@ with tempfile.TemporaryDirectory() as temp:
                 if not state['active']: return route.fulfill(status=401)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] == 'inventory'
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc')
+                    if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
@@ -150,6 +151,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1
+            page.get_by_role('button',name='Подсветка',exact=True).click()
+            page.get_by_role('button',name='Подсветка ПК',exact=True).click()
+            page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
+            assert page.get_by_role('textbox',name='HEX цвета').input_value()=='#38D6FF'
+            page.get_by_role('button',name='Выполнить · 1 ПК').click()
+            page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
             page.screenshot(path=str(root/'react-preview.png'),full_page=True)
             page.get_by_role('link',name='Центр операций').click()
             page.get_by_text('Завершено',exact=True).last.wait_for()
