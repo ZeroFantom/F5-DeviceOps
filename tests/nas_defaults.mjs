@@ -8,7 +8,7 @@ const headers={Authorization:'Bearer '+key};
 const response=await fetch(base+'/storage/defaults',{headers});
 assert.equal(response.status,200);
 const profile=await response.json();
-assert.equal(profile.root,'\\\\truenas\\SMBAdmin');
+assert.equal(profile.root,process.env.F5_TEST_NAS_ROOT||process.env.F5_NAS_ROOT||'\\\\truenas\\SMBAdmin');
 assert.equal(profile.user,'f5admin');
 assert.equal(typeof profile.serverPasswordAvailable,'boolean');
 assert.deepEqual(Object.keys(profile).sort(),['root','serverPasswordAvailable','user']);
