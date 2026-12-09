@@ -32,7 +32,7 @@ sealed class GuestAccounts(Database db){
     }
     bool Attempt(string station,DateTimeOffset now){
         Prune(now);
-        var attempt=attempts.GetValueOrDefault(station,(now,0));
+        var attempt=attempts.GetValueOrDefault(station,(At:now,Count:0));
         if(attempt.Count>=5)return false;
         attempts[station]=(attempt.At,attempt.Count+1);return true;
     }
@@ -84,6 +84,16 @@ sealed class GuestAccounts(Database db){
     internal GuestAccountView? Current(string station){
         lock(gate){Prune(DateTimeOffset.UtcNow);return active.GetValueOrDefault(station)?.Profile;}
     }
+    // A login has its own generation, even when the same person logs in again.
+    internal Dictionary<string,string> Presence(){
+        lock(gate){Prune(DateTimeOffset.UtcNow);return active.ToDictionary(x=>x.Key,x=>x.Value.Hash,StringComparer.Ordinal);}
+    }
+    internal static bool RequiresProfile(string? path){
+        if(path==null)return false;
+        var parts=path.Split('/',StringSplitOptions.RemoveEmptyEntries);
+        if(parts.Length<5||!parts[0].Equals("api",StringComparison.OrdinalIgnoreCase)||!parts[1].Equals("v1",StringComparison.OrdinalIgnoreCase)||!parts[2].Equals("agent",StringComparison.OrdinalIgnoreCase))return false;
+        return parts[4].ToLowerInvariant() is "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library";
+    }
     internal string Display(string station,string name){var p=Current(station);return p==null?name:p.Nick+" · "+name;}
     internal void Map(RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
         bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled;
@@ -107,7 +117,11 @@ sealed class GuestAccounts(Database db){
             if(third.Profile.Id!=first.Profile.Id||restarted.Current("station-b")!=null)throw new InvalidOperationException("Guest account persistence");
             using var c=db.Open();var row=Find(c,null,Key(NickKey(req.Nick)!))!;
             if(Database.Json(row).Contains(req.Password,StringComparison.Ordinal)||row.Hash.Length!=64||row.Salt.Length!=64)throw new InvalidOperationException("Guest password storage");
-            Console.WriteLine("PASS: guest profile registration, login, station migration, logout and persistence");
+            if(!RequiresProfile("/api/v1/agent/a/game-rooms/lobby")||!RequiresProfile("/api/v1/agent/a/guest-ideas")||
+                RequiresProfile("/api/v1/agent/a/admin-pin/verify")||RequiresProfile("/api/v1/agent/a/heartbeat")||
+                RequiresProfile("/api/v1/agent/a/guest-account/login")||RequiresProfile("/api/v1/agent/a/guest-notice/ack"))
+                throw new InvalidOperationException("Guest profile route separation");
+            Console.WriteLine("PASS: guest profile registration, login, station migration, logout, persistence and route separation");
         }finally{SqliteConnection.ClearAllPools();Directory.Delete(dir,true);}
     }
 }

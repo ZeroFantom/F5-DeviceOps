@@ -27,7 +27,8 @@ internal sealed partial class GuestExperience {
     int uiTargetPid; bool audioActionRunning; string? lastUiResult;
     internal bool ActionRunning {get;private set;}
     string TariffText()=>stationTariff is {} t&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)?"Тариф ПК: "+GuestTariffZones.Label(t.Zone)+" · "+t.Club:"Тариф ПК: нет актуальных данных";
-    internal bool LanAvailable=>enabled&&!stopping&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct();
+    internal bool GuestEntryAvailable=>enabled&&!stopping&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct();
+    internal bool LanAvailable=>GuestEntryAvailable&&GuestSignedIn;
     internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled,working||preparing||unloading,ct);
     readonly DispatcherTimer desktopTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
     readonly DispatcherTimer toastWatcher=new(){Interval=TimeSpan.FromMilliseconds(200)};
@@ -102,6 +103,7 @@ internal sealed partial class GuestExperience {
         SyncActivityNotice();
         CheckGuestAccount();
         CheckLanInvitations();
+        if(!GuestSignedIn&&expanded){animationEpoch++;chatAnimating=false;Render(false);PlaceChat();}
         if(uiTargetPid!=0){if(!UiHandoffAllowed(uiTargetPid))active?.Cancel();return;}
         if(pendingAction!=null&&DateTimeOffset.UtcNow>=pendingUntil)ClearAction();
         var onDesktop=DesktopForeground()||widget?.IsActive==true;
@@ -119,8 +121,8 @@ internal sealed partial class GuestExperience {
         if(now>=nextMemoryCheck){nextMemoryCheck=now.AddSeconds(2);if((working||model.MayBeLoaded)&&profile.MustStop(GuestResources.FreeRamMiB())){manualPaused=true;Set("Мало RAM · модель выгружается");_ = Suspend();}}
         if(widget==null)widget=WindowBase(64,64);
         if(!widget.IsVisible){Render(false);widget.Show();PlaceChat();}
-        if(!profile.Gaming&&!attempted&&!preparing){attempted=true;_ = Prepare();}
-        if(autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
+        if(GuestSignedIn&&!profile.Gaming&&!attempted&&!preparing){attempted=true;_ = Prepare();}
+        if(GuestSignedIn&&autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
     }
     [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Tick;}
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] static extern bool GetLastInputInfo(ref LastInput data);
@@ -137,6 +139,7 @@ internal sealed partial class GuestExperience {
         widget.Width=expanded?layout.Width/scale:64;widget.Height=expanded?layout.Height/scale:64;widget.Position=expanded?layout.Open:layout.Button;
     }
     async Task AnimateChat(bool open){
+        if(open&&!GuestSignedIn){OpenGuestAccount();return;}
         var w=widget;if(w==null||chatAnimating||!w.IsVisible||open==expanded)return;
         if(ChatLayout() is not {} target){Render(open);return;}
         int epoch=++animationEpoch;chatAnimating=true;
@@ -201,6 +204,6 @@ internal sealed partial class GuestExperience {
             _=>"Подготавливаем помощника…"
         };
     }
-    void UpdateButtons(){SyncActivityNotice();if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=enabled&&expanded&&(GuestTimer.Parse(question?.Text)!=null||!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);if(progress!=null)progress.IsVisible=working||preparing||unloading;}
+    void UpdateButtons(){SyncActivityNotice();if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=LanAvailable&&expanded&&(GuestTimer.Parse(question?.Text)!=null||!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);if(progress!=null)progress.IsVisible=working||preparing||unloading;}
     public async Task Stop(){stopping=true;accountWindow?.Close();_=LeaveGuestAccount();CloseLanSurfaces();animationEpoch++;chatAnimating=false;SyncActivityNotice();desktopTimer.Stop();toastWatcher.Stop();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();notice?.Close();await Suspend();}
 }

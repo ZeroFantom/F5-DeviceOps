@@ -18,7 +18,8 @@ internal sealed partial class GuestExperience {
 
     // Guest-only surface; no administrative window or PIN grant is opened.
     internal void OpenLan(string? inviteId=null,bool launchOnAccept=false){
-        if(!LanAvailable)return;
+        if(!GuestEntryAvailable)return;
+        if(!GuestSignedIn){ShowGuestAccount(true);return;}
         lanInvitationNotice?.Close();
         if(lanWindow is {} existing){if(inviteId!=null)existing.SelectInvitation(inviteId,launchOnAccept);existing.Activate();return;}
         var window=new GuestLanWindow(send,()=>LanAvailable,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel);

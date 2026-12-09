@@ -350,6 +350,15 @@ admin.MapPost("/jobs/batch", (BatchJob req) => {
 });
 admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
+// Guest endpoints require a live account on the authenticated station. PIN, heartbeat,
+// managed jobs, update traffic and administrative notices are intentionally independent.
+agent.AddEndpointFilter(async (context,next)=>{
+    var http=context.HttpContext;
+    if(GuestAccounts.RequiresProfile(http.Request.Path.Value)&&http.Request.RouteValues["id"] is string id&&
+        store.Auth(id,Bearer(http))&&guestSupport.State(id).Enabled&&guestAccounts.Current(id)==null)
+        return Results.Json(new{error="Войдите в профиль гостя."},statusCode:403);
+    return await next(context);
+});
 var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);
 workerDiagnostics.Register(app.Lifetime, "station-transfer-cleanup", ct => stationTransfers.Cleanup(ct));
 var desktopLayouts=new DesktopLayouts(store,signals,database);desktopLayouts.Map(admin,agent,Bearer);
