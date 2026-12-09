@@ -7,7 +7,7 @@ interface Host {ip:string;hostname:string|null;nameSource:string;reachable:boole
 interface Plan {id:string;ip:string;machine:string;club:string;channel:string;state:string;expiresAt:string;agentId?:string|null;detail?:string}
 interface Remote {ready:boolean;version:string;sshReady:boolean;sshTrusted:string[];updaterFingerprint?:string|null;clubPolicy?:{club:string;agentUser:string;sshAdmin:string}|null}
 interface Preflight {ip:string;hostname:string;checkedAt:string;winRm:string;ssh:string;wmi:string;smb:string;deviceType:string}
-interface Result {state:string;detail:string}
+interface Result {id:string;state:string;detail:string}
 interface Club {name:string|null;conflict:boolean}
 interface Operation {id:string;stage:string;status:string;percent:number|null}
 const secure=location.protocol==='https:'&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
@@ -15,7 +15,7 @@ export function RemoteDeploymentPanel(props:PageProps){
  const lan=useResource<{hosts:Host[];approvals:Plan[]}>('/lan',props,5000),remote=useResource<Remote>('/deployment/remote',props,15000),m=useMutation(props),club=useResource<Club>('/server-club',props),operations=useResource<Operation[]>('/operations?limit=100',props,3000);
  const [selected,setSelected]=useState(''),[preflight,setPreflight]=useState<Preflight|null>(null),[policy,setPolicy]=useState(true),[updater,setUpdater]=useState(false),[agentUser,setAgentUser]=useState(''),[ip,setIp]=useState(()=>new URLSearchParams(location.hash.split('?')[1]||'').get('pc')||''),[transport,setTransport]=useState(''),[query,setQuery]=useState('');
  const user=useRef<HTMLInputElement>(null),password=useRef<HTMLInputElement>(null);
- const plans=lan.data?.approvals||[],plan=plans.find(p=>p.id===selected),host=lan.data?.hosts.find(h=>h.ip===(plan?.ip||ip)),r=remote.data;
+ const plans=lan.data?.approvals||[],plan=plans.find(p=>p.id===selected)||plans.find(p=>p.ip===ip&&['running','review'].includes(p.state)),host=lan.data?.hosts.find(h=>h.ip===(plan?.ip||ip)),r=remote.data;
  const candidates=(lan.data?.hosts||[]).filter(h=>h.reachable&&['windows-workstation','windows-candidate'].includes(h.deviceType)&&[h.ip,h.hostname||''].some(x=>x.toLowerCase().includes(query.toLowerCase())));
  const fresh=!!host?.reachable&&!!host.hostname&&host.nameSource==='dns'&&Date.now()-Date.parse(host.checkedAt)<120000&&['windows-workstation','windows-candidate'].includes(host.deviceType);
  useEffect(()=>{if(host&&!transport&&!selected)setTransport(host.ports.includes('WinRM HTTPS')?'WinRM HTTPS':host.ports.includes('SSH')?'SSH':'');},[host,transport,selected]);
@@ -37,7 +37,7 @@ export function RemoteDeploymentPanel(props:PageProps){
   if(!window.confirm('Установить F5 на '+machine+' ('+host.ip+') по '+activeChannel+'? Убедитесь, что ПК свободен.'))return;
   if(fingerprint&&!window.confirm('Подтвердите доверенный отпечаток ключа: '+fingerprint))return;
   if(user.current)user.current.value='';if(password.current)password.current.value='';
-  await m.run(async()=>{try{const target=plan||await writeAdmin<Plan>('/lan/approvals',props.session,{ip:host.ip,machine,club:club.data!.name,channel:activeChannel});setSelected(target.id);lan.refresh();const result=await writeAdmin<Result>('/lan/approvals/'+encodeURIComponent(target.id)+'/execute',props.session,{hostname:host.hostname,username,password:secret,confirmed:true,agentUser:account||null,updaterFingerprint:fingerprint||null,useClubPolicy});if(result.state==='completed')m.setNotice(result.detail);else m.setError(result.detail);}finally{lan.refresh();}});
+  await m.run(async()=>{try{const request={hostname:host.hostname,username,password:secret,confirmed:true,agentUser:account||null,updaterFingerprint:fingerprint||null,useClubPolicy};const result=plan?await writeAdmin<Result>('/lan/approvals/'+encodeURIComponent(plan.id)+'/execute',props.session,request):await writeAdmin<Result>('/deployment/remote/execute',props.session,{ip:host.ip,club:club.data!.name,channel:activeChannel,request});setSelected(result.id);if(result.state==='completed')m.setNotice(result.detail);else m.setError(result.detail);}finally{lan.refresh();}});
  }
  async function enrollment(p:Plan){if(!secure||!window.confirm('Выдать новый токен первого подключения '+p.machine+'? Предыдущий неиспользованный токен будет отозван.'))return;
   await m.run(async()=>{const result=await writeAdmin<unknown>('/lan/approvals/'+encodeURIComponent(p.id)+'/agent-enrollment',props.session);const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=p.machine+'.agent.enrollment.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);});

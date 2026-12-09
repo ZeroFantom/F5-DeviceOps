@@ -11,9 +11,11 @@ using F5.Shared;
 // A fixed installation workflow, not a remote shell API. Only a trusted local build
 // can be delivered. Windows administration credentials are never stored by F5.
 sealed record RemoteDeployRequest(string Hostname,string? Username,string? Password,bool Confirmed,string? AgentUser=null,string? UpdaterFingerprint=null,bool UseClubPolicy=false);
+sealed record DirectRemoteDeployment(string Ip,string Club,string Channel,RemoteDeployRequest Request);
 sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap,SemaphoreSlim single) {
     static readonly string[] Parts=["agent","service","updater"];
-    static readonly string Kit=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
+    // Standalone Server ships a passive client payload; the full kit uses sibling directories.
+    static readonly string Kit=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"deployment-kit"))?Path.Combine(AppContext.BaseDirectory,"deployment-kit"):Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host,string machine)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&host.Split('.')[0].Equals(machine,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(host,@"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z");
     static bool Ready(){try{return OperatingSystem.IsWindows()&&Parts.All(p=>File.Exists(Path.Combine(Kit,p,"F5."+p+".exe"))&&AssemblyName.GetAssemblyName(Path.Combine(Kit,p,"F5.Shared.dll")).Version?.ToString(3)==ReleaseVersion.Current);}catch{return false;}}
@@ -30,9 +32,29 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
     static string Package(string path){long bytes=0;int count=0;using(var z=ZipFile.Open(path,ZipArchiveMode.Create)){foreach(var part in Parts)AddTree(z,Path.Combine(Kit,part),part,ref bytes,ref count);}using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));}
     public static void Map(RouteGroupBuilder admin,RemoteDeployment self){
         admin.MapGet("/deployment/remote",()=>Results.Ok(self.Status()));
+        admin.MapPost("/deployment/remote/execute",(HttpContext ctx,DirectRemoteDeployment req)=>self.ExecuteDirect(ctx,req));
         admin.MapPost("/lan/approvals/{id}/execute",(HttpContext ctx,string id,RemoteDeployRequest req)=>self.Execute(ctx,id,req));
         admin.MapPost("/lan/approvals/{id}/reviewed",(string id)=>self.Acknowledge(id));
         admin.MapPost("/lan/approvals/{id}/agent-enrollment",(HttpContext ctx,string id)=>self.AgentEnrollment(ctx,id));
+    }
+    async Task<IResult> ExecuteDirect(HttpContext ctx,DirectRemoteDeployment req){
+        try{_ = Origin(ctx);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        if(req?.Request is not {Confirmed:true} r||req.Channel is not ("SSH" or "WinRM HTTPS")||!SshManagement.PrivateIp(req.Ip))
+            return Results.BadRequest(new{error="Выберите локальный ПК и канал установки."});
+        if(!Ready())return Results.Conflict(new{error="Клиентский комплект отсутствует или не соответствует версии сервера."});
+        var host=discovery.FreshHost(req.Ip);
+        if(host?.Hostname==null||!SshManagement.OnLink(req.Ip)||!host.Ports.Contains(req.Channel)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))
+            return Results.Conflict(new{error="Обновите сканирование LAN: выбранный ПК или канал больше не подтверждены."});
+        var machine=host.Hostname.Split('.')[0];
+        if(!HostValid(r.Hostname,machine))return Results.BadRequest(new{error="Некорректное имя Windows."});
+        DeploymentApproval plan;
+        try{plan=discovery.Approve(new(req.Ip,machine,store.RequireClub(req.Club),req.Channel));}
+        catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
+        try{
+            var result=await Execute(ctx,plan.Id,r);
+            if(result is IStatusCodeHttpResult status&&status.StatusCode is >=400)discovery.Revoke(plan.Id);
+            return result;
+        }catch{discovery.Revoke(plan.Id);throw;}
     }
     IResult Acknowledge(string id)=>discovery.Acknowledge(id)?Results.NoContent():Results.Conflict();
     IResult AgentEnrollment(HttpContext ctx,string id){try{var a=discovery.Find(id);if(a is not {State:"completed" or "reviewed",AgentId:not null}||!store.PcServiceOnline(a.AgentId))return Results.Conflict(new{error="Сначала подтвердите связь службы на этом ПК."});var origin=Origin(ctx);var token=store.ReissueInitialAgentToken(a.AgentId);if(token==null)return Results.Conflict(new{error="Агент уже подключался; новый токен автоматически не выдаётся."});return Results.Ok(new{schema=1,role="agent",machine=a.Machine,server=origin,id=a.AgentId,token,allowInsecureLab=false});}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}}

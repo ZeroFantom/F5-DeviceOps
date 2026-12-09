@@ -71,6 +71,7 @@ function Test-StandaloneServer([switch]$Restored) {
             if($actualKey -cne $script:standaloneKey){throw 'Persistent key changed after reinstall'}
         }else{$script:standaloneKey=$actualKey}
         $headers=@{Authorization="Bearer $actualKey"}
+        if(-not (Invoke-RestMethod "$url/api/v1/admin/deployment/remote" -Headers $headers -TimeoutSec 5).ready){throw 'Standalone remote deployment payload not ready'}
         $marker=Join-Path $logs 'standalone-station-id.txt'
         if($Restored){
             $id=(Get-Content -LiteralPath $marker -Raw).Trim()
@@ -116,6 +117,10 @@ try {
     }
     foreach($name in @('agent','service','updater','F5.Agent.exe','F5.Service.exe','F5.Updater.exe')){if(Test-Path (Join-Path $serverDir $name)){throw "Unexpected client component in standalone server: $name"}}
     if(Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue){throw 'Unexpected service registration'}
+    foreach($part in @('agent','service','updater')) {
+        $component=Join-Path $serverDir ('deployment-kit/'+$part+'/F5.'+$part+'.exe')
+        if(-not (Test-Path $component -PathType Leaf)){throw "Missing deployment payload: $part"}
+    }
     Test-StandaloneServer
     $upgrade=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -Wait -PassThru
     if($upgrade.ExitCode -ne 0){throw 'In-place server upgrade failed'}
