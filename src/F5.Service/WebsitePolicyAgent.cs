@@ -30,25 +30,41 @@ static class WebsitePolicyAgent {
         }finally{root.DeleteSubKeyTree(path,false);}
     }
     internal static WebsitePolicyReport Apply(WebsitePolicy policy){
+        WebsitePolicyReport Result(string state,string? reason=null,string? browser=null)=>new(policy.Revision,state,reason,browser,DateTimeOffset.UtcNow);
+        string? Browser(string path)=>path==Paths[0]?"chrome":path==Paths[1]?"edge":null;
         try{
-            if(policy.Revision<0||policy.Domains is not {Length:<=200}||!policy.Domains.All(WebsiteDomains.Valid)||policy.Domains.Distinct().Count()!=policy.Domains.Length)return new(policy.Revision,"failed");
-            if(!OperatingSystem.IsWindows())return new(policy.Revision,"failed");
-            var owned=File.Exists(FilePath)?JsonSerializer.Deserialize<string[]>(File.ReadAllText(FilePath))??throw new InvalidDataException("Файл владения повреждён"):Array.Empty<string>();
-            if(owned.Length>200||!owned.All(WebsiteDomains.Valid))return new(policy.Revision,"conflict");
+            if(policy.Revision<0||policy.Domains is not {Length:<=200}||!policy.Domains.All(WebsiteDomains.Valid)||policy.Domains.Distinct().Count()!=policy.Domains.Length)return Result("failed","invalid-policy");
+            if(!OperatingSystem.IsWindows())return Result("failed","unsupported");
+            string[] owned;
+            try{owned=File.Exists(FilePath)?JsonSerializer.Deserialize<string[]>(File.ReadAllText(FilePath))??throw new InvalidDataException("Файл владения повреждён"):Array.Empty<string>();}
+            catch(JsonException){return Result("conflict","ownership-invalid");}
+            catch(InvalidDataException){return Result("conflict","ownership-invalid");}
+            if(owned.Length>200||!owned.All(WebsiteDomains.Valid))return Result("conflict","ownership-invalid");
             using var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
             // Do not touch pre-existing third-party URLBlocklist. Only replace exact F5-owned values.
-            if(Paths.Any(path=>!Read(root,path).SequenceEqual(owned)))return new(policy.Revision,"conflict");
-            var filters=policy.Domains.Select(WebsiteDomains.BrowserFilter).ToArray();
-            if(owned.SequenceEqual(filters))return new(policy.Revision,"applied");
-            var changed=new List<string>();
-            try{
-                foreach(var path in Paths){changed.Add(path);Write(root,path,owned,filters);}
-                InstallerProtocol.Write(FilePath,filters);
-                return new(policy.Revision,"applied");
-            }catch{
-                foreach(var path in changed.AsEnumerable().Reverse())try{if(Read(root,path).SequenceEqual(filters))Write(root,path,filters,owned);}catch{}
-                return new(policy.Revision,"failed");
+            foreach(var path in Paths){
+                try{if(!Read(root,path).SequenceEqual(owned))return Result("conflict","external-policy",Browser(path));}
+                catch(InvalidDataException){return Result("conflict","external-policy",Browser(path));}
+                catch(UnauthorizedAccessException){return Result("failed","access-denied",Browser(path));}
+                catch(System.Security.SecurityException){return Result("failed","access-denied",Browser(path));}
             }
-        }catch(InvalidDataException){return new(policy.Revision,"conflict");}catch{return new(policy.Revision,"failed");}
+            var filters=policy.Domains.Select(WebsiteDomains.BrowserFilter).ToArray();
+            if(owned.SequenceEqual(filters))return Result("applied","verified");
+            var changed=new List<string>();string? writing=null;
+            try{
+                foreach(var path in Paths){writing=path;changed.Add(path);Write(root,path,owned,filters);}
+                writing=null;InstallerProtocol.Write(FilePath,filters);
+                return Result("applied","verified");
+            }catch(Exception e){
+                foreach(var path in changed.AsEnumerable().Reverse())try{if(Read(root,path).SequenceEqual(filters))Write(root,path,filters,owned);}catch{}
+                // If rollback cannot be verified, expose that fact instead of claiming restoration.
+                var restored=false;
+                try{restored=Paths.All(path=>Read(root,path).SequenceEqual(owned));}catch{}
+                return Result("failed",!restored?"rollback-unverified":e is UnauthorizedAccessException or System.Security.SecurityException?"access-denied":writing==null?"ownership-write":"registry-write",writing==null?null:Browser(writing));
+            }
+        }catch(UnauthorizedAccessException){return Result("failed","access-denied");}
+        catch(System.Security.SecurityException){return Result("failed","access-denied");}
+        catch(InvalidDataException){return Result("conflict","ownership-invalid");}
+        catch{return Result("failed","unexpected");}
     }
 }

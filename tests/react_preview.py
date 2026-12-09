@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/guest-support/'+pcid+'/ai-profile':{'state':{'profile':{'key':'standard','model':'fixture','context':4096,'input':2048,'output':512},'automatic':True,'autoDownload':False},'recommendation':{'profile':None,'reason':'Нет свежих данных','samples':0},'runtime':None,'history':[]},
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
                 'admin/website-rules':{'revision':0,'categories':[]},
-                'admin/website-rules/status':[],
+                'admin/website-rules/status':[{'id':pcid,'name':'LAB-01','state':'conflict','revision':0,'reportedRevision':0,'serviceOnline':True,'reason':'external-policy','browser':'chrome','checkedAt':now,'receivedAt':now,'categoryCount':1,'domainCount':1,'domains':['example.org']}],
                 'admin/network-traffic':[traffic],
                 'admin/network-traffic/'+pcid:traffic,
                 'admin/network-traffic/'+pcid+'/limit':{'available':False,'state':'unavailable','mbps':None,'target':None,'detail':'Fixture'},
@@ -235,6 +235,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
             # Visit all authenticated routes without requiring real hardware.
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Правила сайтов',exact=True).click()
+            page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()
+            page.get_by_label('Компьютер',exact=True).select_option(pcid)
+            page.get_by_label('Домен или URL',exact=True).fill('https://www.example.org/page')
+            page.get_by_text('Совпадение: example.org. Применение ещё не подтверждено.',exact=True).wait_for()
+            page.get_by_label('Домен или URL',exact=True).fill('notexample.org')
+            page.get_by_text('Нет совпадения с назначенными правилами F5.',exact=True).wait_for()
             for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
