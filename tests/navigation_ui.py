@@ -419,6 +419,7 @@ try:
         assert page.locator('#bootstrapAgentUser').input_value()=='USER'
         assert page.locator('#bootstrapReleaseKey').evaluate("(e)=>parseFloat(getComputedStyle(e).paddingLeft)")>=10
         assert page.locator('#bootstrapAdminUser').input_value()==''
+        assert page.locator('#bootstrapPrepareSsh').is_visible()
         capture('deployment-desktop')
         page.locator('#navJobs').click();page.locator('#assetsPanel').wait_for()
         assert page.locator('#scenarioFileName').inner_text()=='Выбрать JSON сценария'

@@ -17,14 +17,17 @@ sealed class SshDeployment {
     static Config Settings(){
         if(!OperatingSystem.IsWindows())throw new InvalidDataException("Нужен Windows-сервер.");
         var exe=LocalFile(Path.Combine(Environment.SystemDirectory,"OpenSSH","ssh.exe"),100*1024*1024);
-        return new(exe,LocalFile(Environment.GetEnvironmentVariable("F5_SSH_IDENTITY_FILE"),65536),LocalFile(Environment.GetEnvironmentVariable("F5_SSH_KNOWN_HOSTS_FILE"),1024*1024));
+        var identity=LocalFile(DeploymentTrust.IdentityPath,65536);var known=LocalFile(DeploymentTrust.KnownHostsPath,1024*1024);
+        DeploymentTrust.CheckManagedFile(identity);DeploymentTrust.CheckManagedFile(known);
+        return new(exe,identity,known);
     }
     /// <summary>Читает только публичный companion-файл настроенного SSH identity; не раскрывает закрытый ключ.</summary>
     internal static string? SuggestedPublicKey(){
         try{
-            var identity=Environment.GetEnvironmentVariable("F5_SSH_IDENTITY_FILE");
+            var identity=DeploymentTrust.IdentityPath;
             if(string.IsNullOrWhiteSpace(identity))return null;
             var pub=LocalFile(identity+".pub",1024);
+            if(OperatingSystem.IsWindows()){DeploymentTrust.CheckManagedFile(LocalFile(identity,65536));DeploymentTrust.CheckManagedFile(pub);}
             return SshManagement.Validate(new("admin",File.ReadAllText(pub).Trim())).PublicKey;
         }catch{return null;}
     }

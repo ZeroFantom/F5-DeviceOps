@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using F5.Shared;
 sealed record BootstrapApproval(string Id,string Code);
+sealed record SshIdentityPreparation(bool Confirm);
 sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin):BackgroundService {
     const string Settings="bootstrap-defaults";
     readonly object gate=new();
@@ -51,6 +52,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     }
     internal void Map(WebApplication app,RouteGroupBuilder admin){
         admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,pending=pending.Values.Select(e=>e.View).ToArray()});}});
+        admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(pending.TryGetValue(r.Id??"",out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});

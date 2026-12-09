@@ -11165,6 +11165,72 @@
           }
         }
       }
+    },
+    "/api/v1/admin/bootstrap/ssh-identity": {
+      "post": {
+        "summary": "Подготовить SSH-ключ сервера",
+        "description": "Только с подтверждением. Создаёт новую локальную Ed25519 пару в защищённом каталоге Windows или возвращает существующий публичный ключ; не меняет политику, не подтверждает ключи хостов и не создаёт пользователей.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirm"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Публичный ключ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "publicKey",
+                    "created"
+                  ],
+                  "properties": {
+                    "publicKey": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "Ключ не подготовлен, существующий ключ не заменён"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка"
+          }
+        }
+      }
     }
   },
   "components": {

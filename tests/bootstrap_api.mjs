@@ -11,6 +11,8 @@ const d={club:'LAB',agentUser:'gamer',releasePublicKey:'<RSAKeyValue><Modulus>'+
 await req('/api/v1/admin/bootstrap','GET',undefined,'bad',401);
 const before=await req('/api/v1/admin/bootstrap');if(!before.defaults){assert.equal(typeof before.suggestions.agentUser,'string');assert(!Object.hasOwn(before.suggestions,'password'));assert(!JSON.stringify(before.suggestions).includes('PRIVATE KEY'));}
 await req('/api/v1/admin/bootstrap/defaults','POST',d,'bad',401);
+await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:true},'bad',401);
+await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:false},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,agentUser:'admin'},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',d,key,204);
 const s=await req('/api/v1/admin/bootstrap');assert.equal(s.ready,false);assert.equal(s.defaults.club,d.club);assert.equal(s.suggestions,null);assert.deepEqual(s.pending,[]);
