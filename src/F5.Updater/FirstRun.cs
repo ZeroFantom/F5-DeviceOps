@@ -30,12 +30,12 @@ internal static class FirstRun {
         }catch{return null;}
     }
     static bool Secret(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
-    static HttpClient Client(IPAddress address,string? pin){
+    static HttpClient Client(Uri origin,IPAddress address,string? pin){
         var handler=new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,ConnectCallback=async(ctx,cancel)=>{
             var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
             try{await socket.ConnectAsync(address,ctx.DnsEndPoint.Port,cancel);return new NetworkStream(socket,true);}catch{socket.Dispose();throw;}
         }};
-        if(pin!=null)handler.SslOptions.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.Verify(copy,errors,pin);};
+        if(pin!=null)handler.SslOptions.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.VerifyForOrigin(copy,errors,pin,origin);};
         // The F5 pin is scoped to this fixed local server; normal TLS applies otherwise.
         return new HttpClient(handler){Timeout=Timeout.InfiniteTimeSpan};
     }
@@ -57,7 +57,7 @@ internal static class FirstRun {
         using var ct=new CancellationTokenSource(TimeSpan.FromMinutes(20));
         var ips=(await Dns.GetHostAddressesAsync(origin.DnsSafeHost,ct.Token)).Where(a=>a.AddressFamily==AddressFamily.InterNetwork&&SshManagement.OnLink(a.ToString())).Distinct().ToArray();
         if(ips.Length!=1){Console.Error.WriteLine("Локальный адрес сервера не определён однозначно. Проверьте сеть и DNS.");return 4;}
-        using var http=Client(ips[0],bundle.TlsPin);
+        using var http=Client(origin,ips[0],bundle.TlsPin);
         // Retry the same request, never create a second station or replace an existing token.
         var request=new BootstrapAutoRequest(bundle.Ticket,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),Environment.MachineName,ReleaseVersion.Current,user);
         BootstrapAutoGrant? grant=null;

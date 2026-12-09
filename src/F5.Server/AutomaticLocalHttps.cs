@@ -25,7 +25,11 @@ internal sealed record AutomaticLocalHttps(IPAddress Address,X509Certificate2 Ce
         var label="F5 DeviceOps LAN "+scope;
         using var store=new X509Store(StoreName.My,StoreLocation.CurrentUser);store.Open(OpenFlags.ReadWrite);
         var now=DateTime.UtcNow;
-        var cert=store.Certificates.Cast<X509Certificate2>().Where(c=>c.FriendlyName==label&&c.HasPrivateKey&&c.NotBefore.ToUniversalTime()<=now&&c.NotAfter.ToUniversalTime()>now&&c.MatchesHostname(ip.ToString(),false,false)).OrderByDescending(c=>c.NotAfter).FirstOrDefault();
+        // Keep the most recent valid certificate for this profile instead of generating a new identity on every DHCP change.
+        // Older versions required the current IP in SAN and thereby invalidated every installed station's exact pin.
+        var cert=store.Certificates.Cast<X509Certificate2>().Where(c=>c.FriendlyName==label&&c.HasPrivateKey&&
+            c.NotBefore.ToUniversalTime()<=now&&c.NotAfter.ToUniversalTime()>now&&LocalTls.IsAutomaticLanCertificate(c))
+            .OrderByDescending(c=>c.NotAfter).ThenBy(c=>c.Thumbprint,StringComparer.Ordinal).FirstOrDefault();
         if(cert!=null)return new(ip,cert);
         using var rsa=RSA.Create(3072);
         var req=new CertificateRequest("CN=F5 DeviceOps "+scope,rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
