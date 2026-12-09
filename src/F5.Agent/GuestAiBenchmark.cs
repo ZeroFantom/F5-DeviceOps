@@ -59,6 +59,43 @@ internal static class GuestAiBenchmark {
         using var r=await client.GetAsync("api/v1/models",HttpCompletionOption.ResponseHeadersRead,ct);
         using var d=await Read(r,1024*1024,ct);return ReadConfig(d.RootElement,context,output);
     }
+    internal sealed record CaseMetric(string Id,string Variant,string Status,bool ByteGuardFits,long? DurationMs,int? PromptTokens,int? CompletionTokens,bool? Match);
+    // Nearest-rank percentiles. Missing metrics are not zero and invalid responses never become correct.
+    static long? Percentile(IEnumerable<long> values,double p){
+        var sorted=values.OrderBy(x=>x).ToArray();
+        return sorted.Length==0?null:sorted[(int)Math.Ceiling(p*sorted.Length)-1];
+    }
+    internal sealed record GroupMetric(string Kind,string Variant,int Attempted,int Responses,int HttpErrors,int InvalidCompletions,int ByteGuardRejected,int UsagePairs,int? PlannerMatches,int? PlannerCases,long? DurationP50Ms,long? DurationP95Ms,long? PromptP50,long? PromptP95,long? CompletionP50,long? CompletionP95);
+    internal static GroupMetric[] Summarize(IEnumerable<CaseMetric> rows)=>rows
+        .GroupBy(x=>(Kind:x.Id.StartsWith("planner-",StringComparison.Ordinal)?"planner":"support",x.Variant))
+        .OrderBy(x=>x.Key.Kind,StringComparer.Ordinal).ThenBy(x=>x.Key.Variant,StringComparer.Ordinal)
+        .Select(g=>{
+            var received=g.Where(x=>x.Status is "response" or "invalid-completion").ToArray();
+            var planner=g.Key.Kind=="planner";
+            return new GroupMetric(g.Key.Kind,g.Key.Variant,g.Count(),g.Count(x=>x.Status=="response"),
+                g.Count(x=>x.Status=="http-error"),g.Count(x=>x.Status=="invalid-completion"),
+                g.Count(x=>!x.ByteGuardFits),received.Count(x=>x.PromptTokens.HasValue&&x.CompletionTokens.HasValue),
+                planner?g.Count(x=>x.Status=="response"&&x.Match==true):null,planner?g.Count():null,
+                Percentile(received.Where(x=>x.DurationMs.HasValue).Select(x=>x.DurationMs!.Value),0.5),
+                Percentile(received.Where(x=>x.DurationMs.HasValue).Select(x=>x.DurationMs!.Value),0.95),
+                Percentile(received.Where(x=>x.PromptTokens.HasValue).Select(x=>(long)x.PromptTokens!.Value),0.5),
+                Percentile(received.Where(x=>x.PromptTokens.HasValue).Select(x=>(long)x.PromptTokens!.Value),0.95),
+                Percentile(received.Where(x=>x.CompletionTokens.HasValue).Select(x=>(long)x.CompletionTokens!.Value),0.5),
+                Percentile(received.Where(x=>x.CompletionTokens.HasValue).Select(x=>(long)x.CompletionTokens!.Value),0.95));
+        }).ToArray();
+    internal sealed record PairedMetric(string Kind,int Pairs,long? PromptDeltaP50,long? DurationDeltaP50);
+    internal static PairedMetric[] Compare(IEnumerable<CaseMetric> rows)=>rows
+        .Where(x=>x.Status=="response").GroupBy(x=>x.Id,StringComparer.Ordinal)
+        .Where(g=>g.Count()==2&&g.Count(x=>x.Variant=="baseline")==1&&g.Count(x=>x.Variant=="compact")==1)
+        .Select(g=>(Kind:g.Key.StartsWith("planner-",StringComparison.Ordinal)?"planner":"support",
+            Baseline:g.Single(x=>x.Variant=="baseline"),Compact:g.Single(x=>x.Variant=="compact")))
+        .GroupBy(x=>x.Kind).OrderBy(g=>g.Key,StringComparer.Ordinal)
+        .Select(g=>new PairedMetric(g.Key,g.Count(),
+            Percentile(g.Where(x=>x.Baseline.PromptTokens.HasValue&&x.Compact.PromptTokens.HasValue)
+                .Select(x=>(long)x.Compact.PromptTokens!.Value-x.Baseline.PromptTokens!.Value),0.5),
+            Percentile(g.Where(x=>x.Baseline.DurationMs.HasValue&&x.Compact.DurationMs.HasValue)
+                .Select(x=>x.Compact.DurationMs!.Value-x.Baseline.DurationMs!.Value),0.5))).ToArray();
+    static string[] Variants(int index)=>index%2==0?["baseline","compact"]:["compact","baseline"];
     static string? ActionLabel(string? answer){
         if(answer==null||answer.Length>256)return null;
         try{
@@ -80,11 +117,16 @@ internal static class GuestAiBenchmark {
             var config=await Observe(client,context,output,total.Token);
             if(config==null){Emit(new{kind="error",code="unverified-lab-model"});return 3;}
             var before=GuestResources.FreeRamMiB();var vramBefore=await GuestResources.FreeVramMiB(total.Token);
-            Emit(new{kind="start",version=ReleaseVersion.Current,synthetic=true,config,output,freeRamMiB=before,freeVramMiB=vramBefore});
             var profile=GuestProfile.Desktop with{Context=context,Output=output,Input=0};
             using var fixtureWriter=new StringWriter();GuestAiAudit.Export(fixtureWriter);
-            using var fixture=JsonDocument.Parse(fixtureWriter.ToString());var support=fixture.RootElement.GetProperty("support");
+            var fixtureText=fixtureWriter.ToString();
+            var fixtureHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(fixtureText))).ToLowerInvariant();
+            var runId=Guid.NewGuid().ToString("N");
+            Emit(new{kind="start",version=ReleaseVersion.Current,reportSchema=2,runId,fixtureHash,utc=DateTimeOffset.UtcNow,synthetic=true,config,output,
+                freeRamMiB=before,freeVramMiB=vramBefore,order="alternating",byteGuardOnly=true});
+            using var fixture=JsonDocument.Parse(fixtureText);var support=fixture.RootElement.GetProperty("support");
             int completed=0,skipped=0,incorrect=0,missingUsage=0;
+            var rows=new List<CaseMetric>();
             async Task Test(string id,string variant,string system,string input,int maxTokens,double temperature,string? expected,string? criterion){
                 total.Token.ThrowIfCancellationRequested();
                 if(GuestResources.GameRunning())throw new IOException("Game detected");
@@ -97,7 +139,7 @@ internal static class GuestAiBenchmark {
                 var watch=Stopwatch.StartNew();
                 using var message=new HttpRequestMessage(HttpMethod.Post,"v1/chat/completions"){Content=JsonContent.Create(request)};
                 using var response=await client.SendAsync(message,HttpCompletionOption.ResponseHeadersRead,limit.Token);
-                if(!response.IsSuccessStatusCode){skipped++;Emit(new{kind="case",id,variant,status="http-error",http=(int)response.StatusCode,productionFits,inputBytes});return;}
+                if(!response.IsSuccessStatusCode){skipped++;rows.Add(new(id,variant,"http-error",productionFits,null,null,null,null));Emit(new{kind="case",id,variant,status="http-error",http=(int)response.StatusCode,productionFits,inputBytes});return;}
                 using var d=await Read(response,65536,limit.Token);
                 var root=d.RootElement;var answer=GuestModel.CompletionText(root,profile,maxTokens);
                 var metric=GuestModel.Measure(root,"standard",watch.ElapsedMilliseconds,DateTimeOffset.UtcNow);
@@ -106,26 +148,31 @@ internal static class GuestAiBenchmark {
                 bool? match=expected==null?null:ActionLabel(answer)==expected;
                 if(metric.PromptTokens==null||metric.CompletionTokens==null)missingUsage++;
                 if(answer==null||match==false)incorrect++;
-                completed++;
-                Emit(new{kind="case",id,variant,status=answer==null?"invalid-completion":"response",inputBytes,productionFits,finish,
-                    promptTokens=metric.PromptTokens,completionTokens=metric.CompletionTokens,durationMs=watch.ElapsedMilliseconds,expected,match,criterion,answer});
+                completed++;var elapsed=watch.ElapsedMilliseconds;var status=answer==null?"invalid-completion":"response";
+                rows.Add(new(id,variant,status,productionFits,elapsed,metric.PromptTokens,metric.CompletionTokens,match));
+                Emit(new{kind="case",id,variant,status,inputBytes,productionFits,finish,
+                    promptTokens=metric.PromptTokens,completionTokens=metric.CompletionTokens,durationMs=elapsed,expected,match,criterion,answer});
             }
+            int order=0;
             foreach(var item in support.GetProperty("cases").EnumerateArray()){
                 var id=item.GetProperty("id").GetString()!;
-                foreach(var variant in new[]{"baseline","compact"})
+                foreach(var variant in Variants(order++))
                     await Test(id,variant,support.GetProperty(variant).GetString()!,item.GetProperty("input").GetString()!,output,0.1,null,item.GetProperty("criterion").GetString());
             }
             int index=0;
             foreach(var item in fixture.RootElement.GetProperty("planner").EnumerateArray()){
                 index++;
-                foreach(var variant in new[]{"baseline","compact"})
+                foreach(var variant in Variants(order++))
                     await Test("planner-"+index,variant,item.GetProperty(variant).GetString()!,item.GetProperty("question").GetString()!,64,0,
                         item.GetProperty(variant=="baseline"?"baselineExpected":"expected").GetString(),null);
             }
             if(await Observe(client,context,output,total.Token)!=config)throw new IOException("Lab configuration changed");
-            Emit(new{kind="summary",completed,httpErrors=skipped,invalidOrMismatch=incorrect,missingUsage,
+            var expectedRows=2*(support.GetProperty("cases").GetArrayLength()+fixture.RootElement.GetProperty("planner").GetArrayLength());
+            var complete=rows.Count==expectedRows&&rows.Select(x=>(x.Id,x.Variant)).Distinct().Count()==expectedRows;
+            Emit(new{kind="summary",runId,fixtureHash,complete,expectedRows,attempted=rows.Count,completed,httpErrors=skipped,invalidOrMismatch=incorrect,missingUsage,
+                groups=Summarize(rows),paired=Compare(rows),pairedDelta="compact-minus-baseline",
                 freeRamMiB=GuestResources.FreeRamMiB(),freeVramMiB=await GuestResources.FreeVramMiB(total.Token),manualReviewRequired=true});
-            return skipped==0&&incorrect==0&&missingUsage==0?0:4;
+            return complete&&skipped==0&&incorrect==0&&missingUsage==0?0:4;
         }catch(Exception e) when(e is IOException or HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException or KeyNotFoundException){
             Emit(new{kind="error",code="lab-run-incomplete",category=e.GetType().Name});return 5;
         }
@@ -143,6 +190,27 @@ internal static class GuestAiBenchmark {
         if(ActionLabel("{\"action\":\"none\"}")!="none"||ActionLabel("{\"action\":\"none\",\"extra\":1}")!=null||
             ActionLabel("{\"action\":\"none\",\"action\":\"volume_set\"}")!=null)
             throw new InvalidOperationException("Lab action contract failed");
-        Console.WriteLine("PASS: fixed loopback lab model configuration and strict action comparison");
+        var rows=new CaseMetric[]{
+            new("planner-1","baseline","response",true,100,100,5,true),
+            new("planner-1","compact","response",true,80,40,5,true),
+            new("planner-2","baseline","response",false,200,120,6,false),
+            new("planner-2","compact","http-error",true,null,null,null,null),
+            new("planner-3","baseline","invalid-completion",true,300,null,7,false),
+            new("planner-3","compact","response",true,120,50,5,true),
+            new("support-1","baseline","response",true,20,20,10,null)
+        };
+        var groups=Summarize(rows);
+        var baseline=groups.Single(g=>g.Kind=="planner"&&g.Variant=="baseline");
+        var compact=groups.Single(g=>g.Kind=="planner"&&g.Variant=="compact");
+        var support=groups.Single(g=>g.Kind=="support");
+        var paired=Compare(rows).Single();
+        if(baseline is not {Attempted:3,Responses:2,InvalidCompletions:1,ByteGuardRejected:1,UsagePairs:2,PlannerMatches:1,PlannerCases:3,DurationP50Ms:200,DurationP95Ms:300,PromptP95:120}||
+            compact is not {Attempted:3,HttpErrors:1,PlannerMatches:2,PlannerCases:3,DurationP50Ms:80,DurationP95Ms:120}||
+            support.PlannerMatches!=null||support.PlannerCases!=null||
+            paired is not {Kind:"planner",Pairs:1,PromptDeltaP50:-60,DurationDeltaP50:-20}||
+            Summarize([]).Length!=0||Compare([]).Length!=0||
+            !Variants(0).SequenceEqual(new[]{"baseline","compact"})||!Variants(1).SequenceEqual(new[]{"compact","baseline"}))
+            throw new InvalidOperationException("Lab report aggregation failed");
+        Console.WriteLine("PASS: fixed loopback lab model configuration, strict actions and comparative statistics");
     }
 }
