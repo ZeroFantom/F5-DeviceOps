@@ -16,12 +16,18 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
     async Task<IResult> Check(HttpContext ctx,PreflightRequest r){
         if(!ctx.Request.IsHttps||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
         if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Проверка Windows-каналов доступна на Windows-сервере."});
-        var host=discovery.FreshHost(r.Ip);
+        var host=await discovery.RefreshHost(r.Ip,"SSH",ctx.RequestAborted);
         if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен свежий результат обнаружения с тем же DNS-именем."});
         if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется проверка канала или развёртывание."});
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(80));
-            var ips=await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token);
+            if(host.NameSource!="dns"){
+                var policy=bootstrap.RemoteDefaults();
+                var ssh=host.Ports.Contains("SSH")&&SshDeployment.Trusted(r.Ip)&&policy!=null?
+                    await SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,timeout.Token):"untrusted-key";
+                return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,"identity-required",ssh,"identity-required","identity-required",ssh=="windows-server"?"windows-server":ssh is "verified" or "read-only"?"windows-workstation":host.DeviceType));
+            }
+            var ips=(await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token)).Where(a=>a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork).ToArray();
             if(ips.Length==0||ips.Any(ip=>ip.ToString()!=r.Ip))return Results.Conflict(new{error="DNS не соответствует однозначно выбранному IPv4."});
             var ports=host.Ports;
             var input=new{host=r.Hostname,machine=r.Hostname.Split('.')[0],ip=r.Ip,winrm=ports.Contains("WinRM HTTPS"),wmi=ports.Contains("RPC / WMI"),smb=ports.Contains("SMB")};

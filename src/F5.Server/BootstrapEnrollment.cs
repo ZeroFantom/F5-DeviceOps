@@ -21,7 +21,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     static BootstrapDefaults? Load(Database db){using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",Settings));return cmd.ExecuteScalar() is string json?Validate(Database.Decode<BootstrapDefaults>(json)):null;}
     IResult Configure(BootstrapDefaults d){try{d=Validate(d with{Club=store.RequireClub(d.Club)});lock(gate){using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, RSA ключ выпуска и публичный Ed25519 SSH."});}}
     bool Ready=>origin!=null&&defaults!=null;
-    internal BootstrapDefaults? RemoteDefaults(){lock(gate)return Ready?defaults:null;}
+    internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(!Ready||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults! with{Ssh=defaults!.Ssh with{PublicKey=key}};}}
     string? Remote(HttpContext c){
         if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;
         var ip=a.MapToIPv4().ToString();return SshManagement.OnLink(ip)?ip:null;
@@ -58,7 +58,19 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(pending.TryGetValue(r.Id??"",out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
         app.MapPost("/api/bootstrap/hello",(HttpContext c,BootstrapHello r)=>Hello(c,r));
     }
-    protected override async Task ExecuteAsync(CancellationToken ct){
+    async Task PrepareTrust(CancellationToken ct){
+        if(!OperatingSystem.IsWindows())return;
+        while(!ct.IsCancellationRequested){
+            try{
+                if(OpenSshClientSetup.State()=="ready"&&SshDeployment.SuggestedPublicKey()==null)
+                    _=await DeploymentTrust.Prepare(true,ct);
+            }catch(OperationCanceledException) when(ct.IsCancellationRequested){break;}
+            catch(Exception e){Console.Error.WriteLine("F5 managed SSH preparation: "+e.GetType().Name);}
+            await Task.Delay(TimeSpan.FromSeconds(30),ct);
+        }
+    }
+    protected override Task ExecuteAsync(CancellationToken ct)=>Task.WhenAll(PrepareTrust(ct),Discover(ct));
+    async Task Discover(CancellationToken ct){
         if(origin==null)return;
         try{
             using var udp=new UdpClient(new IPEndPoint(IPAddress.Any,BootstrapPairing.Port));
