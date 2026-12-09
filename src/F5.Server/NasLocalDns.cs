@@ -54,7 +54,30 @@ static class NasLocalDns {
             return Parse(response.Buffer,id,name);
         }catch(SocketException){return [];}catch(OperationCanceledException) when(!ct.IsCancellationRequested){return [];}
     }
+    sealed record LanAddress(IPAddress Source,IPAddress Mask);
+    static LanAddress[] Sources()=>NetworkInterface.GetAllNetworkInterfaces().Where(Lan)
+        .SelectMany(n=>n.GetIPProperties().UnicastAddresses.Where(u=>Private(u.Address)&&u.IPv4Mask!=null)
+        .Select(u=>new LanAddress(u.Address,u.IPv4Mask))).Distinct().ToArray();
+    internal static bool IsLocal(string address)=>IPAddress.TryParse(address,out var ip)&&
+        Sources().Any(s=>!s.Source.Equals(ip)&&SameSubnet(s.Source,ip,s.Mask));
+
+    // Bind the reachability probe to the same LAN source as the DNS lookup.
+    static async Task<bool> SmbOpen(IPAddress ip,IPAddress source,CancellationToken ct){
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(850);
+        try{
+            using var client=new TcpClient(new IPEndPoint(source,0));
+            await client.ConnectAsync(ip,445,timeout.Token);return true;
+        }catch(SocketException){return false;}catch(OperationCanceledException) when(!ct.IsCancellationRequested){return false;}
+    }
+    static async Task<bool> Reachable(IPAddress ip,LanAddress[] sources,CancellationToken ct){
+        var tasks=sources.Where(s=>!s.Source.Equals(ip)&&SameSubnet(s.Source,ip,s.Mask))
+            .Select(s=>SmbOpen(ip,s.Source,ct)).ToArray();
+        return (await Task.WhenAll(tasks)).Any(x=>x);
+    }
     internal static async Task<string?> Resolve(string host,CancellationToken ct){
+        var sources=Sources();
+        if(IPAddress.TryParse(host,out var literal))
+            return Private(literal)&&await Reachable(literal,sources,ct)?literal.ToString():null;
         if(!LanIdentity.ValidName(host))return null;
         var queries=new List<(IPAddress Source,IPAddress Mask,IPAddress Server,string Name)>();
         foreach(var nic in NetworkInterface.GetAllNetworkInterfaces().Where(Lan)){
@@ -64,12 +87,26 @@ static class NasLocalDns {
                 foreach(var dns in p.DnsAddresses.Where(d=>SameSubnet(u.Address,d,u.IPv4Mask)))
                     foreach(var name in names)queries.Add((u.Address,u.IPv4Mask,dns,name));
         }
-        var tasks=queries.Distinct().Take(16).Select(async q=>(await Ask(q.Source,q.Server,q.Name,ct)).Where(ip=>SameSubnet(q.Source,ip,q.Mask)).ToArray());
+        var tasks=queries.Distinct().Take(16).Select(async q=>(await Ask(q.Source,q.Server,q.Name,ct)).Where(ip=>!ip.Equals(q.Source)&&SameSubnet(q.Source,ip,q.Mask)).ToArray());
         var ips=(await Task.WhenAll(tasks)).SelectMany(x=>x).Distinct().ToArray();
         if(ips.Length!=1)return null;
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(1000);
-        try{using var client=new TcpClient(AddressFamily.InterNetwork);await client.ConnectAsync(ips[0],445,timeout.Token);return ips[0].ToString();}
-        catch(SocketException){return null;}catch(OperationCanceledException) when(!ct.IsCancellationRequested){return null;}
+        return await Reachable(ips[0],sources,ct)?ips[0].ToString():null;
+    }
+
+    // Only on-demand, only directly attached private addresses, bounded to 254 targets.
+    // NBNS is unauthenticated: return hints for confirmation, never a credential target.
+    internal static async Task<string[]> FindCandidates(string host,CancellationToken ct){
+        if(!LanIdentity.ValidName(host)||host.Contains('.')||host.Length>15)return [];
+        var targets=Sources().SelectMany(s=>LanDiscovery.LocalRange(s.Source,s.Mask)
+            .Select(n=>(Ip:new IPAddress(new byte[]{(byte)(n>>24),(byte)(n>>16),(byte)(n>>8),(byte)n}),Source:s.Source)))
+            .DistinctBy(t=>t.Ip).Take(254).ToArray();
+        var found=new System.Collections.Concurrent.ConcurrentBag<string>();
+        await Parallel.ForEachAsync(targets,new ParallelOptions{MaxDegreeOfParallelism=32,CancellationToken=ct},async(t,stop)=>{
+            var name=await LanIdentity.NodeName(t.Ip,stop,t.Source);
+            if(string.Equals(name,host,StringComparison.OrdinalIgnoreCase)&&await SmbOpen(t.Ip,t.Source,stop))
+                found.Add(t.Ip.ToString());
+        });
+        return found.Distinct().Order().Take(8).ToArray();
     }
     internal static void SelfTest(){
         var q=Query("truenas",0x1234);q[2]=0x81;q[3]=0x80;q[7]=1;

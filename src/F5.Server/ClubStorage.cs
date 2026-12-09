@@ -195,9 +195,12 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         // Discovery hints never receive credentials or change the saved UNC.
         admin.MapGet("/storage/discovery",(string root,HttpContext ctx)=>Safe(async ()=>{
             var unc=Root(root);var parts=unc.Split('\\');var host=parts[2];
-            if(!LanIdentity.ValidName(host))return Results.Ok(new {address=(string?)null,candidates=Array.Empty<string>()});
             var ip=await NasLocalDns.Resolve(host,ctx.RequestAborted);
-            return Results.Ok(new {address=ip,candidates=ip==null?discovery.NasCandidates(host):Array.Empty<string>()});
+            if(ip!=null)return Results.Ok(new {address=ip,candidates=Array.Empty<string>()});
+            if(!LanIdentity.ValidName(host))return Results.Ok(new {address=(string?)null,candidates=Array.Empty<string>()});
+            var candidates=discovery.NasCandidates(host).Where(NasLocalDns.IsLocal).ToArray();
+            if(candidates.Length==0)candidates=await NasLocalDns.FindCandidates(host,ctx.RequestAborted);
+            return Results.Ok(new {address=(string?)null,candidates});
         }));
         admin.MapPost("/storage/default",(HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{
             await storage.SaveDefault(store.RequireClub(),ctx.RequestAborted,progress);return Results.NoContent();

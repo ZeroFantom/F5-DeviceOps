@@ -34,11 +34,11 @@ static class LanIdentity {
         }
         return null;
     }
-    internal static async Task<string?> NodeName(IPAddress ip,CancellationToken stop){
+    internal static async Task<string?> NodeName(IPAddress ip,CancellationToken stop,IPAddress? source=null){
         ushort id=(ushort)RandomNumberGenerator.GetInt32(1,65536);var query=new byte[50];BinaryPrimitives.WriteUInt16BigEndian(query.AsSpan(0,2),id);query[5]=1;query[12]=32;
         for(int i=0;i<16;i++){int b=i==0?42:0;query[13+i*2]=(byte)('A'+(b>>4));query[14+i*2]=(byte)('A'+(b&15));}
         query[47]=0x21;query[49]=1;
-        using var udp=new UdpClient(AddressFamily.InterNetwork);using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(650);
+        using var udp=source==null?new UdpClient(AddressFamily.InterNetwork):new UdpClient(new IPEndPoint(source,0));using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(650);
         try{udp.Connect(ip,137);await udp.SendAsync(query.AsMemory(),timeout.Token);var reply=await udp.ReceiveAsync(timeout.Token);return Parse(reply.Buffer,id);}catch(SocketException){return null;}catch(OperationCanceledException) when(!stop.IsCancellationRequested){return null;}
     }
     internal static void SelfTest(){
