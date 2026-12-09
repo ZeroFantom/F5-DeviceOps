@@ -25,6 +25,7 @@ function Check-Tree([string]$actual) {
         if (-not (Test-Path $other -PathType Leaf) -or (Get-FileHash -LiteralPath $other).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) { throw "Missing or different $relative" }
     }
 }
+$script:standaloneKey=$null
 function Test-StandaloneServer([switch]$Restored) {
     $data=Join-Path $logs 'server-data'
     $work=Join-Path $logs 'different-working-directory'
@@ -35,7 +36,8 @@ function Test-StandaloneServer([switch]$Restored) {
     $p=$null
     try {
         $env:F5_DATA_DIR=$data
-        $env:F5_ADMIN_KEY=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')
+        if(-not $script:standaloneKey){$script:standaloneKey=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')}
+        $env:F5_ADMIN_KEY=$script:standaloneKey
         $env:F5_VENDOR_CATALOG='false'
         $env:F5_LAN_DISCOVERY='false'
         $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -66,7 +68,9 @@ function Test-StandaloneServer([switch]$Restored) {
         }else{
             $null=Invoke-RestMethod "$url/api/v1/admin/server-club" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"name":"INSTALLER-LAB","confirm":true}' -TimeoutSec 5
             $station=Invoke-RestMethod "$url/api/v1/admin/agents" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"name":"Installer fixture","club":"INSTALLER-LAB"}' -TimeoutSec 5
-            if($station.id -notmatch '^[a-fA-F0-9]{32}
+            if($station.id -notmatch '^[a-fA-F0-9]{32}$'){throw 'Fixture registration failed'}
+            [IO.File]::WriteAllText($marker,$station.id)
+        }
     }finally{
         if($null -ne $p){if(-not $p.HasExited){Stop-Process -Id $p.Id -Force;$p.WaitForExit()};$p.Dispose()}
         foreach($name in $names){[Environment]::SetEnvironmentVariable($name,$saved[$name],'Process')}
