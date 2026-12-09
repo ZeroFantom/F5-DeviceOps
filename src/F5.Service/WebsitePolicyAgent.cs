@@ -38,14 +38,15 @@ static class WebsitePolicyAgent {
             using var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
             // Do not touch pre-existing third-party URLBlocklist. Only replace exact F5-owned values.
             if(Paths.Any(path=>!Read(root,path).SequenceEqual(owned)))return new(policy.Revision,"conflict");
-            if(owned.SequenceEqual(policy.Domains))return new(policy.Revision,"applied");
+            var filters=policy.Domains.Select(WebsiteDomains.BrowserFilter).ToArray();
+            if(owned.SequenceEqual(filters))return new(policy.Revision,"applied");
             var changed=new List<string>();
             try{
-                foreach(var path in Paths){changed.Add(path);Write(root,path,owned,policy.Domains);}
-                InstallerProtocol.Write(FilePath,policy.Domains);
+                foreach(var path in Paths){changed.Add(path);Write(root,path,owned,filters);}
+                InstallerProtocol.Write(FilePath,filters);
                 return new(policy.Revision,"applied");
             }catch{
-                foreach(var path in changed.AsEnumerable().Reverse())try{if(Read(root,path).SequenceEqual(policy.Domains))Write(root,path,policy.Domains,owned);}catch{}
+                foreach(var path in changed.AsEnumerable().Reverse())try{if(Read(root,path).SequenceEqual(filters))Write(root,path,filters,owned);}catch{}
                 return new(policy.Revision,"failed");
             }
         }catch(InvalidDataException){return new(policy.Revision,"conflict");}catch{return new(policy.Revision,"failed");}
