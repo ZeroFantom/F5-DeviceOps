@@ -237,7 +237,9 @@ with tempfile.TemporaryDirectory() as temp:
             # Visit all authenticated routes without requiring real hardware.
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Правила сайтов',exact=True).click()
             page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()
-            page.get_by_label('Компьютер',exact=True).select_option(pcid)
+            matcher=page.get_by_role('combobox',name='Компьютер',exact=True)
+            matcher.select_option(value=pcid)
+            assert matcher.input_value()==pcid
             page.get_by_label('Домен или URL',exact=True).fill('https://www.example.org/page')
             page.get_by_text('Совпадение: example.org. Применение ещё не подтверждено.',exact=True).wait_for()
             page.get_by_label('Домен или URL',exact=True).fill('notexample.org')
