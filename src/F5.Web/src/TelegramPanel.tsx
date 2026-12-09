@@ -48,7 +48,7 @@ export function TelegramPanel({session,onExpire}:Props){
  async function saveEmployees(){if(!bot||!window.confirm('Сохранить приглашения? Удалённые ID потеряют доступ.'))return;await run(async()=>{const result=await writeAdmin<Bot>('/telegram/'+encodeURIComponent(bot.id)+'/employees',session,{employees:employees()});apply([result]);setNotice('Приглашения сохранены.');});}
  async function saveAlert(kind:AlertKind,policy:AlertPolicy){if(!bot)return;await run(async()=>{const result=await writeAdmin<Bot>('/telegram/'+encodeURIComponent(bot.id)+'/'+kind+'-alerts',session,policy);setBots([result]);setNotice('Правила сохранены.');});}
  return <div className="settings-stack"><section className="panel"><div className="section-heading"><div><h2>Telegram-бот</h2><p>Локальный сервер · исходящие запросы к Telegram. Публичный IP и URL не нужны.</p></div><span className={bot?'online':'muted'}>{bot?'Подключён':'Не подключён'}</span></div>
- {loading?<p role="status">Загрузка…</p>:bots.length>1?<p role="alert">Обнаружены несколько старых подключений. Устраните конфликт в основной панели.</p>:<form className="settings-form" onSubmit={configure}>
+ {loading?<p role="status">Загрузка…</p>:bots.length>1?<p role="alert">Обнаружены несколько старых подключений. Удалите лишние подключения через настройки Telegram API.</p>:<form className="settings-form" onSubmit={configure}>
  <p>Клуб: {club?.name||'не выбран'}{bot?' · @'+bot.username:''}</p>
  <label>Токен BotFather<input ref={token} type="password" autoComplete="new-password" placeholder={bot?'Пусто — оставить сохранённый':'Токен бота'} required={!bot} disabled={busy}/></label>
  <h3>Приглашённые администраторы</h3>
