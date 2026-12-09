@@ -1,21 +1,30 @@
 import {useEffect,useState} from 'react';
 import {readAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
+import {useRealtime} from './Realtime';
 export interface PageProps {session:Session;onExpire:()=>void}
 export interface Station {id:string;name:string;club:string;online:boolean;serviceOnline:boolean}
 export function useResource<T>(path:string|null,{session,onExpire}:PageProps,interval=0){
+ const {subscribe}=useRealtime();
  const [result,setResult]=useState<{path:string;data:T}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[epoch,setEpoch]=useState(0);
  useEffect(()=>{
   if(!path){setResult(null);setLoading(false);setError('');return;}
-  const controller=new AbortController();let pending=false;setResult(null);setLoading(true);setError('');
-  async function load(){if(pending||controller.signal.aborted)return;pending=true;
+  const controller=new AbortController();let pending=false,dirty=false,last=0;let delayed:number|undefined;setResult(null);setLoading(true);setError('');
+  async function load(){if(pending||controller.signal.aborted)return;pending=true;last=Date.now();
    try{const data=await readAdmin<T>(path!,session,controller.signal);if(!controller.signal.aborted){setResult({path:path!,data});setError('');}}
    catch(e){if(!controller.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}}
-   finally{pending=false;if(!controller.signal.aborted)setLoading(false);}
+   finally{pending=false;if(!controller.signal.aborted){setLoading(false);if(dirty){dirty=false;schedule();}}}
   }
+  function schedule(){if(controller.signal.aborted||document.hidden)return;if(pending){dirty=true;return;}if(delayed!==undefined)return;
+   delayed=window.setTimeout(()=>{delayed=undefined;void load();},Math.max(0,2000-(Date.now()-last)));
+  }
+  const route=path.split('?')[0];const events=route==='/events'||route.endsWith('/events');
+  const fleet=route==='/agents'||route.startsWith('/agents/')||route==='/guest-tickets'||route==='/releases'||route==='/operations';
+  const unsubscribe=subscribe(hint=>{if(events&&hint==='EventsChanged'||fleet&&hint==='FleetChanged')schedule();});
+  const visible=()=>{if(!document.hidden)schedule();};document.addEventListener('visibilitychange',visible);
   void load();const timer=interval>0?window.setInterval(()=>{if(!document.hidden)void load();},interval):undefined;
-  return()=>{controller.abort();if(timer!==undefined)window.clearInterval(timer);};
- },[path,session,onExpire,epoch,interval]);
+  return()=>{controller.abort();unsubscribe();document.removeEventListener('visibilitychange',visible);window.clearTimeout(delayed);if(timer!==undefined)window.clearInterval(timer);};
+ },[path,session,onExpire,epoch,interval,subscribe]);
  return {data:result?.path===path?result.data:null,error,loading,refresh:()=>setEpoch(x=>x+1)};
 }
 export function StationSelect({stations,value,onChange,all=false,disabled=false}:{stations:Station[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean}){
