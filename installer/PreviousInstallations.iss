@@ -1,5 +1,5 @@
-; Only retire registered, standard-path versions of the same product after installation.
-; Never remove data folders, managed station components or unrelated installations.
+// Only retire registered, standard-path versions of the same product after installation.
+// Never remove data folders, managed station components or unrelated installations.
 const
   UninstallRoot = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall';
 
@@ -23,12 +23,12 @@ begin
   for I := 1 to Length(S) do
   begin
     if S[I] = '.' then LastDot := I
-    else if not (S[I] in ['0'..'9','a'..'f']) then exit;
+    else if Pos(Copy(S,I,1), '0123456789abcdef') = 0 then exit;
   end;
   if Server then
   begin
     if (LastDot < 5) or (Length(S)-LastDot <> 16) then exit;
-    S[LastDot] := '-';
+    S := Copy(S,1,LastDot-1) + '-' + Copy(S,LastDot+1,Length(S));
   end;
   Result := S;
 end;
