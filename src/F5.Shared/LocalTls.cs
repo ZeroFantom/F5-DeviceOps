@@ -25,8 +25,9 @@ public static class LocalTls {
         using var a=RSA.Create(2048);using var b=RSA.Create(2048);
         using var ca=new CertificateRequest("CN=F5 test",a,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddDays(1));
         using var cb=new CertificateRequest("CN=F5 test",b,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddDays(1));
+        using var expired=new CertificateRequest("CN=F5 expired",a,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2),DateTimeOffset.UtcNow.AddDays(-1));
         var pin=Pin(ca);
-        if(!Verify(ca,SslPolicyErrors.RemoteCertificateChainErrors,pin)||Verify(cb,SslPolicyErrors.RemoteCertificateChainErrors,pin)||Verify(ca,SslPolicyErrors.RemoteCertificateNameMismatch,pin)||Verify(ca,SslPolicyErrors.RemoteCertificateChainErrors,null)||Verify(null,SslPolicyErrors.RemoteCertificateNotAvailable,pin))
+        if(Verify(expired,SslPolicyErrors.RemoteCertificateChainErrors,Pin(expired))||!Verify(ca,SslPolicyErrors.RemoteCertificateChainErrors,pin)||Verify(cb,SslPolicyErrors.RemoteCertificateChainErrors,pin)||Verify(ca,SslPolicyErrors.RemoteCertificateNameMismatch,pin)||Verify(ca,SslPolicyErrors.RemoteCertificateChainErrors,null)||Verify(null,SslPolicyErrors.RemoteCertificateNotAvailable,pin))
             throw new InvalidOperationException("F5 TLS pin contract failed");
         Console.WriteLine("PASS: F5 TLS pin, wrong certificate and wrong name rejected");
     }

@@ -4,6 +4,14 @@ using F5.Shared;
 namespace F5.AgentInternal;
 internal static class ModelCacheReceiver {
     internal static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,AutomaticDecompression=DecompressionMethods.None}){Timeout=Timeout.InfiniteTimeSpan};
+    // Only the existing model-file transfer uses a direct, server-scoped connection.
+    // Station commands, heartbeats and signals still go through the local service IPC.
+    internal static HttpClient? PinnedClient(Uri origin,string? pin){
+        if(pin==null)return null;
+        var handler=LocalTls.Handler(origin,pin);
+        handler.AutomaticDecompression=DecompressionMethods.None;
+        return new HttpClient(handler){Timeout=Timeout.InfiniteTimeSpan};
+    }
     internal static async Task CopyVerified(Stream source,Stream target,long bytes,string sha,CancellationToken ct){
         if(bytes<=4||bytes>AiModelFiles.MaxPart)throw new InvalidDataException("GGUF size");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

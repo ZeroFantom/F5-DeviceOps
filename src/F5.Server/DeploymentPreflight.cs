@@ -17,7 +17,7 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
         if(!AdminSessions.SameOrigin(ctx)||(!ctx.Request.IsHttps&&!(bootstrap.NetworkOrigin!=null&&ctx.Connection.RemoteIpAddress is {} local&&IPAddress.IsLoopback(local)))||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
         if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Проверка Windows-каналов доступна на Windows-сервере."});
         var host=await discovery.RefreshHost(r.Ip,"SSH",ctx.RequestAborted);
-        if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен свежий результат обнаружения с тем же DNS-именем."});
+        if(host==null||!SshManagement.OnLink(r.Ip)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Автоматическая проверка не подтвердила имя или доступность выбранного ПК."});
         if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется проверка канала или развёртывание."});
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(80));
