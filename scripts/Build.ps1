@@ -5,6 +5,15 @@ $declared = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).
 if (-not $Version) { $Version = $declared }
 if ($Version -ne $declared) { throw 'Version must match Directory.Build.props and embedded web assets' }
 $contained = $SelfContained.IsPresent.ToString().ToLowerInvariant()
+$web = Join-Path $root 'src/F5.Web'
+Push-Location $web
+try {
+    & npm.cmd ci --no-audit --ignore-scripts
+    if ($LASTEXITCODE -ne 0) { throw 'React dependency restore failed' }
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'React build failed' }
+} finally { Pop-Location }
+if (-not (Test-Path (Join-Path $web 'dist/index.html') -PathType Leaf)) { throw 'React entry point is missing' }
 foreach ($part in @('Server','Agent','Service','Updater')) {
     $project = Join-Path $root "src\F5.$part\F5.$part.csproj"
     $output = Join-Path $root ('out\' + $part.ToLowerInvariant())
@@ -12,4 +21,8 @@ foreach ($part in @('Server','Agent','Service','Updater')) {
     & dotnet publish $project -c Release -r win-x64 --self-contained $contained -o $output -p:Version=$Version
     if ($LASTEXITCODE -ne 0) { throw "Build failed: $part" }
 }
+$reactOut = Join-Path $root 'out/server/wwwroot/react'
+if (Test-Path $reactOut) { Remove-Item -LiteralPath $reactOut -Recurse -Force }
+New-Item -ItemType Directory -Path $reactOut -Force | Out-Null
+Copy-Item -Path (Join-Path $web 'dist/*') -Destination $reactOut -Recurse -Force
 Write-Host 'Build complete: out\server, out\agent, out\service, out\updater' -ForegroundColor Green
