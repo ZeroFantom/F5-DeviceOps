@@ -25,6 +25,107 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     internal static object DefaultProfile()=>new{root=ConfiguredDefaultRoot(),user=DefaultUser,serverPasswordAvailable=!string.IsNullOrEmpty(DefaultPassword())};
     readonly IDataProtector protector = protection.CreateProtector("F5.ClubStorage.v1");
     readonly SemaphoreSlim io = new(3);
+    readonly SemaphoreSlim fileWrites=new(1,1);
+    const string TrashName="F5TRASH";
+    const int MaxTrash=2000;
+    public record TrashEntry(string Id,string Path,bool Directory,long? Bytes,DateTimeOffset DeletedAt);
+    public record TrashList(TrashEntry[] Entries,bool Truncated,int Skipped);
+    public record TrashAction(string Id,string Action,bool Confirmed);
+    static string? TrashRoot(Saved cfg,bool create){
+        CheckNotLink(cfg.Root);
+        var root=Path.Combine(cfg.Root,TrashName);
+        if(create)Directory.CreateDirectory(root);
+        try{CheckNotLink(root);}catch(FileNotFoundException) when(!create){return null;}catch(DirectoryNotFoundException) when(!create){return null;}
+        var club=Path.Combine(root,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cfg.Club.ToUpperInvariant()))));
+        if(create)Directory.CreateDirectory(club);
+        try{CheckNotLink(club);}catch(FileNotFoundException) when(!create){return null;}catch(DirectoryNotFoundException) when(!create){return null;}
+        return club;
+    }
+    static string TrashItem(string root,string id){
+        if(!Guid.TryParseExact(id,"N",out var guid)||guid.ToString("N")!=id)throw new InvalidDataException("Некорректный ID корзины.");
+        var item=Path.Combine(root,id);CheckNotLink(item);return item;
+    }
+    static TrashEntry ReadTrashEntry(string item,string id){
+        var manifest=Path.Combine(item,"entry.json");CheckNotLink(manifest);
+        using var stream=new FileStream(manifest,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(stream.Length is <1 or >8192)throw new InvalidDataException("Некорректная запись корзины.");
+        var entry=JsonSerializer.Deserialize<TrashEntry>(stream)??throw new InvalidDataException("Некорректная запись корзины.");
+        if(entry.Id!=id||entry.DeletedAt==default)throw new InvalidDataException("Некорректная запись корзины.");
+        MutableParts(entry.Path);
+        var payload=Path.Combine(item,"payload");CheckNotLink(payload);
+        if(((File.GetAttributes(payload)&FileAttributes.Directory)!=0)!=entry.Directory)throw new InvalidDataException("Тип объекта корзины изменился.");
+        return entry;
+    }
+    static void TrashSource(Saved cfg,string relative,string source,bool directory,CancellationToken ct){
+        var root=TrashRoot(cfg,true)!;
+        if(Directory.EnumerateFileSystemEntries(root).Take(MaxTrash).Count()>=MaxTrash)throw new InvalidDataException("Корзина заполнена. Восстановите или окончательно удалите ненужные объекты.");
+        var id=Guid.NewGuid().ToString("N");var item=Path.Combine(root,id);CheckDestination(item);Directory.CreateDirectory(item);CheckNotLink(item);
+        var manifest=Path.Combine(item,"entry.json");
+        var entry=new TrashEntry(id,relative,directory,directory?null:new FileInfo(source).Length,DateTimeOffset.UtcNow);
+        // Persist original path before moving. Never erase metadata on an uncertain SMB error.
+        using(var stream=new FileStream(manifest,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,entry);stream.Flush(true);}
+        ct.ThrowIfCancellationRequested();CheckNotLink(source);CheckNotLink(item);
+        var payload=Path.Combine(item,"payload");
+        if(directory)Directory.Move(source,payload);else File.Move(source,payload,false);
+    }
+    static TrashList ListTrashCore(Saved cfg,CancellationToken ct){
+        var root=TrashRoot(cfg,false);if(root==null)return new([],false,0);
+        var entries=new List<TrashEntry>();int count=0,skipped=0;bool truncated=false;
+        foreach(var p in Directory.EnumerateFileSystemEntries(root)){
+            ct.ThrowIfCancellationRequested();if(count++>=MaxTrash){truncated=true;break;}
+            var id=Path.GetFileName(p);
+            try{entries.Add(ReadTrashEntry(TrashItem(root,id),id));}
+            catch(Exception e) when(e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){skipped++;}
+        }
+        return new(entries.OrderByDescending(x=>x.DeletedAt).ToArray(),truncated,skipped);
+    }
+    static bool ChangeTrashCore(Saved cfg,TrashAction req,CancellationToken ct){
+        if(!req.Confirmed||req.Action is not ("restore" or "purge"))throw new InvalidDataException("Подтвердите действие с корзиной.");
+        var root=TrashRoot(cfg,false)??throw new InvalidDataException("Корзина пуста.");
+        var item=TrashItem(root,req.Id);var entry=ReadTrashEntry(item,req.Id);var payload=Path.Combine(item,"payload");
+        ct.ThrowIfCancellationRequested();CheckNotLink(payload);
+        if(req.Action=="restore"){
+            var parts=MutableParts(entry.Path);var parent=Resolve(cfg,string.Join('/',parts[..^1]));var target=Path.Combine(parent,parts[^1]);
+            CheckDestination(target);CheckNotLink(parent);
+            if(entry.Directory)Directory.Move(payload,target);else File.Move(payload,target,false);
+        }else if(entry.Directory){
+            if(Directory.EnumerateFileSystemEntries(payload).Any())throw new InvalidDataException("Нельзя окончательно удалить непустую папку.");
+            Directory.Delete(payload,false);
+        }else File.Delete(payload);
+        try{File.Delete(Path.Combine(item,"entry.json"));Directory.Delete(item,false);}catch(IOException){}catch(UnauthorizedAccessException){}
+        return true;
+    }
+    async Task<T> FileWrite<T>(Func<Task<T>> run,CancellationToken ct){
+        if(!await fileWrites.WaitAsync(0,ct))throw new InvalidDataException("Выполняется другое изменение файлов. Повторите позднее.");
+        try{return await run();}finally{fileWrites.Release();}
+    }
+    public Task<TrashList> Trash(string club,CancellationToken ct)=>FileWrite(()=>With(club,cfg=>Task.FromResult(ListTrashCore(cfg,ct)),ct),ct);
+    public Task<bool> ChangeTrash(string club,TrashAction req,CancellationToken ct)=>FileWrite(()=>With(club,cfg=>Task.FromResult(ChangeTrashCore(cfg,req,ct)),ct),ct);
+    internal static void TrashSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-trash-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        try{
+            var cfg=new Saved("Test",root,"","",DateTimeOffset.UtcNow);
+            var file=Path.Combine(root,"test.txt");File.WriteAllText(file,"preserve");
+            var req=new FileAction("test.txt","delete",null,File.GetLastWriteTimeUtc(file),false,true);
+            ApplyFileAction(cfg,req,default,(_,_)=>{}).GetAwaiter().GetResult();
+            var item=ListTrashCore(cfg,default).Entries.Single();
+            if(File.Exists(file)||item.Path!="test.txt")throw new InvalidOperationException("Trash move failed");
+            if(ListTrashCore(cfg with{Club="Other"},default).Entries.Length!=0)throw new InvalidOperationException("Trash club isolation failed");
+            File.WriteAllText(file,"collision");
+            try{ChangeTrashCore(cfg,new(item.Id,"restore",true),default);throw new Exception("Restore overwrote file");}catch(InvalidDataException){}
+            if(File.ReadAllText(file)!="collision"||ListTrashCore(cfg,default).Entries.Length!=1)throw new Exception("Restore collision changed data");
+            File.Delete(file);ChangeTrashCore(cfg,new(item.Id,"restore",true),default);
+            if(File.ReadAllText(file)!="preserve"||ListTrashCore(cfg,default).Entries.Length!=0)throw new Exception("Restore failed");
+            TrashSource(cfg,"test.txt",file,false,default);item=ListTrashCore(cfg,default).Entries.Single();
+            try{ChangeTrashCore(cfg,new(item.Id,"purge",false),default);throw new Exception("Unconfirmed purge accepted");}catch(InvalidDataException){}
+            ChangeTrashCore(cfg,new(item.Id,"purge",true),default);
+            if(File.Exists(file)||ListTrashCore(cfg,default).Entries.Length!=0)throw new Exception("Purge failed");
+            foreach(var path in new[]{"F5TRASH","f5trash/a","../outside","F5-DeviceOps/test",""}){
+                try{MutableParts(path);throw new Exception("Protected path accepted");}catch(InvalidDataException){}
+            }
+            Console.WriteLine("PASS: SMB trash, restore collision, club isolation, confirmation and protected paths");
+        }finally{Directory.Delete(root,true);}
+    }
     readonly object gate = new();
     string Dir => Path.Combine(dataDir,"club-storage");
     record Saved(string Club,string Root,string User,string Secret,DateTimeOffset Updated);
@@ -56,10 +157,10 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         ct.ThrowIfCancellationRequested();
         if(req.Action=="delete"){
             if(req.Destination!=null)throw new InvalidDataException("Для удаления не нужен путь назначения.");
-            progress("Удаление объекта",null);
+            progress("Перемещение в корзину",null);
             CheckNotLink(source);
-            if(directory){if(Directory.EnumerateFileSystemEntries(source).Any())throw new InvalidDataException("Удалять можно только пустые папки.");Directory.Delete(source,false);}
-            else File.Delete(source);
+            if(directory&&Directory.EnumerateFileSystemEntries(source).Any())throw new InvalidDataException("Удалять можно только пустые папки.");
+            TrashSource(cfg,req.Path,source,directory,ct);
             return true;
         }
         var dest=MutableParts(req.Destination);
@@ -85,7 +186,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         }
         return true;
     }
-    public Task<bool> Modify(string club,FileAction req,CancellationToken ct,Action<string,int?> progress)=>With(club,cfg=>ApplyFileAction(cfg,req,ct,progress),ct);
+    public Task<bool> Modify(string club,FileAction req,CancellationToken ct,Action<string,int?> progress)=>FileWrite(()=>With(club,cfg=>ApplyFileAction(cfg,req,ct,progress),ct),ct);
     static string ClubName(string? club) { if(string.IsNullOrWhiteSpace(club)||club.Trim().Length>80||club.Any(char.IsControl))throw new InvalidDataException("Укажите название клуба (1–80 символов).");return club.Trim(); }
     string ConfigPath(string club)=>Path.Combine(Dir,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ClubName(club).ToUpperInvariant())))+".json");
     // Only expose fixed messages and numeric Win32 codes, never exception details or credentials.
@@ -99,7 +200,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     static int SmbCode(Exception error)=>error is Win32Exception native?native.NativeErrorCode:
         (error.HResult & unchecked((int)0xffff0000))==unchecked((int)0x80070000)?error.HResult & 0xffff:0;
     static void WindowsOnly(){if(!OperatingSystem.IsWindows())throw new InvalidDataException("SMB через учётные данные поддерживается сервером F5 на Windows.");}
-    static string Segment(string s){if(s.Length is <1 or >255||s is "." or ".."||s.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase)||s.EndsWith('.')||s.EndsWith(' ')||s.Any(c=>char.IsControl(c)||"<>:\"/\\|?*".Contains(c))||Regex.IsMatch(s,@"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\z)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))throw new InvalidDataException("Недопустимое имя файла или папки.");return s;}
+    static string Segment(string s){if(s.Length is <1 or >255||s is "." or ".."||s.Equals(TrashName,StringComparison.OrdinalIgnoreCase)||s.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase)||s.EndsWith('.')||s.EndsWith(' ')||s.Any(c=>char.IsControl(c)||"<>:\"/\\|?*".Contains(c))||Regex.IsMatch(s,@"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\z)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))throw new InvalidDataException("Недопустимое имя файла или папки.");return s;}
     static string Root(string? value){if(value==null||!value.StartsWith(@"\\")||value.Length>260)throw new InvalidDataException(@"Укажите UNC-путь: \\server\share.");var parts=value.TrimEnd('\\')[2..].Split('\\');if(parts.Length!=2||!Regex.IsMatch(parts[0],@"\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z")||parts[0].EndsWith('.')||parts[0].Contains("..")||parts[1].EndsWith('$'))throw new InvalidDataException("Разрешён только корень именованного SMB-ресурса (без административных ресурсов).");return @"\\"+parts[0]+"\\"+Segment(parts[1]);}
     static string[] Parts(string? relative){if(string.IsNullOrEmpty(relative))return [];if(relative.Length>1000)throw new InvalidDataException("Слишком длинный путь.");var parts=relative.Split('/');if(parts.Length>20)throw new InvalidDataException("Слишком глубокий путь.");return parts.Select(Segment).ToArray();}
     static void CheckNotLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Переход по ссылкам и точкам повторной обработки запрещён.");}
@@ -235,7 +336,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         return true;
     },ct);
     public async Task Forget(string club,CancellationToken ct){await configWrites.WaitAsync(ct);try{lock(gate){File.Delete(ConfigPath(club));}}finally{configWrites.Release();}}
-    public Task<Folder> Browse(string club,string? relative,CancellationToken ct)=>With(club,cfg=>{var p=Resolve(cfg,relative);var rows=new List<Entry>();bool truncated=false;foreach(var entry in new DirectoryInfo(p).EnumerateFileSystemInfos()){ct.ThrowIfCancellationRequested();if((entry.Attributes&FileAttributes.ReparsePoint)!=0||entry.Name.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase))continue;if(rows.Count==MaxEntries){truncated=true;break;}rows.Add(new(entry.Name,entry is DirectoryInfo,entry is FileInfo f?f.Length:null,entry.LastWriteTimeUtc));}return Task.FromResult(new Folder(relative??"",rows.OrderByDescending(x=>x.Directory).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray(),truncated));},ct);
+    public Task<Folder> Browse(string club,string? relative,CancellationToken ct)=>With(club,cfg=>{var p=Resolve(cfg,relative);var rows=new List<Entry>();bool truncated=false;foreach(var entry in new DirectoryInfo(p).EnumerateFileSystemInfos()){ct.ThrowIfCancellationRequested();if((entry.Attributes&FileAttributes.ReparsePoint)!=0||entry.Name.Equals(TrashName,StringComparison.OrdinalIgnoreCase)||entry.Name.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase))continue;if(rows.Count==MaxEntries){truncated=true;break;}rows.Add(new(entry.Name,entry is DirectoryInfo,entry is FileInfo f?f.Length:null,entry.LastWriteTimeUtc));}return Task.FromResult(new Folder(relative??"",rows.OrderByDescending(x=>x.Directory).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray(),truncated));},ct);
     public Task<bool> Mkdir(string club,CreateFolder req,CancellationToken ct)=>With(club,cfg=>{var p=Path.Combine(Resolve(cfg,req.Path),Segment(req.Name));if(File.Exists(p)||Directory.Exists(p))throw new InvalidDataException("Объект с таким именем уже существует.");Directory.CreateDirectory(p);return Task.FromResult(true);},ct);
     public Task<bool> Upload(string club,string? relative,string name,HttpRequest request,CancellationToken ct,Action<string,int?> progress)=>With(club,async cfg=>{if(request.ContentLength is not long length||length<0||length>MaxUpload)throw new InvalidDataException("Нужен известный размер файла, не более 2 ГиБ.");var folder=Resolve(cfg,relative);var target=Path.Combine(folder,Segment(name));if(File.Exists(target)||Directory.Exists(target))throw new InvalidDataException("Файл уже существует. Перезапись запрещена.");var temp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");try{await using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,true)){await Copy(request.Body,file,length,progress,ct);if(file.Length!=length)throw new InvalidDataException("Неполная загрузка.");await file.FlushAsync(ct);}File.Move(temp,target,false);return true;}finally{try{File.Delete(temp);}catch{}}},ct);
     public Task<bool> Download(string club,string relative,HttpContext ctx,Action<string,int?> progress)=>With(club,async cfg=>{var p=Resolve(cfg,relative);await using var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);if(f.Length>MaxBrowserDownload)throw new InvalidDataException("Лимит скачивания через браузер: 512 МиБ. Для больших файлов используйте SMB-клиент.");ctx.Response.ContentType="application/octet-stream";ctx.Response.ContentLength=f.Length;ctx.Response.Headers.ContentDisposition="attachment; filename*=UTF-8''"+Uri.EscapeDataString(Path.GetFileName(p));await Copy(f,ctx.Response.Body,f.Length,progress,ctx.RequestAborted);return true;},ctx.RequestAborted);
@@ -262,6 +363,8 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         admin.MapPost("/storage",(Config req,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{await storage.Save(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted,progress);return Results.NoContent();})));
         admin.MapDelete("/storage",(string club,HttpContext ctx)=>Safe(async()=>{await storage.Forget(store.RequireClub(club),ctx.RequestAborted);return Results.NoContent();}));
         admin.MapGet("/storage/files",(string club,string? path,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-browse",async progress=>{progress("Чтение каталога",null);return Results.Ok(await storage.Browse(store.RequireClub(club),path,ctx.RequestAborted));})));
+        admin.MapGet("/storage/trash",(string club,HttpContext ctx)=>Safe(async()=>Results.Ok(await storage.Trash(store.RequireClub(club),ctx.RequestAborted))));
+        admin.MapPost("/storage/trash-action",(string club,TrashAction req,HttpContext ctx)=>!AdminSessions.SameOrigin(ctx)?Task.FromResult(Results.Unauthorized()):Safe(()=>Track(ctx,"storage-trash-action",async progress=>{progress("Изменение корзины",null);await storage.ChangeTrash(store.RequireClub(club),req,ctx.RequestAborted);return Results.NoContent();})));
         admin.MapPost("/storage/file-action",(string club,FileAction req,HttpContext ctx)=>!AdminSessions.SameOrigin(ctx)?Task.FromResult(Results.Unauthorized()):Safe(()=>Track(ctx,"storage-file-action",async progress=>{await storage.Modify(store.RequireClub(club),req,ctx.RequestAborted,progress);return Results.NoContent();})));
         admin.MapPost("/storage/folder",(string club,CreateFolder req,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-mkdir",async progress=>{progress("Создание каталога",null);await storage.Mkdir(store.RequireClub(club),req,ctx.RequestAborted);return Results.NoContent();})));
         admin.MapPost("/storage/upload",(string club,string? path,string name,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-upload",async progress=>{var limit=ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();if(limit is {IsReadOnly:false})limit.MaxRequestBodySize=MaxUpload;await storage.Upload(store.RequireClub(club),path,name,ctx.Request,ctx.RequestAborted,progress);return Results.NoContent();})));

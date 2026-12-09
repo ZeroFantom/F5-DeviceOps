@@ -63,6 +63,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/deployment/remote':{'ready':False,'version':'1.1.0','sshReady':False,'sshTrusted':[]},
                 'admin/storage/defaults':{'root':nasroot,'user':'fixture','serverPasswordAvailable':True},
                 'admin/storage/discovery':{'address':'192.168.9.252','candidates':[]},
+                'admin/storage/trash':{'entries':[{'id':'c'*32,'path':'deleted.txt','directory':False,'bytes':12,'deletedAt':now}],'truncated':False,'skipped':0},
                 'admin/storage/files':{'path':'','entries':[{'name':'example.txt','directory':False,'bytes':12,'modified':now}],'truncated':False},
                 'admin/assets':{'packages':0,'bytes':0,'quota':1073741824,'ttlHours':24,'scenarios':0,'nasWrites':0,'nasRestores':0,'nasFailures':0},
                 'admin/scenarios':[],
@@ -114,6 +115,10 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
                 if path == 'admin/telegram/bot-fixture/diagnose' and method == 'POST':
                     return route.fulfill(json={'at':now,'steps':[{'key':'getMe','state':'ok','detail':'Токен действителен'},{'key':'webhook','state':'error','detail':'Активен webhook'}]})
+                if path == 'admin/storage/trash-action' and method == 'POST':
+                    assert route.request.post_data_json=={'id':'c'*32,'action':'restore','confirmed':True}
+                    fixtures['admin/storage/trash']['entries']=[]
+                    return route.fulfill(status=204)
                 if path == 'admin/storage/file-action' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload=={'path':'example.txt','action':'rename','destination':'renamed.txt','expectedModified':now,'directory':False,'confirmed':True},payload
@@ -210,6 +215,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_label('Новое имя',exact=True).fill('renamed.txt')
             page.get_by_role('button',name='Переименовать',exact=True).click()
             page.get_by_role('button',name='Удалить renamed.txt',exact=True).wait_for()
+            page.get_by_role('button',name='Корзина',exact=True).click()
+            page.get_by_role('button',name='Восстановить deleted.txt',exact=True).click()
+            page.get_by_text('Корзина пуста.',exact=True).wait_for()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
             # Visit all authenticated routes without requiring real hardware.
