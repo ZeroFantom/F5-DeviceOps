@@ -53,7 +53,39 @@ sealed partial class Updater {
             Save(marker,new{version=previous,utc=now});if(!HealthMarker(previous,now,marker)||HealthMarker(target,now,marker))throw new Exception("Health marker version");
             Save(marker,new{version=previous,utc=now.AddMinutes(2)});if(HealthMarker(previous,now,marker))throw new Exception("Future health marker accepted");
             Save(marker,new{version=previous});if(HealthMarker(previous,now,marker))throw new Exception("Incomplete health marker accepted");
-            Console.WriteLine("PASS: interrupted component swaps, durable restore phase, legacy transaction, health marker and fail-closed backup preflight");
+            File.WriteAllText(marker,new string('x',8193));if(HealthMarker(previous,now,marker))throw new Exception("Oversized health marker accepted");
+            var metadata=Path.Combine(root,"target.json");
+            Atomic(metadata,"{\"version\":\"1.1.0\",\"state\":\"queued\",\"busy\":false}");
+            if(Package.ReadTarget(metadata)!=new Target(target,"queued",false))throw new Exception("Valid target rejected");
+            foreach(var bad in new[]{
+                "{\"version\":\"1.1.0\",\"state\":\"queued\"}",
+                "{\"version\":\"1.1.0\",\"state\":\"completed\",\"busy\":false}",
+                "{\"version\":\"1.1.0\",\"state\":\"queued\",\"busy\":false,\"Busy\":true}",
+                "{\"version\":\"1.1.0\",\"state\":\"queued\",\"busy\":\"false\"}",
+                new string('x',8193)
+            }){
+                Atomic(metadata,bad);bool invalid=false;
+                try{Package.ReadTarget(metadata);}catch(Exception e) when(e is InvalidDataException or JsonException){invalid=true;}
+                if(!invalid)throw new Exception("Invalid target accepted");
+            }
+            Save(metadata,new Report(target,"completed","fixture"));
+            if(Package.ReadTerminalReport(metadata).State!="completed")throw new Exception("Valid pending report rejected");
+            Save(metadata,new Report(target,"applying","fixture"));
+            rejected=false;try{Package.ReadTerminalReport(metadata);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Nonterminal pending report accepted");
+            Atomic(metadata,new string('x',65537));
+            rejected=false;try{Package.Read<Report>(metadata);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Oversized metadata accepted");
+            var destination=Path.Combine(root,"atomic-marker");Atomic(destination,"old");
+            var unrelated=destination+".tmp";File.WriteAllText(unrelated,"unrelated");
+            Atomic(destination,"new");
+            if(File.ReadAllText(destination)!="new"||File.ReadAllText(unrelated)!="unrelated")
+                throw new Exception("Atomic marker reused another temporary file");
+            var blocked=Path.Combine(root,"blocked-marker");Directory.CreateDirectory(blocked);
+            rejected=false;try{Atomic(blocked,"new");}catch(Exception e) when(e is IOException or UnauthorizedAccessException){rejected=true;}
+            if(!rejected||!Directory.Exists(blocked)||Directory.GetFiles(root,"blocked-marker.*.tmp").Length!=0)
+                throw new Exception("Atomic marker failure or cleanup regression");
+            Console.WriteLine("PASS: interrupted swaps, durable rollback, bounded metadata, strict target and marker writes");
         }finally{DeleteTree(root);}
     }
 }

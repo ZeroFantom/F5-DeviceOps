@@ -39,8 +39,8 @@ sealed partial class Updater {
     }
     static void AgentAcl(){var acl=new DirectorySecurity();acl.SetAccessRuleProtection(true,false);foreach(var (sid,rights) in new[]{("S-1-5-18",FileSystemRights.FullControl),("S-1-5-32-544",FileSystemRights.FullControl),("S-1-5-32-545",FileSystemRights.ReadAndExecute)})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),rights,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(Agent).SetAccessControl(acl);}
     static bool HealthMarker(string version,DateTimeOffset now,string path){
-        try{using var doc=JsonDocument.Parse(File.ReadAllText(path));var h=doc.RootElement;return h.GetProperty("version").GetString()==version&&h.GetProperty("utc").GetDateTimeOffset() is var utc&&utc<=now.AddSeconds(5)&&utc>=now.AddSeconds(-45);}
-        catch(Exception e) when(e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or UnauthorizedAccessException){return false;}
+        try{using var doc=JsonDocument.Parse(Package.ReadText(path,8192));var h=doc.RootElement;return h.GetProperty("version").GetString()==version&&h.GetProperty("utc").GetDateTimeOffset() is var utc&&utc<=now.AddSeconds(5)&&utc>=now.AddSeconds(-45);}
+        catch(Exception e) when(e is IOException or InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or UnauthorizedAccessException){return false;}
     }
     static async Task<bool> Health(string version){for(int i=0;i<30;i++){await Task.Delay(2000);using var sc=new ServiceController("F5DeviceOpsService");try{if(sc.Status==ServiceControllerStatus.Running&&HealthMarker(version,DateTimeOffset.UtcNow,Path.Combine(Root,"service-health.json")))return true;}catch(InvalidOperationException){}}return false;}
 }

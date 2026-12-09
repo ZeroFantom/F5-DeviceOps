@@ -69,7 +69,7 @@ sealed partial class Updater {
             throw new InvalidDataException("Invalid original component fingerprints");
     }
     static void VerifyRestored(Transaction t){
-        ValidateTransaction(t);if(File.ReadAllText(Current).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
+        ValidateTransaction(t);if(Package.ReadText(Current,256).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
         foreach(var p in Parts){CheckTree(p.Live);Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
     }
     static void RestoreLocal(Transaction t){

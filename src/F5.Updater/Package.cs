@@ -17,7 +17,36 @@ static class Package {
     internal static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     internal const long MaxArchive=1073741824, MaxExpanded=3221225472;
     internal static bool ValidVersion(string? value)=>ReleaseVersion.UpdateCompatible(value);
-    internal static T Read<T>(string p)=>JsonSerializer.Deserialize<T>(File.ReadAllText(p),Json)??throw new InvalidDataException("Invalid JSON");
+    /// <summary>Читает ограниченный локальный текстовый маркер без перехода по ссылке.</summary>
+    internal static string ReadText(string path,int maxBytes=65536){
+        if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked metadata file");
+        using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if(input.Length<1||input.Length>maxBytes)throw new InvalidDataException("Metadata size outside limit");
+        using var reader=new StreamReader(input,System.Text.Encoding.UTF8,true);
+        return reader.ReadToEnd();
+    }
+    internal static T Read<T>(string p)=>JsonSerializer.Deserialize<T>(ReadText(p),Json)??throw new InvalidDataException("Invalid JSON");
+    /// <summary>Проверяет обязательные поля назначения до каких-либо изменений компонентов.</summary>
+    internal static Target ReadTarget(string path){
+        using var doc=JsonDocument.Parse(ReadText(path,8192));
+        var root=doc.RootElement;
+        if(root.ValueKind!=JsonValueKind.Object||
+            root.EnumerateObject().GroupBy(p=>p.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()!=1)||
+            !root.TryGetProperty("version",out var version)||version.ValueKind!=JsonValueKind.String||
+            !ValidVersion(version.GetString())||
+            !root.TryGetProperty("state",out var state)||state.ValueKind!=JsonValueKind.String||
+            state.GetString() is not ("queued" or "waiting" or "downloading" or "applying")||
+            !root.TryGetProperty("busy",out var busy)||busy.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidDataException("Invalid rollout target");
+        return new(version.GetString()!,state.GetString()!,busy.GetBoolean());
+    }
+    /// <summary>Проверяет сохранённый терминальный отчёт перед его повторной отправкой.</summary>
+    internal static Report ReadTerminalReport(string path){
+        var report=Read<Report>(path);
+        if(!ValidVersion(report.Version)||report.State is not ("completed" or "failed" or "rolled-back")||
+            report.Detail==null||report.Detail.Length>1000)throw new InvalidDataException("Invalid pending update report");
+        return report;
+    }
     /// <summary>Проверяет RSA-подпись и соответствие манифеста запрошенной версии и архитектуре.</summary>
     /// <param name="manifest">Исходные байты подписанного манифеста.</param>
     /// <param name="sig">Отдельная RSA-подпись.</param>
