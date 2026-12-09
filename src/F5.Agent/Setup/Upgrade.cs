@@ -105,7 +105,7 @@ sealed partial class SetupForm {
             await Task.Run(()=>{foreach(var part in parts)DirectorySwap.Apply(part.Live,Path.Combine(stage,part.Name),Path.Combine(backup,part.Name));if(p.LegacyAutomation)Directory.Move(Path.Combine(Root,"automation-bin"),Path.Combine(backup,"automation-bin"));Protect(Agent,true);if(hasUpdater)WriteVersion(p.Target);});
             File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;
             Stage(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
-            Stage(5,"6/6. Завершение перехода…");SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");Say("Готово. Резервные бинарники: "+backup+". Запустите агент в обычном сеансе; Worker настройте заново при необходимости.");
+            Stage(5,"6/6. Завершение перехода…");SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");TryStartManagedAgent();Say("Готово. Резервные бинарники: "+backup+". Запустите агент в обычном сеансе; Worker настройте заново при необходимости.");
         }catch(Exception e){ComponentEventSpool.Add(Root,"updater","migration-review");Say("Переход не подтверждён: "+e.GetType().Name+". Журнал сохранён. Выполните «Восстановить прерванную миграцию» после проверки, что нет активных задач.");throw;}finally{gate?.Dispose();}
     }
     static void WriteVersion(string value)=>WriteMigrationFile(UpdaterVersion,stream=>stream.Write(System.Text.Encoding.UTF8.GetBytes(value)));

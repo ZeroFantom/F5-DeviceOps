@@ -50,6 +50,8 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/station-groups':{'revision':0,'groups':[]},
                 'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/guest-support/'+pcid:{'enabled':False,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
+                'admin/guest-support/'+pcid+'/ai-profile':{'state':{'profile':{'key':'standard','model':'fixture','context':4096,'input':2048,'output':512},'automatic':True,'autoDownload':False},'recommendation':{'profile':None,'reason':'Нет свежих данных','samples':0},'runtime':None,'history':[]},
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
                 'admin/website-rules':{'revision':0,'categories':[]},
                 'admin/website-rules/status':[],
@@ -103,6 +105,10 @@ with tempfile.TemporaryDirectory() as temp:
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
+                if path == 'admin/guest-support/config' and method == 'POST':
+                    assert route.request.post_data_json == {'agentIds':[pcid],'enabled':True,'confirmed':True}
+                    fixtures['admin/guest-support/'+pcid]['enabled']=True
+                    return route.fulfill(status=204)
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
                     assert route.request.post_data_json == {'confirm':True}
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
@@ -158,6 +164,25 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
+            page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            page.get_by_role('heading',name='История измерений').wait_for()
+            page.get_by_role('heading',name='Температуры · °C').wait_for()
+            page.get_by_role('button',name='Функции и AI',exact=True).click()
+            ai_switch=page.get_by_role('switch',name='AI-чат и виджет',exact=True)
+            ai_switch.wait_for()
+            assert ai_switch.get_attribute('aria-checked')=='false'
+            ai_switch.click()
+            page.get_by_role('switch',name='AI-чат и виджет',checked=True).wait_for()
+            page.get_by_role('button',name='История команд',exact=True).click()
+            page.get_by_text('История команд пока пуста.').wait_for()
+            page.get_by_role('button',name='Закрыть',exact=True).click()
+            fixtures['admin/agents']=[station]+[{**station,'id':f'{n:032x}','name':f'LAB-{n:02d}','online':False,'serviceOnline':True} for n in range(2,14)]
+            page.get_by_role('button',name='Обновить',exact=True).first.click()
+            pager=page.get_by_role('group',name='Страницы парка ПК')
+            pager.get_by_text('1–12 из 13',exact=True).wait_for()
+            pager.get_by_role('button',name='Следующая страница').click()
+            page.get_by_role('button',name=re.compile('^LAB-13')).wait_for()
+            fixtures['admin/agents']=[station]
             page.screenshot(path=str(root/'react-preview.png'),full_page=True)
             page.get_by_role('link',name='Центр операций').click()
             page.get_by_text('Завершено',exact=True).last.wait_for()

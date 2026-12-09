@@ -9,7 +9,7 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
  const [result,setResult]=useState<{path:string;data:T}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[epoch,setEpoch]=useState(0);
  useEffect(()=>{
   if(!path){setResult(null);setLoading(false);setError('');return;}
-  const controller=new AbortController();let pending=false,dirty=false,last=0;let delayed:number|undefined;setResult(null);setLoading(true);setError('');
+  const controller=new AbortController();let pending=false,dirty=false,last=0;let delayed:number|undefined;setResult(old=>old?.path===path?old:null);setLoading(true);setError('');
   async function load(){if(pending||controller.signal.aborted)return;pending=true;last=Date.now();
    try{const data=await readAdmin<T>(path!,session,controller.signal);if(!controller.signal.aborted){setResult({path:path!,data});setError('');}}
    catch(e){if(!controller.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}}
@@ -29,7 +29,7 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
 }
 export function StationSelect({stations,value,onChange,all=false,disabled=false}:{stations:Station[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean}){
  return <label className="station-select">Рабочая станция<select value={value} onChange={e=>onChange(e.target.value)} disabled={disabled}>
- <option value="">{all?'Весь клуб':'Выберите ПК'}</option>{stations.map(s=><option key={s.id} value={s.id}>{s.name}{s.online?'':' · офлайн'}</option>)}</select></label>;
+ <option value="">{all?'Весь клуб':'Выберите ПК'}</option>{stations.map(s=><option key={s.id} value={s.id}>{s.name}{s.online?'':s.serviceOnline?' · только служба':' · офлайн'}</option>)}</select></label>;
 }
 export const number=(n:number|null|undefined,suffix='')=>n==null||!Number.isFinite(n)?'—':n.toLocaleString('ru-RU',{maximumFractionDigits:1})+suffix;
 export const date=(v:string|null|undefined)=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString('ru-RU'):'—';
