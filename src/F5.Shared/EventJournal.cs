@@ -11,7 +11,7 @@ public static class EventCodes {
 public sealed class EventJournal(string folder,Action<string>? diagnostic=null) {
     readonly object gate=new(); readonly SemaphoreSlim sending=new(1); readonly Dictionary<string,DateTimeOffset> last=new();
     readonly Dictionary<string,DateTimeOffset> lastDiagnostic=new();
-    string? identity; string? path; List<ClientEvent> queue=[]; DateTimeOffset next;
+    string? identity; string? path; List<ClientEvent> queue=[]; DateTimeOffset next; long generation;
 
     // Journal failures enqueue a diagnostic in memory only. Never call Save from this path.
     void Report(string code){
@@ -28,18 +28,19 @@ public sealed class EventJournal(string folder,Action<string>? diagnostic=null) 
         if(queue.Count>=512){queue.RemoveRange(0,2);queue.Add(new(Guid.NewGuid().ToString("N"),now,"events-dropped"));}
         queue.Add(new(Guid.NewGuid().ToString("N"),now,code,job));
     }
-    static bool Valid(ClientEvent? e,DateTimeOffset now)=>e!=null&&Guid.TryParseExact(e.Id,"N",out _)&&EventCodes.Valid(e.Code)&&(e.JobId==null||Guid.TryParseExact(e.JobId,"N",out _))&&e.At<=now.AddMinutes(10);
+    static bool Valid(ClientEvent? e,DateTimeOffset now)=>e!=null&&Guid.TryParseExact(e.Id,"N",out _)&&EventCodes.Valid(e.Code)&&(e.JobId==null||Guid.TryParseExact(e.JobId,"N",out _))&&e.At!=default&&e.At<=now.AddMinutes(10);
 
     /// <summary>Привязывает журнал к станции, проверяя сохранённые события до отправки.</summary>
     public void Bind(string id){
         lock(gate){
             if(identity==id||!Guid.TryParseExact(id,"N",out _))return;
-            identity=id;path=Path.Combine(folder,"events-"+id+".json");queue=[];last.Clear();lastDiagnostic.Clear();next=default;
+            generation++;identity=id;path=Path.Combine(folder,"events-"+id+".json");queue=[];last.Clear();lastDiagnostic.Clear();next=default;
             try{
                 if(File.Exists(path)){
                     // Bound input even if a local file has been damaged or replaced.
-                    if(new FileInfo(path).Length>2*1024*1024)throw new InvalidDataException("Event journal exceeds limit");
-                    var restored=JsonSerializer.Deserialize<List<ClientEvent?>>(File.ReadAllText(path))??throw new InvalidDataException("Null event journal");
+                    using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                    if(input.Length is <1 or >2*1024*1024)throw new InvalidDataException("Invalid event journal size");
+                    var restored=JsonSerializer.Deserialize<List<ClientEvent?>>(input)??throw new InvalidDataException("Null event journal");
                     var now=DateTimeOffset.UtcNow;
                     queue=restored.Where(e=>Valid(e,now)).Select(e=>e!).DistinctBy(e=>e.Id).TakeLast(512).ToList();
                     if(queue.Count!=restored.Count)Report("JOURNAL_INVALID_RECORDS");
@@ -64,17 +65,26 @@ public sealed class EventJournal(string folder,Action<string>? diagnostic=null) 
     /// <summary>Добавляет разрешённое событие, ограничивая очередь и частоту одинаковых записей.</summary>
     public void Add(string code,string? job=null){lock(gate)AddLocked(code,job);}
 
-    /// <summary>Отправляет до 64 событий и удаляет их только после подтверждения сервера.</summary>
+    // Persist delivery diagnostics on the same binding only; Save reports its own failure without recursion.
+    void DeliveryFailure(long bound,string code){
+        lock(gate){
+            if(bound!=generation)return;
+            Report(code);
+            Save();
+        }
+    }
+
+    /// <summary>Отправляет до 64 событий и удаляет их только после подтверждения сервера для того же поколения привязки.</summary>
     public async Task Flush(Func<EventBatch,Task<HttpResponseMessage>> send){
         if(!await sending.WaitAsync(0))return;
         try{
-            ClientEvent[] items;string? bound;
-            lock(gate){if(queue.Count==0||DateTimeOffset.UtcNow<next)return;next=DateTimeOffset.UtcNow.AddSeconds(30+Random.Shared.Next(0,10));items=queue.Take(64).ToArray();bound=identity;}
+            ClientEvent[] items;long bound;
+            lock(gate){if(queue.Count==0||DateTimeOffset.UtcNow<next)return;next=DateTimeOffset.UtcNow.AddSeconds(30+Random.Shared.Next(0,10));items=queue.Take(64).ToArray();bound=generation;}
             try{
                 using var r=await send(new(items));
-                if(!r.IsSuccessStatusCode){Report("JOURNAL_DELIVERY_REJECTED");return;}
-                lock(gate){if(bound!=identity)return;var ids=items.Select(x=>x.Id).ToHashSet();queue.RemoveAll(x=>ids.Contains(x.Id));Save();}
-            }catch{Report("JOURNAL_DELIVERY_FAILED");}
+                if(!r.IsSuccessStatusCode){DeliveryFailure(bound,"JOURNAL_DELIVERY_REJECTED");return;}
+                lock(gate){if(bound!=generation)return;var ids=items.Select(x=>x.Id).ToHashSet();queue.RemoveAll(x=>ids.Contains(x.Id));Save();}
+            }catch{DeliveryFailure(bound,"JOURNAL_DELIVERY_FAILED");}
         }finally{sending.Release();}
     }
 
@@ -89,10 +99,31 @@ public sealed class EventJournal(string folder,Action<string>? diagnostic=null) 
             ClientEvent[]? first=null;
             await journal.Flush(batch=>{first=batch.Events;return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));});
             if(first==null||first.Length!=3||first.Count(x=>x.Id==e.Id)!=1||!diagnostics.Contains("JOURNAL_INVALID_RECORDS")||!diagnostics.Contains("JOURNAL_DELIVERY_REJECTED"))throw new InvalidOperationException("Journal recovery failed");
+            var saved=JsonSerializer.Deserialize<ClientEvent[]>(File.ReadAllText(Path.Combine(root,"events-"+id+".json")));
+            if(saved==null||!saved.Any(x=>x.Code=="journal-delivery-rejected"))throw new InvalidOperationException("Delivery diagnostic not durable");
             journal.next=default;await journal.Flush(batch=>{if(!batch.Events.Take(first.Length).SequenceEqual(first)||!batch.Events.Any(x=>x.Code=="journal-delivery-rejected"))throw new InvalidOperationException("Journal event IDs or failure diagnostic missing");return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));});
             if(journal.queue.Count!=0)throw new InvalidOperationException("Confirmed journal events not removed");
             var corrupt=Guid.NewGuid().ToString("N");File.WriteAllText(Path.Combine(root,"events-"+corrupt+".json"),"{");journal.Bind(corrupt);
             if(journal.queue.Count!=2||!journal.queue.Any(x=>x.Code=="journal-read-failed")||!diagnostics.Contains("JOURNAL_READ_FAILED"))throw new InvalidOperationException("Invalid JSON recovery failed");
+            // An in-flight response from an earlier binding must not modify the new queue, even A -> B -> A.
+            var pending=new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var prior=journal.Flush(_=>pending.Task);
+            var other=Guid.NewGuid().ToString("N");journal.Bind(other);journal.Bind(corrupt);
+            var before=journal.queue.ToArray();var diagnosticCount=diagnostics.Count;
+            pending.SetResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+            await prior;
+            if(!journal.queue.SequenceEqual(before)||diagnostics.Count!=diagnosticCount)
+                throw new InvalidOperationException("Stale delivery failure contaminated new binding");
+            var accepted=new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            journal.next=default;var oldSuccess=journal.Flush(_=>accepted.Task);
+            journal.Bind(other);journal.Bind(corrupt);before=journal.queue.ToArray();
+            accepted.SetResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));await oldSuccess;
+            if(!journal.queue.SequenceEqual(before))throw new InvalidOperationException("Stale acknowledgement deleted events from new binding");
+            journal.next=default;await journal.Flush(_=>Task.FromException<HttpResponseMessage>(new IOException("fixture")));
+            if(!journal.queue.Any(x=>x.Code=="journal-delivery-failed"))throw new InvalidOperationException("Transport failure lost");
+            var invalidTime=Guid.NewGuid().ToString("N");File.WriteAllText(Path.Combine(root,"events-"+invalidTime+".json"),JsonSerializer.Serialize(new[]{new ClientEvent(Guid.NewGuid().ToString("N"),default,"connected")}));
+            journal.Bind(invalidTime);
+            if(journal.queue.Any(x=>x.Code=="connected")||!journal.queue.Any(x=>x.Code=="journal-invalid-records"))throw new InvalidOperationException("Invalid event timestamp accepted");
             var blocked=Path.Combine(root,"blocked");File.WriteAllText(blocked,"file");
             var unavailable=new EventJournal(blocked);unavailable.Bind(id);
             if(unavailable.queue.Count!=2||!unavailable.queue.Any(x=>x.Code=="journal-write-failed"))throw new InvalidOperationException("Journal failure recursed or was hidden");
