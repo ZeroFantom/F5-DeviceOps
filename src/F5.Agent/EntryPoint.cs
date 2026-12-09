@@ -21,6 +21,7 @@ internal static class EntryPoint {
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
         if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();return 0;}
+        if(args is ["--guest-ai-audit-fixtures"]){GuestAiAudit.Export(Console.Out);return 0;}
         if(args is ["--guest-profile-self-test"]){
             try{
                 if(GuestExperience.ActivityVisible(false,true,false,false,false,false)||!GuestExperience.ActivityVisible(false,true,true,false,false,false)||!GuestExperience.ActivityVisible(false,false,false,false,false,true)||GuestExperience.ActivityVisible(true,true,true,true,true,true)||GuestExperience.ActivityVisible(false,false,true,false,false,false))throw new InvalidOperationException("Activity notice lifecycle failed");

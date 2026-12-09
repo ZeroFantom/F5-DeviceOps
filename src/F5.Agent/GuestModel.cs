@@ -248,10 +248,23 @@ internal sealed class GuestModel {
             return GuestPrompt.CleanAnswer(answer);
         }finally{gate.Release();}
     }
-    static string[] Find(string question,GuestKnowledge knowledge){
+    internal static string[] Find(string question,GuestKnowledge knowledge,DateTimeOffset? at=null){
         static string[] Words(string text)=>Regex.Matches(text.ToLowerInvariant(),@"[\p{L}\p{N}]{4,}").Select(m=>m.Value[..Math.Min(5,m.Length)]).Distinct().Where(x=>x is not ("можно" or "какие" or "какой" or "чтобы" or "почему")).ToArray();
         var tokens=Words(question);
-        var chunks=knowledge.Sources.Where(s=>GuestSources.Known(s.Url)&&DateTimeOffset.UtcNow-s.Fetched<TimeSpan.FromHours(48)).SelectMany(s=>s.Text.Split('\n').Where(x=>x.Length>=20).Select(x=>new{source=s.Url,text=x[..Math.Min(650,x.Length)],score=Words(x).Count(w=>tokens.Contains(w))})).Where(x=>x.score>0).OrderByDescending(x=>x.score).Take(20).Select(x=>x.source+"\n"+x.text).ToArray();
+        var now=at??DateTimeOffset.UtcNow;
+        if(tokens.Length==0)return [];
+        static string Clip(string line){
+            var n=Math.Min(650,line.Length);
+            if(n<line.Length&&char.IsHighSurrogate(line[n-1]))n--;
+            return line[..n];
+        }
+        var chunks=(knowledge.Sources??[]).Where(s=>s!=null&&GuestSources.Known(s.Url)&&
+                s.Text is {Length: >0 and <=65000}&&s.Fetched<=now&&now-s.Fetched<TimeSpan.FromHours(48))
+            .GroupBy(s=>s.Url,StringComparer.Ordinal).Select(g=>g.OrderByDescending(s=>s.Fetched).First())
+            .SelectMany(s=>s.Text.Split('\n').Select(x=>x.Trim()).Where(x=>x.Length>=20)
+                .Select(x=>Clip(x)).Distinct(StringComparer.Ordinal)
+                .Select(x=>new{source=s.Url,text=x,score=Words(x).Count(w=>tokens.Contains(w))}))
+            .Where(x=>x.score>0).OrderByDescending(x=>x.score).Take(20).Select(x=>x.source+"\n"+x.text).ToArray();
         return chunks;
     }
 }
