@@ -40,6 +40,10 @@ internal sealed partial class LocalWindow : Window {
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(10)};
     readonly UsageCollector usageCollector=new();
     readonly TextBlock status=Label("Ожидание подключения",12,Muted), stage=Label("Готов к работе",13,Ink), detail=Label("Нет активных заданий",14,Muted), inventory=Label("Устройства ещё не проверены",14,Ink);
+    readonly TextBlock overviewConnection=Label("Ожидание",18,Muted),overviewEndpoint=Label("Сервер ещё не определён",12,Muted),
+        overviewLastSeen=Label("Последний обмен: —",12,Muted),overviewDevices=Label("—",22,Ink),
+        overviewDeviceNote=Label("Ожидание инвентаризации",12,Muted),overviewActivity=Label("Готов к работе",18,Ink);
+    DateTimeOffset? lastHeartbeatSuccess;
     readonly ProgressBar progress=new(){Minimum=0,Maximum=100,Height=5,IsVisible=false};
     readonly StackPanel nav=new(){Spacing=5}, page=new(){Spacing=16};
     readonly Dictionary<string,Control> pages=new();
@@ -99,7 +103,21 @@ internal sealed partial class LocalWindow : Window {
         var pinCard=new Border{Width=420,MaxWidth=420,Margin=new Thickness(20),Padding=new Thickness(26),BorderThickness=new Thickness(1),BorderBrush=Line,CornerRadius=new CornerRadius(20),Background=Surface,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Child=pinPanel};
         pinOverlay=new Border{Background=new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),GradientStops=new GradientStops{new GradientStop(Color.Parse("#201A37"),0),new GradientStop(Color.Parse("#0B0E16"),.6),new GradientStop(Color.Parse("#10212A"),1)}},Child=new ScrollViewer{Content=pinCard,VerticalAlignment=VerticalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center}};
         Grid.SetRow(pinOverlay,1);Grid.SetRowSpan(pinOverlay,2);root.Children.Add(pinOverlay);
-        var overview=New("Обзор");overview.Children.Add(new Border{CornerRadius=new CornerRadius(20),Padding=new Thickness(24),Background=new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),GradientStops=new GradientStops{new GradientStop(Color.Parse("#36244B"),0),new GradientStop(Color.Parse("#251C35"),.62),new GradientStop(Color.Parse("#43262E"),1)}},Child=new StackPanel{Spacing=10,Children={Label("F5  /  YOUR WORKSTATION",12,Violet),Label(Environment.MachineName,37,Ink),Label("Локальная станция • "+ReleaseVersion.Current,15,Muted)}}});overview.Children.Add(detail);overview.Children.Add(Btn("Проверить периферию →",async()=>{Navigate("Периферия");await OpenTests();},true));overview.Children.Add(Btn("На весь экран",()=>{Full();return Task.CompletedTask;}));
+        var overview=New("Обзор");
+        overview.Children.Add(new Border{CornerRadius=new CornerRadius(24),Padding=new Thickness(25),
+            Background=new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),
+                GradientStops=new GradientStops{new GradientStop(Color.Parse("#392D52"),0),new GradientStop(Color.Parse("#252035"),.64),new GradientStop(Color.Parse("#302B39"),1)}},
+            Child=new StackPanel{Spacing=8,Children={Label("F5 DEVICEOPS  /  LOCAL STATION",11,Violet),Label(Environment.MachineName,34,Ink),Label("Рабочая станция  ·  v"+ReleaseVersion.Current,13,Muted)}}});
+        var healthGrid=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*")};
+        healthGrid.Children.Add(OverviewCard("Подключение",overviewConnection,overviewEndpoint,overviewLastSeen));
+        var devicesCard=OverviewCard("Устройства",overviewDevices,overviewDeviceNote);devicesCard.Margin=new Thickness(6,0,0,0);Grid.SetColumn(devicesCard,1);healthGrid.Children.Add(devicesCard);
+        overview.Children.Add(healthGrid);
+        overview.Children.Add(OverviewCard("Текущая операция",overviewActivity,detail));
+        var quick=new WrapPanel{Orientation=Orientation.Horizontal};
+        quick.Children.Add(Btn("Проверить периферию →",async()=>{Navigate("Периферия");await OpenTests();},true));
+        quick.Children.Add(Btn("ПО и игры",()=>{Navigate("ПО и игры");return Task.CompletedTask;}));
+        quick.Children.Add(Btn("На весь экран",()=>{Full();return Task.CompletedTask;}));
+        overview.Children.Add(Label("Быстрые действия",15,Muted));overview.Children.Add(quick);
         var devices=New("Периферия");devices.Children.Add(inventory);devices.Children.Add(deviceList.View);devices.Children.Add(Btn("Обновить список устройств",()=>Local("Инвентаризация",Scan),true));devices.Children.Add(Btn("Открыть все четыре теста",OpenTests,true));
         for(int i=0;i<checks.Length;i++){int index=i;var line=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10};line.Children.Add(Btn(DeviceTests.Names[i],()=>{Open(DeviceTests.Urls[index]);return Task.CompletedTask;}));line.Children.Add(checks[i]);checks[i].SelectionChanged+=(_,_)=>RefreshActivity();devices.Children.Add(line);}
         submit=Btn("Завершить проверку",FinishTests,true);decline=Btn("Отклонить серверное задание",async()=>{if(active?.Kind=="device-test"){testing=false;pending=new("declined","Отклонено локальным оператором");await Tick();}});devices.Children.Add(submit);devices.Children.Add(decline);
@@ -145,6 +163,19 @@ internal sealed partial class LocalWindow : Window {
         Navigate("Обзор");LockAdmin();TryLoadRegistration();
         timer.Tick+=async(_,_)=>{if(!Unlocked&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
         Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(!IsActive&&recoveryDialog?.IsActive!=true&&(adminSession!=null||checkingPin))LockAdmin();});PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible)LockAdmin();};RefreshActivity();
+    }
+    static Border OverviewCard(string title,params Control[] content){
+        var stack=new StackPanel{Spacing=7};stack.Children.Add(Label(title,12,Muted));foreach(var child in content)stack.Children.Add(child);
+        return new Border{Background=Surface,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),Padding=new Thickness(17),Margin=new Thickness(0,0,6,0),Child=stack};
+    }
+    void RefreshOverview(){
+        overviewConnection.Text=connected?"В сети":cfg==null?"Ожидание настройки":"Переподключение";
+        overviewConnection.Foreground=connected?Green:cfg==null?Muted:Violet;
+        overviewEndpoint.Text=cfg!=null&&Uri.TryCreate(cfg.Server,UriKind.Absolute,out var origin)?origin.Authority:"Сервер ещё не определён";
+        overviewLastSeen.Text=lastHeartbeatSuccess is {} t?"Последний обмен: "+t.ToLocalTime().ToString("HH:mm:ss"):"Последний обмен: —";
+        overviewDevices.Text=snapshot?.InventoryError!=null?"—":snapshot?.Devices.Length.ToString()??"—";
+        overviewDeviceNote.Text=snapshot==null?"Ожидание инвентаризации":snapshot.InventoryError!=null?"Проверка не завершена":"Последняя проверка: "+lastScan.ToLocalTime().ToString("HH:mm:ss");
+        overviewActivity.Text=stage.Text??"Готов к работе";
     }
     static TextBlock Label(string text,double size,IBrush brush)=>new(){Text=text,FontSize=size,Foreground=brush,TextWrapping=TextWrapping.Wrap};
     Button Btn(string label,Func<Task> run,bool primary=false,bool guard=true){var b=new Button{Content=label,CornerRadius=new CornerRadius(14),Padding=new Thickness(16,11),Margin=new Thickness(0,0,5,4),Background=primary?Accent:Surface,Foreground=primary?Canvas:Ink,BorderThickness=new Thickness(primary?0:1),BorderBrush=Line};b.Click+=async(_,_)=>{try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}};return b;}
