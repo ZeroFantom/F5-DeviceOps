@@ -40,9 +40,12 @@ Name: "{group}\F5 Server"; Filename: "{app}\F5.Server.exe"; WorkingDir: "{app}"
 Name: "{group}\{cm:OpenSshShortcut}"; Filename: "{app}\F5.Server.exe"; Parameters: "--prepare-openssh-client --interactive"; WorkingDir: "{app}"
 Name: "{group}\Backup server data"; Filename: "{app}\F5.Server.exe"; Parameters: "--backup-data --interactive"; WorkingDir: "{app}"
 Name: "{group}\{cm:UninstallProgram,{#ServerName}}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:ScenarioTrustShortcut}"; Filename: "{app}\F5.Server.exe"; Parameters: "--configure-guest-scenario-trust"; WorkingDir: "{app}"
 [Run]
 Filename: "{app}\F5.Server.exe"; WorkingDir: "{app}"; Description: "F5 Server"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked
 [CustomMessages]
+russian.ScenarioTrustShortcut=Настроить доверие гостевых сценариев
+english.ScenarioTrustShortcut=Configure guest scenario trust
 russian.OpenSshTask=Подготовить штатный Windows OpenSSH Client (для удалённого развёртывания)
 english.OpenSshTask=Prepare Windows OpenSSH Client (for remote deployment)
 russian.OpenSshShortcut=Подготовить OpenSSH Client
