@@ -218,3 +218,7 @@ textarea:focus-visible,input:focus-visible,select:focus-visible{outline:2px soli
 /* Hide the sidebar track, not scrolling; keep keyboard and touch navigation usable. */
 #mainNav::-webkit-scrollbar{display:none;width:0;height:0}
 .multiline-status{white-space:pre-line}
+
+/* Same visual tokens as React and the visual scenario editor. */
+:root{--bg:var(--f5-canvas);--panel:var(--f5-surface);--line:var(--f5-line);--fg:var(--f5-text);--muted:var(--f5-muted);--accent:var(--f5-accent);--green:var(--f5-good);--warn:var(--f5-warn)}
+body{background:var(--f5-atmosphere)}body>aside{background:linear-gradient(180deg,var(--f5-rail),#0f1420)}.workspace,.summary article,.login{border-radius:var(--f5-radius);box-shadow:var(--f5-shadow);background:linear-gradient(150deg,#1d223299,transparent 65%),var(--panel)}.brand>span{background:linear-gradient(140deg,#cbbaff,var(--accent));color:var(--f5-accent-ink);box-shadow:0 0 22px #a18dff28}.nav-group button.active,nav button.active{background:#302747;color:var(--fg);box-shadow:inset 3px 0 var(--accent)}button.primary{color:var(--f5-accent-ink);background:var(--accent);border-color:var(--accent)}button.primary:hover{background:#c4b5ff}button,input,textarea,select{border-radius:var(--f5-control-radius)}:is(button,input,textarea,select,a):focus-visible{outline:2px solid var(--f5-focus);outline-offset:3px}
