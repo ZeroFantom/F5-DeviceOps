@@ -1,7 +1,7 @@
 export interface Session { token: string; role: 'admin'; expiresAt: string; name?: string }
 interface RequestOptions { method?: string; token?: string; body?: unknown; signal?: AbortSignal; headers?: Record<string,string> }
 export class ApiError extends Error {
-  constructor(public readonly status: number, message?: string) {
+  constructor(public readonly status: number, message?: string, public readonly code?: string) {
     super(message || (status===401?'Сессия истекла. Войдите снова.':'Ошибка HTTP '+status));
   }
 }
@@ -9,7 +9,7 @@ async function request<T>(path: string, {method='GET',token,body,signal,headers=
   const response=await fetch(path,{method,signal,credentials:'same-origin',cache:'no-store',
     headers:{...headers,...(token?{Authorization:'Bearer '+token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{})},
     ...(body!==undefined?{body:JSON.stringify(body)}:{})});
-  if(!response.ok){let message: string|undefined;try{const data=await response.json();if(typeof data.error==='string')message=data.error;}catch{}throw new ApiError(response.status,message);}
+  if(!response.ok){let message: string|undefined,code:string|undefined;try{const data=await response.json();if(typeof data.error==='string')message=data.error;if(typeof data.code==='string')code=data.code;}catch{}throw new ApiError(response.status,message,code);}
   const content=await response.text();return (content.trim()?JSON.parse(content):null) as T;
 }
 function validate(value: Session|null): Session {

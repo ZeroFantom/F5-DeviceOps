@@ -473,8 +473,8 @@ function renderSshSetup(status){
  set('bootstrapSshClient',client,{ready:'Установлен',missing:'Не установлен',unsupported:'Требуется Windows'},['ready']);
  set('bootstrapSshIdentity',identity,{available:'Доступен',missing:'Не создан',review:'Требует проверки'},['available']);
  set('bootstrapHostTrust',host,{configured:'Файл задан',empty:'Нет ключей ПК',missing:'Не настроено',review:'Требует проверки'},[]);
- $('bootstrapPrepareSsh').disabled=client==='missing'||client==='unsupported'||identity==='review';
- $('bootstrapSshHint').textContent=client==='missing'?'На административном ПК откройте «Пуск → F5 DeviceOps Server → Подготовить OpenSSH Client», подтвердите UAC и затем обновите запросы.':host==='configured'?'Наличие файла доверия не подтверждает доступ к конкретному ПК.':host==='empty'?'Пара сервера не подтверждает подлинность станций. Нужны проверенные ключи хостов.':'Проверка SSH не меняет Windows и не доверяет неизвестным станциям.';
+ $('bootstrapPrepareSsh').disabled=client!=='ready'||identity==='review';
+ $('bootstrapSshHint').textContent=client==='missing'?'На административном ПК откройте «Пуск → F5 DeviceOps Server → Подготовить OpenSSH Client», подтвердите UAC и затем обновите запросы.':identity==='review'?'Существующий ключ не подтверждён. Проверьте владельца, права и наличие пары ключей на F5 Server. Автоматическая замена запрещена.':host==='configured'?'Наличие файла доверия не подтверждает доступ к конкретному ПК.':host==='empty'?'Пара сервера не подтверждает подлинность станций. Нужны проверенные ключи хостов.':'Проверка SSH не меняет Windows и не доверяет неизвестным станциям.';
 }
 function applyBootstrapSuggestions(b){renderSshSetup(b.sshSetup);const d=b.defaults||b.suggestions||{}, values={bootstrapAgentUser:d.agentUser||'USER',bootstrapAdminUser:d.ssh?.adminUser||d.adminUser||'',bootstrapReleaseKey:d.releasePublicKey||'',bootstrapSshKey:d.ssh?.publicKey||d.sshPublicKey||''};for(const [id,value] of Object.entries(values)){if(!bootstrapDirty.has(id)&&(!bootstrapLoaded||!$(id).value))$(id).value=value;}if(b.defaults&&!bootstrapDirty.has('bootstrapPreview')&&!bootstrapLoaded)$('bootstrapPreview').checked=b.defaults.ssh.allowPreviewMsi;bootstrapLoaded=true;$('bootstrapClub').value=serverClub.name||'';const found=[d.releasePublicKey?'RSA найден':'RSA не настроен',(d.ssh?.publicKey||d.sshPublicKey)?'SSH-ключ найден':'SSH-ключ не настроен'];$('bootstrapSuggestions').textContent=b.defaults?'Загружена сохранённая политика клуба.':found.join(' · ')+'. SSH-ключ можно подготовить здесь. Для RSA нужен публичный ключ, соответствующий подписи релизов.';syncClubChoices();}
 async function refreshBootstrap(){if(!key)return;const session=key;try{const b=await api('/bootstrap');if(session!==key)return;$('bootstrapStatus').textContent=b.ready?'Обнаружение готово: '+b.origin:'Нужен настроенный сетевой HTTPS и общие параметры клуба.';applyBootstrapSuggestions(b);
@@ -488,8 +488,8 @@ $('bootstrapPrepareSsh').onclick=async()=>{
  if(!confirm('Подставить публичный ключ сервера вместо введённого? Политика клуба не изменится до сохранения.'))return;}
  field.value=result.publicKey;bootstrapDirty.add('bootstrapSshKey');
  $('bootstrapSuggestions').textContent=result.created?'SSH-ключ подготовлен. Закрытая часть осталась на сервере.':'Используется существующий публичный ключ сервера.';
- }catch(e){if(session===key)$('bootstrapSuggestions').textContent=e.message;}
- finally{button.disabled=false;}
+ }catch(e){if(session===key){await refreshBootstrap();$('bootstrapSuggestions').textContent='SSH: '+e.message;}}
+ finally{if(session===key&&button.disabled){const b=await api('/bootstrap').catch(()=>null);if(b&&session===key)renderSshSetup(b.sshSetup);}}
 };
 $('bootstrapSave').onclick=async()=>{if(!key||!confirm('Сохранить общую политику первичного развёртывания? Ожидающие запросы будут сброшены.'))return;try{await api('/bootstrap/defaults','POST',{club:serverClub.name||'',agentUser:$('bootstrapAgentUser').value.trim(),releasePublicKey:$('bootstrapReleaseKey').value.trim(),ssh:{adminUser:$('bootstrapAdminUser').value.trim(),publicKey:$('bootstrapSshKey').value.trim(),allowPreviewMsi:$('bootstrapPreview').checked}});bootstrapLoaded=false;bootstrapDirty.clear();await refreshBootstrap();}catch(e){$('bootstrapStatus').textContent=e.message;}};
 
