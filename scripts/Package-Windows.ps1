@@ -35,6 +35,9 @@ foreach ($part in $parts) {
 foreach ($file in @('index.html','app.js','style.css','realtime.js','visuals.js','openapi.json','telegram-admin.js','telegram/index.html','telegram/mini.css','telegram/mini.js','guest-support.js','guest-scenarios.js','scenario-studio.css','scenario-studio.js','scenario-graph.js')) {
     if (-not (Test-Path (Join-Path $out "server/wwwroot/$file") -PathType Leaf)) { throw "Missing web asset: $file" }
 }
+if (-not (Test-Path (Join-Path $out 'server/wwwroot/react/index.html') -PathType Leaf)) { throw 'Missing React entry point' }
+$reactAssets = Join-Path $out 'server/wwwroot/react/assets'
+if (@(Get-ChildItem $reactAssets -Filter '*.js' -File).Count -lt 1 -or @(Get-ChildItem $reactAssets -Filter '*.css' -File).Count -lt 1) { throw 'Missing React JS/CSS assets' }
 if ((Get-Content (Join-Path $out 'server/wwwroot/openapi.json') -Raw | ConvertFrom-Json).info.version -ne $version) { throw 'OpenAPI version mismatch' }
 if (-not (Select-String -LiteralPath (Join-Path $out 'server/wwwroot/index.html') -SimpleMatch "data-release=`"$version`"" -Quiet)) { throw 'Web release mismatch' }
 # Refuse unexpected content (runtime settings, secrets, nested links, stale component folders).

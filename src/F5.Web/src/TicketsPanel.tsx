@@ -1,0 +1,15 @@
+import {useState} from 'react';
+import {writeAdmin} from './api';
+import {useResource,Metrics,date} from './TelemetryUi';
+import type {PageProps} from './TelemetryUi';
+import {useMutation,Feedback} from './AdminUi';
+interface TicketRow {agentId:string;name:string;assignee?:string|null;ticket:{id:string;category:string;status:string;created:string;updated:string}}
+const categories:Record<string,string>={general:'Помощь администратора',audio:'Звук / микрофон',peripheral:'Периферия',game:'Игра / приложение',network:'Сеть'};
+const states:Record<string,string>={new:'Новое',accepted:'Принято',closed:'Закрыто'};
+export function TicketsPanel(props:PageProps){
+ const all=useResource<TicketRow[]>('/guest-tickets',props,5000),[filter,setFilter]=useState(''),[query,setQuery]=useState(''),m=useMutation(props);
+ const rows=all.data||[],visible=rows.filter(x=>(!filter||x.ticket.status===filter)&&[x.name,x.assignee||'',categories[x.ticket.category]||''].some(v=>v.toLowerCase().includes(query.toLowerCase())));
+ function change(row:TicketRow,next:'accepted'|'closed'){if(!window.confirm((next==='accepted'?'Принять':'Закрыть')+' обращение ПК '+row.name+'?'))return;void m.run(async()=>{await writeAdmin('/guest-tickets/'+encodeURIComponent(row.ticket.id)+'/status',props.session,{expected:row.ticket.status,status:next,confirmed:true});all.refresh();m.setNotice('Статус изменён.');});}
+ return <div className="settings-stack"><Metrics items={Object.entries(states).map(([k,label])=>({label,value:all.data?String(rows.filter(x=>x.ticket.status===k).length):'—'}))}/><section className="panel"><div className="section-heading"><div><h2>Обращения гостей</h2><p>Очередь помощи · обновление каждые 5 секунд · до 500 записей</p></div><button className="secondary" disabled={m.busy} onClick={all.refresh}>Обновить</button></div><div className="toolbar"><input aria-label="Поиск обращений" placeholder="ПК, категория, сотрудник" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Статус" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Все статусы</option>{Object.entries(states).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div><Feedback error={all.error||m.error} notice={m.notice}/>
+ {all.loading?<p role="status">Загрузка…</p>:<div className="table-scroll"><table><thead><tr><th>ПК</th><th>Категория</th><th>Статус</th><th>Создано / обновлено</th><th>Ответственный</th><th>Действия</th></tr></thead><tbody>{visible.map(x=><tr key={x.ticket.id}><td>{x.name}</td><td>{categories[x.ticket.category]||'Помощь'}</td><td>{states[x.ticket.status]||x.ticket.status}</td><td>{date(x.ticket.created)}<small className="cell-detail">{date(x.ticket.updated)}</small></td><td>{x.assignee||'—'}</td><td><div className="toolbar">{x.ticket.status==='new'&&<button disabled={m.busy} onClick={()=>change(x,'accepted')}>Принять</button>}{['new','accepted'].includes(x.ticket.status)&&<button className="secondary" disabled={m.busy} onClick={()=>change(x,'closed')}>Закрыть</button>}</div></td></tr>)}</tbody></table>{!visible.length&&<p>Нет обращений по фильтру.</p>}</div>}</section></div>;
+}

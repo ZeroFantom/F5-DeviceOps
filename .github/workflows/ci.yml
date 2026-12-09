@@ -291,6 +291,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -298,6 +301,15 @@ jobs:
         run: |
           python -m pip install playwright beautifulsoup4
           python -m playwright install --with-deps chromium
+      - name: Build and audit React preview
+        working-directory: src/F5.Web
+        run: |
+          npm ci --no-audit --ignore-scripts
+          npm audit --audit-level=high
+          npm run typecheck
+          npm run build
+      - name: Verify React preview under strict CSP
+        run: python tests/react_preview.py
       - name: Verify independent web pages and responsive navigation
         env:
           F5_SCREENSHOT_DIR: ui-screenshots

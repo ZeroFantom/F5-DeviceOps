@@ -104,6 +104,16 @@ internal sealed class AdminAccounts {
             Save(rows.Select(x=>x.Id==id?x with{Salt=Convert.ToHexString(salt),Hash=hash}:x).ToArray());return true;
         }
     }
+    // An authenticated local administrator may explicitly bind an invited Telegram ID.
+    internal bool BindInvitedTelegram(string id,long telegramId){
+        if(telegramId is <=0 or >4503599627370495)return false;
+        lock(gate){
+            var current=rows.FirstOrDefault(x=>x.Id==id&&!x.Disabled);
+            if(current==null||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.Id!=id&&x.TelegramId==telegramId))return false;
+            if(current.TelegramId==telegramId)return true;
+            Save(rows.Select(x=>x.Id==id?x with{TelegramId=telegramId}:x).ToArray());return true;
+        }
+    }
     internal bool UnlinkTelegram(string id,long oldId){
         lock(gate){
             var current=rows.FirstOrDefault(x=>x.Id==id);
@@ -131,6 +141,7 @@ internal sealed class AdminAccounts {
             var accounts=new AdminAccounts(root,legacy);Assert(accounts.Authenticate(new("old-operator",password))?.Id==active);Assert(accounts.Authenticate(new("old-viewer",password))==null);Assert(accounts.List().Length==2);
             Assert(accounts.Link(new("old-operator",password),123456)?.Id==active);Assert(accounts.SetEnabled(active,false));
             var restored=new AdminAccounts(root,legacy);Assert(restored.Authenticate(new("old-operator",password))==null);Assert(restored.SetEnabled(active,true));Assert(restored.FindTelegram(123456)?.Id==active);
+            Assert(!restored.BindInvitedTelegram(active,456789)&&restored.BindInvitedTelegram(active,123456)&&!restored.BindInvitedTelegram(disabled,123456));
             Assert(restored.Create(new("bad-name",password,"Test\nName"))==null);Assert(restored.Create(new("bad-id",password,"Test"),-1)==null);
             var invalid=Path.Combine(root,"invalid");Directory.CreateDirectory(invalid);File.WriteAllText(Path.Combine(invalid,"admin-accounts.json"),JsonSerializer.Serialize(new[]{restored.FindActive(active),restored.FindActive(active)}));
             bool rejected=false;try{_ = new AdminAccounts(invalid);}catch(InvalidDataException){rejected=true;}Assert(rejected);

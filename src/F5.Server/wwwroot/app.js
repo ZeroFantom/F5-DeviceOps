@@ -141,7 +141,29 @@ function resetStorage(){storageEpoch++;storageConfigs=[];storagePath='';storageB
 function storageSelect(){const club=serverClub.name||'';$('storageClub').replaceChildren(new Option(club||'Клуб не настроен',club));$('storageClub').value=club;}
 async function initStorage(){const g=storageEpoch;try{storageConfigs=await api('/storage');if(!key||g!==storageEpoch)return;storageSelect();if(!storageInitialized)storageInitialized=true;await showStorage();}catch(e){if(g===storageEpoch)$('storageNotice').textContent=e.message;}}
 function storageConfig(){return storageConfigs.find(c=>c.club===$('storageClub').value);}
-function openStorageConfig(){const c=storageConfig();$('storageEditClub').value=$('storageClub').value;$('storageEditClub').readOnly=true;$('storageEditRoot').value=c?.root||'\\\\truenas\\SMBAdmin';$('storageEditUser').value=c?.user||'f5admin';$('storageEditPassword').value='';$('storageError').textContent='';$('initOperation').hidden=true;$('storageUseDefault').hidden=true;$('storageDialog').showModal();if(!c){const g=storageEpoch,auth=key;api('/storage/defaults').then(d=>{if(g===storageEpoch&&key===auth&&$('storageDialog').open&&!storageConfig())$('storageUseDefault').hidden=!d.serverPasswordAvailable;}).catch(()=>{});}}
+let storageDiscoveryRequest=0;
+async function detectStorageAddress(){
+ const request=++storageDiscoveryRequest,auth=key,root=$('storageEditRoot').value.trim(),out=$('storageDiscoveryStatus'),choices=$('storageDiscoveryChoices');
+ choices.replaceChildren();out.textContent='Поиск NAS через локальную сеть…';
+ const valid=()=>request===storageDiscoveryRequest&&key===auth&&$('storageDialog').open&&$('storageEditRoot').value.trim()===root;
+ try{
+  const result=await api('/storage/discovery?'+new URLSearchParams({root}));
+  if(!valid())return;
+  if(result.address){out.textContent='Локальный IP найден автоматически: '+result.address+'. Вводить IP не нужно.';return;}
+  if(!result.candidates?.length){out.textContent='Локальный DNS не вернул однозначный адрес. Можно повторить поиск или использовать обычное имя NAS.';return;}
+  out.textContent='Обнаружены устройства с таким именем. Подтвердите адрес своего NAS перед авторизацией.';
+  for(const ip of result.candidates){
+   const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Использовать '+ip;
+   b.onclick=()=>{if(!valid()||!confirm('Подтвердите, что '+ip+' принадлежит вашему NAS.'))return;const parts=root.split('\\');if(!parts[2]||!parts[3])return;
+    if(!$('storageEditUser').value.includes('\\')&&!$('storageEditUser').value.includes('@'))$('storageEditUser').value=parts[2]+'\\'+$('storageEditUser').value;
+    $('storageEditRoot').value='\\\\'+ip+'\\'+parts[3];choices.replaceChildren();out.textContent='Подтверждён адрес NAS: '+ip;};
+   choices.append(b);
+  }
+ }catch(e){if(valid())out.textContent='Автообнаружение: '+e.message;}
+}
+$('storageDetect').onclick=detectStorageAddress;
+$('storageEditRoot').addEventListener('input',()=>{++storageDiscoveryRequest;$('storageDiscoveryStatus').textContent='';$('storageDiscoveryChoices').replaceChildren();});
+function openStorageConfig(){const c=storageConfig();$('storageEditClub').value=$('storageClub').value;$('storageEditClub').readOnly=true;$('storageEditRoot').value=c?.root||'\\\\truenas\\SMBAdmin';$('storageEditUser').value=c?.user||'f5admin';$('storageEditPassword').value='';$('storageError').textContent='';$('initOperation').hidden=true;$('storageUseDefault').hidden=true;$('storageDialog').showModal();if(!c){const g=storageEpoch,auth=key;api('/storage/defaults').then(d=>{if(g===storageEpoch&&key===auth&&$('storageDialog').open&&!storageConfig()){const root=$('storageEditRoot'),user=$('storageEditUser');if(root.value==="\\\\truenas\\SMBAdmin"&&typeof d.root==='string')root.value=d.root;if(user.value==='f5admin'&&typeof d.user==='string')user.value=d.user;$('storageUseDefault').hidden=!d.serverPasswordAvailable;detectStorageAddress();}}).catch(()=>detectStorageAddress());}else detectStorageAddress();}
 $('storageDialog').addEventListener('close',()=>{$('storageEditPassword').value='';$('storageUseDefault').hidden=true;});$('storageConfigure').onclick=openStorageConfig;
 $('storageUseDefault').onclick=async()=>{if(storageBusy||storageConfig())return;storageBusy=true;$('storageSave').disabled=$('storageUseDefault').disabled=true;const g=storageEpoch,club=serverClub.name||'';$('storageEditPassword').value='';$('storageError').textContent='Проверка доступа к NAS…';try{await storageTracked('/storage/default',{method:'POST'},'init');if(g!==storageEpoch||!key)return;$('storageDialog').close();storageConfigs=await api('/storage');storageSelect();$('storageClub').value=club;storagePath='';await showStorage();}catch(e){if(g===storageEpoch)$('storageError').textContent=e.message;}finally{storageBusy=false;$('storageSave').disabled=$('storageUseDefault').disabled=false;}};
 $('storageSave').onclick=async()=>{if(storageBusy)return;storageBusy=true;$('storageSave').disabled=true;const g=storageEpoch,club=serverClub.name||'',body={club,root:$('storageEditRoot').value.trim(),user:$('storageEditUser').value.trim(),password:$('storageEditPassword').value};$('storageEditPassword').value='';$('storageError').textContent='Проверка доступа…';try{await storageTracked('/storage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},'init');if(g!==storageEpoch||!key)return;$('storageDialog').close();storageConfigs=await api('/storage');storageSelect();$('storageClub').value=club;storagePath='';await showStorage();}catch(e){if(g===storageEpoch)$('storageError').textContent=e.message;}finally{body.password='';storageBusy=false;$('storageSave').disabled=false;}};

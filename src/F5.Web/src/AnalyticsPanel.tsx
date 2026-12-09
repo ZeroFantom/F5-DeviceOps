@@ -1,0 +1,21 @@
+import {useState} from 'react';
+import {useResource,StationSelect,Metrics,Rank,number,bytes,date} from './TelemetryUi';
+import type {PageProps,Station} from './TelemetryUi';
+interface Usage {name:string;runningSeconds:number;activeSeconds:number;observedStarts:number;stations:number}
+interface Traffic {name:string;downloadBytes:number;uploadBytes:number;peakDownloadMbps:number;peakUploadMbps:number}
+interface Activity {name:string;activeSeconds:number;gameSeconds:number}
+interface GameStation {game:string;name:string;activeSeconds:number;runningSeconds:number;observedStarts:number}
+interface Report {days:number;from:string;to:string;stations:number;games:Usage[];applications:Usage[];traffic:Traffic[];activity:Activity[];gameStations:GameStation[]}
+const hours=(n:number)=>number(n/3600,' ч');
+export function AnalyticsPanel(props:PageProps){
+ const fleet=useResource<Station[]>('/agents',props),[id,setId]=useState(''),[days,setDays]=useState(7),[game,setGame]=useState(''),[metric,setMetric]=useState<'activeSeconds'|'runningSeconds'|'observedStarts'>('activeSeconds');
+ const data=useResource<Report>('/analytics?'+new URLSearchParams({days:String(days),...(id?{id}:{})}),props),d=data.data;
+ const t=d?.traffic||[],a=d?.activity||[],g=d?.games||[],apps=d?.applications||[];
+ const sum=<T,>(rows:T[],read:(x:T)=>number)=>rows.reduce((n,x)=>n+read(x),0);
+ const games=[...new Set(d?.gameStations.map(x=>x.game)||[])].sort(),chosen=games.includes(game)?game:games[0]||'';
+ const rank=(rows:Usage[],field:keyof Pick<Usage,'activeSeconds'|'runningSeconds'|'observedStarts'|'stations'>)=>rows.map(x=>({name:x.name,value:x[field]}));
+ return <div className="settings-stack"><section className="panel"><div className="toolbar"><StationSelect stations={fleet.data||[]} all value={id} onChange={setId}/><label>Период<select value={days} onChange={e=>setDays(Number(e.target.value))}><option value={1}>24 часа</option><option value={7}>7 дней</option><option value={30}>30 дней</option></select></label><button className="secondary" onClick={data.refresh}>Обновить</button></div>{data.loading&&<p>Загрузка…</p>}{fleet.error&&<p role="alert">{fleet.error}</p>}{data.error&&<p role="alert">{data.error}</p>}{d&&<p>{d.stations} ПК · {date(d.from)} — {date(d.to)}. Только измеренные данные.</p>}</section>
+ {d&&<><Metrics items={[{label:'Получено',value:t.length?bytes(sum(t,x=>x.downloadBytes)):'—'},{label:'Отправлено',value:t.length?bytes(sum(t,x=>x.uploadBytes)):'—'},{label:'Игры · активность',value:a.length?hours(sum(a,x=>x.gameSeconds)):'—'},{label:'Приложения · активность',value:a.length?hours(sum(a,x=>Math.max(0,x.activeSeconds-x.gameSeconds))):'—'}]}/>
+ <div className="settings-columns"><Rank title="Трафик по ПК" items={t.map(x=>({name:x.name,value:x.downloadBytes+x.uploadBytes}))} format={bytes}/><Rank title="Пиковая скорость" items={t.map(x=>({name:x.name,value:Math.max(x.peakDownloadMbps,x.peakUploadMbps)}))} format={n=>number(n,' Мбит/с')}/><Rank title="Игры · активное время" items={rank(g,'activeSeconds')} format={hours}/><Rank title="Игры · запуски" items={rank(g,'observedStarts')}/><Rank title="Приложения · активное время" items={rank(apps,'activeSeconds')} format={hours}/><Rank title="Приложения · время работы" items={rank(apps,'runningSeconds')} format={hours}/><Rank title="Приложения · запуски" items={rank(apps,'observedStarts')}/><Rank title="Игры · охват ПК" items={rank(g,'stations')}/><Rank title="Игровая активность по ПК" items={a.map(x=>({name:x.name,value:x.gameSeconds}))} format={hours}/><Rank title="Другая активность по ПК" items={a.map(x=>({name:x.name,value:Math.max(0,x.activeSeconds-x.gameSeconds)}))} format={hours}/></div>
+ <section className="panel"><div className="toolbar"><label>Игра<select value={chosen} onChange={e=>setGame(e.target.value)} disabled={!games.length}>{games.map(x=><option key={x}>{x}</option>)}</select></label><label>Показатель<select value={metric} onChange={e=>setMetric(e.target.value as typeof metric)}><option value="activeSeconds">Активное время</option><option value="runningSeconds">Время работы</option><option value="observedStarts">Запуски</option></select></label></div><Rank title="Распределение игры по ПК" items={d.gameStations.filter(x=>x.game===chosen).map(x=>({name:x.name,value:x[metric]}))} format={metric==='observedStarts'?number:hours}/></section></>}</div>;
+}
