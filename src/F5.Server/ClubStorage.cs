@@ -106,6 +106,10 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         try{
             var cfg=new Saved("Test",root,"","",DateTimeOffset.UtcNow);
             var file=Path.Combine(root,"test.txt");File.WriteAllText(file,"preserve");
+            var preview=PreviewCore(cfg,"test.txt",default).GetAwaiter().GetResult();
+            if(preview.Kind!="text"||preview.Content!="preserve")throw new Exception("Text preview failed");
+            File.WriteAllBytes(Path.Combine(root,"binary.txt"),[0,255,1]);
+            try{PreviewCore(cfg,"binary.txt",default).GetAwaiter().GetResult();throw new Exception("Binary preview accepted");}catch(InvalidDataException){}
             var req=new FileAction("test.txt","delete",null,File.GetLastWriteTimeUtc(file),false,true);
             ApplyFileAction(cfg,req,default,(_,_)=>{}).GetAwaiter().GetResult();
             var item=ListTrashCore(cfg,default).Entries.Single();
@@ -134,6 +138,33 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public record Folder(string Path,Entry[] Entries,bool Truncated);
     public record CreateFolder(string Path,string Name);
     public record FileAction(string Path,string Action,string? Destination,DateTimeOffset ExpectedModified,bool Directory,bool Confirmed);
+    public record FilePreview(string Kind,string Content,long Bytes);
+    static readonly HashSet<string> PreviewTextExtensions=new(StringComparer.OrdinalIgnoreCase){".txt",".log",".json",".csv",".ini",".cfg",".xml",".md",".yaml",".yml"};
+    static async Task<FilePreview> PreviewCore(Saved cfg,string relative,CancellationToken ct){
+        MutableParts(relative);
+        var path=Resolve(cfg,relative);var extension=Path.GetExtension(path);
+        bool png=extension.Equals(".png",StringComparison.OrdinalIgnoreCase);
+        if(!png&&!PreviewTextExtensions.Contains(extension))throw new InvalidDataException("Предпросмотр поддерживает только текстовые файлы и PNG.");
+        await using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,4096,true);
+        var limit=png?2*1024*1024:64*1024;
+        if(f.Length>limit)throw new InvalidDataException(png?"Лимит PNG: 2 МиБ.":"Лимит текста: 64 КиБ.");
+        var bytes=new byte[(int)f.Length];await f.ReadExactlyAsync(bytes,ct);
+        if(png){
+            if(bytes.Length<33||!bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10})||
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(8,4))!=13||
+                !bytes.AsSpan(12,4).SequenceEqual("IHDR"u8))throw new InvalidDataException("Некорректный PNG.");
+            var width=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16,4));
+            var height=System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(20,4));
+            if(width is 0 or >4096||height is 0 or >4096||(ulong)width*height>8_000_000)throw new InvalidDataException("Изображение слишком велико.");
+            return new("png",Convert.ToBase64String(bytes),bytes.Length);
+        }
+        try{
+            var value=new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF');
+            if(value.Any(c=>char.IsControl(c)&&c is not ('\r' or '\n' or '\t')))throw new InvalidDataException("Файл содержит двоичные данные.");
+            return new("text",value,bytes.Length);
+        }catch(DecoderFallbackException){throw new InvalidDataException("Поддерживается текст в UTF-8.");}
+    }
+    public Task<FilePreview> Preview(string club,string path,CancellationToken ct)=>With(club,cfg=>PreviewCore(cfg,path,ct),ct);
     static string[] MutableParts(string? path,bool rootAllowed=false){
         var parts=Parts(path);
         if((parts.Length==0&&!rootAllowed)||(parts.Length>0&&parts[0].Equals("F5-DeviceOps",StringComparison.OrdinalIgnoreCase)))
@@ -363,6 +394,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         admin.MapPost("/storage",(Config req,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-init",async progress=>{await storage.Save(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted,progress);return Results.NoContent();})));
         admin.MapDelete("/storage",(string club,HttpContext ctx)=>Safe(async()=>{await storage.Forget(store.RequireClub(club),ctx.RequestAborted);return Results.NoContent();}));
         admin.MapGet("/storage/files",(string club,string? path,HttpContext ctx)=>Safe(()=>Track(ctx,"storage-browse",async progress=>{progress("Чтение каталога",null);return Results.Ok(await storage.Browse(store.RequireClub(club),path,ctx.RequestAborted));})));
+        admin.MapGet("/storage/preview",(string club,string path,HttpContext ctx)=>Safe(async()=>Results.Ok(await storage.Preview(store.RequireClub(club),path,ctx.RequestAborted))));
         admin.MapGet("/storage/trash",(string club,HttpContext ctx)=>Safe(async()=>Results.Ok(await storage.Trash(store.RequireClub(club),ctx.RequestAborted))));
         admin.MapPost("/storage/trash-action",(string club,TrashAction req,HttpContext ctx)=>!AdminSessions.SameOrigin(ctx)?Task.FromResult(Results.Unauthorized()):Safe(()=>Track(ctx,"storage-trash-action",async progress=>{progress("Изменение корзины",null);await storage.ChangeTrash(store.RequireClub(club),req,ctx.RequestAborted);return Results.NoContent();})));
         admin.MapPost("/storage/file-action",(string club,FileAction req,HttpContext ctx)=>!AdminSessions.SameOrigin(ctx)?Task.FromResult(Results.Unauthorized()):Safe(()=>Track(ctx,"storage-file-action",async progress=>{await storage.Modify(store.RequireClub(club),req,ctx.RequestAborted,progress);return Results.NoContent();})));

@@ -115,14 +115,20 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
                 if path == 'admin/telegram/bot-fixture/diagnose' and method == 'POST':
                     return route.fulfill(json={'at':now,'steps':[{'key':'getMe','state':'ok','detail':'Токен действителен'},{'key':'webhook','state':'error','detail':'Активен webhook'}]})
+                if path == 'admin/storage/preview' and method == 'GET':
+                    return route.fulfill(json={'kind':'text','content':'<script>plain text</script>','bytes':27})
                 if path == 'admin/storage/trash-action' and method == 'POST':
                     assert route.request.post_data_json=={'id':'c'*32,'action':'restore','confirmed':True}
                     fixtures['admin/storage/trash']['entries']=[]
                     return route.fulfill(status=204)
                 if path == 'admin/storage/file-action' and method == 'POST':
                     payload=route.request.post_data_json
-                    assert payload=={'path':'example.txt','action':'rename','destination':'renamed.txt','expectedModified':now,'directory':False,'confirmed':True},payload
-                    fixtures['admin/storage/files']['entries'][0]['name']='renamed.txt'
+                    if payload['action']=='rename':
+                        assert payload=={'path':'example.txt','action':'rename','destination':'renamed.txt','expectedModified':now,'directory':False,'confirmed':True},payload
+                        fixtures['admin/storage/files']['entries'][0]['name']='renamed.txt'
+                    else:
+                        assert payload=={'path':'renamed.txt','action':'delete','destination':None,'expectedModified':now,'directory':False,'confirmed':True},payload
+                        fixtures['admin/storage/files']['entries']=[]
                     return route.fulfill(status=204)
                 if path == 'admin/storage/default' and method == 'POST':
                     state['saved'] = True
@@ -218,6 +224,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Корзина',exact=True).click()
             page.get_by_role('button',name='Восстановить deleted.txt',exact=True).click()
             page.get_by_text('Корзина пуста.',exact=True).wait_for()
+            page.get_by_role('button',name='Предпросмотр renamed.txt',exact=True).click()
+            page.get_by_text('<script>plain text</script>',exact=True).wait_for()
+            assert page.locator('.nas-preview script').count()==0
+            page.get_by_role('button',name='Закрыть предпросмотр').click()
+            page.get_by_role('checkbox',name='Выбрать renamed.txt',exact=True).check()
+            page.get_by_role('button',name='В корзину · 1',exact=True).click()
+            page.get_by_role('button',name='Выполнить для выбранных',exact=True).click()
+            page.get_by_text('Обработано: 1 из 1.',exact=False).wait_for()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
             # Visit all authenticated routes without requiring real hardware.
