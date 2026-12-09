@@ -18,7 +18,7 @@ const diagnostics=await req('/diagnostics/workers','GET',{Cookie:jar,Authorizati
 checkResponse('get','/api/v1/admin/events',await (await req('/events?limit=1','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200)).json());
 checkResponse('get','/api/v1/admin/releases',await (await req('/releases','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200)).json());
 const workers=await diagnostics.json();checkResponse('get','/api/v1/admin/diagnostics/workers',workers);
-assert.equal(workers.length,7);assert.equal(new Set(workers.map(x=>x.name)).size,7);
+assert.deepEqual(workers.map(x=>x.name).sort(),['ai-profile','guest-knowledge','station-transfer-cleanup','telegram-equipment','telegram-guest','telegram-health','telegram-local-polling','telegram-notices'].sort());
 assert(workers.every(x=>['registered','running','failed','stopped'].includes(x.state)&&Number.isSafeInteger(x.failureCount)));
 assert(!JSON.stringify(workers).includes(key));
 await req('/diagnostics/errors','GET',{},401);
