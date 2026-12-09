@@ -35,6 +35,13 @@ try:
                 page.screenshot(path=str(target/(name+'.png')),full_page=True,animations='disabled')
                 page.evaluate('(y)=>window.scrollTo(0,y)',old_scroll)
         page.on('pageerror',lambda e:errors.append(str(e)))
+        # Playwright's wait_for_function uses eval in the page world, which production CSP forbids.
+        # Direct CDP evaluation of fixed test expressions avoids that helper without changing CSP.
+        def wait_for_condition(expression, timeout_ms=10000):
+            for _ in range(timeout_ms // 100):
+                if page.evaluate(expression): return
+                page.wait_for_timeout(100)
+            raise AssertionError('Condition not met: '+expression)
         page.route('**/realtime.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         page.route('**/guest-support.js',lambda r:r.fulfill(body='',content_type='application/javascript'))
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
@@ -150,7 +157,7 @@ try:
         assert page.locator('#adminKey').is_hidden()
         assert page.locator('#fleetConnectionChart svg').count()==1
         page.evaluate("""()=>{const r=document.getElementById('rows');for(let i=0;i<32;i++){const tr=document.createElement('tr');for(let j=0;j<9;j++){const td=document.createElement('td');td.textContent='item '+i;tr.append(td)}r.append(tr)}}""")
-        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
+        wait_for_condition("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
         tools=page.locator('#rows').locator('xpath=ancestor::table/parent::div/following-sibling::div[contains(@class,\"list-tools\")][1]')
         tools.get_by_role('button',name='Далее').click()
         assert page.locator('#rows tr:not(.page-off)').count()==7
@@ -191,7 +198,7 @@ try:
         page.locator('#analyticsGames').get_by_text('Нет измерений',exact=True).wait_for()
         data['analytics']['games']=[{'name':f'Game {i:02}','activeSeconds':i*60,'runningSeconds':i*120,'observedStarts':i,'stations':1} for i in range(1,33)]
         page.locator('#analyticsDays').select_option('30')
-        page.wait_for_function("document.querySelectorAll('#analyticsGames .analytics-rank').length===32")
+        wait_for_condition("document.querySelectorAll('#analyticsGames .analytics-rank').length===32")
         assert page.locator('#analyticsGames .analytics-rank:not(.page-off)').count()==10
         rank_tools=page.locator('#analyticsGames').locator('xpath=following-sibling::div[contains(@class,"list-tools")][1]')
         rank_tools.get_by_role('button',name='Далее').click()
@@ -211,7 +218,7 @@ try:
         assert page.locator('#analyticsGame').inner_text()=='Нет игр'
         capture('analytics-desktop')
         page.locator('#navTraffic').click();page.locator('#trafficPanel').wait_for()
-        page.wait_for_function("document.getElementById('trafficCount').textContent==='0 / 0'")
+        wait_for_condition("document.getElementById('trafficCount').textContent==='0 / 0'")
         page.locator('#navWebRules').click()
         page.locator('#webRulesList').get_by_text('Казино',exact=True).wait_for()
         page.locator('#webRulesNew').click();page.locator('#webRulesDialog').wait_for();page.locator('#webRulesCancel').click()
@@ -231,17 +238,17 @@ try:
         data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':i%2==0,'serviceOnline':i%2==0} for i in range(1,33)]
         page.locator('#navFleet').click()
         page.locator('#refresh').click()
-        page.wait_for_function("document.getElementById('total').textContent==='32'")
+        wait_for_condition("document.getElementById('total').textContent==='32'")
         page.locator('#stationStatus').select_option('offline')
         page.locator('#healthSort').select_option('name-desc')
-        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===16")
+        wait_for_condition("document.querySelectorAll('#rows tr:not(.page-off)').length===16")
         assert 'PC-31' in page.locator('#rows tr:not(.page-off)').first.inner_text()
         page.locator('#selectVisible').click()
         assert page.locator('#picked').inner_text()=='16 ПК'
         page.locator('#clearSelection').click()
         page.locator('#stationStatus').select_option('')
         page.locator('#healthSort').select_option('name')
-        page.wait_for_function("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
+        wait_for_condition("document.querySelectorAll('#rows tr:not(.page-off)').length===25")
         page.locator('#selectVisible').click()
         assert page.locator('#picked').inner_text()=='32 ПК'
         page.locator('#clearSelection').click()
@@ -251,7 +258,7 @@ try:
         data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
         page.locator('#navFleet').click()
         page.locator('#refresh').click()
-        page.wait_for_function("document.getElementById('total').textContent==='3'")
+        wait_for_condition("document.getElementById('total').textContent==='3'")
         data['guest-scenario-library']={'keyId':'a'*64,'scenarios':[],'limit':100}
         page.locator('#rows tr').first.locator('button').first.click()
         page.locator('#guestScenarioPanel > summary').click()
@@ -293,7 +300,7 @@ try:
         assert page.locator('#studioExport').is_disabled()
         page.locator('#studioDescription').fill('Описание для переиспользования')
         page.locator('#studioPersist').click()
-        page.wait_for_function("document.getElementById('studioSaveState').dataset.state==='ok'")
+        wait_for_condition("document.getElementById('studioSaveState').dataset.state==='ok'")
         assert any(x['name']=='Изменено' and x['description']=='Описание для переиспользования' for x in data['editableDrafts'].values())
         stored=next(x for x in data['editableDrafts'].values() if x['name']=='Изменено')
         page.locator('#studioNew').click()
@@ -301,7 +308,7 @@ try:
         page.locator('#studioDraftLibrary > summary').click()
         page.locator('#studioSaved').select_option(stored['key'])
         page.locator('#studioOpenSaved').click()
-        page.wait_for_function("document.getElementById('studioName').value==='Изменено'")
+        wait_for_condition("document.getElementById('studioName').value==='Изменено'")
         assert page.locator('#studioDescription').input_value()=='Описание для переиспользования'
         assert page.locator('#studioNodes button').count()==3
         page.locator('#studioDraftLibrary > summary').click()
@@ -318,14 +325,14 @@ try:
         assert page.locator('#graphPaths path').count()==3
         page.locator('#graphName').fill('Граф проверки')
         page.locator('#graphPersist').click()
-        page.wait_for_function("document.getElementById('graphSaveState').dataset.state==='ok'")
+        wait_for_condition("document.getElementById('graphSaveState').dataset.state==='ok'")
         row=next(x for x in data['graphDrafts'].values() if x['name']=='Граф проверки')
         assert len(row['positions'])==2
         page.locator('#graphNew').click()
         page.locator('#graphNodes .graph-card').first.wait_for(state='detached')
         page.locator('#graphSaved').select_option(row['key'])
         page.locator('#graphOpenSaved').click()
-        page.wait_for_function("document.getElementById('graphName').value==='Граф проверки'")
+        wait_for_condition("document.getElementById('graphName').value==='Граф проверки'")
         assert page.locator('#graphPaths path').count()==3
         page.locator('#graphValidate').click()
         page.locator('#graphSimStart').wait_for()
@@ -362,7 +369,7 @@ try:
         page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioPublish').click()
         page.locator('#guestScenarioRows').get_by_text('Звук тест',exact=True).wait_for()
         page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioRows').get_by_role('button',name='Назначить выбранным ПК').click()
-        page.wait_for_function("document.getElementById('guestScenarioRows').textContent.includes('Назначено: PC-')")
+        wait_for_condition("document.getElementById('guestScenarioRows').textContent.includes('Назначено: PC-')")
         assert len(data['guest-scenario-library']['scenarios'][0]['agentIds'])==1
         page.once('dialog',lambda d:d.accept());page.locator('#guestScenarioRows').get_by_role('button',name='Отозвать навсегда').click()
         page.locator('#guestScenarioRows').get_by_text('Отозван',exact=False).wait_for()
@@ -406,7 +413,7 @@ try:
         page.locator('#rgb').fill('#112233')
         page.once('dialog',lambda d:d.accept())
         page.locator('#runBatch').click()
-        page.wait_for_function("document.getElementById('batchResult').textContent.includes('В очереди')")
+        wait_for_condition("document.getElementById('batchResult').textContent.includes('В очереди')")
         assert data['lastBatch']['agentIds']==[f'{i:032x}' for i in (1,2)]
         assert data['lastBatch']['color']=='#112233'
         page.locator('#navNetwork').click()
