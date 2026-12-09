@@ -44,7 +44,7 @@ sealed partial class SetupForm {
         RequireAdmin();RequireExternalKit();CheckNoMigration();CheckUpdaterIdle();
         if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите прерванную замену Updater.");
         CheckTree(UpdaterRoot);var live=Path.Combine(UpdaterRoot,"bin");var source=Path.Combine(Kit,"updater");
-        _=ReleaseTrust.PublicKey(File.ReadAllText(Path.Combine(UpdaterRoot,"release-public.xml")));
+        _=ReleaseTrust.PublicKey(ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384));
         var previous=UpdaterBuild(live);var target=UpdaterBuild(source);if(!SupportedPrevious(previous)||target!=ReleaseVersion.Current||Version.Parse(target)<Version.Parse(previous))throw new IOException("Версия комплекта не подходит.");
         var enabled=VerifiedUpdaterTask();if(!await Confirm("Обновить только Updater "+previous+" → "+target+" из доверенного комплекта? Служба, агент, настройки и ключ выпуска останутся без изменений."))return;
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();
@@ -60,7 +60,7 @@ sealed partial class SetupForm {
     }
     async Task RecoverUpdaterRepair(){
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(!File.Exists(UpdaterRepairMarker)){Say("Нет незавершённой замены Updater.");return;}
-        var plan=JsonSerializer.Deserialize<UpdaterRepairPlan>(File.ReadAllText(UpdaterRepairMarker))??throw new InvalidDataException("Нет журнала");var dir=RepairFolder(plan);
+        var plan=ReadMigration<UpdaterRepairPlan>(UpdaterRepairMarker);var dir=RepairFolder(plan);
         if(!await Confirm("Восстановить предыдущие файлы Updater?"))return;
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();_=VerifiedUpdaterTask();SetTask(UpdaterTask,false);CheckTree(dir);
         var live=Path.Combine(UpdaterRoot,"bin");var old=Path.Combine(dir,"backup");
