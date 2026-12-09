@@ -122,6 +122,14 @@ try{
     await call('admin/game-rooms','GET',a.token,undefined,401);
     await call(guestPath(b)+'game-rooms','GET',b.token,undefined,401);
     assert.deepEqual(await call(guestPath(a)+'game-rooms','GET',a.token),[]);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,401);
+    await call(guestPath(a)+'game-rooms/lobby','GET',b.token,undefined,401);
+    const lobby=await call(guestPath(a)+'game-rooms/lobby','GET',a.token);
+    assert.equal(lobby.selfId,a.id);assert.deepEqual(lobby.rooms,[]);assert.deepEqual(lobby.invitations,[]);
+    assert.ok(lobby.peers.every(p=>p.id!==a.id&&p.id!==b.id&&Object.keys(p).every(k=>['id','station'].includes(k))));
+    await call(guestPath(a)+'game-rooms/invite-peers','POST',b.token,{targetIds:[b.id],confirmed:true},401);
+    await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[],confirmed:true},400);
+    await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[b.id],confirmed:true},404);
     await call(guestPath(a)+'game-rooms/open','POST',a.token,{game:'dota2',port:27015,localAddresses:['192.168.10.11'],confirmed:true},400);
     await call(guestPath(a)+'game-rooms/join','POST',a.token,{hostId:b.id,confirmed:true},404);
     await call(guestPath(a)+'game-rooms/attendance','POST',a.token,{receipt:uuid(),joined:true,confirmed:true},404);
