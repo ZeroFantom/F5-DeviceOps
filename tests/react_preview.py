@@ -102,6 +102,9 @@ with tempfile.TemporaryDirectory() as temp:
                     assert payload['agentIds'] == [pcid] and payload['kind'] == 'inventory'
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
+                if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
+                    assert route.request.post_data_json == {'confirm':True}
+                    return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
                 if path == 'admin/storage/default' and method == 'POST':
                     state['saved'] = True
                     return route.fulfill(status=204)
@@ -164,6 +167,26 @@ with tempfile.TemporaryDirectory() as temp:
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
                 page.wait_for_timeout(350)
                 assert not errors, errors
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Развёртывание',exact=True).click()
+            page.get_by_text('Не установлен OpenSSH Client',exact=True).wait_for()
+            assert page.get_by_role('button',name='Подготовить SSH-ключ',exact=True).is_disabled()
+            fixtures['admin/bootstrap']['sshSetup']['client']='ready'
+            page.get_by_role('button',name='Обновить состояние',exact=True).click()
+            page.get_by_role('button',name='Подготовить SSH-ключ',exact=True).click()
+            page.get_by_text('SSH: Проверьте права каталога SSH. (trust-permissions)',exact=True).wait_for()
+            page.get_by_role('button',name=re.compile('Удалённая установка')).click()
+            page.get_by_role('heading',name='Найдите компьютер',exact=True).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Пакеты и сценарии',exact=True).click()
+            page.get_by_role('button',name='Граф',exact=True).click()
+            page.get_by_role('button',name='+ Действие',exact=True).click()
+            node=page.get_by_role('button',name='Действие 1, вход',exact=True)
+            node.wait_for()
+            before=node.get_attribute('transform')
+            node.focus()
+            node.press('ArrowRight')
+            assert node.get_attribute('transform')!=before
+            page.get_by_role('button',name='+ Завершение',exact=True).click()
+            page.get_by_role('button',name='Завершение 2',exact=True).wait_for()
             page.set_viewport_size({'width':390,'height':844})
             page.get_by_role('button',name='Разделы').click()
             page.get_by_role('link',name='Рабочие станции',exact=True).click()
