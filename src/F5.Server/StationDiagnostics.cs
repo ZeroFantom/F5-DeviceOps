@@ -44,6 +44,8 @@ internal sealed class StationDiagnostics(Database database)
         ["network-monitor-failed"] = new("warning", "Проверьте сетевой мониторинг Service; отсутствие измерения не подтверждает обрыв."),
         ["result-delivery-failed"] = new("warning", "Результат задания не принят; сверяйте его состояние, не выдавайте повторное задание."),
         ["desktop-operation-failed"] = new("error", "Проверьте рабочий стол вручную; результат операции не подтверждён."),
+        ["realtime-unavailable"] = new("warning", "Канал уведомлений недоступен. Проверьте WebSocket, HTTPS и регистрацию станции; обычный REST heartbeat остаётся резервом."),
+        ["realtime-wake-failed"] = new("warning", "Не удалось обработать сигнал обновления. Проверьте локальный канал службы; сверяйте задания по REST."),
         ["updater-agent-resume-failed"] = new("warning", "Проверьте восстановление Agent после обновления и задачу планировщика вручную.")
     };
 
@@ -116,13 +118,13 @@ internal sealed class StationDiagnostics(Database database)
             var now = DateTimeOffset.UtcNow;
             var failed = new ClientEvent(Guid.NewGuid().ToString("N"),now,"job-failed",Guid.NewGuid().ToString("N"));
             if (!events.Append(pc,"agent",new([failed,failed,new(Guid.NewGuid().ToString("N"),now,"connected")])) ||
-                !events.Append(pc,"service",new([new(Guid.NewGuid().ToString("N"),now,"ipc-timeout")])) ||
+                !events.Append(pc,"service",new([new(Guid.NewGuid().ToString("N"),now,"ipc-timeout"),new(Guid.NewGuid().ToString("N"),now,"realtime-unavailable")])) ||
                 !events.Append(other,"updater",new([new(Guid.NewGuid().ToString("N"),now,"updater-failed")])))
                 throw new InvalidOperationException("Diagnostic test events rejected.");
             var view = new StationDiagnostics(db);
-            if (view.Read(null,null,null,200).Length != 3 ||
+            if (view.Read(null,null,null,200).Length != 4 ||
                 view.Read(pc,"agent","error",200).Single().Id != failed.Id ||
-                view.Read(pc,null,"warning",200).Single().Code != "ipc-timeout" ||
+                !view.Read(pc,null,"warning",200).Select(x=>x.Code).ToHashSet().SetEquals(new[]{"ipc-timeout","realtime-unavailable"}) ||
                 view.Read(null,"updater",null,1).Single().StationId != other)
                 throw new InvalidOperationException("Station diagnostic projection failed.");
             try { view.Read(null,"server",null,1); throw new InvalidOperationException("Invalid filter accepted."); }

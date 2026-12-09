@@ -19,7 +19,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         using var wake=new SemaphoreSlim(0,1);
         void Wake(){try{wake.Release();}catch(SemaphoreFullException){}catch(ObjectDisposedException){}}
         long lastProgressWake=0;
-        await using var realtime=new JobSignal(cfg.Server,cfg.Id,cfg.Token,true,()=>{Wake();localWake.Pulse();},relay:true);
+        await using var realtime=new JobSignal(cfg.Server,cfg.Id,cfg.Token,true,()=>{Wake();localWake.Pulse();},relay:true,diagnostic:code=>{log.LogWarning("Optional realtime channel: {Code}",code);journal.Add(code);});
         // Independent monitoring loop; slow WMI does not block the heartbeat or maintenance.
 
         var monitoring=ServiceBackgroundTasks.MonitorHardware(hardwareCollector,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
