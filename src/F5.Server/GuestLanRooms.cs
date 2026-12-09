@@ -2,7 +2,7 @@ using F5.Shared;
 using System.Net;
 using System.Security.Cryptography;
 
-sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary library){
+sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary library,GuestAccounts accounts){
     sealed record Room(string Host,string Club,string Game,string Address,int Port,DateTimeOffset Expires,string Name,GuestGamePreset Preset,byte[]? Salt,byte[]? Hash,string Instance="",GuestLanTeamAssignment[]? Teams=null);
     sealed record Invitation(string Id,string Host,string Target,DateTimeOffset Expires);
     sealed record Preparation(GuestLanHostPlan Plan,string State,int Invited=0,string LaunchState="manual");
@@ -84,7 +84,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     }
     internal GuestLanRoomView[] List(string? club){
         lock(gate){Prune(DateTimeOffset.UtcNow);var names=store.Views().ToDictionary(x=>x.Id,x=>x.Name);
-            return rooms.Values.Where(r=>club==null||Eq(r.Club,club)).Select(r=>new GuestLanRoomView(r.Host,names.GetValueOrDefault(r.Host,"ПК"),r.Game,r.Expires,r.Name,r.Hash!=null,r.Preset,attendance.For(r.Host).Select(m=>new GuestLanMember(names.GetValueOrDefault(m.Target,"ПК"),m.Reported?"reported":"address-issued")).ToArray(),(r.Teams??[]).Where(t=>names.ContainsKey(t.StationId)).Select(t=>new GuestLanTeamView(t.StationId,names[t.StationId],t.Team)).ToArray())).ToArray();}
+            return rooms.Values.Where(r=>club==null||Eq(r.Club,club)).Select(r=>new GuestLanRoomView(r.Host,accounts.Display(r.Host,names.GetValueOrDefault(r.Host,"ПК")),r.Game,r.Expires,r.Name,r.Hash!=null,r.Preset,attendance.For(r.Host).Select(m=>new GuestLanMember(accounts.Display(m.Target,names.GetValueOrDefault(m.Target,"ПК")),m.Reported?"reported":"address-issued")).ToArray(),(r.Teams??[]).Where(t=>names.ContainsKey(t.StationId)).Select(t=>new GuestLanTeamView(t.StationId,accounts.Display(t.StationId,names[t.StationId]),t.Team)).ToArray())).ToArray();}
     }
     internal IResult Invite(GuestLanInviteRequest req,string? scope=null){
         if(!req.Confirmed||req.TargetIds==null||req.TargetIds.Length is <1 or >20||req.TargetIds.Any(x=>!Guid.TryParseExact(x,"N",out _))||req.TargetIds.Distinct().Count()!=req.TargetIds.Length||!Guid.TryParseExact(req.HostId,"N",out _))return Results.BadRequest(new{error="Выберите до 20 разных ПК."});
@@ -105,7 +105,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         return Invite(new(host,ids.ToArray(),req.Confirmed),club);
     }
     GuestLanInvitation[] Pending(string target){
-        lock(gate){Prune(DateTimeOffset.UtcNow);var names=store.Views().ToDictionary(x=>x.Id,x=>x.Name);return invites.Values.Where(i=>i.Target==target).Select(i=>new GuestLanInvitation(i.Id,names.GetValueOrDefault(i.Host,"ПК"),rooms[i.Host].Game,i.Expires,i.Host,rooms[i.Host].Name,rooms[i.Host].Hash!=null,rooms[i.Host].Teams?.FirstOrDefault(t=>t.StationId==target)?.Team)).ToArray();}
+        lock(gate){Prune(DateTimeOffset.UtcNow);var names=store.Views().ToDictionary(x=>x.Id,x=>x.Name);return invites.Values.Where(i=>i.Target==target).Select(i=>new GuestLanInvitation(i.Id,accounts.Display(i.Host,names.GetValueOrDefault(i.Host,"ПК")),rooms[i.Host].Game,i.Expires,i.Host,rooms[i.Host].Name,rooms[i.Host].Hash!=null,rooms[i.Host].Teams?.FirstOrDefault(t=>t.StationId==target)?.Team)).ToArray();}
     }
     // One club-scoped snapshot; no addresses, account names or access tokens.
     GuestLanLobby Lobby(string id,string club){
@@ -113,7 +113,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
             var roomsView=List(club);var pending=Pending(id);
             var peers=store.Views().Where(x=>x.Id!=id&&Eq(x.Club,club)&&x.Online&&support.State(x.Id).Enabled)
                 .OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal)
-                .Take(1000).Select(x=>new GuestLanPeer(x.Id,x.Name)).ToArray();
+                .Take(1000).Select(x=>new GuestLanPeer(x.Id,accounts.Display(x.Id,x.Name))).ToArray();
             var chatRooms=rooms.Values.Where(r=>Eq(r.Club,club)&&ChatMember(r,id))
                 .Select(r=>new GuestLanChatRoom(r.Host,r.Name)).OrderBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ToArray();
             var outgoing=Array.Empty<GuestLanInviteStatus>();
@@ -205,7 +205,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     object Control(){
         lock(gate){
             Prune(DateTimeOffset.UtcNow);var stations=store.Views();
-            var eligible=stations.Where(x=>x.Online&&support.State(x.Id).Enabled).Select(x=>new{x.Id,x.Name,x.Club,x.Online,x.ServiceOnline}).ToArray();
+            var eligible=stations.Where(x=>x.Online&&support.State(x.Id).Enabled).Select(x=>new{x.Id,x.Name,x.Club,x.Online,x.ServiceOnline,guest=accounts.Current(x.Id)}).ToArray();
             return new{stations=eligible,rooms=List(null),preparations=preparations.Values.ToArray(),
                 matchControls=rooms.Values.Where(r=>r.Game=="cs2").Select(r=>new{hostId=r.Host,instance=r.Instance,busy=matchBusy.Contains(r.Host),last=matchResults.GetValueOrDefault(r.Host)}).ToArray()};
         }
@@ -221,7 +221,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);
             if(!rooms.TryGetValue(host,out var room)||!ChatMember(room,id))return Results.NotFound();
             var name=store.Views().FirstOrDefault(x=>x.Id==id)?.Name??"ПК";
-            return chat.Send(host,id,name,text,now)?Results.NoContent():Results.StatusCode(429);
+            return chat.Send(host,id,accounts.Display(id,name),text,now)?Results.NoContent():Results.StatusCode(429);
         }
     }
     IResult InvitePeers(string host,GuestLanPeerInvite req){

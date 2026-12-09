@@ -1,0 +1,113 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
+using F5.Shared;
+
+// Club-local guest accounts; independent of station/admin credentials. Presence is a short renewable lease.
+sealed class GuestAccounts(Database db){
+    const string Prefix="guest-account:v1:";
+    const int MaxAccounts=5000;
+    sealed record Account(string Id,string Nick,string Salt,string Hash);
+    sealed record Session(string Station,GuestAccountView Profile,string Hash,DateTimeOffset Expires,DateTimeOffset Until);
+    readonly object gate=new();
+    readonly Dictionary<string,Session> active=new(StringComparer.Ordinal);
+    readonly Dictionary<string,(DateTimeOffset At,int Count)> attempts=new(StringComparer.Ordinal);
+    static string? NickKey(string? nick){
+        if(nick==null||nick.Length is <2 or >24||!Regex.IsMatch(nick,@"\A[\p{L}\p{Nd}_.-]+\z",RegexOptions.CultureInvariant))return null;
+        return nick.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
+    }
+    static bool PasswordValid(string? password)=>password is {Length:>=4 and <=128}&&!password.Any(char.IsControl);
+    static string Key(string nick)=>Prefix+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(nick)));
+    static byte[] Hash(string password,byte[] salt)=>Rfc2898DeriveBytes.Pbkdf2(password,salt,600000,HashAlgorithmName.SHA256,32);
+    static string TokenHash(string token)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+    static bool TokenValid(string? token)=>token is {Length:64}&&token.All(Uri.IsHexDigit);
+    static Account? Find(SqliteConnection c,SqliteTransaction? t,string key){
+        using var cmd=Database.Command(c,t,"SELECT payload FROM settings WHERE id=$id",("$id",key));
+        return cmd.ExecuteScalar() is string json?Database.Decode<Account>(json):null;
+    }
+    void Prune(DateTimeOffset now){
+        foreach(var id in active.Where(x=>x.Value.Expires<=now||x.Value.Until<=now).Select(x=>x.Key).ToArray())active.Remove(id);
+        foreach(var id in attempts.Where(x=>now-x.Value.At>=TimeSpan.FromMinutes(1)).Select(x=>x.Key).ToArray())attempts.Remove(id);
+    }
+    bool Attempt(string station,DateTimeOffset now){
+        Prune(now);
+        var attempt=attempts.GetValueOrDefault(station,(now,0));
+        if(attempt.Count>=5)return false;
+        attempts[station]=(attempt.At,attempt.Count+1);return true;
+    }
+    GuestAccountGrant Activate(string station,Account account,DateTimeOffset now){
+        // Moving to another station invalidates the previous guest session.
+        foreach(var id in active.Where(x=>x.Value.Profile.Id==account.Id).Select(x=>x.Key).ToArray())active.Remove(id);
+        var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var profile=new GuestAccountView(account.Id,account.Nick);var expires=now.AddSeconds(90);
+        active[station]=new(station,profile,TokenHash(token),expires,now.AddHours(12));return new(profile,token,expires);
+    }
+    IResult SignIn(string station,GuestAccountCredentials req,bool register){
+        var nick=req.Nick;var normalized=NickKey(nick);
+        if(normalized==null||!PasswordValid(req.Password))return Results.BadRequest(new{error="Ник: 2–24 буквы, цифры, точка, дефис или подчёркивание. Пароль: 4–128 символов."});
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;if(!Attempt(station,now))return Results.StatusCode(429);
+            using var c=db.Open();
+            var key=Key(normalized);
+            if(register){
+                using var t=c.BeginTransaction();
+                if(Find(c,t,key)!=null)return Results.Conflict(new{error="Этот ник уже занят."});
+                using var count=Database.Command(c,t,"SELECT COUNT(*) FROM settings WHERE id LIKE $prefix",("$prefix",Prefix+"%"));
+                if(Convert.ToInt32(count.ExecuteScalar())>=MaxAccounts)return Results.StatusCode(429);
+                var salt=RandomNumberGenerator.GetBytes(32);
+                var account=new Account(Guid.NewGuid().ToString("N"),nick,Convert.ToHexString(salt),Convert.ToHexString(Hash(req.Password,salt)));
+                Database.Put(c,t,"settings",key,Database.Json(account));t.Commit();return Results.Ok(Activate(station,account,now));
+            }
+            var found=Find(c,null,key);
+            var expected=found==null?new byte[32]:Convert.FromHexString(found.Hash);
+            var actual=Hash(req.Password,found==null?new byte[32]:Convert.FromHexString(found.Salt));
+            bool matches=CryptographicOperations.FixedTimeEquals(actual,expected);CryptographicOperations.ZeroMemory(actual);
+            if(found==null||!matches)return Results.Unauthorized();
+            return Results.Ok(Activate(station,found,now));
+        }
+    }
+    bool ValidSession(string station,string? token,DateTimeOffset now,out Session session){
+        Prune(now);session=null!;
+        if(!TokenValid(token)||!active.TryGetValue(station,out var current)||
+            !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(current.Hash),Convert.FromHexString(TokenHash(token!))))return false;
+        session=current;return true;
+    }
+    IResult Renew(string station,GuestAccountSession req){
+        lock(gate){var now=DateTimeOffset.UtcNow;if(!ValidSession(station,req.Token,now,out var s))return Results.Unauthorized();
+            var expires=now.AddSeconds(90)<s.Until?now.AddSeconds(90):s.Until;
+            active[station]=s with{Expires=expires};return Results.Ok(new{expires});}
+    }
+    IResult Logout(string station,GuestAccountSession req){
+        lock(gate){if(ValidSession(station,req.Token,DateTimeOffset.UtcNow,out _))active.Remove(station);return Results.NoContent();}
+    }
+    internal GuestAccountView? Current(string station){
+        lock(gate){Prune(DateTimeOffset.UtcNow);return active.GetValueOrDefault(station)?.Profile;}
+    }
+    internal string Display(string station,string name){var p=Current(station);return p==null?name:p.Nick+" · "+name;}
+    internal void Map(RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
+        bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled;
+        agent.MapPost("/guest-account/register",(HttpContext c,string id,GuestAccountCredentials req)=>Auth(c,id)?SignIn(id,req,true):Results.Unauthorized());
+        agent.MapPost("/guest-account/login",(HttpContext c,string id,GuestAccountCredentials req)=>Auth(c,id)?SignIn(id,req,false):Results.Unauthorized());
+        agent.MapPost("/guest-account/renew",(HttpContext c,string id,GuestAccountSession req)=>Auth(c,id)?Renew(id,req):Results.Unauthorized());
+        agent.MapPost("/guest-account/logout",(HttpContext c,string id,GuestAccountSession req)=>store.Auth(id,bearer(c))?Logout(id,req):Results.Unauthorized());
+    }
+    internal static void SelfTest(){
+        var dir=Path.Combine(Path.GetTempPath(),"f5-guest-accounts-"+Guid.NewGuid().ToString("N"));
+        try{
+            var db=new Database(dir);var a=new GuestAccounts(db);
+            GuestAccountGrant Grant(IResult result)=>result is IValueHttpResult{Value:GuestAccountGrant grant}?grant:throw new InvalidOperationException("Guest sign in");
+            var req=new GuestAccountCredentials("Player_01","test-password");var first=Grant(a.SignIn("station-a",req,true));
+            if(a.Current("station-a")?.Nick!=req.Nick||a.SignIn("station-b",req with{Nick="player_01"},true) is not IStatusCodeHttpResult{StatusCode:409}||
+                a.SignIn("station-b",req with{Password="wrong"},false) is not IStatusCodeHttpResult{StatusCode:401})throw new InvalidOperationException("Guest account duplicate/password");
+            var second=Grant(a.SignIn("station-b",req,false));
+            if(second.Profile.Id!=first.Profile.Id||a.Current("station-a")!=null||a.Renew("station-b",new(first.Token)) is not IStatusCodeHttpResult{StatusCode:401})throw new InvalidOperationException("Guest account migration");
+            a.Logout("station-b",new(second.Token));if(a.Current("station-b")!=null)throw new InvalidOperationException("Guest logout");
+            var restarted=new GuestAccounts(new Database(dir));var third=Grant(restarted.SignIn("station-c",req,false));
+            if(third.Profile.Id!=first.Profile.Id||restarted.Current("station-b")!=null)throw new InvalidOperationException("Guest account persistence");
+            using var c=db.Open();var row=Find(c,null,Key(NickKey(req.Nick)!))!;
+            if(Database.Json(row).Contains(req.Password,StringComparison.Ordinal)||row.Hash.Length!=64||row.Salt.Length!=64)throw new InvalidOperationException("Guest password storage");
+            Console.WriteLine("PASS: guest profile registration, login, station migration, logout and persistence");
+        }finally{SqliteConnection.ClearAllPools();Directory.Delete(dir,true);}
+    }
+}

@@ -64,11 +64,16 @@ internal sealed class GuestLanWindow : Window {
         b.Click+=async(_,_)=>{if(busy)return;busy=true;b.IsEnabled=false;try{if(!allowed()){status.Text="Гостевой режим отключён или нет свежей связи.";return;}await run();}catch{status.Text="Операция не подтверждена. Проверьте связь и параметры.";}finally{busy=false;b.IsEnabled=true;RefreshPeerSelection();}};
         return b;
     }
-    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null,bool launchOnAccept=false){
+    readonly TextBlock guestIdentity=Label("Гость");
+    readonly Func<string>? accountLabel;
+    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null,bool launchOnAccept=false,Action? openAccount=null,Func<string>? accountLabel=null){
+        this.accountLabel=accountLabel;
         pendingInvitation=invitation;pendingAutoJoin=launchOnAccept;
         this.send=send;this.allowed=allowed;Title="F5 · Играть вместе";Width=940;Height=740;MinWidth=650;MinHeight=500;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Brush.Parse("#171622");
         var root=new StackPanel{Spacing=14,Margin=new Thickness(22)};
-        var header=new StackPanel{Spacing=7,Children={Label("F5  /  LAN PLAY",12),Label("Играй вместе",32),Label("Комнаты и друзья в локальной сети клуба"),connection,counts}};
+        var header=new StackPanel{Spacing=7,Children={Label("F5  /  LAN PLAY",12),Label("Играй вместе",32),Label("Комнаты и друзья в локальной сети клуба"),connection,counts,guestIdentity}};
+        if(openAccount!=null){var account=Button("Мой профиль",()=>{openAccount();return Task.CompletedTask;});header.Children.Add(account);}
+        guestIdentity.Text=accountLabel?.Invoke()??"Гость";
         root.Children.Add(new Border{CornerRadius=new CornerRadius(24),Padding=new Thickness(24),Background=new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),GradientStops=new GradientStops{new GradientStop(Color.Parse("#42315C"),0),new GradientStop(Color.Parse("#282336"),1)}},Child=header});
         tabs=new TabControl();
         var left=new StackPanel{Spacing=8};left.Children.Add(Label("Комнаты клуба",20));left.Children.Add(search);left.Children.Add(filter);left.Children.Add(publicOnly);search.TextChanged+=(_,_)=>FilterRooms();filter.SelectionChanged+=(_,_)=>FilterRooms();publicOnly.IsCheckedChanged+=(_,_)=>FilterRooms();left.Children.Add(rooms);left.Children.Add(memberInfo);rooms.SelectionChanged+=(_,_)=>ShowMembers();left.Children.Add(joinPassword);
@@ -231,6 +236,7 @@ internal sealed class GuestLanWindow : Window {
     internal void SelectInvitation(string id,bool launchOnAccept=false){pendingInvitation=id;pendingAutoJoin=launchOnAccept;if(!busy)_=RefreshLive();}
     async Task RefreshLive(){
         if(busy||closed)return;
+        guestIdentity.Text=accountLabel?.Invoke()??"Гость";
         if(!allowed()){lobbyFresh=false;ClearChat();connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
         busy=true;
         try{await Refresh();}
