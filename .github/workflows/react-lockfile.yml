@@ -1,0 +1,35 @@
+name: Prepare React lockfile and report TypeScript diagnostics
+on:
+  push:
+    branches: [fix/fixnet-smb-connectivity]
+    paths:
+      - src/F5.Web/package.json
+      - .github/workflows/react-lockfile.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: src/F5.Web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve lockfile from npm
+        run: npm install --package-lock-only --ignore-scripts --no-audit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F5-react-lockfile
+          path: src/F5.Web/package-lock.json
+          if-no-files-found: error
+      - name: Install exact resolved dependencies
+        run: npm ci --no-audit --ignore-scripts
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Build
+        run: npm run build

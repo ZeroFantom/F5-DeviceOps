@@ -306,6 +306,7 @@ jobs:
         run: |
           npm ci --no-audit --ignore-scripts
           npm audit --audit-level=high
+          npm run typecheck
           npm run build
       - name: Verify React preview under strict CSP
         run: python tests/react_preview.py

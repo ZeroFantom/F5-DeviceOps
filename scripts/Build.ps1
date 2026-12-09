@@ -10,6 +10,8 @@ Push-Location $web
 try {
     & npm.cmd ci --no-audit --ignore-scripts
     if ($LASTEXITCODE -ne 0) { throw 'React dependency restore failed' }
+    & npm.cmd run typecheck
+    if ($LASTEXITCODE -ne 0) { throw 'React TypeScript check failed' }
     & npm.cmd run build
     if ($LASTEXITCODE -ne 0) { throw 'React build failed' }
 } finally { Pop-Location }
