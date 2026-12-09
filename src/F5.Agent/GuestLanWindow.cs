@@ -29,7 +29,14 @@ internal sealed class GuestLanWindow : Window {
     readonly TextBox peerSearch=new(){Watermark="Найти компьютер",MaxLength=80};
     string? selfId;bool closed;string? pendingInvitation;
     TabControl tabs=null!;
-    Button inviteButton=null!;
+    Button inviteButton=null!,chatSendButton=null!;
+    readonly ComboBox chatPicker=new(){HorizontalAlignment=HorizontalAlignment.Stretch};
+    readonly StackPanel chatFeed=new(){Spacing=8};
+    readonly ScrollViewer chatScroll=new(){MinHeight=180,MaxHeight=360};
+    readonly TextBox chatInput=new(){Watermark="Напишите друзьям…",MaxLength=300};
+    readonly TextBlock chatHint=Label("Создайте комнату или присоединитесь к ней.");
+    GuestLanChatRoom[] chatRooms=[];GuestLanChatMessage[] chatMessages=[];
+    string? displayedChat;bool switchingChat,lobbyFresh;
     readonly ComboBox filter=Choice(["Все игры","cs2","minecraft","dota2"]);
     readonly TextBox search=new(){Watermark="Поиск по названию или ПК",MaxLength=80};
     readonly TextBox presetText=new(){Watermark="Вставьте JSON пресета",MaxLength=GuestPresetExchange.Limit,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=80,MaxHeight=160};
@@ -71,9 +78,16 @@ internal sealed class GuestLanWindow : Window {
         tabs.Items.Add(new TabItem{Header="Комнаты",Content=Card(left)});
         tabs.Items.Add(new TabItem{Header="Создать",Content=Card(right)});
         tabs.Items.Add(new TabItem{Header="Моя комната и друзья",Content=Card(friends)});
+        chatScroll.Content=chatFeed;chatSendButton=Button("Отправить",SendChat);chatSendButton.IsEnabled=false;
+        chatPicker.SelectionChanged+=(_,_)=>{if(switchingChat)return;ClearChat();RefreshPeerSelection();if(!busy)_=RefreshLive();};
+        chatInput.TextChanged+=(_,_)=>RefreshPeerSelection();
+        var composer=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=8};
+        composer.Children.Add(chatInput);Grid.SetColumn(chatSendButton,1);composer.Children.Add(chatSendButton);
+        tabs.Items.Add(new TabItem{Header="Чат",Content=Card(new StackPanel{Spacing=12,Children={Label("Чат комнаты",22),chatHint,chatPicker,chatScroll,composer,Label("Сообщения доступны только участникам и исчезают при закрытии комнаты.",12)}})});
+        tabs.SelectionChanged+=(_,_)=>{if(tabs.SelectedIndex==3&&!busy)_=RefreshLive();};
         root.Children.Add(tabs);root.Children.Add(status);
         Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
-        Closed+=(_,_)=>{closed=true;refreshTimer.Stop();password.Text="";joinPassword.Text="";presetText.Text="";guide.Text="";receivedJoin=null;copyValue=null;attendanceReceipt=null;};
+        Closed+=(_,_)=>{closed=true;refreshTimer.Stop();password.Text="";joinPassword.Text="";presetText.Text="";guide.Text="";receivedJoin=null;copyValue=null;attendanceReceipt=null;chatInput.Text="";ClearChat();};
         refreshTimer.Tick+=async(_,_)=>await RefreshLive();
         Opened+=async(_,_)=>{refreshTimer.Start();await RefreshLive();};
     }
@@ -91,7 +105,43 @@ internal sealed class GuestLanWindow : Window {
     void RefreshPeerSelection(){
         var n=peerChecks.Values.Count(x=>x.IsChecked==true);
         selectedCount.Text="Выбрано: "+n+" / 20";
-        if(inviteButton!=null){inviteButton.Content=n==0?"Пригласить друзей":"Пригласить ("+n+")";inviteButton.IsEnabled=!busy&&!closed&&allowed()&&n is >0 and <=20&&allRooms.Any(r=>r.HostId==selfId);}
+        if(inviteButton!=null){inviteButton.Content=n==0?"Пригласить друзей":"Пригласить ("+n+")";inviteButton.IsEnabled=!busy&&!closed&&allowed()&&lobbyFresh&&n is >0 and <=20&&allRooms.Any(r=>r.HostId==selfId);}
+        if(chatSendButton!=null)chatSendButton.IsEnabled=!busy&&!closed&&allowed()&&lobbyFresh&&SelectedChat()!=null&&!string.IsNullOrWhiteSpace(chatInput.Text);
+    }
+    string? SelectedChat()=>chatPicker.SelectedIndex>=0&&chatPicker.SelectedIndex<chatRooms.Length?chatRooms[chatPicker.SelectedIndex].HostId:null;
+    void ClearChat(){displayedChat=null;chatMessages=[];chatFeed.Children.Clear();}
+    void UpdateChatRooms(GuestLanChatRoom[] next){
+        if(chatRooms.SequenceEqual(next))return;
+        var selected=SelectedChat();switchingChat=true;
+        try{chatRooms=next;chatPicker.ItemsSource=next.Select(x=>x.Name).ToArray();
+            var index=Array.FindIndex(next,x=>x.HostId==selected);
+            chatPicker.SelectedIndex=index>=0?index:next.Length>0?0:-1;
+        }finally{switchingChat=false;}
+        if(SelectedChat()!=selected)ClearChat();
+        chatHint.Text=next.Length==0?"Создайте комнату или присоединитесь к ней.":"Выберите комнату. Общайтесь перед матчем и во время паузы.";
+    }
+    async Task ReadChat(){
+        var host=SelectedChat();if(host==null){ClearChat();return;}
+        using var r=await send(HttpMethod.Get,"game-rooms/chat/"+host,null);
+        if(!r.IsSuccessStatusCode){ClearChat();chatHint.Text="Чат недоступен. Проверьте участие в комнате.";return;}
+        var rows=await r.Content.ReadFromJsonAsync<GuestLanChatMessage[]>()??[];
+        if(closed||SelectedChat()!=host)return;
+        if(displayedChat==host&&chatMessages.SequenceEqual(rows))return;
+        displayedChat=host;chatMessages=rows;chatFeed.Children.Clear();
+        foreach(var message in rows){
+            var header=Label(message.Station+" · "+message.At.ToLocalTime().ToString("HH:mm"),11);header.Foreground=Brush.Parse("#BCAEFF");
+            chatFeed.Children.Add(new Border{Background=Brush.Parse("#302A40"),CornerRadius=new CornerRadius(14),Padding=new Thickness(10),Child=new StackPanel{Spacing=4,Children={header,Label(message.Text,14)}}});
+        }
+        if(rows.Length==0)chatFeed.Children.Add(Label("Пока нет сообщений. Поздоровайтесь!"));
+        Dispatcher.UIThread.Post(()=>{if(!closed&&SelectedChat()==host)chatScroll.ScrollToEnd();});
+    }
+    async Task SendChat(){
+        var host=SelectedChat();var text=(chatInput.Text??"").Trim();
+        if(host==null||!lobbyFresh||text.Length==0)return;
+        using var r=await send(HttpMethod.Post,"game-rooms/chat/"+host,new GuestLanChatSend(text));
+        if(!r.IsSuccessStatusCode){chatHint.Text=(int)r.StatusCode==429?"Слишком много сообщений. Попробуйте чуть позже.":"Чат комнаты недоступен.";return;}
+        if(chatInput.Text?.Trim()==text)chatInput.Text="";
+        await ReadChat();
     }
     void RenderPeers(){
         var term=(peerSearch.Text??"").Trim();
@@ -109,12 +159,12 @@ internal sealed class GuestLanWindow : Window {
     internal void SelectInvitation(string id){pendingInvitation=id;if(!busy)_=RefreshLive();}
     async Task RefreshLive(){
         if(busy||closed)return;
-        if(!allowed()){connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
+        if(!allowed()){lobbyFresh=false;ClearChat();connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
         busy=true;
         try{await Refresh();}
-        catch{if(!closed){connection.Text="Нет свежих данных · повторяем подключение";connection.Foreground=Brush.Parse("#E5BA87");if(inviteButton!=null)inviteButton.IsEnabled=false;}}
+        catch{if(!closed){lobbyFresh=false;ClearChat();connection.Text="Нет свежих данных · повторяем подключение";connection.Foreground=Brush.Parse("#E5BA87");if(inviteButton!=null)inviteButton.IsEnabled=false;}}
         finally{busy=false;RefreshPeerSelection();}
-        if(!closed&&allowed()&&pendingInvitation is {} id){
+        if(!closed&&allowed()&&lobbyFresh&&pendingInvitation is {} id){
             pendingInvitation=null;
             var index=Array.FindIndex(inviteRows,x=>x.Id==id);
             if(index<0){status.Text="Приглашение уже недоступно.";return;}
@@ -127,6 +177,7 @@ internal sealed class GuestLanWindow : Window {
         var lobby=await r.Content.ReadFromJsonAsync<GuestLanLobby>()??throw new InvalidDataException("Empty lobby");
         if(closed)return;
         var inviteId=invitations.SelectedIndex>=0&&invitations.SelectedIndex<inviteRows.Length?inviteRows[invitations.SelectedIndex].Id:null;
+        lobbyFresh=true;UpdateChatRooms(lobby.ChatRooms??[]);
         selfId=lobby.SelfId;allRooms=lobby.Rooms;FilterRooms();inviteRows=lobby.Invitations;
         invitations.ItemsSource=inviteRows.Select(x=>(x.Locked?"🔒 ":"")+(x.RoomName??GuestLanGames.Label(x.Game))+" · "+x.HostName+" · до "+x.Expires.ToLocalTime().ToString("HH:mm")).ToArray();
         invitations.SelectedIndex=Array.FindIndex(inviteRows,x=>x.Id==inviteId);
@@ -140,6 +191,7 @@ internal sealed class GuestLanWindow : Window {
         counts.Text="Комнат: "+allRooms.Length+"  ·  Друзей в сети: "+peerRows.Length+"  ·  Приглашений: "+inviteRows.Length;
         connection.Text="● На связи · "+DateTime.Now.ToString("HH:mm:ss");connection.Foreground=Brush.Parse("#79DBB8");
         // Refresh completes under the busy gate; enable only after release.
+        if(tabs.SelectedIndex==3)await ReadChat();
         Dispatcher.UIThread.Post(RefreshPeerSelection);
     }
     async Task Open(){

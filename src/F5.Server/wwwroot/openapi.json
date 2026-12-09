@@ -9840,6 +9840,123 @@
         }
       }
     },
+    "/api/v1/agent/{id}/game-rooms/chat/{hostId}": {
+      "get": {
+        "summary": "Чат игровой комнаты",
+        "description": "Последние 60 временных сообщений. Только хост или действующий участник комнаты.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешный ответ; структура зависит от указанного контракта."
+          },
+          "400": {
+            "description": "Недопустимый ID комнаты."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "404": {
+            "description": "Комната или членство недоступны."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      },
+      "post": {
+        "summary": "Сообщение участникам комнаты",
+        "description": "Текст до 300 символов; только действующие участники, сервер определяет отправителя, ограничивает частоту.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "hostId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Операция принята или завершена без тела ответа согласно описанию."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
     "/api/v1/agent/{id}/game-rooms/attendance": {
       "post": {
         "summary": "Отметить участие",

@@ -130,6 +130,12 @@ try{
     await call(guestPath(a)+'game-rooms/invite-peers','POST',b.token,{targetIds:[b.id],confirmed:true},401);
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[],confirmed:true},400);
     await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[b.id],confirmed:true},404);
+    assert.deepEqual(lobby.chatRooms,[]);
+    const chatPath=guestPath(a)+'game-rooms/chat/'+b.id;
+    await call(chatPath,'GET',b.token,undefined,401);
+    await call(chatPath,'GET',a.token,undefined,404);
+    await call(chatPath,'POST',a.token,{text:'hello'},404);
+    await call(chatPath,'POST',a.token,{text:'x'.repeat(301)},400);
     await call(guestPath(a)+'game-rooms/open','POST',a.token,{game:'dota2',port:27015,localAddresses:['192.168.10.11'],confirmed:true},400);
     await call(guestPath(a)+'game-rooms/join','POST',a.token,{hostId:b.id,confirmed:true},404);
     await call(guestPath(a)+'game-rooms/attendance','POST',a.token,{receipt:uuid(),joined:true,confirmed:true},404);
