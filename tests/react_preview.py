@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/releases':{'versions':[],'targets':[]},
                 'admin/operations':[{'id':'op','kind':'fixture','status':'completed','stage':'Готово','updated':now,'percent':100}],
                 'admin/guest-tickets':[],
+                'admin/guest-accounts':[{'id':'1'*32,'nick':'TestGuest','created':now,'lastLogin':now,'session':{'id':'2'*32,'stationId':pcid,'station':'LAB-01','started':now,'expires':now,'stationOnline':True}},{'id':'3'*32,'nick':'OfflineGuest','session':None}],
                 'admin/game-rooms/presets':[],
                 'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
@@ -102,6 +103,10 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path == 'admin/guest-accounts/end-session' and method == 'POST':
+                    assert route.request.post_data_json=={'profileId':'1'*32,'sessionId':'2'*32,'confirmed':True}
+                    fixtures['admin/guest-accounts'][0]['session']=None
+                    return route.fulfill(status=204)
                 if path == 'admin/game-rooms/presets' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload['name']=='LAN preset' and payload['game']=='cs2' and 'hostId' not in payload,payload
@@ -184,7 +189,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
-            assert page.locator('nav a').count() == 18
+            assert page.locator('nav a').count() == 19
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('missing')
@@ -285,6 +290,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_label('Пароль RCON',exact=True).fill('fixture')
             page.get_by_role('button',name='Выполнить в матче',exact=True).click()
             page.get_by_text('Ответ RCON получен: Тестовый ответ',exact=True).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Профили гостей',exact=True).click()
+            page.get_by_label('Поиск гостя',exact=True).fill('TestGuest')
+            page.get_by_role('button',name='Завершить сеанс TestGuest',exact=True).click()
+            page.get_by_text('Без активного сеанса',exact=True).wait_for()
             for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()

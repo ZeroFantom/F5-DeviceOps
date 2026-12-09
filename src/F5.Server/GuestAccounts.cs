@@ -8,8 +8,11 @@ using F5.Shared;
 sealed class GuestAccounts(Database db){
     const string Prefix="guest-account:v1:";
     const int MaxAccounts=5000;
-    sealed record Account(string Id,string Nick,string Salt,string Hash);
-    sealed record Session(string Station,GuestAccountView Profile,string Hash,DateTimeOffset Expires,DateTimeOffset Until);
+    sealed record Account(string Id,string Nick,string Salt,string Hash,DateTimeOffset? Created=null,DateTimeOffset? LastLogin=null);
+    sealed record AdminSessionView(string Id,string StationId,string Station,DateTimeOffset Started,DateTimeOffset Expires,bool StationOnline);
+    sealed record AdminProfileView(string Id,string Nick,DateTimeOffset? Created,DateTimeOffset? LastLogin,AdminSessionView? Session);
+    sealed record EndSession(string ProfileId,string SessionId,bool Confirmed);
+    sealed record Session(string Station,GuestAccountView Profile,string Hash,DateTimeOffset Expires,DateTimeOffset Until,string Id,DateTimeOffset Started);
     readonly object gate=new();
     readonly Dictionary<string,Session> active=new(StringComparer.Ordinal);
     readonly Dictionary<string,(DateTimeOffset At,int Count)> attempts=new(StringComparer.Ordinal);
@@ -41,7 +44,7 @@ sealed class GuestAccounts(Database db){
         foreach(var id in active.Where(x=>x.Value.Profile.Id==account.Id).Select(x=>x.Key).ToArray())active.Remove(id);
         var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var profile=new GuestAccountView(account.Id,account.Nick);var expires=now.AddSeconds(90);
-        active[station]=new(station,profile,TokenHash(token),expires,now.AddHours(12));return new(profile,token,expires);
+        active[station]=new(station,profile,TokenHash(token),expires,now.AddHours(12),Guid.NewGuid().ToString("N"),now);return new(profile,token,expires);
     }
     IResult SignIn(string station,GuestAccountCredentials req,bool register){
         var nick=req.Nick;var normalized=NickKey(nick);
@@ -56,7 +59,7 @@ sealed class GuestAccounts(Database db){
                 using var count=Database.Command(c,t,"SELECT COUNT(*) FROM settings WHERE id LIKE $prefix",("$prefix",Prefix+"%"));
                 if(Convert.ToInt32(count.ExecuteScalar())>=MaxAccounts)return Results.StatusCode(429);
                 var salt=RandomNumberGenerator.GetBytes(32);
-                var account=new Account(Guid.NewGuid().ToString("N"),nick,Convert.ToHexString(salt),Convert.ToHexString(Hash(req.Password,salt)));
+                var account=new Account(Guid.NewGuid().ToString("N"),nick,Convert.ToHexString(salt),Convert.ToHexString(Hash(req.Password,salt)),now,now);
                 Database.Put(c,t,"settings",key,Database.Json(account));t.Commit();return Results.Ok(Activate(station,account,now));
             }
             var found=Find(c,null,key);
@@ -64,6 +67,9 @@ sealed class GuestAccounts(Database db){
             var actual=Hash(req.Password,found==null?new byte[32]:Convert.FromHexString(found.Salt));
             bool matches=CryptographicOperations.FixedTimeEquals(actual,expected);CryptographicOperations.ZeroMemory(actual);
             if(found==null||!matches)return Results.Unauthorized();
+            using(var t=c.BeginTransaction()){
+                found=found with{LastLogin=now};Database.Put(c,t,"settings",key,Database.Json(found));t.Commit();
+            }
             return Results.Ok(Activate(station,found,now));
         }
     }
@@ -95,7 +101,39 @@ sealed class GuestAccounts(Database db){
         return parts[4].ToLowerInvariant() is "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library";
     }
     internal string Display(string station,string name){var p=Current(station);return p==null?name:p.Nick+" · "+name;}
-    internal void Map(RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
+    AdminProfileView[] List(Func<string,(string Name,bool Online)> station){
+        lock(gate){
+            Prune(DateTimeOffset.UtcNow);
+            var sessions=active.Values.ToDictionary(x=>x.Profile.Id,StringComparer.Ordinal);
+            using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id LIKE $prefix LIMIT 5001",("$prefix",Prefix+"%"));
+            using var reader=cmd.ExecuteReader();var rows=new List<AdminProfileView>();
+            while(reader.Read()){
+                var account=Database.Decode<Account>(reader.GetString(0));
+                AdminSessionView? view=null;
+                if(sessions.TryGetValue(account.Id,out var session)){
+                    var pc=station(session.Station);
+                    view=new(session.Id,session.Station,pc.Name,session.Started,session.Expires,pc.Online);
+                }
+                rows.Add(new(account.Id,account.Nick,account.Created,account.LastLogin,view));
+            }
+            return rows.OrderBy(x=>x.Nick,StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+    }
+    IResult End(EndSession req){
+        if(!req.Confirmed||!Guid.TryParseExact(req.ProfileId,"N",out _)||!Guid.TryParseExact(req.SessionId,"N",out _))return Results.BadRequest();
+        lock(gate){
+            Prune(DateTimeOffset.UtcNow);
+            var session=active.Values.FirstOrDefault(x=>x.Profile.Id==req.ProfileId&&x.Id==req.SessionId);
+            if(session==null)return Results.Conflict(new{error="Сеанс уже завершён или изменился. Обновите список."});
+            active.Remove(session.Station);return Results.NoContent();
+        }
+    }
+    internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
+        admin.MapGet("/guest-accounts",()=>{
+            var stations=store.Views().ToDictionary(x=>x.Id,x=>(x.Name,x.Online),StringComparer.Ordinal);
+            return Results.Ok(List(id=>stations.GetValueOrDefault(id,("ПК недоступен",false))));
+        });
+        admin.MapPost("/guest-accounts/end-session",(HttpContext c,EndSession req)=>AdminSessions.SameOrigin(c)?End(req):Results.Unauthorized());
         bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled;
         agent.MapPost("/guest-account/register",(HttpContext c,string id,GuestAccountCredentials req)=>Auth(c,id)?SignIn(id,req,true):Results.Unauthorized());
         agent.MapPost("/guest-account/login",(HttpContext c,string id,GuestAccountCredentials req)=>Auth(c,id)?SignIn(id,req,false):Results.Unauthorized());
@@ -112,7 +150,16 @@ sealed class GuestAccounts(Database db){
                 a.SignIn("station-b",req with{Password="wrong"},false) is not IStatusCodeHttpResult{StatusCode:401})throw new InvalidOperationException("Guest account duplicate/password");
             var second=Grant(a.SignIn("station-b",req,false));
             if(second.Profile.Id!=first.Profile.Id||a.Current("station-a")!=null||a.Renew("station-b",new(first.Token)) is not IStatusCodeHttpResult{StatusCode:401})throw new InvalidOperationException("Guest account migration");
-            a.Logout("station-b",new(second.Token));if(a.Current("station-b")!=null)throw new InvalidOperationException("Guest logout");
+            var listed=a.List(id=>(id,true)).Single();
+            if(listed.Id!=first.Profile.Id||listed.Session?.StationId!="station-b"||listed.LastLogin==null||
+                Database.Json(listed).Contains(second.Token,StringComparison.Ordinal)||Database.Json(listed).Contains(req.Password,StringComparison.Ordinal))
+                throw new InvalidOperationException("Guest admin directory");
+            if(a.End(new(listed.Id,Guid.NewGuid().ToString("N"),true)) is not IStatusCodeHttpResult{StatusCode:409}||
+                a.End(new(listed.Id,listed.Session!.Id,false)) is not IStatusCodeHttpResult{StatusCode:400}||
+                a.End(new(listed.Id,listed.Session.Id,true)) is not IStatusCodeHttpResult{StatusCode:204}||
+                a.Renew("station-b",new(second.Token)) is not IStatusCodeHttpResult{StatusCode:401}||a.Current("station-b")!=null)
+                throw new InvalidOperationException("Guest admin session revoke");
+            a.Logout("station-b",new(second.Token));
             var restarted=new GuestAccounts(new Database(dir));var third=Grant(restarted.SignIn("station-c",req,false));
             if(third.Profile.Id!=first.Profile.Id||restarted.Current("station-b")!=null)throw new InvalidOperationException("Guest account persistence");
             using var c=db.Open();var row=Find(c,null,Key(NickKey(req.Nick)!))!;

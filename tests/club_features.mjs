@@ -146,6 +146,12 @@ try{
     await call(guestPath(b)+'guest-account/renew','POST',b.token,{token:moved.token},401);
     await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id],enabled:false},204);
+    await call('admin/guest-accounts','GET',a.token,undefined,401);
+    const listed=(await call('admin/guest-accounts')).find(g=>g.id===guestProfile.profile.id);
+    assert.equal(listed.session.stationId,a.id);assert.equal(listed.nick,guestCredentials.nick);
+    assert(!JSON.stringify(listed).includes(signedIn.token));assert(!JSON.stringify(listed).includes(guestCredentials.password));
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:listed.id,sessionId:uuid(),confirmed:true},409);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:listed.id,sessionId:listed.session.id,confirmed:false},400);
     const lobby=await call(guestPath(a)+'game-rooms/lobby','GET',a.token);
     assert.equal(lobby.selfId,a.id);assert.deepEqual(lobby.rooms,[]);assert.deepEqual(lobby.invitations,[]);
     assert.ok(lobby.peers.every(p=>p.id!==a.id&&p.id!==b.id&&Object.keys(p).every(k=>['id','station'].includes(k))));
@@ -250,6 +256,9 @@ try{
     assert.equal((await agent(a,{})).guest.windowExploration,false);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,enabled:false},204);
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:listed.id,sessionId:listed.session.id,confirmed:true},204);
+    await call(guestPath(a)+'game-rooms/lobby','GET',a.token,undefined,403);
+    assert.equal((await call('admin/guest-accounts')).find(g=>g.id===listed.id).session,null);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,enabled:false},204);
     const g=await call('admin/station-groups'), group={id:uuid(),name:'Room A',club:'LAB',agentIds:[a.id,b.id],tariffZone:'vip'};
     await call('admin/station-groups','POST',key,{confirm:false,revision:g.revision,groups:[group]},400);

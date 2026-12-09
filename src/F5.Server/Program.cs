@@ -363,7 +363,7 @@ var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(ag
 workerDiagnostics.Register(app.Lifetime, "station-transfer-cleanup", ct => stationTransfers.Cleanup(ct));
 var desktopLayouts=new DesktopLayouts(store,signals,database);desktopLayouts.Map(admin,agent,Bearer);
 agent.MapPost("/admin-pin/verify",(HttpContext ctx,string id,AdminPinAttempt req)=>store.Auth(id,Bearer(ctx))?store.VerifyPin(id,req.Pin):Results.Unauthorized());
-guestAccounts.Map(agent,store,guestSupport,Bearer);
+guestAccounts.Map(admin,agent,store,guestSupport,Bearer);
 guestLanRooms.Map(admin,agent,Bearer);
 var aiTuning=new AiTuning(database,hardware);
 var aiDownloads=new AiDownloadSlots(database);

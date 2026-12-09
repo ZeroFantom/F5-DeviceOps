@@ -31,6 +31,8 @@ try{
  const groups=await call('station-groups');
  const groupState=await call('station-groups','POST',{revision:groups.revision,groups:[group],confirm:true});
  await call('guest-support/config','POST',{agentIds:[pc.id],enabled:true,confirmed:true},204);
+ const guestCredentials={nick:'BackupGuest',password:'Fixture-'+uuid()};
+ const guest=await request('agent/'+pc.id+'/guest-account/register','POST',guestCredentials,pc.token);
  const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token);
  await call('guest-ideas/'+idea.id,'POST',{state:'planned',confirmed:true},204);
  const draft=await call('guest-scenario-drafts','POST',{key:uuid(),revision:0,dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'}]});
@@ -49,6 +51,10 @@ try{
  const login=await request('auth/session','POST',creds);
  assert.equal(login.accountId,account.id);
  assert.deepEqual(await call('station-groups'),groupState);
+ const restoredGuest=(await call('guest-accounts')).find(g=>g.id===guest.profile.id);
+ assert.equal(restoredGuest.nick,guestCredentials.nick);assert.equal(restoredGuest.session,null);
+ const guestLogin=await request('agent/'+pc.id+'/guest-account/login','POST',guestCredentials,pc.token);
+ assert.equal(guestLogin.profile.id,guest.profile.id);
  assert.equal((await call('guest-ideas')).find(x=>x.id===idea.id).state,'planned');
  assert.deepEqual((await call('guest-scenario-drafts')).find(x=>x.key===draft.key),draft);
  assert.deepEqual((await call('guest-scenario-graph-drafts')).find(x=>x.key===graph.key),graph);
