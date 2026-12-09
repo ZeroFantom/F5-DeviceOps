@@ -305,3 +305,5 @@ F5 DeviceOps · Windows x64 · 1.1.0 RC1 candidate · [MIT](LICENSE)
 - [Локальный IPC и журнал событий](docs/IPC-AND-JOURNAL.md)
 
 [Контракты REST, MCP, SignalR и IPC](docs/INTERFACE-CONTRACTS.md).
+
+Для локальной установки доверенного открытого ключа гостевых сценариев используйте «Обслуживание F5 Agent» → «Автоматизация» → «Настроить доверие FlaUI к гостевым сценариям», с правами администратора. См. [гостевую автоматизацию](docs/GUEST-AI-AUTOMATION.md).

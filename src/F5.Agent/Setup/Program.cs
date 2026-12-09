@@ -52,6 +52,7 @@ sealed partial class SetupForm : F5Dialog {
         Add("Проверить незавершённую автоматизацию",ReviewAutomation);
         Add("Настроить автозапуск Worker",()=>WorkerStartup(true));
         Add("Отключить автозапуск Worker",()=>WorkerStartup(false));
+        Add("Настроить доверие FlaUI к гостевым сценариям",ConfigureGuestScenarioTrust);
         Add("Scenario Studio",async()=>{RequireAdmin();if(await Confirm("Остановите Worker и убедитесь, что нет активных задач. Открыть редактор?"))Start(Path.Combine(Agent,"F5.Agent.exe"),"--studio");});
         Add("Создать ключ выпуска",CreateReleaseKey);
         Add("Опубликовать подписанный релиз",()=>PublishRelease(false));
