@@ -42,9 +42,9 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         if(req?.Request is not {Confirmed:true} r||req.Channel is not ("SSH" or "WinRM HTTPS")||!SshManagement.PrivateIp(req.Ip))
             return Results.BadRequest(new{error="Выберите локальный ПК и канал установки."});
         if(!Ready())return Results.Conflict(new{error="Клиентский комплект отсутствует или не соответствует версии сервера."});
-        var host=discovery.FreshHost(req.Ip);
+        var host=await discovery.RefreshHost(req.Ip,req.Channel,ctx.RequestAborted);
         if(host?.Hostname==null||!SshManagement.OnLink(req.Ip)||!host.Ports.Contains(req.Channel)||!string.Equals(host.Hostname,r.Hostname,StringComparison.OrdinalIgnoreCase))
-            return Results.Conflict(new{error="Обновите сканирование LAN: выбранный ПК или канал больше не подтверждены."});
+            return Results.Conflict(new{error="Автоматическая проверка ПК не подтвердила имя или выбранный канал. Проверьте доступность компьютера."});
         var machine=host.Hostname.Split('.')[0];
         if(!HostValid(r.Hostname,machine))return Results.BadRequest(new{error="Некорректное имя Windows."});
         DeploymentApproval plan;
@@ -62,7 +62,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         string origin;try{origin=Origin(ctx);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         var proposed=discovery.Find(id);if(proposed==null)return Results.NotFound();
         if(req==null||!req.Confirmed||(req.AgentUser!=null&&!Regex.IsMatch(req.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z"))||!HostValid(req.Hostname,proposed.Machine)||req.Username?.Length>256||req.Password?.Length>1024||string.IsNullOrEmpty(req.Username)!=string.IsNullOrEmpty(req.Password))return Results.BadRequest(new{error="Подтвердите установку, укажите проверенное DNS-имя ПК и, при необходимости, отдельные реквизиты Windows."});
-        if(proposed.Channel is not ("WinRM HTTPS" or "SSH")||!SshManagement.OnLink(proposed.Ip)||discovery.FreshHost(proposed.Ip) is not {} observed||!string.Equals(observed.Hostname,req.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужен поддерживаемый канал и свежий локальный ПК с совпадающим DNS-именем."});
+        if(proposed.Channel is not ("WinRM HTTPS" or "SSH")||!SshManagement.OnLink(proposed.Ip)||await discovery.RefreshHost(proposed.Ip,proposed.Channel,ctx.RequestAborted) is not {} observed||!string.Equals(observed.Hostname,req.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Автоматическая проверка не подтвердила доступность ПК или имя для выбранного канала."});
         bool overSsh=proposed.Channel=="SSH";
         if(overSsh&&(!req.UseClubPolicy||!string.IsNullOrEmpty(req.Username)||!string.IsNullOrEmpty(req.Password)||!SshDeployment.Trusted(proposed.Ip)))return Results.Conflict(new{error="Для SSH нужны общая политика клуба, локальный ключ администратора и подтверждённый Ed25519 ключ ПК в known_hosts. Пароли SSH не принимаются."});
         string? releaseKey=null;
@@ -73,8 +73,11 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         var claimed=false;string? stage=null;string? agentId=null;bool done=false;string detail="Не подтверждено";
         try{
             // No DNS aliases, multi-address names or fallback to an IP without TLS validation.
-            var addresses=await Dns.GetHostAddressesAsync(req.Hostname).WaitAsync(TimeSpan.FromSeconds(5));
-            if(addresses.Length==0||addresses.Any(x=>x.ToString()!=proposed.Ip))throw new InvalidDataException("DNS должен однозначно соответствовать одобренному IPv4. Проверьте имя и сертификат ПК.");
+            if(!overSsh){
+                var addresses=await Dns.GetHostAddressesAsync(req.Hostname).WaitAsync(TimeSpan.FromSeconds(5));
+                var ipv4=addresses.Where(x=>x.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork).ToArray();
+                if(ipv4.Length==0||ipv4.Any(x=>x.ToString()!=proposed.Ip))throw new InvalidDataException("WinRM: имя должно однозначно соответствовать IPv4 и сертификату ПК. Для SSH с доверенным host key DNS не нужен.");
+            }
             var plan=discovery.Claim(id);claimed=true;
             if(!operations.Start(id,"remote-deployment"))throw new InvalidDataException("Не удалось создать журнал операции");
             operations.Update(id,"Проверка локального комплекта",5);
