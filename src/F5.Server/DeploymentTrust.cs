@@ -66,6 +66,30 @@ internal static class DeploymentTrust
         CheckProtectedDirectory(path);
     }
 
+    /// <summary>Состояние локальных предпосылок SSH без путей, секретов и сетевых проб.</summary>
+    internal static object Status()
+    {
+        var client=OpenSshClientSetup.State();
+        string identity="missing",hostTrust="missing";
+        if(OperatingSystem.IsWindows())
+        {
+            if(ExplicitIdentity||Directory.Exists(Root))
+                identity=SshDeployment.SuggestedPublicKey()!=null?"available":"review";
+            try
+            {
+                var path=KnownHostsPath!;
+                if(File.Exists(path))
+                {
+                    CheckManagedFile(Path.GetFullPath(path));
+                    var size=new FileInfo(path).Length;
+                    hostTrust=size==0?"empty":size<=1024*1024?"configured":"review";
+                }
+            }
+            catch{hostTrust="review";}
+        }
+        return new{client,identity,hostTrust};
+    }
+
     /// <summary>Создаёт одну SSH-пару в защищённом каталоге либо возвращает существующий публичный ключ.</summary>
     internal static async Task<IResult> Prepare(bool confirmed,CancellationToken ct)
     {

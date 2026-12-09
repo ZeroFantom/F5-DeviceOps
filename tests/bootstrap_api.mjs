@@ -9,7 +9,7 @@ const {publicKey}=generateKeyPairSync('rsa',{modulusLength:3072});const jwk=publ
 const blob=Buffer.alloc(51);blob.writeUInt32BE(11,0);blob.write('ssh-ed25519',4);blob.writeUInt32BE(32,15);randomBytes(32).copy(blob,19);
 const d={club:'LAB',agentUser:'gamer',releasePublicKey:'<RSAKeyValue><Modulus>'+b64(jwk.n)+'</Modulus><Exponent>'+b64(jwk.e)+'</Exponent></RSAKeyValue>',ssh:{adminUser:'admin',publicKey:'ssh-ed25519 '+blob.toString('base64'),allowPreviewMsi:true}};
 await req('/api/v1/admin/bootstrap','GET',undefined,'bad',401);
-const before=await req('/api/v1/admin/bootstrap');if(!before.defaults){assert.equal(typeof before.suggestions.agentUser,'string');assert(!Object.hasOwn(before.suggestions,'password'));assert(!JSON.stringify(before.suggestions).includes('PRIVATE KEY'));}
+const before=await req('/api/v1/admin/bootstrap');assert(['ready','missing','unsupported','unknown'].includes(before.sshSetup.client));assert(['available','missing','review'].includes(before.sshSetup.identity));assert(['configured','empty','missing','review'].includes(before.sshSetup.hostTrust));assert.deepEqual(Object.keys(before.sshSetup).sort(),['client','hostTrust','identity']);if(!before.defaults){assert.equal(typeof before.suggestions.agentUser,'string');assert(!Object.hasOwn(before.suggestions,'password'));assert(!JSON.stringify(before.suggestions).includes('PRIVATE KEY'));}
 await req('/api/v1/admin/bootstrap/defaults','POST',d,'bad',401);
 await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:true},'bad',401);
 await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:false},key,400);

@@ -6749,7 +6749,7 @@
     "/api/v1/admin/bootstrap": {
       "get": {
         "summary": "Состояние первичной регистрации",
-        "description": "Готовность, настроенный origin, профиль и незавершённые заявки. Требуется администратор. При отсутствии сохранённой политики suggestions содержит предложенное имя Agent, настроенное имя SSH администратора и доступные публичные ключи. Поля могут быть null; это не подтверждает наличие учётной записи или совпадение SSH пары.",
+        "description": "Готовность, настроенный origin, профиль и незавершённые заявки. Требуется администратор. При отсутствии сохранённой политики suggestions содержит предложенное имя Agent, настроенное имя SSH администратора и доступные публичные ключи. Поля могут быть null; это не подтверждает наличие учётной записи или совпадение SSH пары. sshSetup описывает наличие локального клиента, публичной пары и файла доверия без путей или секретов. configured не подтверждает доверие к отдельной станции.",
         "security": [
           {
             "bearerAuth": []
@@ -6757,7 +6757,84 @@
         ],
         "responses": {
           "200": {
-            "description": "Текущая конфигурация и заявки"
+            "description": "Текущая конфигурация и заявки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ready",
+                    "pending",
+                    "sshSetup"
+                  ],
+                  "properties": {
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "origin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "defaults": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "suggestions": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "pending": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "sshSetup": {
+                      "type": "object",
+                      "required": [
+                        "client",
+                        "identity",
+                        "hostTrust"
+                      ],
+                      "properties": {
+                        "client": {
+                          "type": "string",
+                          "enum": [
+                            "ready",
+                            "missing",
+                            "unsupported",
+                            "unknown"
+                          ]
+                        },
+                        "identity": {
+                          "type": "string",
+                          "enum": [
+                            "available",
+                            "missing",
+                            "review"
+                          ]
+                        },
+                        "hostTrust": {
+                          "type": "string",
+                          "enum": [
+                            "configured",
+                            "empty",
+                            "missing",
+                            "review"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "Нет авторизации"
