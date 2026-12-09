@@ -238,6 +238,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Граф',exact=True).click()
             page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
             assert entry.input_value()==values[1]
+            page.get_by_text('Замечаний:',exact=False).wait_for()
+            page.get_by_role('button',name=re.compile('^Быстрый сценарий')).click()
+            page.get_by_text('Основные связи заполнены',exact=True).wait_for()
+            assert page.locator('.studio-graph-node').count()==3
+            page.get_by_role('button',name='Соединить: Успех',exact=True).click()
+            page.get_by_role('button',name='Завершение 3',exact=True).click()
+            page.get_by_text('Замечаний:',exact=False).wait_for()
+            page.get_by_role('button',name='Соединить: Успех',exact=True).click()
+            page.get_by_role('button',name='Завершение 2',exact=True).click()
+            page.get_by_text('Основные связи заполнены',exact=True).wait_for()
             page.screenshot(path=str(root/'react-studio.png'),full_page=True)
 
             page.set_viewport_size({'width':390,'height':844})
