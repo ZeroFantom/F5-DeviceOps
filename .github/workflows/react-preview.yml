@@ -1,0 +1,52 @@
+name: React preview build and browser smoke
+on:
+  push:
+    branches: [feature/react-admin-panel]
+  pull_request:
+    paths:
+      - 'src/F5.Web/**'
+      - 'tests/react_preview.py'
+      - '.github/workflows/react-preview.yml'
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: src/F5.Web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Resolve preview dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --ignore-scripts
+          else
+            npm install --no-audit --ignore-scripts
+          fi
+          npm audit --audit-level=high
+      - name: Build static React assets
+        run: npm run build
+      - name: Install Chromium test dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Test preview under production CSP
+        run: python ../../tests/react_preview.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F5-react-preview
+          path: |
+            src/F5.Web/dist/
+            src/F5.Web/package-lock.json
+            src/F5.Web/react-preview.png
+          if-no-files-found: error
