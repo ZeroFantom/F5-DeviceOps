@@ -81,12 +81,26 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         }
     }
     protected override Task ExecuteAsync(CancellationToken ct)=>Task.WhenAll(PrepareTrust(ct),Discover(ct));
+    /// <summary>Объявляет сетевой HTTPS-адрес и восстанавливает UDP-прослушивание после ошибки сокета.</summary>
     async Task Discover(CancellationToken ct){
         if(origin==null)return;
-        try{
-            using var udp=new UdpClient(new IPEndPoint(IPAddress.Any,BootstrapPairing.Port));
-            var query=Encoding.ASCII.GetBytes(BootstrapPairing.Query);var answer=Encoding.UTF8.GetBytes(origin.AbsoluteUri);
-            while(!ct.IsCancellationRequested){var packet=await udp.ReceiveAsync(ct);bool ready;lock(gate)ready=Ready;if(ready&&packet.Buffer.AsSpan().SequenceEqual(query)&&SshManagement.OnLink(packet.RemoteEndPoint.Address.ToString()))await udp.SendAsync(answer,packet.RemoteEndPoint,ct);}
-        }catch(OperationCanceledException) when(ct.IsCancellationRequested){}catch(SocketException){Console.Error.WriteLine("F5 bootstrap discovery unavailable; check UDP 5276.");}
+        var answer=Encoding.UTF8.GetBytes(origin.AbsoluteUri);
+        while(!ct.IsCancellationRequested){
+            try{
+                using var udp=new UdpClient(new IPEndPoint(IPAddress.Any,BootstrapPairing.Port));
+                while(!ct.IsCancellationRequested){
+                    var packet=await udp.ReceiveAsync(ct);
+                    bool ready;lock(gate)ready=Ready;
+                    if(BootstrapPairing.CanAdvertise(packet.Buffer,ready)&&
+                        SshManagement.OnLink(packet.RemoteEndPoint.Address.ToString()))
+                        await udp.SendAsync(answer,packet.RemoteEndPoint,ct);
+                }
+            }catch(OperationCanceledException) when(ct.IsCancellationRequested){break;}
+            catch(SocketException e){
+                Console.Error.WriteLine("F5 discovery socket: "+e.SocketErrorCode+"; retry in 5s.");
+                try{await Task.Delay(TimeSpan.FromSeconds(5),ct);}
+                catch(OperationCanceledException) when(ct.IsCancellationRequested){break;}
+            }
+        }
     }
 }
