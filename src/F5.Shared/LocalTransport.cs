@@ -6,12 +6,18 @@ public record LocalAgentRequest(string Id,string Token,string Method,string Path
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
-public record LocalAgentReply(int Status,string? Body);
+public record LocalAgentReply(int Status,string? Body,string? ServerOrigin=null);
 /// <summary>Контракт локального IPC: little-endian длина и UTF-8 JSON, не более 2 МиБ на кадр.</summary>
 public static class LocalTransport {
     /// <summary>Имя локального канала Agent/Service версии 1.</summary>
     public const string PipeName="F5.DeviceOps.Agent.v1";
     const int MaxFrame=2*1024*1024;
+    /// <summary>Принимает смену адреса только при сохранённом TLS pin; не меняет доверие и токены.</summary>
+    public static Uri? RecoveredOrigin(string current,string? pin,string? proposed){
+        if(pin==null||!LocalTls.ValidPin(pin)||BootstrapPairing.Origin(current) is not {} old||
+            proposed is not {Length:>0 and <=512}||BootstrapPairing.Origin(proposed) is not {} next||next==old)return null;
+        return next;
+    }
     /// <summary>Проверяет структуру обычного запроса Agent без проверки подлинности токена сервером.</summary>
     /// <param name="r">Недоверенный запрос, в том числе null.</param>
     /// <returns>Истина только при соответствии формату и перечню маршрутов. Не подтверждает авторизацию.</returns>
@@ -46,6 +52,18 @@ public static class LocalTransport {
         var id=Guid.NewGuid().ToString("N");var token=new string('A',64);
         var good=new LocalAgentRequest(id,token,"GET","software",null);
         if(!Valid(good)||Valid(null)||Valid(good with{Method="POST",Path=null!,Body="{}"})||Valid(good with{Path="../admin/agents"})||Valid(good with{Token=null!})||Valid(good with{Method="LOCAL"}))throw new InvalidOperationException("IPC request validation failed");
+        var pin=new string('B',64);
+        if(RecoveredOrigin("https://old.example/",pin,"https://new.example:5275/")?.Host!="new.example"||
+            RecoveredOrigin("https://old.example/",null,"https://new.example/")!=null||
+            RecoveredOrigin("https://old.example/",pin,"http://new.example/")!=null||
+            RecoveredOrigin("https://old.example/",pin,"https://new.example/path")!=null||
+            RecoveredOrigin("https://old.example/",pin,"https://old.example/")!=null)
+            throw new InvalidOperationException("IPC recovery origin validation failed");
+        using var originFrame=new MemoryStream();
+        var originReply=new LocalAgentReply(200,"{}","https://new.example/");
+        await Write(originFrame,originReply,CancellationToken.None);originFrame.Position=0;
+        if(await Read<LocalAgentReply>(originFrame,CancellationToken.None)!=originReply)
+            throw new InvalidOperationException("IPC recovery origin roundtrip failed");
         using var roundtrip=new MemoryStream();await Write(roundtrip,good,CancellationToken.None);roundtrip.Position=0;
         if(await Read<LocalAgentRequest>(roundtrip,CancellationToken.None)!=good)throw new InvalidOperationException("IPC roundtrip failed");
         static MemoryStream Frame(int length,byte[] payload){var header=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(header,length);var stream=new MemoryStream();stream.Write(header);stream.Write(payload);stream.Position=0;return stream;}
