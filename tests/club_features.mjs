@@ -144,6 +144,10 @@ try{
     await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'claim'},409);
     await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'steam-requested'},204);
     assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).launchState,'steam-requested');
+    // Loopback API fixture cannot impersonate a private LAN game endpoint.
+    await call(guestPath(a)+'game-rooms/open','POST',a.token,{game:'cs2',port:27015,localAddresses:['192.168.10.11'],confirmed:true,name:prepare.name,preset:prepare.preset,durationMinutes:60,planId:plan.id,verifyServer:true},400);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'probe-timeout'},204);
+    assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).launchState,'probe-timeout');
     await call('admin/game-rooms/control-action','POST',key,{hostId:a.id,action:'cancel',planId:plan.id,confirmed:true},204);
     assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation,null);
     const chatPath=guestPath(a)+'game-rooms/chat/'+b.id;

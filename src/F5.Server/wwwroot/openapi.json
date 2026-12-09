@@ -10578,7 +10578,7 @@
     "/api/v1/agent/{id}/game-rooms/launch": {
       "post": {
         "summary": "Однократное получение задания запуска CS2 и отчёт",
-        "description": "claim перед попыткой запуска, затем steam-requested или launch-failed. Не подтверждает открытие матча.",
+        "description": "claim перед попыткой запуска, затем steam-requested или launch-failed. Не подтверждает открытие матча. probe-timeout означает, что автоматическая проверка не подтвердила готовность.",
         "security": [
           {
             "bearerAuth": []
@@ -10614,7 +10614,8 @@
                     "enum": [
                       "claim",
                       "steam-requested",
-                      "launch-failed"
+                      "launch-failed",
+                      "probe-timeout"
                     ]
                   }
                 }
@@ -10644,7 +10645,7 @@
     "/api/v1/agent/{id}/game-rooms/open": {
       "post": {
         "summary": "Открыть LAN-комнату",
-        "description": "Только разрешённая игра/порт, активный ПК и совпадение наблюдаемого локального IPv4; пароль не возвращается в списке.",
+        "description": "Только разрешённая игра/порт, активный ПК и совпадение наблюдаемого локального IPv4; пароль не возвращается в списке. При verifyServer требуется активное задание CS2 с подтверждённой попыткой запуска. Сервер проверяет A2S_INFO на адресе хоста; 425 при отсутствии подходящего ответа. Ручная публикация сохранена.",
         "security": [
           {
             "bearerAuth": []
@@ -10706,6 +10707,14 @@
                   },
                   "durationMinutes": {
                     "type": "integer"
+                  },
+                  "planId": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "verifyServer": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
@@ -10727,6 +10736,9 @@
           },
           "401": {
             "description": "Требуемая авторизация не подтверждена."
+          },
+          "425": {
+            "description": "Игровой сервер или выбранная карта пока не подтверждены"
           },
           "429": {
             "description": "Достигнут лимит запросов или ёмкости."

@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using F5.Shared;
 using System.Net.Http.Json;
+using System.Net.NetworkInformation;
 
 namespace F5.AgentInternal;
 
@@ -53,7 +54,10 @@ internal sealed partial class GuestExperience {
                     using var claim=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"claim"));
                     if(claim.IsSuccessStatusCode){
                         var result=GuestSteamLan.Host(plan.Preset,plan.Port,()=>LanAvailable&&DesktopForeground()&&DateTimeOffset.UtcNow<plan.Expires);
-                        try{using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,result.Ok?"steam-requested":"launch-failed"));}catch{}
+                        try{
+                            using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,result.Ok?"steam-requested":"launch-failed"));
+                            if(result.Ok&&report.IsSuccessStatusCode)_=VerifyLaunchedRoom(plan);
+                        }catch{}
                     }
                 }
                 if(LanAvailable&&DesktopForeground()&&lanWindow==null&&notice==null&&lanInvitationNotice==null)ShowLanPreparation(plan);
@@ -63,6 +67,22 @@ internal sealed partial class GuestExperience {
             if(invitation!=null)ShowLanInvitation(invitation);
         }catch{/* Retry on next scheduled desktop tick, no guest error spam. */}
         finally{lanChecking=false;}
+    }
+
+    async Task VerifyLaunchedRoom(GuestLanHostPlan plan){
+        var until=DateTimeOffset.UtcNow.AddSeconds(100);
+        try{
+            while(LanAvailable&&DateTimeOffset.UtcNow<until&&DateTimeOffset.UtcNow<plan.Expires){
+                await Task.Delay(TimeSpan.FromSeconds(5));
+                if(!LanAvailable||DateTimeOffset.UtcNow>=plan.Expires)break;
+                var ips=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up)
+                    .SelectMany(n=>n.GetIPProperties().UnicastAddresses).Select(a=>a.Address.ToString())
+                    .Where(GuestLanGames.PrivateIPv4).Distinct().Take(16).ToArray();
+                using var result=await send(HttpMethod.Post,"game-rooms/open",new GuestLanOpen(plan.Game,plan.Port,ips,true,plan.Name,null,plan.Preset,plan.DurationMinutes,plan.Id,true));
+                if(result.IsSuccessStatusCode||((int)result.StatusCode is not (425 or 429)))return;
+            }
+        }catch{/* Leave the manual preparation available. */}
+        if(LanAvailable)try{using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"probe-timeout"));}catch{}
     }
 
     void ShowLanPreparation(GuestLanHostPlan plan){

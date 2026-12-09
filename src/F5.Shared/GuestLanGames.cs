@@ -15,7 +15,7 @@ public static class GuestLanGames {
         if(!PrivateIPv4("192.168.1.20")||PrivateIPv4("127.0.0.1")||PrivateIPv4("8.8.8.8")||PrivateIPv4("192.168.1.1;quit")||Instruction("cs2","192.168.1.20",27015)!="Откройте консоль CS2 и введите: connect 192.168.1.20:27015"||Instruction("minecraft","192.168.1.20",22)!=null||ConnectText("dota2","192.168.1.20",27015)!="connect 192.168.1.20:27015"||ConnectText("dota2","8.8.8.8",27015)!=null||ValidDuration(121))throw new InvalidOperationException("Guest LAN address contract failed");
     }
 }
-public sealed record GuestLanOpen(string Game,int Port,string[] LocalAddresses,bool Confirmed,string? Name=null,string? Password=null,GuestGamePreset? Preset=null,int DurationMinutes=15,string? PlanId=null);
+public sealed record GuestLanOpen(string Game,int Port,string[] LocalAddresses,bool Confirmed,string? Name=null,string? Password=null,GuestGamePreset? Preset=null,int DurationMinutes=15,string? PlanId=null,bool VerifyServer=false);
 public sealed record GuestLanInviteRequest(string HostId,string[] TargetIds,bool Confirmed);
 public sealed record GuestLanNames(string[] Names,bool Confirmed);
 public sealed record GuestLanDecision(bool Accept,bool Confirmed);
