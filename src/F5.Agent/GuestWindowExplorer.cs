@@ -109,7 +109,12 @@ internal static class GuestWindowExplorer {
             var matches=snap.Items.Where(x=>x.Id==n&&Permitted(snap.Kind,x.Kind,x.Name)).ToArray();return matches.Length==1?matches[0]:null;
         }catch(JsonException){return null;}
     }
-    internal static string ModelData(Snapshot snap)=>JsonSerializer.Serialize(snap.Items.Select(x=>new{id=x.Id,kind=x.Kind,name=x.Name,selected=x.Selected}));
+    // Model-only JSON (not embedded into HTML). Preserve readable Cyrillic while retaining JSON escaping.
+    static readonly JsonSerializerOptions ModelJsonOptions=new(){
+        Encoder=System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.BasicLatin,System.Text.Unicode.UnicodeRanges.Cyrillic)
+    };
+    internal static string ModelJson<T>(T value)=>JsonSerializer.Serialize(value,ModelJsonOptions);
+    internal static string ModelData(Snapshot snap)=>ModelJson(snap.Items.Select(x=>new{id=x.Id,kind=x.Kind,name=x.Name,selected=x.Selected}));
     internal const int MaxSteps=GuestScenarioCatalog.MaxSteps;
     internal static string Key(Candidate c)=>c.Kind+":"+c.Name;
     internal static Snapshot Available(Snapshot snap,IReadOnlySet<string> completed)=>snap with{Items=snap.Items.Where(x=>!x.Selected&&!completed.Contains(Key(x))).ToArray()};
@@ -165,6 +170,8 @@ internal static class GuestWindowExplorer {
         Assert(Choice("{\"id\":1}",snap with{Items=[a with{Name="Удалить"}]})==null);
         Assert(!Permitted("sound","button","Применить")&&!Permitted("mouse","button","OK")&&!Permitted("mouse","tab","Запись")&&Permitted("mouse","tab","Параметры указателя"));
         Assert(!Same(a,a with{Path="r/2"})&&!Same(a,a with{AutomationId="new"}));
+        Assert(ModelJson(new[]{"Запись"}).Contains("Запись",StringComparison.Ordinal));
+        Assert(JsonSerializer.Deserialize<string[]>(ModelJson(new[]{"Запись","<tag>\n"}))!.SequenceEqual(new[]{"Запись","<tag>\n"}));
         using(var model=JsonDocument.Parse(ModelData(snap))){
             var rows=model.RootElement.EnumerateArray().ToArray();
             Assert(rows.Length==2&&rows[0].GetProperty("id").GetInt32()==1&&rows[0].GetProperty("name").GetString()=="Запись");
