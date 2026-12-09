@@ -22,7 +22,10 @@ public sealed record GuestLanDecision(bool Accept,bool Confirmed);
 public sealed record GuestLanRoomView(string HostId,string HostName,string Game,DateTimeOffset Expires,string Name="",bool Locked=false,GuestGamePreset? Preset=null,GuestLanMember[]? Members=null);
 public sealed record GuestLanMember(string Station,string State);
 public sealed record GuestLanAttendanceUpdate(string Receipt,bool Joined,bool Confirmed);
-public sealed record GuestLanInvitation(string Id,string HostName,string Game,DateTimeOffset Expires);
+public sealed record GuestLanInvitation(string Id,string HostName,string Game,DateTimeOffset Expires,string? HostId=null,string? RoomName=null,bool Locked=false);
+public sealed record GuestLanPeer(string Id,string Station);
+public sealed record GuestLanLobby(string SelfId,GuestLanRoomView[] Rooms,GuestLanInvitation[] Invitations,GuestLanPeer[] Peers);
+public sealed record GuestLanPeerInvite(string[] TargetIds,bool Confirmed);
 public sealed record GuestLanJoin(string Game,string Address,int Port,string? Receipt=null);
 
 public sealed record GuestLanJoinRequest(string HostId,string? Password,bool Confirmed);

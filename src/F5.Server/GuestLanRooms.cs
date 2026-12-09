@@ -49,7 +49,21 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         return Invite(new(host,ids.ToArray(),req.Confirmed),club);
     }
     GuestLanInvitation[] Pending(string target){
-        lock(gate){Prune(DateTimeOffset.UtcNow);var names=store.Views().ToDictionary(x=>x.Id,x=>x.Name);return invites.Values.Where(i=>i.Target==target).Select(i=>new GuestLanInvitation(i.Id,names.GetValueOrDefault(i.Host,"ПК"),rooms[i.Host].Game,i.Expires)).ToArray();}
+        lock(gate){Prune(DateTimeOffset.UtcNow);var names=store.Views().ToDictionary(x=>x.Id,x=>x.Name);return invites.Values.Where(i=>i.Target==target).Select(i=>new GuestLanInvitation(i.Id,names.GetValueOrDefault(i.Host,"ПК"),rooms[i.Host].Game,i.Expires,i.Host,rooms[i.Host].Name,rooms[i.Host].Hash!=null)).ToArray();}
+    }
+    // One club-scoped snapshot; no addresses, account names or access tokens.
+    GuestLanLobby Lobby(string id,string club){
+        lock(gate){
+            var roomsView=List(club);var pending=Pending(id);
+            var peers=store.Views().Where(x=>x.Id!=id&&Eq(x.Club,club)&&x.Online&&support.State(x.Id).Enabled)
+                .OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal)
+                .Take(1000).Select(x=>new GuestLanPeer(x.Id,x.Name)).ToArray();
+            return new(id,roomsView,pending,peers);
+        }
+    }
+    IResult InvitePeers(string host,GuestLanPeerInvite req){
+        var club=store.ClubOf(host);
+        return club==null||req==null?Results.NotFound():Invite(new(host,req.TargetIds,req.Confirmed),club);
     }
     IResult Decide(string target,string id,GuestLanDecision req){
         if(!req.Confirmed)return Results.BadRequest();
@@ -62,7 +76,10 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);
             if(!rooms.TryGetValue(req.HostId,out var room)||target==room.Host||!Ready(target,room.Club))return Results.NotFound();
             if(room.Hash!=null){var prior=attempts.GetValueOrDefault(target,(Since:now,Count:0));if(prior.Count>=5)return Results.StatusCode(429);attempts[target]=(prior.Since,prior.Count+1);if(!PasswordMatches(room,req.Password))return Results.StatusCode(403);}
-            return Issue(room,target,now);}
+            var result=Issue(room,target,now);
+            if(result is IStatusCodeHttpResult{StatusCode:200})
+                foreach(var invite in invites.Values.Where(i=>i.Host==room.Host&&i.Target==target).ToArray())invites.Remove(invite.Id);
+            return result;}
     }
     IResult Issue(Room room,string target,DateTimeOffset now){var receipt=attendance.Issue(room.Host,target,now);return receipt==null?Results.StatusCode(429):Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port,receipt));}
     IResult Attendance(string target,GuestLanAttendanceUpdate req){if(!req.Confirmed||!Guid.TryParseExact(req.Receipt,"N",out _))return Results.BadRequest();lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return attendance.Update(target,req.Receipt,req.Joined,now)?Results.NoContent():Results.NotFound();}}
@@ -77,6 +94,8 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         admin.MapGet("/game-rooms",()=>Results.Ok(List(null)));
         admin.MapPost("/game-rooms/invite",(HttpContext c,GuestLanInviteRequest req)=>AdminSessions.SameOrigin(c)?Invite(req):Results.Unauthorized());
         agent.MapGet("/game-rooms",(HttpContext c,string id)=>!Auth(c,id)||store.ClubOf(id) is not {} club?Results.Unauthorized():Results.Ok(List(club)));
+        agent.MapGet("/game-rooms/lobby",(HttpContext c,string id)=>!Auth(c,id)||store.ClubOf(id) is not {} club?Results.Unauthorized():Results.Ok(Lobby(id,club)));
+        agent.MapPost("/game-rooms/invite-peers",(HttpContext c,string id,GuestLanPeerInvite req)=>!Auth(c,id)?Results.Unauthorized():InvitePeers(id,req));
         agent.MapPost("/game-rooms/attendance",(HttpContext c,string id,GuestLanAttendanceUpdate req)=>!Auth(c,id)?Results.Unauthorized():Attendance(id,req));
         agent.MapPost("/game-rooms/join",(HttpContext c,string id,GuestLanJoinRequest req)=>!Auth(c,id)?Results.Unauthorized():Join(id,req));
         agent.MapPost("/game-rooms/open",(HttpContext c,string id,GuestLanOpen req)=>!Auth(c,id)?Results.Unauthorized():Open(id,c.Connection.RemoteIpAddress?.MapToIPv4().ToString(),req));
