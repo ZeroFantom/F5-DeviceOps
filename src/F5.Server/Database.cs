@@ -5,6 +5,7 @@ using F5.Shared;
 // A single local database. Connections are short-lived and pooled; transactions never span network IO.
 sealed class Database {
     readonly string connection;
+    internal bool FreshSchema {get;}
     public Database(string directory) {
         Directory.CreateDirectory(directory);
         connection=new SqliteConnectionStringBuilder {DataSource=Path.Combine(directory,"deviceops.sqlite3"),Pooling=true,DefaultTimeout=5}.ToString();
@@ -15,6 +16,7 @@ sealed class Database {
         using var version=Command(c,t,"PRAGMA user_version");
         var v=Convert.ToInt32(version.ExecuteScalar());
         if(v==0){
+            FreshSchema=true;
             Execute(c,t,Schema);
             Import(directory,c,t);
             Execute(c,t,"PRAGMA user_version=1");

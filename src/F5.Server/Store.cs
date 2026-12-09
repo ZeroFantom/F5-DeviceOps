@@ -22,21 +22,60 @@ sealed class Store {
             while(r.Read())records.Add(Database.Decode<AgentRecord>(r.GetString(0)));
         if(recovery==null)return;
         var saved=recovery.Read();
-        if(records.Count==0&&saved is {Stations.Length:>0}&&ClubState().Name==null){
+        var generation=ReadIdentityGeneration();
+        var equal=saved!=null&&SameIdentities(saved.Stations,records);
+        if(saved==null){
+            identityGeneration=generation??Guid.NewGuid().ToString("N");
+            WriteInitialGeneration(identityGeneration);
+        }else if(database.FreshSchema&&records.Count==0&&ClubState().Name==null){
             if(saved.Pending)throw new InvalidDataException("Recovery ledger has an interrupted identity change; restore the original database.");
+            // Restore only into a genuinely fresh schema. Legacy imported rows are never silently trusted.
+            identityGeneration=saved.Generation??Guid.NewGuid().ToString("N");
             var restored=saved.Stations.Select(a=>a.Restore()).ToArray();
             using(var c=database.Open())using(var t=c.BeginTransaction()){
                 foreach(var a in restored)Database.Put(c,t,"agents",a.Id,Database.Json(a));
-                Database.Put(c,t,"settings",ClubSetting,Database.Json(new ServerClubSetting(restored[0].Club)));t.Commit();
+                if(restored.Length>0)Database.Put(c,t,"settings",ClubSetting,Database.Json(new ServerClubSetting(restored[0].Club)));
+                PutIdentityGeneration(c,t,identityGeneration);t.Commit();
             }
             records.AddRange(restored);
+        }else if(saved.Generation==null){
+            // One-time upgrade from RC7 ledger v1: only an identical identity set can be adopted.
+            if(!equal)throw new InvalidDataException("Legacy station recovery ledger differs from SQLite; restore the matching database.");
+            identityGeneration=generation??Guid.NewGuid().ToString("N");
+            WriteInitialGeneration(identityGeneration);
+        }else{
+            // The generation is written in the SAME transaction as each identity change.
+            // A pending marker allows only the exact old generation with matching identities,
+            // or the exact new generation committed by that transaction.
+            var committedPending=saved.Pending&&saved.NextGeneration!=null&&generation==saved.NextGeneration;
+            if(!committedPending&&(generation!=saved.Generation||!equal))
+                throw new InvalidDataException("Station identity generation mismatch; refusing stale or revoked registrations.");
+            identityGeneration=generation!;
         }
-        recovery.Complete(records);
+        recovery.Complete(records,identityGeneration);
     }
-    // If finalizing the ledger fails, the durable pending marker prevents unsafe restoration.
-    void FinishRecovery(IEnumerable<AgentRecord> next){
-        if(recovery==null)return;
-        try{recovery.Complete(next);}catch(Exception e){Console.Error.WriteLine("Station identity ledger pending: "+e.GetType().Name);}
+    const string IdentityGenerationKey="station-identity-generation:v1";
+    string identityGeneration="";
+    static bool SameIdentities(StationIdentity[] saved,IEnumerable<AgentRecord> current)=>
+        saved.OrderBy(a=>a.Id,StringComparer.Ordinal).SequenceEqual(current.Select(StationIdentity.From).OrderBy(a=>a.Id,StringComparer.Ordinal));
+    string? ReadIdentityGeneration(){
+        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",IdentityGenerationKey));
+        if(cmd.ExecuteScalar() is not string json)return null;
+        var value=Database.Decode<string>(json);
+        return Guid.TryParseExact(value,"N",out _)?value:throw new InvalidDataException("Invalid SQLite identity generation");
+    }
+    static void PutIdentityGeneration(Microsoft.Data.Sqlite.SqliteConnection c,Microsoft.Data.Sqlite.SqliteTransaction t,string value)=>
+        Database.Put(c,t,"settings",IdentityGenerationKey,Database.Json(value));
+    void WriteInitialGeneration(string value){using var c=database.Open();using var t=c.BeginTransaction();PutIdentityGeneration(c,t,value);t.Commit();}
+    string? BeginRecovery(){
+        if(recovery==null)return null;
+        var next=Guid.NewGuid().ToString("N");recovery.Begin(records,identityGeneration,next);return next;
+    }
+    // If finalizing the ledger fails, the transaction generation allows safe startup reconciliation.
+    void FinishRecovery(IEnumerable<AgentRecord> next,string? generation){
+        if(recovery==null||generation==null)return;
+        identityGeneration=generation;
+        try{recovery.Complete(next,generation);}catch(Exception e){Console.Error.WriteLine("Station identity ledger pending: "+e.GetType().Name);}
     }
     void Save(AgentRecord a){SaveMany([a]);var i=records.FindIndex(x=>x.Id==a.Id);if(i>=0)records[i]=a;}
     static AgentRecord Copy(AgentRecord a)=>a with{Jobs=new List<Job>(a.Jobs)};
@@ -44,11 +83,12 @@ sealed class Store {
     void SaveMany(IEnumerable<AgentRecord> changed){
         var updates=changed.ToArray();
         var identityChange=recovery!=null&&updates.Any(a=>records.Find(x=>x.Id==a.Id) is not {} old||StationIdentity.From(old)!=StationIdentity.From(a));
-        if(identityChange)recovery!.Begin(records);
+        var generation=identityChange?BeginRecovery():null;
         using(var c=database.Open())using(var t=c.BeginTransaction()){
-            foreach(var a in updates)Database.Put(c,t,"agents",a.Id,Database.Json(a));t.Commit();
+            foreach(var a in updates)Database.Put(c,t,"agents",a.Id,Database.Json(a));
+            if(generation!=null)PutIdentityGeneration(c,t,generation);t.Commit();
         }
-        if(identityChange)FinishRecovery(records.Where(a=>!updates.Any(x=>x.Id==a.Id)).Concat(updates));
+        if(identityChange)FinishRecovery(records.Where(a=>!updates.Any(x=>x.Id==a.Id)).Concat(updates),generation);
     }
     /// <summary>Возвращает снимок списка станций с актуализацией истёкших заданий.</summary>
     /// <returns>Представления станций без хешей токенов регистрации.</returns>
@@ -144,7 +184,7 @@ sealed class Store {
     /// <param name="action">Доверенный обработчик записи.</param>
     /// <returns>Результат обработчика или HTTP 401.</returns>
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}
-    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; recovery?.Begin(records); using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiPerformance.Key(id)));t.Commit();}records.RemoveAll(a=>a.Id==id);FinishRecovery(records);pinGrants.Remove(id);removed?.Invoke();return true; } }
+    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; var generation=BeginRecovery(); using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiPerformance.Key(id)));if(generation!=null)PutIdentityGeneration(c,t,generation);t.Commit();}records.RemoveAll(a=>a.Id==id);FinishRecovery(records,generation);pinGrants.Remove(id);removed?.Invoke();return true; } }
     public object[] Batch(BatchJob req) { lock(gate) { return req.AgentIds.Distinct().Select(id => {
         var a=records.Find(x=>x.Id==id);
         object Status(string status)=>new {id,status,jobId=(string?)null};
