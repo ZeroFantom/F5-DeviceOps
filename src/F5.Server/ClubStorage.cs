@@ -127,7 +127,23 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
             foreach(var path in new[]{"F5TRASH","f5trash/a","../outside","F5-DeviceOps/test",""}){
                 try{MutableParts(path);throw new Exception("Protected path accepted");}catch(InvalidDataException){}
             }
-            Console.WriteLine("PASS: SMB trash, restore collision, club isolation, confirmation and protected paths");
+            File.WriteAllText(file,"direct deletion");
+            var direct=new FileAction("test.txt","delete-permanent",null,File.GetLastWriteTimeUtc(file),false,true);
+            try{ApplyFileAction(cfg,direct,default,(_,_)=>{}).GetAwaiter().GetResult();throw new Exception("Unconfirmed direct delete accepted");}catch(InvalidDataException){}
+            if(!File.Exists(file))throw new Exception("Unconfirmed direct deletion changed data");
+            ApplyFileAction(cfg,direct with{PermanentConfirmed=true},default,(_,_)=>{}).GetAwaiter().GetResult();
+            if(File.Exists(file)||ListTrashCore(cfg,default).Entries.Length!=0)throw new Exception("Direct delete failed");
+            // A disabled or obstructed F5 trash directory may never cause implicit permanent deletion.
+            var blocked=Path.Combine(root,"blocked");Directory.CreateDirectory(blocked);
+            var blockedCfg=cfg with{Root=blocked};
+            File.WriteAllText(Path.Combine(blocked,"F5TRASH"),"not a directory");
+            var retained=Path.Combine(blocked,"retain.txt");File.WriteAllText(retained,"keep");
+            var regular=new FileAction("retain.txt","delete",null,File.GetLastWriteTimeUtc(retained),false,true);
+            try{ApplyFileAction(blockedCfg,regular,default,(_,_)=>{}).GetAwaiter().GetResult();throw new Exception("Unexpected trash success");}catch(IOException){}catch(UnauthorizedAccessException){}
+            if(File.ReadAllText(retained)!="keep")throw new Exception("Failed trash operation deleted source");
+            ApplyFileAction(blockedCfg,regular with{Action="delete-permanent",PermanentConfirmed=true},default,(_,_)=>{}).GetAwaiter().GetResult();
+            if(File.Exists(retained))throw new Exception("Explicit direct deletion with unavailable trash failed");
+            Console.WriteLine("PASS: SMB trash, restore collision, club isolation, confirmation, protected paths and explicit direct deletion");
         }finally{Directory.Delete(root,true);}
     }
     readonly object gate = new();
@@ -137,7 +153,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public record Entry(string Name,bool Directory,long? Bytes,DateTimeOffset Modified);
     public record Folder(string Path,Entry[] Entries,bool Truncated);
     public record CreateFolder(string Path,string Name);
-    public record FileAction(string Path,string Action,string? Destination,DateTimeOffset ExpectedModified,bool Directory,bool Confirmed);
+    public record FileAction(string Path,string Action,string? Destination,DateTimeOffset ExpectedModified,bool Directory,bool Confirmed,bool PermanentConfirmed=false);
     public record FilePreview(string Kind,string Content,long Bytes);
     static readonly HashSet<string> PreviewTextExtensions=new(StringComparer.OrdinalIgnoreCase){".txt",".log",".json",".csv",".ini",".cfg",".xml",".md",".yaml",".yml"};
     static async Task<FilePreview> PreviewCore(Saved cfg,string relative,CancellationToken ct){
@@ -176,8 +192,9 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
     }
     static async Task<bool> ApplyFileAction(Saved cfg,FileAction req,CancellationToken ct,Action<string,int?> progress){
-        if(!req.Confirmed||req.Action is not ("rename" or "move" or "copy" or "delete"))
-            throw new InvalidDataException("Подтвердите допустимое действие.");
+        if(!req.Confirmed||req.Action is not ("rename" or "move" or "copy" or "delete" or "delete-permanent")||
+            (req.Action=="delete-permanent")!=req.PermanentConfirmed)
+            throw new InvalidDataException("Подтвердите допустимое действие. Удаление без корзины требует отдельного подтверждения.");
         var parts=MutableParts(req.Path);
         var source=Resolve(cfg,req.Path);var attributes=File.GetAttributes(source);
         var directory=(attributes&FileAttributes.Directory)!=0;
@@ -186,12 +203,19 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
         if(directory!=req.Directory||new DateTimeOffset(modified,TimeSpan.Zero).ToUnixTimeMilliseconds()!=req.ExpectedModified.ToUnixTimeMilliseconds())
             throw new InvalidDataException("Объект изменился. Обновите каталог и повторите действие.");
         ct.ThrowIfCancellationRequested();
-        if(req.Action=="delete"){
+        if(req.Action is "delete" or "delete-permanent"){
             if(req.Destination!=null)throw new InvalidDataException("Для удаления не нужен путь назначения.");
-            progress("Перемещение в корзину",null);
             CheckNotLink(source);
             if(directory&&Directory.EnumerateFileSystemEntries(source).Any())throw new InvalidDataException("Удалять можно только пустые папки.");
-            TrashSource(cfg,req.Path,source,directory,ct);
+            if(req.Action=="delete-permanent"){
+                // Explicit direct deletion only. Never fall back to this on a trash error.
+                progress("Удаление без корзины F5",null);
+                ct.ThrowIfCancellationRequested();CheckNotLink(source);
+                if(directory)Directory.Delete(source,false);else File.Delete(source);
+            }else{
+                progress("Перемещение в корзину",null);
+                TrashSource(cfg,req.Path,source,directory,ct);
+            }
             return true;
         }
         var dest=MutableParts(req.Destination);
