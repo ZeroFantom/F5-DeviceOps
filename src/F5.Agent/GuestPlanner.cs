@@ -119,7 +119,8 @@ internal static class GuestPlanner {
         foreach(var topic in topics){
             var compact=CompactSystem(topic);
             Assert(compact!=null&&compact.Contains(topic,StringComparison.Ordinal)&&global::System.Text.Encoding.UTF8.GetByteCount(compact)<baseline);
-            Console.WriteLine($"AI planner candidate {topic}: baseline={baseline} bytes, compact={global::System.Text.Encoding.UTF8.GetByteCount(compact!)} bytes");
+            var compactBytes=global::System.Text.Encoding.UTF8.GetByteCount(compact!);
+            Console.WriteLine($"AI planner candidate {topic}: baseline={baseline} bytes, compact={compactBytes} bytes");
         }
         Assert(CompactSystem("shutdown")==null);
         Console.WriteLine("PASS: guest AI proposal scope, fixed action catalogue, bounded values, peripheral diagnosis and strict JSON rejection");
