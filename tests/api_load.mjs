@@ -32,7 +32,7 @@ try{
      const b=await call(`service/${pc.id}/heartbeat`,'POST',pc.serviceToken,{version:'0.9.2',automationReady:false},'serviceHeartbeat');assert.equal(b.job,null);
      if(round===0)await call(`service/${pc.id}/hardware`,'POST',pc.serviceToken,{cpu:'Fixture',cpuLoad:20,ramTotal:16000000000,ramFree:8000000000,gpus:[],disks:[],volumes:[],warnings:[]},'hardware');
    });
-   const view=await call('admin/agents','GET',key,undefined,'fleet');assert.equal(view.length,count);assert(view.every(a=>a.online&&a.serviceOnline));
+   const view=await call('admin/agents','GET',key,undefined,'fleet');assert.equal(view.length,count);checkResponse('get','/api/v1/admin/agents',view);assert(view.every(a=>a.online&&a.serviceOnline));
  }
  const stats=Object.fromEntries(Object.entries(samples).map(([k,v])=>{v.sort((a,b)=>a-b);return [k,{count:v.length,p50Ms:+v[Math.floor(v.length*.5)].toFixed(2),p95Ms:+v[Math.floor((v.length-1)*.95)].toFixed(2),maxMs:+v.at(-1).toFixed(2)}];}));
  console.log(JSON.stringify({pcs:count,elapsedMs:Math.round(performance.now()-start),stats},null,2));

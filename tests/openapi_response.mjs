@@ -48,3 +48,8 @@ assert.throws(()=>checkSchema({id:'a'.repeat(32),name:'PC',state:'unknown',revis
 assert.throws(()=>checkSchema({id:'a'.repeat(32),token:'b'.repeat(64)},spec.components.schemas.StationRegistration));
 assert.throws(()=>checkSchema({id:'a'.repeat(32),status:'unknown',jobId:null},spec.components.schemas.BatchJobStatus));
 assert.throws(()=>checkSchema({state:'queued',summary:'wrong'},spec.components.schemas.JobResultRequest));
+
+// Nested heartbeat contracts: invalid AI state, RGB controller and malformed process request.
+assert.throws(()=>checkSchema({at:'2026-01-01T00:00:00Z',state:'invalid'},spec.components.schemas.AiRuntime));
+assert.throws(()=>checkSchema({key:'unknown',state:'observed'},spec.components.schemas.RgbProcess));
+assert.throws(()=>checkSchema({requestId:'a'.repeat(32),pid:123},spec.components.schemas.ProcessClose));

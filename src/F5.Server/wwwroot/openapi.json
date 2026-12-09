@@ -44,19 +44,20 @@
         "summary": "Список агентов, инвентаризация и история",
         "responses": {
           "200": {
-            "description": "Успешно"
-          },
-          "400": {
-            "description": "Неверный запрос"
+            "description": "Список зарегистрированных станций с состоянием Agent, Service, инвентаризацией, историей заданий и оценкой оборудования.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentView"
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуется токен"
-          },
-          "404": {
-            "description": "Не найдено"
-          },
-          "409": {
-            "description": "Конфликт"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -67,7 +68,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "equipment: состояние комплектации и категории peripheral/cpu/gpu/ram/board/disk. В Telegram только право hardware и свой клуб; иначе null."
+        "description": "Административный список без регистрационных токенов. Online и ServiceOnline независимы; возможности могут сбрасываться при потере связи. Пустая инвентаризация или неизвестное здоровье не доказывают исправность станции."
       },
       "post": {
         "summary": "Регистрация агента и выдача токена",
@@ -14269,8 +14270,7 @@
           "rgb": {
             "anyOf": [
               {
-                "type": "object",
-                "description": "Детальный контракт RgbWatch требует отдельной сверки."
+                "$ref": "#/components/schemas/RgbWatch"
               },
               {
                 "type": "null"
@@ -14280,8 +14280,7 @@
           "ai": {
             "anyOf": [
               {
-                "type": "object",
-                "description": "Детальный контракт AiRuntime требует отдельной сверки."
+                "$ref": "#/components/schemas/AiRuntime"
               },
               {
                 "type": "null"
@@ -14586,8 +14585,7 @@
           "inspection": {
             "anyOf": [
               {
-                "type": "object",
-                "description": "ProcessLease: вложенный контракт будет уточнён отдельно."
+                "$ref": "#/components/schemas/ProcessLease"
               },
               {
                 "type": "null"
@@ -14651,6 +14649,508 @@
         "required": [
           "job",
           "transferPending"
+        ]
+      },
+      "ProcessClose": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "pid": {
+            "type": "integer"
+          },
+          "startedUtcTicks": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "pid",
+          "startedUtcTicks"
+        ]
+      },
+      "ProcessLease": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessClose"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "RgbProcess": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "ghub",
+              "msi",
+              "signalrgb",
+              "fury-ctrl",
+              "openrgb"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "not-observed",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "state"
+        ]
+      },
+      "RgbWatch": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "processes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RgbProcess"
+            },
+            "minItems": 5,
+            "maxItems": 5
+          },
+          "openRgb": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OpenRgbDevice"
+                },
+                "maxItems": 32
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RgbRecoveryReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "processes"
+        ]
+      },
+      "AiInference": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "gaming",
+              "economy",
+              "standard",
+              "balanced",
+              "enhanced"
+            ]
+          },
+          "promptTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32768
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completionTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 8192
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180000
+          }
+        },
+        "required": [
+          "at",
+          "profile",
+          "durationMs"
+        ]
+      },
+      "AiPreparation": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "balanced",
+              "enhanced"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "ready",
+              "downloading",
+              "waiting-slot",
+              "cache-transfer",
+              "cache-failed",
+              "blocked",
+              "failed",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "profile",
+          "state"
+        ]
+      },
+      "AiRuntime": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "unloaded",
+              "loaded",
+              "busy",
+              "unknown"
+            ]
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gaming",
+                  "economy",
+                  "standard",
+                  "balanced",
+                  "enhanced"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiInference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AiInference"
+                },
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiPreparation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "state"
+        ]
+      },
+      "HealthSummary": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coverage": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "measuredAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "coverage",
+          "state"
+        ]
+      },
+      "EquipmentCategory": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "state"
+        ]
+      },
+      "EquipmentSummary": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EquipmentCategory"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "categories"
+        ]
+      },
+      "AgentView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "club": {
+            "type": "string"
+          },
+          "lastSeen": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationJob"
+            },
+            "maxItems": 100
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "serviceOnline": {
+            "type": "boolean"
+          },
+          "automationReady": {
+            "type": "boolean"
+          },
+          "firmwareRestartReady": {
+            "type": "boolean"
+          },
+          "fixesReady": {
+            "type": "boolean"
+          },
+          "apexNetworkReady": {
+            "type": "boolean"
+          },
+          "zapretStageReady": {
+            "type": "boolean"
+          },
+          "warpFallbackReady": {
+            "type": "boolean"
+          },
+          "adminPinConfigured": {
+            "type": "boolean"
+          },
+          "adminPinReady": {
+            "type": "boolean"
+          },
+          "stationToolsReady": {
+            "type": "boolean"
+          },
+          "windowsHealthReady": {
+            "type": "boolean"
+          },
+          "windowsServicingReady": {
+            "type": "boolean"
+          },
+          "storageHealthReady": {
+            "type": "boolean"
+          },
+          "bootHealthReady": {
+            "type": "boolean"
+          },
+          "gameNetworkReady": {
+            "type": "boolean"
+          },
+          "browserRollbackReady": {
+            "type": "boolean"
+          },
+          "serviceLastSeen": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serviceVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "equipment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EquipmentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "club",
+          "jobs",
+          "online",
+          "serviceOnline",
+          "automationReady",
+          "firmwareRestartReady",
+          "fixesReady",
+          "apexNetworkReady",
+          "zapretStageReady",
+          "warpFallbackReady",
+          "adminPinConfigured",
+          "adminPinReady",
+          "stationToolsReady",
+          "windowsHealthReady",
+          "windowsServicingReady",
+          "storageHealthReady",
+          "bootHealthReady",
+          "gameNetworkReady",
+          "browserRollbackReady"
         ]
       }
     }

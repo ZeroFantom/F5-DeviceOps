@@ -24,7 +24,7 @@ try{
  const result={state:'completed',summary:'Mock device result'};
  await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
  await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
- let fleet=await call('admin/agents');assert(Array.isArray(fleet));let view=fleet.find(x=>x.id===pc.id);
+ let fleet=await call('admin/agents');assert(Array.isArray(fleet));checkResponse('get','/api/v1/admin/agents',fleet);let view=fleet.find(x=>x.id===pc.id);
  assert(view?.online,'heartbeat');assert.equal(view.snapshot.devices[0].name,'Test mouse');assert.equal(view.jobs.at(-1).state,'completed');assert.equal(view.jobs.at(-1).result,result.summary);
  console.log('PASS: independent JSON fleet snapshot and job persistence');
  const rollback='admin/agents/'+pc.id+'/browser-privacy/rollback';
