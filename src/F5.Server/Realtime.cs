@@ -10,6 +10,24 @@ sealed class RealtimeSignals(Store store, string adminKey,AdminSessions? session
     public const string AdminGroup="f5-admin";
     public static string PcGroup(string id,bool service)=>$"f5-pc:{id}:{(service?"service":"agent")}";
     readonly ConcurrentDictionary<string,byte> wakes=new();
+    sealed record PcSubscription(string Id,string Fingerprint,bool Service,Action Abort);
+    readonly ConcurrentDictionary<string,PcSubscription> subscriptions=new(StringComparer.Ordinal);
+    // Keep only the digest of the already authenticated token; never keep the raw token.
+    internal bool Track(HubCallerContext context,string id,string token,bool service){
+        var entry=new PcSubscription(id,Secrets.Hash(token),service,context.Abort);
+        if(!subscriptions.TryAdd(context.ConnectionId,entry))return false;
+        if(context.ConnectionAborted.IsCancellationRequested||!Store.AuthFingerprint(id,entry.Fingerprint,service)){
+            Forget(context.ConnectionId);return false;
+        }
+        return true;
+    }
+    internal void Forget(string connectionId)=>subscriptions.TryRemove(connectionId,out _);
+    /// <summary>Закрывает соединения удалённых станций и соединения с заменённым токеном.</summary>
+    internal void Revalidate(){
+        foreach(var pair in subscriptions)
+            if(!Store.AuthFingerprint(pair.Value.Id,pair.Value.Fingerprint,pair.Value.Service)&&subscriptions.TryRemove(pair.Key,out var revoked))
+                revoked.Abort();
+    }
     int fleet,events;
     public void Fleet()=>Interlocked.Exchange(ref fleet,1);
     public void Events()=>Interlocked.Exchange(ref events,1);
@@ -31,6 +49,7 @@ sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
     /// <summary>Подписывает доверенную службу на сигналы Agent и Service своей станции.</summary>
     public async Task<bool> SubscribeRelay(string id,string token){
         if(Context.Items.ContainsKey("role")||!Guid.TryParseExact(id,"N",out _)||token is not {Length:64}||!signals.Store.Auth(id,token,true)){Context.Abort();return false;}
+        if(!signals.Track(Context,id,token,true)){Context.Abort();return false;}
         Context.Items["role"]="relay";
         await Groups.AddToGroupAsync(Context.ConnectionId,RealtimeSignals.PcGroup(id,true),Context.ConnectionAborted);
         await Groups.AddToGroupAsync(Context.ConnectionId,RealtimeSignals.PcGroup(id,false),Context.ConnectionAborted);
@@ -39,9 +58,14 @@ sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
     /// <summary>Подписывает станцию только на сигналы её роли и идентификатора.</summary>
     public async Task<bool> SubscribePc(string id,string token,bool service){
         if(Context.Items.ContainsKey("role")||!Guid.TryParseExact(id,"N",out _)||token is not {Length:64}||!signals.Store.Auth(id,token,service)){Context.Abort();return false;}
+        if(!signals.Track(Context,id,token,service)){Context.Abort();return false;}
         Context.Items["role"]="pc";
         await Groups.AddToGroupAsync(Context.ConnectionId,RealtimeSignals.PcGroup(id,service),Context.ConnectionAborted);
         return true;
+    }
+    public override Task OnDisconnectedAsync(Exception? exception){
+        signals.Forget(Context.ConnectionId);
+        return base.OnDisconnectedAsync(exception);
     }
 }
 sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub> hub,DependencyDiagnostics diagnostics):BackgroundService {
@@ -50,7 +74,10 @@ sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub>
         var online="";var nextCheck=DateTimeOffset.MinValue;
         while(await tick.WaitForNextTickAsync(stoppingToken)){
             try {
-                foreach(var group in signals.TakeWakes())await hub.Clients.Group(group).SendAsync("JobAvailable",stoppingToken);
+                var wakes=signals.TakeWakes();
+                // Recheck before dispatching wake hints and at least once per online-status cycle.
+                if(wakes.Length!=0||DateTimeOffset.UtcNow>=nextCheck)signals.Revalidate();
+                foreach(var group in wakes)await hub.Clients.Group(group).SendAsync("JobAvailable",stoppingToken);
                 if(DateTimeOffset.UtcNow>=nextCheck){var current=signals.Store.OnlineSignature();if(current!=online){online=current;signals.Fleet();}nextCheck=DateTimeOffset.UtcNow.AddSeconds(5);}
                 if(signals.TakeFleet())await hub.Clients.Group(RealtimeSignals.AdminGroup).SendAsync("FleetChanged",stoppingToken);
                 if(signals.TakeEvents())await hub.Clients.Group(RealtimeSignals.AdminGroup).SendAsync("EventsChanged",stoppingToken);

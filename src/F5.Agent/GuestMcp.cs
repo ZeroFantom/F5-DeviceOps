@@ -43,7 +43,12 @@ internal sealed partial class GuestMcp {
             return Error(JsonSerializer.SerializeToElement<object?>(null),-32600,"Invalid request");
         var id=request.TryGetProperty("id",out var i)?i:JsonSerializer.SerializeToElement<object?>(null);
         try{
-            if(request.GetProperty("jsonrpc").GetString()!="2.0")return Error(id,-32600,"Invalid request");
+            if(id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)||
+                request.EnumerateObject().GroupBy(p=>p.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1)||
+                request.EnumerateObject().Any(p=>p.Name is not ("jsonrpc" or "id" or "method" or "params"))||
+                !request.TryGetProperty("jsonrpc",out var version)||version.ValueKind!=JsonValueKind.String||version.GetString()!="2.0"||
+                !request.TryGetProperty("method",out var methodValue)||methodValue.ValueKind!=JsonValueKind.String)
+                return Error(id,-32600,"Invalid request");
             var method=request.GetProperty("method").GetString();
             if(method=="initialize"){
                 initialized=true;
@@ -53,12 +58,19 @@ internal sealed partial class GuestMcp {
             if(!initialized)return Error(id,-32002,"Not initialized");
             if(method=="tools/list")return Envelope(id,new{tools=Tools(network)});
             if(method!="tools/call")return Error(id,-32601,"Method not found");
-            var args=request.GetProperty("params");var name=args.GetProperty("name").GetString();
+            var args=request.GetProperty("params");
+            if(args.ValueKind!=JsonValueKind.Object||args.EnumerateObject().Count()!=2||
+                !args.TryGetProperty("name",out var toolName)||toolName.ValueKind!=JsonValueKind.String||
+                !args.TryGetProperty("arguments",out _))return Error(id,-32602,"Invalid parameters");
+            var name=toolName.GetString();
             var values=args.GetProperty("arguments");
-            if(values.ValueKind!=JsonValueKind.Object||approved==null||approved.Name!=name||!Allowed(approved,network)||!allowed())return ToolResult(id,new(false,Denied));
+            if(values.ValueKind!=JsonValueKind.Object||approved==null||approved.Name!=name||!Allowed(approved,network))return ToolResult(id,new(false,Denied));
             var argName=name=="open_page"?"url":name is "rgb_pc" or "rgb_mouse"?"color":null;
             var count=values.EnumerateObject().Count();
             if(argName==null?count!=0:count!=1||!values.TryGetProperty(argName,out var val)||val.ValueKind!=JsonValueKind.String||val.GetString()!=approved.Value)return ToolResult(id,new(false,Denied));
+            ct.ThrowIfCancellationRequested();
+            // Re-evaluate the host-owned permission only after matching the exact approved arguments.
+            if(!allowed())return ToolResult(id,new(false,Denied));
             ct.ThrowIfCancellationRequested();
             return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct));
         }catch(OperationCanceledException){throw;}catch{return Error(id,-32602,"Invalid parameters");}

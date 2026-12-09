@@ -63,6 +63,20 @@ internal sealed partial class GuestMcp {
         Assert((await m.Dispatch(call,null,false,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
         Assert((await m.Dispatch(call,rgb,false,()=>false,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
         Assert((await m.Dispatch(Request("tools/call",new{name="rgb_pc",arguments=new{color="#00FF00"}}),rgb,false,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
+        var permissionChecks=0;
+        var extra=Request("tools/call",new{name="rgb_pc",arguments=new{color="#FF0000"},confirm=true});
+        Assert((await m.Dispatch(extra,rgb,false,()=>{permissionChecks++;return true;},ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32602);
+        foreach(var malformed in new[]{
+            "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"rgb_pc\",\"arguments\":{\"color\":\"#FF0000\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"method\":\"tools/call\",\"params\":{\"name\":\"rgb_pc\",\"arguments\":{\"color\":\"#FF0000\"}}}"
+        }){
+            using var invalid=JsonDocument.Parse(malformed);
+            Assert((await m.Dispatch(invalid.RootElement,rgb,false,()=>{permissionChecks++;return true;},ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32600);
+        }
+        Assert(permissionChecks==0);
+        using var cancelled=new CancellationTokenSource();cancelled.Cancel();
+        try{await m.Dispatch(call,rgb,false,()=>{permissionChecks++;return true;},cancelled.Token,true);throw new Exception("Cancelled action accepted");}catch(OperationCanceledException){}
+        Assert(permissionChecks==0);
         Assert(!Tools(false).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains("warp_connect")));
         Console.WriteLine("PASS: guest MCP tool allowlist, consent, validation and denied restart");
     }

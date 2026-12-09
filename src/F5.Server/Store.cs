@@ -65,6 +65,8 @@ sealed class Store {
     /// <param name="token">Предъявленный секрет; не журналировать.</param>
     /// <param name="service">Истина для токена Service, иначе Agent.</param>
     /// <returns>Соответствие хеша токена выбранной роли.</returns>
+    /// <summary>Проверяет отпечаток уже авторизованного соединения, не сохраняя исходный токен в реестре SignalR.</summary>
+    internal bool AuthFingerprint(string id,string fingerprint,bool service){lock(gate)return records.Find(a=>a.Id==id) is {} a&&(service?a.ServiceTokenHash:a.TokenHash) is {} hash&&string.Equals(hash,fingerprint,StringComparison.Ordinal);}
     public bool Auth(string id,string token,bool service=false) { lock(gate) return records.Find(a=>a.Id==id) is {} a && (service?a.ServiceTokenHash:a.TokenHash) is {} hash && Secrets.Match(token,hash); }
     static bool ServiceOnline(AgentRecord a) => a.ServiceLastSeen is {} t && DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45);
     public Job? JobStatus(string id,string job,string club){lock(gate){var a=records.Find(x=>x.Id==id&&string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase));return a==null?null:ExpiredCopy(a).Jobs.FirstOrDefault(j=>j.Id==job);}}
