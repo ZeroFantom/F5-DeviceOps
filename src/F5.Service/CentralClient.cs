@@ -4,8 +4,8 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using F5.Shared;
 
-sealed class CentralClient(Uri server,string id,string token) : IDisposable {
-    readonly HttpClient http=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=Timeout.InfiniteTimeSpan};
+sealed class CentralClient(Uri server,string id,string token,string? tlsPin=null) : IDisposable {
+    readonly HttpClient http=new(LocalTls.Handler(server,tlsPin)){Timeout=Timeout.InfiniteTimeSpan};
     HttpRequestMessage Request(HttpMethod method,string path){var r=new HttpRequestMessage(method,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/{path}");r.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);return r;}
     public async Task<string> Download(string kind,string jobId,Uri url,string file,Action<string> progress){
         if(!CentralAssets.AllowedUrl(kind,url))throw new InvalidDataException("Недопустимый URL пакета производителя");

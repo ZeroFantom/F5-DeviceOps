@@ -45,7 +45,8 @@ internal sealed partial class LocalWindow {
         using var request=new HttpRequestMessage(HttpMethod.Get,new Uri(origin,"api/v1/agent/"+c.Id+"/ai-model/"+lease+"/"+part));
         request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",c.Token);
         if(offset>0)request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(offset,null);
-        using var response=await ModelCacheReceiver.Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
+        using var pinned=c.TlsPin==null?null:new HttpClient(LocalTls.Handler(origin,c.TlsPin)){Timeout=Timeout.InfiniteTimeSpan};
+        using var response=await (pinned??ModelCacheReceiver.Http).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
         if(response.StatusCode==System.Net.HttpStatusCode.RequestedRangeNotSatisfiable){file.SetLength(0);throw new IOException("Resume range rejected; retry");}
         response.EnsureSuccessStatusCode();
         if(!response.Headers.TryGetValues("X-F5-SHA256",out var hashes))throw new InvalidDataException("Missing model hash");

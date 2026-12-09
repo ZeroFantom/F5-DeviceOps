@@ -12,7 +12,7 @@ using System.Text.RegularExpressions;
 using F5.Shared;
 
 // Контракты локальных журналов и подписанного релиза. Имена и типы полей не изменены.
-record Config(string Server,string Id,string Token,bool AllowInsecureLab);
+record Config(string Server,string Id,string Token,bool AllowInsecureLab,string? TlsPin=null);
 record Target(string Version,string State,bool Busy);
 record Manifest(int Schema,string Version,string Architecture,long Size,string Sha256,string[] Components);
 record ComponentFingerprint(string Name,int Files,long Bytes,string Sha256);

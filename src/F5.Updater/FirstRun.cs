@@ -30,12 +30,13 @@ internal static class FirstRun {
         }catch{return null;}
     }
     static bool Secret(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
-    static HttpClient Client(IPAddress address){
+    static HttpClient Client(IPAddress address,string? pin){
         var handler=new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,ConnectCallback=async(ctx,cancel)=>{
             var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
             try{await socket.ConnectAsync(address,ctx.DnsEndPoint.Port,cancel);return new NetworkStream(socket,true);}catch{socket.Dispose();throw;}
         }};
-        // Standard Windows certificate validation remains active; the bundle never disables TLS checks.
+        if(pin!=null)handler.SslOptions.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.Verify(copy,errors,pin);};
+        // The F5 pin is scoped to this fixed local server; normal TLS applies otherwise.
         return new HttpClient(handler){Timeout=Timeout.InfiniteTimeSpan};
     }
     static string ProtectedStage(){
@@ -50,13 +51,13 @@ internal static class FirstRun {
             Console.Error.WriteLine("Скачайте комплект Updater своего клуба из веб-панели F5 → Развёртывание → Первое подключение. Код вводить не нужно.");return 2;
         }
         var bundle=Package.Read<BootstrapBundle>(config);var origin=BootstrapPairing.Origin(bundle.Server);
-        if(origin==null||!Secret(bundle.Ticket)||bundle.Version!=ReleaseVersion.Current||bundle.ExpiresAt<=DateTimeOffset.UtcNow){Console.Error.WriteLine("Комплект устарел. Скачайте актуальный Updater клуба.");return 2;}
+        if(origin==null||!Secret(bundle.Ticket)||!LocalTls.ValidPin(bundle.TlsPin)||bundle.Version!=ReleaseVersion.Current||bundle.ExpiresAt<=DateTimeOffset.UtcNow){Console.Error.WriteLine("Комплект устарел. Скачайте актуальный Updater клуба.");return 2;}
         var user=LocalUser();if(user==null){Console.Error.WriteLine("Войдите на игровом ПК в обычную локальную учётную запись Windows, затем запустите Updater от администратора.");return 3;}
         if(Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent"))){Console.Error.WriteLine("Агент уже установлен. Существующее подключение сохраняется.");return 3;}
         using var ct=new CancellationTokenSource(TimeSpan.FromMinutes(20));
         var ips=(await Dns.GetHostAddressesAsync(origin.DnsSafeHost,ct.Token)).Where(a=>a.AddressFamily==AddressFamily.InterNetwork&&SshManagement.OnLink(a.ToString())).Distinct().ToArray();
         if(ips.Length!=1){Console.Error.WriteLine("Локальный адрес сервера не определён однозначно. Проверьте сеть и DNS.");return 4;}
-        using var http=Client(ips[0]);
+        using var http=Client(ips[0],bundle.TlsPin);
         // Retry the same request, never create a second station or replace an existing token.
         var request=new BootstrapAutoRequest(bundle.Ticket,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),Environment.MachineName,ReleaseVersion.Current,user);
         BootstrapAutoGrant? grant=null;
@@ -94,7 +95,7 @@ internal static class FirstRun {
             if(!downloaded)return 6;
             Package.Extract(archive,extracted,ReleaseVersion.Current,true);
             var file=Path.Combine(root,"enrollment.json");
-            File.WriteAllText(file,JsonSerializer.Serialize(new{schema=1,role="service",machine=grant.Machine,server=grant.Server,id=grant.Id,token=grant.ServiceToken,allowInsecureLab=false,agentUser=grant.AgentUser,agentToken=grant.AgentToken,releasePublicKey=releaseKey},Json));
+            File.WriteAllText(file,JsonSerializer.Serialize(new{schema=1,role="service",machine=grant.Machine,server=grant.Server,id=grant.Id,token=grant.ServiceToken,allowInsecureLab=false,agentUser=grant.AgentUser,agentToken=grant.AgentToken,releasePublicKey=releaseKey,tlsPin=bundle.TlsPin},Json));
             var agent=Path.Combine(extracted,"agent","F5.Agent.exe");var start=new ProcessStartInfo(agent){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(agent)!};start.ArgumentList.Add("--managed-install");start.ArgumentList.Add(file);
             Console.WriteLine("Регистрация готова. Установка и запуск агента...");
             using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");await p.WaitForExitAsync();

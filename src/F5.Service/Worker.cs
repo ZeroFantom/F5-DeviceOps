@@ -10,16 +10,16 @@ using Microsoft.Extensions.Logging;
 sealed class Worker(ILogger<Worker> log):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
         var (cfg,u)=ServiceTransport.Load(Path.Combine(Operations.Root,"settings.json"));
-        using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(10)};
+        using var http=new HttpClient(LocalTls.Handler(u,cfg.TlsPin)){Timeout=TimeSpan.FromSeconds(10)};
         Task<HttpResponseMessage> Post(string path,object body)=>ServiceTransport.Post(http,u,cfg,path,body,stoppingToken);
         var journal=new EventJournal(Path.Combine(Operations.Root,"journal"),code=>log.LogWarning("Local event journal: {Code}",code));journal.Bind(cfg.Id);bool connected=false; var hardwareCollector=new HardwareMonitor();
         var localWake=new LocalWake();var localBridge=LocalAgentBridge.Run(u,cfg.Id,cfg.Token,http,localWake,stoppingToken,log,code=>journal.Add(code));
-        using var central=new CentralClient(u,cfg.Id,cfg.Token);
+        using var central=new CentralClient(u,cfg.Id,cfg.Token,cfg.TlsPin);
         FileStream? operationGate=null;
         using var wake=new SemaphoreSlim(0,1);
         void Wake(){try{wake.Release();}catch(SemaphoreFullException){}catch(ObjectDisposedException){}}
         long lastProgressWake=0;
-        await using var realtime=new JobSignal(cfg.Server,cfg.Id,cfg.Token,true,()=>{Wake();localWake.Pulse();},relay:true,diagnostic:code=>{log.LogWarning("Optional realtime channel: {Code}",code);journal.Add(code);});
+        await using var realtime=new JobSignal(cfg.Server,cfg.Id,cfg.Token,true,()=>{Wake();localWake.Pulse();},relay:true,tlsPin:cfg.TlsPin,diagnostic:code=>{log.LogWarning("Optional realtime channel: {Code}",code);journal.Add(code);});
         // Independent monitoring loop; slow WMI does not block the heartbeat or maintenance.
 
         var monitoring=ServiceBackgroundTasks.MonitorHardware(hardwareCollector,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);

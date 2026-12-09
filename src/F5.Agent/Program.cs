@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using F5.Shared;
-record Settings(string Server,string Id,string Token);
+record Settings(string Server,string Id,string Token,string? TlsPin=null);
 record LocalSoftware(PcSoftware? Sample,SoftwareAssessment[]? Assessments=null);
 static class Inventory {
     public static async Task<Snapshot> Read(){DisplayMode[]? displays=null;try{displays=DisplayInventory.Read();}catch{}var at=DateTimeOffset.UtcNow;try{

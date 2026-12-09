@@ -8,8 +8,8 @@ internal sealed class JobSignal : IAsyncDisposable {
     readonly CancellationTokenSource stop=new();
     readonly Task loop;
     /// <summary>Поддерживает необязательный канал уведомлений, не заменяя REST heartbeat.</summary>
-    public JobSignal(string server,string id,string token,bool service,Action wake,bool relay=false,Action<string>? diagnostic=null){
-        loop=Run(server,id,token,service,wake,relay,stop.Token,new SignalDiagnostics(diagnostic));
+    public JobSignal(string server,string id,string token,bool service,Action wake,bool relay=false,Action<string>? diagnostic=null,string? tlsPin=null){
+        loop=Run(server,id,token,service,wake,relay,stop.Token,new SignalDiagnostics(diagnostic),tlsPin);
     }
 
     // Only fixed codes leave this layer. A faulty diagnostic sink cannot stop reconnecting.
@@ -47,11 +47,11 @@ internal sealed class JobSignal : IAsyncDisposable {
         if(!woke)throw new InvalidOperationException("Wake was blocked by diagnostics");
         Console.WriteLine("PASS: optional realtime diagnostics and rate limit");
     }
-    static async Task Run(string server,string id,string token,bool service,Action wake,bool relay,CancellationToken ct,SignalDiagnostics diagnostics){
+    static async Task Run(string server,string id,string token,bool service,Action wake,bool relay,CancellationToken ct,SignalDiagnostics diagnostics,string? tlsPin){
         var delay=2;
         while(!ct.IsCancellationRequested){
             try{
-                await using var hub=new HubConnectionBuilder().WithUrl(server.TrimEnd('/')+"/hubs/f5",o=>{o.Transports=HttpTransportType.WebSockets;o.SkipNegotiation=true;}).Build();
+                await using var hub=new HubConnectionBuilder().WithUrl(server.TrimEnd('/')+"/hubs/f5",o=>{o.Transports=HttpTransportType.WebSockets;o.SkipNegotiation=true;if(tlsPin!=null)o.WebSocketConfiguration=w=>w.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.Verify(copy,errors,tlsPin);};}).Build();
                 var closed=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 hub.Closed+=_=>{closed.TrySetResult(true);return Task.CompletedTask;};
                 using var handler=hub.On("JobAvailable",()=>{if(!ct.IsCancellationRequested)diagnostics.Wake(wake);});

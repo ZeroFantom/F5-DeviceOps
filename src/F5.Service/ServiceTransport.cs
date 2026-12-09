@@ -1,7 +1,8 @@
+using F5.Shared;
 using System.Net.Http.Json;
 using System.Text.Json;
 
-record ServiceSettings(string Server,string Id,string Token,bool AllowInsecureLab = false,bool IncludeProcessNames = false);
+record ServiceSettings(string Server,string Id,string Token,bool AllowInsecureLab = false,bool IncludeProcessNames = false,string? TlsPin=null);
 
 /// <summary>Настройки регистрации и HTTP-транспорт службы.</summary>
 /// <remarks>Использует только исходный адрес регистрации, токен Service и переданный клиент без перенаправлений.</remarks>
@@ -29,7 +30,7 @@ internal static class ServiceTransport
         if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||
             (u.Scheme!="https"&&!(u.IsLoopback&&cfg.AllowInsecureLab))||u.AbsolutePath!="/"||u.UserInfo.Length!=0||
             u.Query.Length!=0||u.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||
-            cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit))
+            cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit)||!LocalTls.ValidPin(cfg.TlsPin)||cfg.TlsPin!=null&&u.Scheme!="https")
             throw new InvalidDataException("Invalid service settings");
         return u;
     }
