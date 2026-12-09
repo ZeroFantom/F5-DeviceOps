@@ -1,0 +1,11 @@
+import {useState} from 'react';
+import {useResource,date} from './TelemetryUi';
+import type {PageProps,Station} from './TelemetryUi';
+interface EventRow {id:string;at:string;source:string;code:string;jobId:string|null;received:string}
+export function EventsPanel(props:PageProps){
+ const fleet=useResource<Station[]>('/agents',props,15000),[id,setId]=useState(''),[limit,setLimit]=useState(200),[query,setQuery]=useState(''),[source,setSource]=useState('');
+ const data=useResource<EventRow[]>((id?'/agents/'+encodeURIComponent(id)+'/events':'/events')+'?limit='+limit,props,10000);
+ const rows=data.data||[],sources=[...new Set(rows.map(x=>x.source))].sort();
+ const visible=rows.filter(x=>(!source||source===x.source)&&[x.code,x.source,x.jobId||''].some(v=>v.toLowerCase().includes(query.toLowerCase())));
+ return <section className="panel"><div className="section-heading"><div><h2>Журнал событий</h2><p>События сервера и отдельных ПК за последние семь дней.</p></div><button className="secondary" onClick={()=>{fleet.refresh();data.refresh();}}>Обновить</button></div><div className="toolbar"><label>Источник<select value={id} onChange={e=>{setId(e.target.value);setSource('');}}><option value="">Сервер</option>{fleet.data?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label>Компонент<select value={source} onChange={e=>setSource(e.target.value)}><option value="">Все</option>{sources.map(s=><option key={s}>{s}</option>)}</select></label><label>Лимит<select value={limit} onChange={e=>setLimit(Number(e.target.value))}>{[100,200,500,1000,2000].map(n=><option key={n}>{n}</option>)}</select></label><input aria-label="Поиск событий" placeholder="Код или ID задания" value={query} onChange={e=>setQuery(e.target.value)}/></div>{(data.error||fleet.error)&&<p role="alert">{data.error||fleet.error}</p>}{data.loading?<p role="status">Загрузка…</p>:<div className="table-scroll"><table><thead><tr><th>Время</th><th>Компонент</th><th>Код</th><th>Задание</th></tr></thead><tbody>{visible.map((x,i)=><tr key={x.id+i}><td>{date(x.at)}</td><td>{x.source}</td><td>{x.code}</td><td>{x.jobId||'—'}</td></tr>)}</tbody></table>{!visible.length&&<p>Нет событий по фильтру.</p>}</div>}</section>;
+}
