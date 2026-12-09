@@ -73,16 +73,20 @@
         "summary": "Регистрация агента и выдача токена",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Однократная выдача отдельных токенов Agent и Service. Не записывать токены в журналы.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationRegistration"
+                }
+              }
+            }
           },
           "400": {
             "description": "Неверный запрос"
           },
           "401": {
             "description": "Требуется токен"
-          },
-          "404": {
-            "description": "Не найдено"
           },
           "409": {
             "description": "Конфликт"
@@ -101,19 +105,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "club": {
-                    "type": "string",
-                    "description": "Необязательное устаревшее поле; если указано, должно совпадать с клубом сервера."
-                  }
-                },
-                "required": [
-                  "name"
-                ]
+                "$ref": "#/components/schemas/StationRegistrationRequest"
               }
             }
           }
@@ -125,7 +117,14 @@
         "summary": "Поставить задание в очередь",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationJob"
+                }
+              }
+            }
           },
           "400": {
             "description": "Неверный запрос"
@@ -219,19 +218,20 @@
         "summary": "Heartbeat, инвентаризация, получение задания",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationPollResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Неверный запрос"
           },
           "401": {
-            "description": "Требуется токен"
-          },
-          "404": {
-            "description": "Не найдено"
-          },
-          "409": {
-            "description": "Конфликт"
+            "description": "Требуется отдельный токен Agent данной станции"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -257,47 +257,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "snapshot": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "properties": {
-                      "machine": {
-                        "type": "string"
-                      },
-                      "os": {
-                        "type": "string"
-                      },
-                      "devices": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "class": {
-                              "type": "string"
-                            },
-                            "name": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "type": "string"
-                            }
-                          }
-                        }
-                      },
-                      "inventoryError": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      }
-                    }
-                  }
-                },
-                "required": []
+                "$ref": "#/components/schemas/AgentHeartbeatRequest"
               }
             }
           }
@@ -309,7 +269,7 @@
         "summary": "Записать результат задания",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Результат принят или совпадает с ранее сохранённым. Тело отсутствует."
           },
           "400": {
             "description": "Неверный запрос"
@@ -318,10 +278,7 @@
             "description": "Требуется токен"
           },
           "404": {
-            "description": "Не найдено"
-          },
-          "409": {
-            "description": "Конфликт"
+            "description": "Задание не найдено, не доставлено, принадлежит другой роли или результат не соответствует допустимому переходу."
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -355,24 +312,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "state": {
-                    "type": "string",
-                    "enum": [
-                      "completed",
-                      "failed",
-                      "declined"
-                    ]
-                  },
-                  "summary": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "state",
-                  "summary"
-                ]
+                "$ref": "#/components/schemas/JobResultRequest"
               }
             }
           }
@@ -403,43 +343,13 @@
                     "minItems": 1,
                     "maxItems": 100,
                     "items": {
-                      "type": "string"
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
                     }
                   },
                   "kind": {
                     "type": "string",
-                    "enum": [
-                      "inventory",
-                      "device-test",
-                      "rgb-pc",
-                      "rgb-mouse",
-                      "browser-normal",
-                      "browser-private",
-                      "fix-browser-privacy",
-                      "fix-apex-diagnose",
-                      "fix-windows-diagnose",
-                      "fix-apex-network",
-                      "fix-apex-network-restart",
-                      "fix-apex-warp",
-                      "fix-network-stage-zapret",
-                      "browser-no-private",
-                      "update-ghub",
-                      "update-nvidia-app",
-                      "update-nvidia-driver",
-                      "update-steam",
-                      "restart-pc",
-                      "update-software-scan",
-                      "update-nvidia-check",
-                      "agent-fullscreen",
-                      "fix-windows-sfc-verify",
-                      "fix-windows-dism-check",
-                      "fix-windows-dism-scan",
-                      "fix-windows-dism-restore",
-                      "fix-windows-sfc-repair",
-                      "fix-storage-health",
-                      "fix-windows-chkdsk-read",
-                      "fix-boot-diagnose"
-                    ]
+                    "description": "Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений."
                   },
                   "color": {
                     "type": [
@@ -471,13 +381,35 @@
         },
         "responses": {
           "200": {
-            "description": "Массив результатов для каждого ПК: queued/busy/offline/not-found/old-agent/not-ready/admin-required"
+            "description": "Результаты по уникальным ID станций; queued означает постановку в очередь, не исполнение.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BatchJobStatus"
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              }
+            }
           },
           "400": {
             "description": "Некорректная команда"
           },
           "401": {
             "description": "Нет авторизации"
+          },
+          "409": {
+            "description": "Конфликт применения релиза",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -491,19 +423,20 @@
         "summary": "Служба: Heartbeat, инвентаризация, получение задания",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationPollResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "Неверный запрос"
           },
           "401": {
-            "description": "Требуется токен"
-          },
-          "404": {
-            "description": "Не найдено"
-          },
-          "409": {
-            "description": "Конфликт"
+            "description": "Требуется отдельный токен Service данной станции"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -524,7 +457,17 @@
             }
           }
         ],
-        "description": "Тело: {version, jobId, progress}; версия службы и текущий этап операции. Авторизация отдельным токеном службы."
+        "description": "Тело: {version, jobId, progress}; версия службы и текущий этап операции. Авторизация отдельным токеном службы.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceHeartbeatRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/service/{id}/jobs/{jobId}/result": {
@@ -532,7 +475,7 @@
         "summary": "Служба: Записать результат задания",
         "responses": {
           "200": {
-            "description": "Успешно"
+            "description": "Результат принят или совпадает с ранее сохранённым. Тело отсутствует."
           },
           "400": {
             "description": "Неверный запрос"
@@ -541,10 +484,7 @@
             "description": "Требуется токен"
           },
           "404": {
-            "description": "Не найдено"
-          },
-          "409": {
-            "description": "Конфликт"
+            "description": "Задание не найдено, не доставлено, принадлежит другой роли или результат не соответствует допустимому переходу."
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -578,24 +518,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "state": {
-                    "type": "string",
-                    "enum": [
-                      "completed",
-                      "failed",
-                      "declined"
-                    ]
-                  },
-                  "summary": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "state",
-                  "summary"
-                ]
+                "$ref": "#/components/schemas/JobResultRequest"
               }
             }
           }
@@ -1392,34 +1315,30 @@
             "application/json": {
               "schema": {
                 "type": "array",
-                "minItems": 1,
-                "maxItems": 100,
                 "items": {
-                  "type": "object",
-                  "required": [
-                    "machine",
-                    "name",
-                    "club"
-                  ],
-                  "properties": {
-                    "machine": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "club": {
-                      "type": "string"
-                    }
-                  }
-                }
+                  "$ref": "#/components/schemas/EnrollmentRequest"
+                },
+                "minItems": 1,
+                "maxItems": 100
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Созданы записи; отдельные токены агента и службы"
+            "description": "Созданы записи; отдельные токены агента и службы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EnrollmentCreated"
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              }
+            }
           },
           "400": {
             "description": "Некорректные данные"
@@ -13907,6 +13826,831 @@
           "name",
           "state",
           "revision"
+        ]
+      },
+      "StationRegistration": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "serviceToken": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "token",
+          "serviceToken"
+        ]
+      },
+      "StationRegistrationRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "club": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "EnrollmentRequest": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "club": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "machine",
+          "name"
+        ]
+      },
+      "EnrollmentCreated": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "club": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "token": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "serviceToken": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          }
+        },
+        "required": [
+          "machine",
+          "name",
+          "club",
+          "id",
+          "token",
+          "serviceToken"
+        ]
+      },
+      "DiagnosticFinding": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "attention",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "state"
+        ]
+      },
+      "StationJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "delivered",
+              "completed",
+              "failed",
+              "declined",
+              "expired"
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticFinding"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "created",
+          "state"
+        ]
+      },
+      "JobResultRequest": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "declined"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticFinding"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "summary"
+        ]
+      },
+      "BatchJobStatus": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "busy",
+              "not-found",
+              "not-ready",
+              "service-offline",
+              "old-service",
+              "network-profile-not-ready",
+              "warp-profile-not-ready",
+              "firmware-unavailable",
+              "automation-not-ready",
+              "offline",
+              "old-agent"
+            ]
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "jobId"
+        ]
+      },
+      "HeartbeatWebsitePolicy": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "domains"
+        ]
+      },
+      "HeartbeatWebsiteReport": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "conflict",
+              "failed"
+            ]
+          }
+        },
+        "required": [
+          "revision",
+          "state"
+        ]
+      },
+      "HeartbeatPinStatus": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "sessionValid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured",
+          "sessionValid"
+        ]
+      },
+      "HeartbeatUsage": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "foreground": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "idle": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "runId",
+          "sequence",
+          "running",
+          "foreground",
+          "idle"
+        ]
+      },
+      "HeartbeatSnapshot": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "maxItems": 500
+          },
+          "inventoryError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agentVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maintenanceAllowed": {
+            "type": "boolean"
+          },
+          "elevated": {
+            "type": "boolean"
+          },
+          "displays": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DisplayMode"
+                },
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inventoryAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gameRecoveryReady": {
+            "type": "boolean"
+          },
+          "rgb": {
+            "anyOf": [
+              {
+                "type": "object",
+                "description": "Детальный контракт RgbWatch требует отдельной сверки."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ai": {
+            "anyOf": [
+              {
+                "type": "object",
+                "description": "Детальный контракт AiRuntime требует отдельной сверки."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "machine",
+          "os",
+          "devices"
+        ]
+      },
+      "AgentHeartbeatRequest": {
+        "type": "object",
+        "properties": {
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adminSession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinProtection": {
+            "type": "boolean"
+          },
+          "stationTools": {
+            "type": "boolean"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": []
+      },
+      "ServiceHeartbeatRequest": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "automationReady": {
+            "type": "boolean"
+          },
+          "maintenancePaused": {
+            "type": "boolean"
+          },
+          "firmwareRestartReady": {
+            "type": "boolean"
+          },
+          "fixesReady": {
+            "type": "boolean"
+          },
+          "apexNetworkReady": {
+            "type": "boolean"
+          },
+          "zapretStageReady": {
+            "type": "boolean"
+          },
+          "warpFallbackReady": {
+            "type": "boolean"
+          },
+          "windowsHealthReady": {
+            "type": "boolean"
+          },
+          "windowsServicingReady": {
+            "type": "boolean"
+          },
+          "storageHealthReady": {
+            "type": "boolean"
+          },
+          "bootHealthReady": {
+            "type": "boolean"
+          },
+          "gameNetworkReady": {
+            "type": "boolean"
+          },
+          "browserRollbackReady": {
+            "type": "boolean"
+          },
+          "websitePolicyReport": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatWebsiteReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": []
+      },
+      "HeartbeatGuestNotice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "expires": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "expires"
+        ]
+      },
+      "HeartbeatAiProfile": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "context": {
+            "type": "integer"
+          },
+          "input": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "model",
+          "context",
+          "input",
+          "output"
+        ]
+      },
+      "HeartbeatTariff": {
+        "type": "object",
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "club",
+          "group",
+          "zone",
+          "revision"
+        ]
+      },
+      "HeartbeatGuest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeartbeatGuestNotice"
+            }
+          },
+          "networkTools": {
+            "type": "boolean"
+          },
+          "aiProfile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatAiProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "aiAutoDownload": {
+            "type": "boolean"
+          },
+          "uiAutomation": {
+            "type": "boolean"
+          },
+          "displayChanges": {
+            "type": "boolean"
+          },
+          "peripheralChanges": {
+            "type": "boolean"
+          },
+          "windowExploration": {
+            "type": "boolean"
+          },
+          "tariff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatTariff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "notices"
+        ]
+      },
+      "StationPollResponse": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StationJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inspection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "description": "ProcessLease: вложенный контракт будет уточнён отдельно."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshotStored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "serviceJob": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StationJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "guest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatGuest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adminPin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatPinStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transferPending": {
+            "type": "boolean"
+          },
+          "websitePolicy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeartbeatWebsitePolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job",
+          "transferPending"
         ]
       }
     }

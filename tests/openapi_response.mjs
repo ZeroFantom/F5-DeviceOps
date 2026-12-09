@@ -43,3 +43,8 @@ assert.throws(()=>checkSchema({history:'not array'},spec.components.schemas.Hard
 assert.throws(()=>checkSchema({name:null,existingClubs:[]},spec.components.schemas.ClubIdentity));
 assert.throws(()=>checkSchema({revision:0,groups:[{id:'a'.repeat(32),name:'A',club:'B',agentIds:['b'.repeat(32)],tariffZone:'unknown'}]},spec.components.schemas.StationGroupState));
 assert.throws(()=>checkSchema({id:'a'.repeat(32),name:'PC',state:'unknown',revision:0},spec.components.schemas.WebsiteStationStatus));
+
+// Station registration must contain distinct role fields; state and result shape are not interchangeable.
+assert.throws(()=>checkSchema({id:'a'.repeat(32),token:'b'.repeat(64)},spec.components.schemas.StationRegistration));
+assert.throws(()=>checkSchema({id:'a'.repeat(32),status:'unknown',jobId:null},spec.components.schemas.BatchJobStatus));
+assert.throws(()=>checkSchema({state:'queued',summary:'wrong'},spec.components.schemas.JobResultRequest));

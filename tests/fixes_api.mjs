@@ -1,3 +1,4 @@
+import {checkResponse} from './openapi_response.mjs';
 // Independent JSON contract check on isolated CI server. No real service execution.
 import assert from 'node:assert/strict';
 const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275';
@@ -5,7 +6,12 @@ const key=process.env.F5_ADMIN_KEY;
 if(!key)throw Error('F5_ADMIN_KEY required');
 async function call(path,method='GET',token=key,body,expected=200){
  const r=await fetch(base+'/api/v1/'+path,{method,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
- assert.equal(r.status,expected,path+' HTTP status');const t=await r.text();return t?JSON.parse(t):null;
+ assert.equal(r.status,expected,path+' HTTP status');const t=await r.text(), value=t?JSON.parse(t):null;
+ if(expected===200&&method==='POST'){
+   const template=path.replace(/^(agent|service)\/[a-f0-9]{32}\/heartbeat$/i,'$1/{id}/heartbeat').replace(/^admin\/agents\/[a-f0-9]{32}\/jobs\/[^/]+$/i,'admin/agents/{id}/jobs/{kind}');
+   if(['admin/agents','admin/jobs/batch','admin/agents/{id}/jobs/{kind}','agent/{id}/heartbeat','service/{id}/heartbeat'].includes(template))checkResponse('post','/api/v1/'+template,value);
+ }
+ return value;
 }
 const pc=await call('admin/agents','POST',key,{name:'FIXES-MOCK-'+Date.now(),club:'LAB'});
 const a='agent/'+pc.id,s='service/'+pc.id;
