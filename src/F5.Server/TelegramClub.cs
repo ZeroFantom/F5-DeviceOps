@@ -10,7 +10,7 @@ using F5.Shared;
 // One Telegram bot per club. Telegram users never receive the server administrator key.
 sealed class TelegramClub
 {
-    public record Setup(string Club,string Token,string BaseUrl,long[] UserIds);
+    public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds);
     public record Employee(long UserId,string Name,string Role,string[] Permissions);
     public record EmployeeUpdate(Employee[] Employees);
     static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
@@ -66,22 +66,34 @@ sealed class TelegramClub
         try{using var r=await http.PostAsJsonAsync("https://api.telegram.org/bot"+token+"/"+method,body,ct);if(!r.IsSuccessStatusCode)throw new InvalidDataException("Telegram отклонил запрос ("+(int)r.StatusCode+").");var data=await r.Content.ReadFromJsonAsync<JsonElement>(Json,ct);if(!data.GetProperty("ok").GetBoolean())throw new InvalidDataException("Telegram не подтвердил операцию.");return data.GetProperty("result");}
         catch(InvalidDataException){throw;}catch(Exception){throw new InvalidDataException("Не удалось связаться с Telegram. Проверьте токен и доступ к api.telegram.org.");}
     }
+    // A bot used for outbound notifications does not need an inbound/public URL.
+    internal static Uri? MiniAppOrigin(string? value){
+        if(string.IsNullOrWhiteSpace(value))return null;
+        if(!Uri.TryCreate(value.Trim(),UriKind.Absolute,out var origin)||origin.Scheme!="https"||origin.IsLoopback||origin.UserInfo!=""||origin.AbsolutePath!="/"||origin.Query!=""||origin.Fragment!="")throw new InvalidDataException("Для Mini App укажите HTTPS-адрес без пути, доступный с телефона, или оставьте поле пустым для уведомлений.");
+        return origin;
+    }
     public async Task<object> Configure(Setup req,CancellationToken ct){
-        if(string.IsNullOrWhiteSpace(req.Club)||req.Club.Length>80||req.UserIds is null||req.UserIds.Length>100||req.UserIds.Any(x=>x<=0||x>4503599627370495)||!Uri.TryCreate(req.BaseUrl,UriKind.Absolute,out var origin)||origin.Scheme!="https"||origin.IsLoopback||origin.UserInfo!=""||origin.AbsolutePath!="/"||origin.Query!=""||origin.Fragment!="")throw new InvalidDataException("Нужны клуб, доступный HTTPS-адрес без пути и до 100 Telegram ID.");
+        if(string.IsNullOrWhiteSpace(req.Club)||req.Club.Length>80||req.UserIds is null||req.UserIds.Length>100||req.UserIds.Any(x=>x<=0||x>4503599627370495))throw new InvalidDataException("Нужны клуб и до 100 Telegram ID.");
+        var origin=MiniAppOrigin(req.BaseUrl);
         await writes.WaitAsync(ct);try{
             Saved? old;lock(gate){if(records.Length>1)throw new InvalidDataException("Сохранено несколько старых подключений: сначала отключите лишние.");old=records.SingleOrDefault();if(old!=null&&!old.Club.Equals(req.Club.Trim(),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("На сервере уже подключён бот. Отключите его перед сменой клуба.");}
             var token=string.IsNullOrWhiteSpace(req.Token)&&old!=null?protector.Unprotect(old.TokenCipher):req.Token?.Trim();
             if(token==null||!Regex.IsMatch(token,@"\A[0-9]{5,20}:[A-Za-z0-9_-]{20,100}\z"))throw new InvalidDataException("Некорректный токен BotFather.");
             var me=await Call(token,"getMe",new{},ct);var botId=me.GetProperty("id").GetInt64();var username=me.GetProperty("username").GetString()??"";
             lock(gate)if(records.Any(x=>x.BotId==botId&&x.Id!=old?.Id))throw new InvalidDataException("Этот бот уже привязан к другому клубу.");
-            var id=old?.Id??Guid.NewGuid().ToString("N");var url=origin.GetLeftPart(UriPartial.Authority)+"/telegram/index.html?club="+id;
+            var id=old?.Id??Guid.NewGuid().ToString("N");var baseUrl=origin?.GetLeftPart(UriPartial.Authority)??"";
             var oldEmployees=old==null?Array.Empty<Employee>():Employees(old);
             var users=req.UserIds.Distinct().Select(u=>oldEmployees.FirstOrDefault(e=>e.UserId==u)??Administrator(u)).ToArray();
             // Bot configuration changes do not silently revoke or elevate existing users.
             if(old!=null)users=oldEmployees.Concat(users.Where(e=>!oldEmployees.Any(o=>o.UserId==e.UserId))).ToArray();
             if(users.Length>100)throw new InvalidDataException("Не более 100 сотрудников.");
-            await Call(token,"setChatMenuButton",new{menu_button=new{type="web_app",text="F5 Control",web_app=new{url}}},ct);
-            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),origin.GetLeftPart(UriPartial.Authority),users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null);
+            if(origin!=null){
+                var url=baseUrl+"/telegram/index.html?club="+id;
+                await Call(token,"setChatMenuButton",new{menu_button=new{type="web_app",text="F5 Control",web_app=new{url}}},ct);
+            }else if(old?.BotId==botId&&!string.IsNullOrEmpty(old.BaseUrl)){
+                await Call(token,"setChatMenuButton",new{menu_button=new{type="default"}},ct);
+            }
+            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),baseUrl,users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null);
             Save([saved]);return View(saved);
         }finally{writes.Release();}
     }
@@ -210,6 +222,8 @@ sealed class TelegramClub
         }catch{return null;}
     }
     public static bool SelfTest(){
+        if(MiniAppOrigin(null)!=null||MiniAppOrigin(" ")!=null||MiniAppOrigin("https://f5.example.org")?.Host!="f5.example.org")return false;
+        try{MiniAppOrigin("http://192.168.9.1");return false;}catch(InvalidDataException){}
         const string token="123456:TEST_TOKEN_EXAMPLE_1234567890";
         const string init="auth_date=1800000000&query_id=AAExample&user=%7B%22id%22%3A123456789%2C%22first_name%22%3A%22Test%22%7D&hash=3196ccaa40d972b5c35db7447d8a6fb29c3de139c3fd058999d6d031e3e64cca";
         var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
