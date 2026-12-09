@@ -9,7 +9,22 @@ using Microsoft.Extensions.Logging;
 /// <summary>Оркестратор службы: heartbeat, очереди заданий и блокировка обслуживания.</summary>
 sealed class Worker(ILogger<Worker> log):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
-        var (cfg,u)=ServiceTransport.Load(Path.Combine(Operations.Root,"settings.json"));
+        var path=Path.Combine(Operations.Root,"settings.json");
+        var (cfg,u)=ServiceTransport.Load(path);
+        while(!stoppingToken.IsCancellationRequested){
+            using var session=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var recovered=await RunSession(cfg,u,path,session);
+            if(recovered==null||stoppingToken.IsCancellationRequested)break;
+            cfg=recovered;u=ServiceTransport.Validate(cfg);
+        }
+    }
+
+    /// <summary>Время жизни одного проверенного адреса, включая REST, IPC и SignalR.</summary>
+    async Task<ServiceSettings?> RunSession(ServiceSettings cfg,Uri u,string settingsPath,CancellationTokenSource session){
+        var stoppingToken=session.Token;
+        ServiceSettings? recovered=null;
+        long nextDiscovery=0;
+        int failedHeartbeats=0;
         using var http=new HttpClient(LocalTls.Handler(u,cfg.TlsPin)){Timeout=TimeSpan.FromSeconds(10)};
         Task<HttpResponseMessage> Post(string path,object body)=>ServiceTransport.Post(http,u,cfg,path,body,stoppingToken);
         var journal=new EventJournal(Path.Combine(Operations.Root,"journal"),code=>log.LogWarning("Local event journal: {Code}",code));journal.Bind(cfg.Id);bool connected=false; var hardwareCollector=new HardwareMonitor();
@@ -54,6 +69,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 var migrationPaused=File.Exists(Path.Combine(Operations.Root,"migration.json"));
                 using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),!migrationPaused&&InteractiveInstall.IsReady(),migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.ApexNetwork.Ready(),ZapretStageReady:true,WarpFallbackReady:F5.Network.WarpFallback.Ready(),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
                 if(!migrationPaused&&data?.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
+                failedHeartbeats=0;
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
                 if(active==null&&!migrationPaused&&data?.Job is {} j){active=j;Volatile.Write(ref maintenanceActive,1);journal.Add("job-started",j.Id);Volatile.Write(ref progress,"Подготовка");work=Task.Run(async()=>{var result=await Operations.Run(j,central,message=>{
                     if(Interlocked.Exchange(ref progress,message)==message)return;
@@ -61,12 +77,35 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     if(now-last>=2000&&Interlocked.CompareExchange(ref lastProgressWake,now,last)==last)Wake();
                 },RefreshSoftware);if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){Volatile.Write(ref progress,"Обновление инвентаризации после установки");try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}}return result;});_=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);}
             }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
-            catch(Exception e){if(Volatile.Read(ref connected)){journal.Add("disconnected");Volatile.Write(ref connected,false);}log.LogWarning("Service communication/operation error: {ExceptionType}",e.GetType().Name);}
+            catch(Exception e){
+                if(Volatile.Read(ref connected)){journal.Add("disconnected");Volatile.Write(ref connected,false);}
+                log.LogWarning("Service communication/operation error: {ExceptionType}",e.GetType().Name);
+                if(e is HttpRequestException or TaskCanceledException){
+                    failedHeartbeats=Math.Min(failedHeartbeats+1,3);
+                    var now=Environment.TickCount64;
+                    if(failedHeartbeats>=3&&now>=nextDiscovery&&active==null&&operationGate!=null&&
+                        !File.Exists(Path.Combine(Operations.Root,"migration.json"))){
+                        nextDiscovery=now+60000;
+                        try{
+                            var candidate=await ServiceRecovery.Find(cfg,u,stoppingToken);
+                            if(candidate!=null){
+                                ServiceRecovery.Persist(settingsPath,cfg,candidate);
+                                recovered=candidate;
+                                journal.Add("server-address-recovered");
+                                log.LogInformation("Trusted F5 server address recovered; reconnecting session.");
+                            }
+                        }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+                        catch(Exception recoveryError){log.LogWarning("Server discovery recovery: {Type}",recoveryError.GetType().Name);}
+                    }
+                }
+            }
             finally{if(active==null){operationGate?.Dispose();operationGate=null;}}
+            if(recovered!=null)break;
             await journal.Flush(batch=>Post("events",batch));
             try{await wake.WaitAsync(TimeSpan.FromSeconds(10),stoppingToken);}catch(OperationCanceledException){break;}
         }
         operationGate?.Dispose();
+        session.Cancel();
         await localBridge;
         await monitoring;
         await networkMonitoring;
@@ -75,5 +114,6 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await componentLogging;
         await sshRefresh;
         // A running installer is not killed deliberately. The durable journal prevents automatic replay.
+        return recovered;
     }
 }

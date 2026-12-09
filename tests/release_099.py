@@ -13,7 +13,12 @@ assert all(ci.index(a)<ci.index(b) for a,b in zip(order,order[1:]))
 t=(p/'scripts/Test-WindowsService.ps1').read_text()
 for marker in ['github-hosted','Existing F5 installation','New-Service','Start-Service','Stop-Service','sc.exe delete','serviceOnline','127.0.0.1','-eq 200','-eq 401','-eq 403','F5DeviceOpsServer','Remove-Item Env:F5_ADMIN_KEY']:
     assert marker in t,marker
-assert 'local-job' not in t and 'jobs/batch' not in t
+# Only the disposable standard-user IPC fixture may queue the harmless inventory job.
+assert 'local-job' not in t
+batch_lines=[line.strip() for line in t.splitlines() if 'jobs/batch' in line]
+assert batch_lines==["$job=@(Admin 'jobs/batch' 'POST' @{agentIds=@($a.id);kind='inventory'})[0]"]
+for marker in ["New-LocalUser", "Remove-LocalUser", "'Test is not a standard user'", "'Unexpected test job'", "'synthetic IPC test'", "'Agent job result not persisted'"]:
+    assert marker.strip("'") in t,marker
 entry=(p/'src/F5.Agent/EntryPoint.cs').read_text()
 assert 'if(!first){if(!Tray)signal.Set();return 0;}' in entry and 'Dispatcher.UIThread.Post(window.Reveal)' in entry
 assert 'internal void Reveal()' in (p/'src/F5.Agent/LocalWindow.cs').read_text()
