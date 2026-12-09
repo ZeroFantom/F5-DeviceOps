@@ -58,7 +58,7 @@ $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if($r.host -notmatch '^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$' -or $r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}$'){exit 1}
 $address=[Net.IPAddress]::Parse($r.ip)
 if($address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $address.ToString() -ne $r.ip){exit 1}
-$resolved=@([Net.Dns]::GetHostAddresses($r.host))
+$resolved=@([Net.Dns]::GetHostAddresses($r.host)|Where-Object {$_.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork})
 if(-not $resolved.Count -or @($resolved|Where-Object {$_.ToString() -ne $r.ip}).Count){exit 1}
 $result=@{winrm='not-observed';wmi='not-observed';smb='not-observed';deviceType='unknown'}
 if($r.winrm){

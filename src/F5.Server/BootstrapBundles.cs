@@ -19,7 +19,7 @@ internal sealed class BootstrapBundles(Store store,Uri? origin){
     void Prune(){foreach(var id in tickets.Where(t=>t.Value.Expires<=DateTimeOffset.UtcNow).Select(t=>t.Key).ToArray())tickets.Remove(id);}
     string? Club(){try{return store.RequireClub();}catch(InvalidDataException){return null;}}
     internal bool Ready=>origin!=null&&RemoteDeployment.Ready()&&Club()!=null;
-    static string? Local(HttpContext ctx)=>ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} ip&&SshManagement.OnLink(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null;
+    static string? Local(HttpContext ctx)=>ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} ip&&(ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork||ip.IsIPv4MappedToIPv6)&&SshManagement.OnLink(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null;
     static FileStream Temp(){
         var directory=ServerDataSafety.DataDirectory();
         return new FileStream(Path.Combine(directory,"bootstrap-"+Guid.NewGuid().ToString("N")+".zip"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.DeleteOnClose|FileOptions.SequentialScan);
@@ -53,6 +53,10 @@ internal sealed class BootstrapBundles(Store store,Uri? origin){
         var ip=Local(ctx);if(ip==null)return Results.StatusCode(403);
         if(r==null||!Secret(r.Ticket)||!Secret(r.Nonce)||!Name(r.Machine,15)||r.Machine.Contains('.')||r.Machine.Contains('_')||!Name(r.AgentUser,20)||r.Version!=ReleaseVersion.Current)return Results.BadRequest();
         if(origin==null||!RemoteDeployment.Ready())return Results.Conflict(new{error="Сервер ещё не готов к развёртыванию."});
+        return RegisterCore(ip,r,signingKey);
+    }
+    IResult RegisterCore(string ip,BootstrapAutoRequest r,string? signingKey){
+        if(origin==null)return Results.Conflict();
         lock(gate){
             Prune();if(!tickets.TryGetValue(Hash(r.Ticket),out var t))return Results.StatusCode(403);
             if(!string.Equals(Club(),t.Club,StringComparison.Ordinal))return Results.Conflict(new{error="Клуб изменён."});
@@ -88,5 +92,32 @@ internal sealed class BootstrapBundles(Store store,Uri? origin){
             stream.Position=0;ctx.Response.Headers["X-F5-SHA256"]=Convert.ToHexString(await SHA256.HashDataAsync(stream,ctx.RequestAborted));stream.Position=0;
             var result=Results.File(stream,"application/zip","F5-client-kit.zip");stream=null;return result;
         }finally{stream?.Dispose();packaging.Release();}
+    }
+    internal static void SelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-bootstrap-test-"+Guid.NewGuid().ToString("N"));
+        try{
+            var store=new Store(new Database(root));store.ConfigureClub("TEST");
+            var bundles=new BootstrapBundles(store,new Uri("https://f5.test:5275/"));
+            var ticket=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var request=new BootstrapAutoRequest(ticket,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),"PC-01",ReleaseVersion.Current,"USER");
+            static int Status(IResult r)=>(r as IStatusCodeHttpResult)?.StatusCode??200;
+            static void Assert(bool valid){if(!valid)throw new Exception("Bootstrap bundle authorization test failed");}
+            Assert(Status(bundles.RegisterCore("192.168.10.11",request,null))==403);
+            bundles.tickets.Add(Hash(ticket),new("TEST",DateTimeOffset.UtcNow.AddMinutes(5),new(StringComparer.OrdinalIgnoreCase)));
+            var first=bundles.RegisterCore("192.168.10.11",request,null);
+            Assert(Status(first)==200&&first is IValueHttpResult {Value:BootstrapAutoGrant});
+            var g=(BootstrapAutoGrant)((IValueHttpResult)first).Value!;
+            Assert(store.Auth(g.Id,g.ServiceToken,true)&&store.Auth(g.Id,g.AgentToken)&&!store.Auth(g.Id,g.ServiceToken));
+            Assert(((IValueHttpResult)bundles.RegisterCore("192.168.10.11",request,null)).Value is BootstrapAutoGrant again&&again==g);
+            Assert(Status(bundles.RegisterCore("192.168.10.12",request,null))==409);
+            Assert(Status(bundles.RegisterCore("192.168.10.11",request with{Nonce=new string('A',64)},null))==409);
+            Assert(Status(bundles.RegisterCore("192.168.10.11",request with{Machine="PC-02"},null))==409);
+            var second=bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02"},null);
+            Assert(Status(second)==200);
+            bundles.tickets[Hash(ticket)]=bundles.tickets[Hash(ticket)] with{Expires=DateTimeOffset.UtcNow.AddSeconds(-1)};
+            Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==403);
+            Assert(store.Auth(g.Id,g.ServiceToken,true));
+            Console.WriteLine("PASS: zero-touch ticket, idempotent retry, separate credentials, expiry and machine binding");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();try{Directory.Delete(root,true);}catch{}}
     }
 }

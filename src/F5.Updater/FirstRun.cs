@@ -97,7 +97,7 @@ internal static class FirstRun {
             File.WriteAllText(file,JsonSerializer.Serialize(new{schema=1,role="service",machine=grant.Machine,server=grant.Server,id=grant.Id,token=grant.ServiceToken,allowInsecureLab=false,agentUser=grant.AgentUser,agentToken=grant.AgentToken,releasePublicKey=releaseKey},Json));
             var agent=Path.Combine(extracted,"agent","F5.Agent.exe");var start=new ProcessStartInfo(agent){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(agent)!};start.ArgumentList.Add("--managed-install");start.ArgumentList.Add(file);
             Console.WriteLine("Регистрация готова. Установка и запуск агента...");
-            using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");await p.WaitForExitAsync(ct.Token);
+            using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");await p.WaitForExitAsync();
             Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":"Установка не подтверждена. Код "+p.ExitCode);
             return p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}
