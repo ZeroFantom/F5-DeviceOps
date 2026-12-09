@@ -36,6 +36,8 @@ public sealed record GuestLanJoinRequest(string HostId,string? Password,bool Con
 
 public sealed record GuestLanExtend(int DurationMinutes,bool Confirmed);
 
-public sealed record GuestLanPrepare(string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,bool Confirmed);
-public sealed record GuestLanHostPlan(string Id,string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,DateTimeOffset Expires);
+public sealed record GuestLanPrepare(string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,bool Confirmed,bool AutoStart=false);
+public sealed record GuestLanHostPlan(string Id,string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,DateTimeOffset Expires,bool AutoStart=false);
 public sealed record GuestLanAdminAction(string HostId,string Action,bool Confirmed,string? PlanId=null);
+
+public sealed record GuestLanLaunchReport(string PlanId,string Action);

@@ -134,11 +134,16 @@ try{
     const prepare={hostId:a.id,game:'cs2',name:'Test LAN',port:27015,durationMinutes:60,preset:{cs2:{mode:'competitive',maps:['de_mirage'],rounds:24,money:800,armor:0,bots:0,restart:true,rotate:false}},targetIds:[],confirmed:true};
     await call('admin/game-rooms/prepare','POST',a.token,prepare,401);
     await call('admin/game-rooms/prepare','POST',key,{...prepare,targetIds:[a.id]},400);
-    const plan=await call('admin/game-rooms/prepare','POST',key,prepare);
+    const plan=await call('admin/game-rooms/prepare','POST',key,{...prepare,autoStart:true});
     assert.equal(plan.hostId,a.id);
     assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation.id,plan.id);
     assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).state,'pending');
     await call('admin/game-rooms/prepare','POST',key,prepare,409);
+    await call(guestPath(a)+'game-rooms/launch','POST',b.token,{planId:plan.id,action:'claim'},401);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'claim'},204);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'claim'},409);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'steam-requested'},204);
+    assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).launchState,'steam-requested');
     await call('admin/game-rooms/control-action','POST',key,{hostId:a.id,action:'cancel',planId:plan.id,confirmed:true},204);
     assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation,null);
     const chatPath=guestPath(a)+'game-rooms/chat/'+b.id;

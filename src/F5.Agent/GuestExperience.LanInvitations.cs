@@ -16,11 +16,11 @@ internal sealed partial class GuestExperience {
     bool lanChecking;
 
     // Guest-only surface; no administrative window or PIN grant is opened.
-    internal void OpenLan(string? inviteId=null){
+    internal void OpenLan(string? inviteId=null,bool launchOnAccept=false){
         if(!LanAvailable)return;
         lanInvitationNotice?.Close();
-        if(lanWindow is {} existing){if(inviteId!=null)existing.SelectInvitation(inviteId);existing.Activate();return;}
-        var window=new GuestLanWindow(send,()=>LanAvailable,inviteId);
+        if(lanWindow is {} existing){if(inviteId!=null)existing.SelectInvitation(inviteId,launchOnAccept);existing.Activate();return;}
+        var window=new GuestLanWindow(send,()=>LanAvailable,inviteId,launchOnAccept);
         lanWindow=window;
         window.Closed+=(_,_)=>{if(ReferenceEquals(lanWindow,window))lanWindow=null;};
         window.Show();window.Activate();
@@ -48,7 +48,17 @@ internal sealed partial class GuestExperience {
             if(!response.IsSuccessStatusCode)return;
             var lobby=await response.Content.ReadFromJsonAsync<GuestLanLobby>();if(lobby==null)return;var pending=lobby.Invitations;
             if(!LanAvailable||!DesktopForeground()||lanWindow!=null||notice!=null||lanInvitationNotice!=null)return;
-            if(lobby.Preparation is {} plan&&plan.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(plan.Id)){ShowLanPreparation(plan);return;}
+            if(lobby.Preparation is {} plan&&plan.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(plan.Id)){
+                if(plan.AutoStart&&plan.Game=="cs2"){
+                    using var claim=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"claim"));
+                    if(claim.IsSuccessStatusCode){
+                        var result=GuestSteamLan.Host(plan.Preset,plan.Port,()=>LanAvailable&&DesktopForeground()&&DateTimeOffset.UtcNow<plan.Expires);
+                        try{using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,result.Ok?"steam-requested":"launch-failed"));}catch{}
+                    }
+                }
+                if(LanAvailable&&DesktopForeground()&&lanWindow==null&&notice==null&&lanInvitationNotice==null)ShowLanPreparation(plan);
+                return;
+            }
             var invitation=pending.Where(x=>x.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(x.Id)).OrderBy(x=>x.Expires).FirstOrDefault();
             if(invitation!=null)ShowLanInvitation(invitation);
         }catch{/* Retry on next scheduled desktop tick, no guest error spam. */}
@@ -72,7 +82,8 @@ internal sealed partial class GuestExperience {
         var heading=Text(invitation.RoomName??GuestLanGames.Label(invitation.Game),22);
         var from=Text(invitation.HostName+" приглашает вас · "+GuestLanGames.Label(invitation.Game),14);
         var expiry=Text("Действует до "+invitation.Expires.ToLocalTime().ToString("HH:mm"),12);
-        var join=Btn(invitation.Locked?"Открыть комнату":"Принять",()=>{window.Close();OpenLan(invitation.Id);});
+        var launch=invitation.Game=="cs2"&&!invitation.Locked;
+        var join=Btn(invitation.Locked?"Открыть комнату":launch?"Принять и запустить CS2":"Принять",()=>{window.Close();OpenLan(invitation.Id,launch);});
         var decline=Btn("Отклонить",()=>{window.Close();_ = DeclineLanInvitation(invitation);});
         var dismiss=Btn("Позже",()=>window.Close());
         window.Content=Card(new StackPanel{Spacing=8,Children={title,heading,from,expiry,new WrapPanel{Children={join,decline,dismiss}}}},20);

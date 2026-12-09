@@ -38,7 +38,7 @@ internal sealed class GuestLanWindow : Window {
     readonly TextBlock connection=Label("Подключаемся к клубу…"),counts=Label("Комнаты · —"),ownRoom=Label("Нет опубликованной комнаты"),selectedCount=Label("Выбрано: 0");
     readonly DispatcherTimer refreshTimer=new(){Interval=TimeSpan.FromSeconds(4)};
     readonly TextBox peerSearch=new(){Watermark="Найти компьютер",MaxLength=80};
-    string? selfId;bool closed;string? pendingInvitation;GuestLanHostPlan? preparation;string? seenPreparation;
+    string? selfId;bool closed;string? pendingInvitation;bool pendingAutoJoin;GuestLanHostPlan? preparation;string? seenPreparation;
     TabControl tabs=null!;
     Button inviteButton=null!,chatSendButton=null!;
     readonly ComboBox chatPicker=new(){HorizontalAlignment=HorizontalAlignment.Stretch};
@@ -64,8 +64,8 @@ internal sealed class GuestLanWindow : Window {
         b.Click+=async(_,_)=>{if(busy)return;busy=true;b.IsEnabled=false;try{if(!allowed()){status.Text="Гостевой режим отключён или нет свежей связи.";return;}await run();}catch{status.Text="Операция не подтверждена. Проверьте связь и параметры.";}finally{busy=false;b.IsEnabled=true;RefreshPeerSelection();}};
         return b;
     }
-    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null){
-        pendingInvitation=invitation;
+    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null,bool launchOnAccept=false){
+        pendingInvitation=invitation;pendingAutoJoin=launchOnAccept;
         this.send=send;this.allowed=allowed;Title="F5 · Играть вместе";Width=940;Height=740;MinWidth=650;MinHeight=500;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Brush.Parse("#171622");
         var root=new StackPanel{Spacing=14,Margin=new Thickness(22)};
         var header=new StackPanel{Spacing=7,Children={Label("F5  /  LAN PLAY",12),Label("Играй вместе",32),Label("Комнаты и друзья в локальной сети клуба"),connection,counts}};
@@ -228,7 +228,7 @@ internal sealed class GuestLanWindow : Window {
         if(peerList.Children.Count==0)peerList.Children.Add(Label(peerRows.Length==0?"Нет доступных компьютеров":"Ничего не найдено"));
         RefreshPeerSelection();
     }
-    internal void SelectInvitation(string id){pendingInvitation=id;if(!busy)_=RefreshLive();}
+    internal void SelectInvitation(string id,bool launchOnAccept=false){pendingInvitation=id;pendingAutoJoin=launchOnAccept;if(!busy)_=RefreshLive();}
     async Task RefreshLive(){
         if(busy||closed)return;
         if(!allowed()){lobbyFresh=false;ClearChat();connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
@@ -237,11 +237,11 @@ internal sealed class GuestLanWindow : Window {
         catch{if(!closed){lobbyFresh=false;ClearChat();connection.Text="Нет свежих данных · повторяем подключение";connection.Foreground=Brush.Parse("#E5BA87");if(inviteButton!=null)inviteButton.IsEnabled=false;}}
         finally{busy=false;RefreshPeerSelection();}
         if(!closed&&allowed()&&lobbyFresh&&pendingInvitation is {} id){
-            pendingInvitation=null;
+            pendingInvitation=null;var launch=pendingAutoJoin;pendingAutoJoin=false;
             var index=Array.FindIndex(inviteRows,x=>x.Id==id);
             if(index<0){status.Text="Приглашение уже недоступно.";return;}
             tabs.SelectedIndex=0;invitations.SelectedIndex=index;busy=true;
-            try{await Decide(true);}catch{status.Text="Приглашение недоступно. Проверьте связь.";}finally{busy=false;RefreshPeerSelection();}
+            try{await Decide(true,launch);}catch{status.Text="Приглашение недоступно. Проверьте связь.";}finally{busy=false;RefreshPeerSelection();}
         }
     }
     async Task Refresh(){
@@ -294,19 +294,19 @@ internal sealed class GuestLanWindow : Window {
         await ShowJoin(r);
     }
     Task LaunchHost(){if(Selected(game)!="cs2"){status.Text="Для этой игры откройте мир или лобби в игровом клиенте.";return Task.CompletedTask;}var result=GuestSteamLan.Host(Preset(),Number(port),allowed);status.Text=result.Message;confirmHost.IsChecked=false;return Task.CompletedTask;}
-    Task LaunchJoin(){if(receivedJoin==null||DateTimeOffset.UtcNow>=joinUntil){status.Text="Сначала получите свежий адрес комнаты.";return Task.CompletedTask;}var result=GuestSteamLan.Join(receivedJoin,allowed);status.Text=result.Message;receivedJoin=null;return Task.CompletedTask;}
+    Task LaunchJoin(){if(receivedJoin==null||DateTimeOffset.UtcNow>=joinUntil){status.Text="Сначала получите свежий адрес комнаты.";return Task.CompletedTask;}var result=GuestSteamLan.Join(receivedJoin,allowed);status.Text=result.Message;if(result.Ok)receivedJoin=null;return Task.CompletedTask;}
     async Task ShowJoin(HttpResponseMessage r){
         var join=await r.Content.ReadFromJsonAsync<GuestLanJoin>();var instruction=join==null?null:GuestLanGames.Instruction(join.Game,join.Address,join.Port);if(instruction==null){status.Text="Адрес не подтверждён.";return;}
         attendanceReceipt=join!.Receipt;joinedGame=join.Game;receivedJoin=join;joinUntil=DateTimeOffset.UtcNow.AddSeconds(30);guide.Text=instruction;var value=GuestLanGames.ConnectText(join!.Game,join.Address,join.Port)!;
-        copyValue=value;if(Clipboard!=null)await Clipboard.SetTextAsync(value);status.Text="Адрес получен. Завершите подключение в игре.";
+        copyValue=value;try{if(Clipboard!=null)await Clipboard.SetTextAsync(value);}catch{}status.Text="Адрес получен. Завершите подключение в игре.";
     }
-    async Task Decide(bool accept){
+    async Task Decide(bool accept,bool launch=false){
         if(invitations.SelectedIndex<0||invitations.SelectedIndex>=inviteRows.Length){status.Text="Выберите приглашение.";return;}
 
         var invitation=inviteRows[invitations.SelectedIndex];var id=invitation.Id;
         if(accept&&invitation.Locked){search.Text="";filter.SelectedIndex=0;publicOnly.IsChecked=false;FilterRooms();rooms.SelectedIndex=Array.FindIndex(roomRows,x=>x.HostId==invitation.HostId);joinPassword.Focus();status.Text="Введите пароль комнаты и нажмите «Подключиться».";return;}
         confirmJoin.IsChecked=false;using var r=await send(HttpMethod.Post,"game-rooms/invitations/"+id,new GuestLanDecision(accept,true));
-        if((int)r.StatusCode==409){status.Text="Закрытая комната: выберите её в каталоге и введите пароль.";return;}r.EnsureSuccessStatusCode();if(accept){await Refresh();await ShowJoin(r);}else{await Refresh();status.Text="Приглашение отклонено.";}
+        if((int)r.StatusCode==409){status.Text="Закрытая комната: выберите её в каталоге и введите пароль.";return;}r.EnsureSuccessStatusCode();if(accept){await ShowJoin(r);if(launch&&receivedJoin?.Game=="cs2")await LaunchJoin();try{await Refresh();}catch{lobbyFresh=false;}}else{await Refresh();status.Text="Приглашение отклонено.";}
     }
     async Task Extend(){if(!allRooms.Any(r=>r.HostId==selfId)){status.Text="Сначала опубликуйте свою комнату.";return;}using var r=await send(HttpMethod.Post,"game-rooms/extend",new GuestLanExtend(int.Parse(Selected(extendDuration)),true));r.EnsureSuccessStatusCode();await Refresh();status.Text="Срок публикации обновлён. Приглашения сохранены." ;}
     async Task CloseRoom(){using var r=await send(HttpMethod.Post,"game-rooms/close",new GuestLanDecision(false,true));r.EnsureSuccessStatusCode();await Refresh();status.Text="Комната закрыта в каталоге; игровой сервер остановите в игре.";}

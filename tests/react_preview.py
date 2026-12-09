@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/releases':{'versions':[],'targets':[]},
                 'admin/operations':[{'id':'op','kind':'fixture','status':'completed','stage':'Готово','updated':now,'percent':100}],
                 'admin/guest-tickets':[],
+                'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
                 'admin/telegram':[],
                 'admin/accounts':[],
@@ -100,6 +101,13 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path == 'admin/game-rooms/prepare' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload['hostId']==pcid and payload['targetIds']==['b'*32] and payload['game']=='cs2' and payload['autoStart'] is True,payload
+                    assert payload['preset']['cs2']['mode']=='competitive'
+                    plan={**payload,'id':'d'*32,'expires':now}
+                    fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
+                    return route.fulfill(json=plan)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
                     assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc')
@@ -164,7 +172,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
-            assert page.locator('nav a').count() == 17
+            assert page.locator('nav a').count() == 18
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('missing')
@@ -244,6 +252,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Совпадение: example.org. Применение ещё не подтверждено.',exact=True).wait_for()
             page.get_by_label('Домен или URL',exact=True).fill('notexample.org')
             page.get_by_text('Нет совпадения с назначенными правилами F5.',exact=True).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Игровые комнаты',exact=True).click()
+            page.get_by_role('combobox',name='Хост комнаты',exact=True).select_option(value=pcid)
+            page.get_by_role('checkbox',name='Запустить CS2 автоматически на свободном рабочем столе',exact=True).check()
+            page.get_by_role('checkbox',name=re.compile('LAB-02')).check()
+            page.get_by_role('button',name='Отправить задание хосту',exact=True).click()
+            page.get_by_text('Ожидает свободный рабочий стол',exact=True).wait_for()
             for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()

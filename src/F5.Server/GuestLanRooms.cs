@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 sealed class GuestLanRooms(Store store,GuestSupport support){
     sealed record Room(string Host,string Club,string Game,string Address,int Port,DateTimeOffset Expires,string Name,GuestGamePreset Preset,byte[]? Salt,byte[]? Hash);
     sealed record Invitation(string Id,string Host,string Target,DateTimeOffset Expires);
-    sealed record Preparation(GuestLanHostPlan Plan,string State,int Invited=0);
+    sealed record Preparation(GuestLanHostPlan Plan,string State,int Invited=0,string LaunchState="manual");
     readonly Dictionary<string,Preparation> preparations=new(StringComparer.Ordinal);
     readonly object gate=new();readonly Dictionary<string,Room> rooms=new();readonly Dictionary<string,Invitation> invites=new();
     readonly Dictionary<string,(DateTimeOffset Since,int Count)> attempts=new();readonly GuestLanAttendance attendance=new();readonly GuestLanChat chat=new();readonly GuestLanInviteHistory inviteHistory=new();
@@ -105,7 +105,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
     }
     IResult Prepare(GuestLanPrepare req){
         if(!req.Confirmed||!Guid.TryParseExact(req.HostId,"N",out _)||!GuestLanGames.Valid(req.Game,req.Port)||
-            !GuestLanGames.ValidDuration(req.DurationMinutes)||!GuestGamePresets.SafeName(req.Name,48)||!GuestGamePresets.Valid(req.Game,req.Preset)||
+            !GuestLanGames.ValidDuration(req.DurationMinutes)||req.AutoStart&&req.Game!="cs2"||!GuestGamePresets.SafeName(req.Name,48)||!GuestGamePresets.Valid(req.Game,req.Preset)||
             req.TargetIds is not {Length:<=20}||req.TargetIds.Any(x=>x==req.HostId||!Guid.TryParseExact(x,"N",out _))||
             req.TargetIds.Distinct().Count()!=req.TargetIds.Length)return Results.BadRequest(new{error="Проверьте хост, настройки игры и участников."});
         lock(gate){
@@ -113,8 +113,20 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
             if(club==null||!Ready(req.HostId,club)||req.TargetIds.Any(x=>!Ready(x,club)))return Results.BadRequest(new{error="Хост и участники должны быть в сети с включённым гостевым режимом."});
             if(rooms.ContainsKey(req.HostId)||preparations.GetValueOrDefault(req.HostId)?.State=="pending")return Results.Conflict(new{error="У хоста уже есть комната или задание."});
             if(preparations.Count>=1000&&!preparations.ContainsKey(req.HostId))return Results.StatusCode(429);
-            var plan=new GuestLanHostPlan(Guid.NewGuid().ToString("N"),req.HostId,req.Game,req.Name,req.Port,req.DurationMinutes,req.Preset,req.TargetIds,now.AddMinutes(5));
-            preparations[req.HostId]=new(plan,"pending");return Results.Ok(plan);
+            var plan=new GuestLanHostPlan(Guid.NewGuid().ToString("N"),req.HostId,req.Game,req.Name,req.Port,req.DurationMinutes,req.Preset,req.TargetIds,now.AddMinutes(5),req.AutoStart);
+            preparations[req.HostId]=new(plan,"pending",LaunchState:req.AutoStart?"waiting":"manual");return Results.Ok(plan);
+        }
+    }
+    IResult LaunchReport(string host,GuestLanLaunchReport req){
+        lock(gate){
+            Prune(DateTimeOffset.UtcNow);
+            if(!preparations.TryGetValue(host,out var entry)||entry.State!="pending"||!entry.Plan.AutoStart||entry.Plan.Id!=req.PlanId)return Results.NotFound();
+            // The one-time claim precedes the side effect. A lost response must not start Steam twice.
+            if(req.Action=="claim"&&entry.LaunchState=="waiting"){preparations[host]=entry with{LaunchState="claimed"};return Results.NoContent();}
+            if(entry.LaunchState=="claimed"&&req.Action is "steam-requested" or "launch-failed"){
+                preparations[host]=entry with{LaunchState=req.Action};return Results.NoContent();
+            }
+            return Results.Conflict();
         }
     }
     IResult ControlAction(GuestLanAdminAction req){
@@ -195,6 +207,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support){
         agent.MapPost("/game-rooms/chat/{hostId}",(HttpContext c,string id,string hostId,GuestLanChatSend req)=>!Auth(c,id)?Results.Unauthorized():SendChat(id,hostId,req));
         agent.MapPost("/game-rooms/attendance",(HttpContext c,string id,GuestLanAttendanceUpdate req)=>!Auth(c,id)?Results.Unauthorized():Attendance(id,req));
         agent.MapPost("/game-rooms/join",(HttpContext c,string id,GuestLanJoinRequest req)=>!Auth(c,id)?Results.Unauthorized():Join(id,req));
+        agent.MapPost("/game-rooms/launch",(HttpContext c,string id,GuestLanLaunchReport req)=>!Auth(c,id)?Results.Unauthorized():LaunchReport(id,req));
         agent.MapPost("/game-rooms/open",(HttpContext c,string id,GuestLanOpen req)=>!Auth(c,id)?Results.Unauthorized():Open(id,c.Connection.RemoteIpAddress?.MapToIPv4().ToString(),req));
         agent.MapPost("/game-rooms/extend",(HttpContext c,string id,GuestLanExtend req)=>!Auth(c,id)?Results.Unauthorized():Extend(id,c.Connection.RemoteIpAddress?.MapToIPv4().ToString(),req));
         agent.MapPost("/game-rooms/close",(HttpContext c,string id,GuestLanDecision req)=>{if(!Auth(c,id))return Results.Unauthorized();if(!req.Confirmed)return Results.BadRequest();lock(gate)RemoveHost(id);return Results.NoContent();});

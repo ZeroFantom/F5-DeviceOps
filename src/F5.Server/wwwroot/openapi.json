@@ -9990,6 +9990,11 @@
                   },
                   "confirmed": {
                     "type": "boolean"
+                  },
+                  "autoStart": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Только CS2; однократная попытка запуска в свободном рабочем сеансе."
                   }
                 }
               }
@@ -10560,6 +10565,72 @@
           },
           "404": {
             "description": "Объект не найден в допустимой области."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/game-rooms/launch": {
+      "post": {
+        "summary": "Однократное получение задания запуска CS2 и отчёт",
+        "description": "claim перед попыткой запуска, затем steam-requested или launch-failed. Не подтверждает открытие матча.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "planId",
+                  "action"
+                ],
+                "properties": {
+                  "planId": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "claim",
+                      "steam-requested",
+                      "launch-failed"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Операция принята или завершена без тела ответа согласно описанию."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
           },
           "429": {
             "description": "Достигнут лимит запросов или ёмкости."
