@@ -33,7 +33,7 @@ Source: "..\out\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs create
 [Icons]
 Name: "{group}\F5 Server"; Filename: "{app}\server\F5.Server.exe"; WorkingDir: "{app}\server"; IconFilename: "{app}\server\F5.Server.exe"; IconIndex: 0
 Name: "{group}\F5 Agent"; Filename: "{app}\agent\F5.Agent.exe"; WorkingDir: "{app}\agent"
-Name: "{group}\{cm:UninstallProgram,{#KitName}}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallProgram,F5 DeviceOps}"; Filename: "{uninstallexe}"
 [Run]
 Filename: "{app}\agent\F5.Agent.exe"; WorkingDir: "{app}\agent"; Description: "F5 Agent (игровой ПК)"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked
 Filename: "{app}\server\F5.Server.exe"; WorkingDir: "{app}\server"; Description: "F5 Server (административный ПК)"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked

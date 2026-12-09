@@ -187,6 +187,18 @@ with tempfile.TemporaryDirectory() as temp:
             assert node.get_attribute('transform')!=before
             page.get_by_role('button',name='+ Завершение',exact=True).click()
             page.get_by_role('button',name='Завершение 2',exact=True).wait_for()
+            page.get_by_role('button',name='+ Условие',exact=True).click()
+            entry=page.get_by_label('Вход',exact=True)
+            values=entry.locator('option').evaluate_all("nodes=>nodes.map(n=>n.value).filter(Boolean)")
+            assert len(values)==2 and all(v.startswith('node-') for v in values)
+            entry.select_option(values[1])
+            page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
+            page.get_by_role('button',name='Линейный редактор',exact=True).click()
+            page.get_by_role('button',name='Граф',exact=True).click()
+            page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
+            assert entry.input_value()==values[1]
+            page.screenshot(path=str(root/'react-studio.png'),full_page=True)
+
             page.set_viewport_size({'width':390,'height':844})
             page.get_by_role('button',name='Разделы').click()
             page.get_by_role('link',name='Рабочие станции',exact=True).click()
@@ -202,4 +214,4 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         server.shutdown()
         server.server_close()
-print('PASS: React RC4 hashed assets, CSP, session, SignalR, 16 routes, batch request, NAS discovery, mobile and logout')
+print('PASS: React RC5 hashed assets, CSP, session, SignalR, 17 routes, batch request, NAS discovery, mobile and logout')

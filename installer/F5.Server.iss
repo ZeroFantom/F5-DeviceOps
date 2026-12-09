@@ -43,7 +43,7 @@ Name: "opensshclient"; Description: "{cm:OpenSshTask}"; Check: NeedsOpenSshClien
 Name: "{group}\F5 Server"; Filename: "{app}\F5.Server.exe"; WorkingDir: "{app}"; IconFilename: "{app}\F5.Server.exe"; IconIndex: 0
 Name: "{group}\{cm:OpenSshShortcut}"; Filename: "{app}\F5.Server.exe"; Parameters: "--prepare-openssh-client --interactive"; WorkingDir: "{app}"; IconFilename: "{app}\F5.Server.exe"; IconIndex: 0
 Name: "{group}\Backup server data"; Filename: "{app}\F5.Server.exe"; Parameters: "--backup-data --interactive"; WorkingDir: "{app}"; IconFilename: "{app}\F5.Server.exe"; IconIndex: 0
-Name: "{group}\{cm:UninstallProgram,{#ServerName}}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallProgram,F5 DeviceOps Server}"; Filename: "{uninstallexe}"
 Name: "{group}\{cm:ScenarioTrustShortcut}"; Filename: "{app}\F5.Server.exe"; Parameters: "--configure-guest-scenario-trust"; WorkingDir: "{app}"; IconFilename: "{app}\F5.Server.exe"; IconIndex: 0
 [Run]
 Filename: "{app}\F5.Server.exe"; WorkingDir: "{app}"; Description: "F5 Server"; Flags: postinstall nowait skipifsilent runasoriginaluser unchecked
