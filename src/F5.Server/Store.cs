@@ -47,6 +47,39 @@ sealed class Store {
             FinishRecovery(records,generation);Changed?.Invoke();
         }
     }
+    internal static void ClubPinSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-club-pin-"+Guid.NewGuid().ToString("N"));
+        string? ledgerValue=null;var ledger=new StationRecoveryLedger(()=>ledgerValue,s=>ledgerValue=s);
+        try{
+            var store=new Store(new Database(root),ledger);store.ConfigureClub("TEST");
+            var first=store.CreateBatch([new("PC-01","PC-01","TEST")])[0];
+            if(!store.SetPins([first.Id],"111111"))throw new Exception("Legacy fixture PIN failed");
+            store.SetClubPin("222222");
+            var second=store.CreateBatch([new("PC-02","PC-02","TEST")])[0];
+            static int Status(IResult r)=>(r as IStatusCodeHttpResult)?.StatusCode??0;
+            static string Session(IResult r)=>(r as IValueHttpResult)?.Value is AdminPinGrant g?g.Session:throw new Exception("Missing PIN grant");
+            if(!store.PinStatus(first.Id,null).Configured||!store.PinStatus(second.Id,null).Configured||
+                store.SetPins([first.Id],"111111")||Status(store.VerifyPin(first.Id,"111111"))!=403)
+                throw new Exception("Shared PIN migration or new-station policy failed");
+            var s1=Session(store.VerifyPin(first.Id,"222222"));var s2=Session(store.VerifyPin(second.Id,"222222"));
+            if(!store.PinStatus(first.Id,s1).SessionValid||!store.PinStatus(second.Id,s2).SessionValid||store.PinStatus(second.Id,s1).SessionValid)
+                throw new Exception("PIN grant station binding failed");
+            store.SetClubPin("333333");
+            if(store.PinStatus(first.Id,s1).SessionValid||store.PinStatus(second.Id,s2).SessionValid||Status(store.VerifyPin(first.Id,"222222"))!=403)
+                throw new Exception("PIN rotation did not revoke grants");
+            var reopened=new Store(new Database(root),ledger);
+            if(!reopened.ClubPinConfigured||!reopened.PinStatus(second.Id,null).Configured||reopened.PinStatus(second.Id,s2).SessionValid)
+                throw new Exception("Shared PIN persistence failed");
+            for(int i=0;i<5;i++)if(Status(reopened.VerifyPin(first.Id,"999999"))!=403)throw new Exception("PIN station budget");
+            if(Status(reopened.VerifyPin(first.Id,"333333"))!=429)throw new Exception("PIN station limit not enforced");
+            _=Session(reopened.VerifyPin(second.Id,"333333"));
+            if(ledger.Read()!.Stations.Any(a=>a.AdminPin!=null))throw new Exception("Legacy PIN leaked into recovery ledger");
+            var recovered=new Store(new Database(Path.Combine(root,"recovered")),ledger);
+            if(recovered.PinStatus(first.Id,null).Configured||Status(recovered.VerifyPin(first.Id,"111111"))!=403)
+                throw new Exception("Lost database resurrected obsolete PIN");
+            Console.WriteLine("PASS: shared club PIN migration, future stations, rotation, persistence, limits and recovery");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
+    }
     static (DateTimeOffset Start,int Count) AttemptWindow((DateTimeOffset Start,int Count) value,DateTimeOffset now)=>
         now-value.Start>=TimeSpan.FromMinutes(5)?(now,0):value;
     bool AllowClubPinAttempt(string id,DateTimeOffset now){
