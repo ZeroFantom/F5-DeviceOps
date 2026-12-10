@@ -16,6 +16,7 @@ sealed class Store {
     bool PinConfigured(AgentRecord a)=>clubPin==null?a.AdminPin!=null:clubPin.Club==a.Club;
     internal object ClubPinState(){lock(gate)return new{configured=clubPin!=null,revision=clubPin?.Revision,updated=clubPin?.Updated};}
     internal bool ClubPinConfigured{get{lock(gate)return clubPin!=null;}}
+    internal string? InitializationPinRevision(string club){lock(gate)return clubPin?.Club==club?clubPin.Revision:null;}
     ClubPinPolicy? ReadClubPin(){
         using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",ClubPinKey));
         if(cmd.ExecuteScalar() is not string json)return null;
