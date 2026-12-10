@@ -295,7 +295,7 @@ sealed partial class ClubAnalytics {
             // The ranking for a selected game must cover the entire registered park, not only the first 100 PCs.
             var extra=Enumerable.Range(1,105).Select(i=>new AgentView(Guid.NewGuid().ToString("N"),$"PC-{i+1:000}","LAB",null,null,[],false)).ToArray();
             using(var conn=db.Open())using(var tx=conn.BeginTransaction()){foreach(var pc in extra)WriteUsage(conn,tx,Day(now),pc.Id,"game:Counter-Strike 2",20,10,1);tx.Commit();}
-            if(a.Read([station,..extra],7,now.AddMinutes(3)).GameStations.Length!=106)throw new Exception("Game station ranking was truncated");
+            if(a.Read([station,..extra],7,dotaAt.AddMinutes(1)).GameStations.Count(x=>x.Game=="Counter-Strike 2")!=106)throw new Exception("Game station ranking was truncated");
             Console.WriteLine("PASS: analytics server persistence, interval accounting, gaps, duplicate and idle handling, complete game station ranking");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
     }
