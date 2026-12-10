@@ -62,6 +62,14 @@ try {
     $a=Admin 'agents' 'POST' @{name='CI-LOCAL';club='CI'}
     $b=Admin 'agents' 'POST' @{name='CI-OTHER';club='CI'}
     $null=New-Item -ItemType Directory -Path $serviceRoot; $ownedRoot=$true
+    # Mirror Setup.Protect(Root): only SYSTEM and Administrators may access service data.
+    $serviceAcl=[Security.AccessControl.DirectorySecurity]::new()
+    $serviceAcl.SetAccessRuleProtection($true,$false)
+    $serviceAcl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){
+        $serviceAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+    }
+    Set-Acl -LiteralPath $serviceRoot -AclObject $serviceAcl
     # No real registration or credentials: both test PCs and tokens are created on this loopback server.
     @{Server=$url;Id=$a.id;Token=$a.serviceToken;AllowInsecureLab=$true;IncludeProcessNames=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $serviceRoot 'settings.json') -Encoding utf8
     $bin=Join-Path $root 'out/service/F5.Service.exe'
@@ -118,6 +126,21 @@ try {
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
     Require (-not ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))) 'Test is not a standard user'
     Require ($identity.Groups.Value -contains 'S-1-5-4') 'Not an interactive Windows token'
+    # Test the service fixture with actual non-admin permissions; never print or modify the token.
+    $protectedSettings=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service\settings.json'
+    foreach($access in @([IO.FileAccess]::Read,[IO.FileAccess]::Write)){
+        $denied=$false
+        try {
+            $handle=[IO.File]::Open($protectedSettings,[IO.FileMode]::Open,$access,[IO.FileShare]::ReadWrite)
+            $handle.Dispose()
+        } catch {
+            $cause=$_.Exception
+            while($cause -and $cause -isnot [UnauthorizedAccessException]){$cause=$cause.InnerException}
+            if($null -eq $cause){throw}
+            $denied=$true
+        }
+        Require $denied 'Standard user can access service registration'
+    }
     $f=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
     $body='{"snapshot":null,"pinProtection":true,"stationTools":true}'
     for($i=0;$i -lt 30;$i++){
@@ -152,7 +175,7 @@ try {
         Require ($child.ExitCode -eq 0) "Standard-user IPC test failed: $($child.ExitCode)"
         $pc=@(Admin 'agents' | Where-Object id -eq $a.id)[0]
         Require (@($pc.jobs | Where-Object { $_.id -eq $job.jobId -and $_.state -eq 'completed' }).Count -eq 1) 'Agent job result not persisted'
-        Write-Host 'PASS: non-admin interactive IPC, agent online transition, command delivery and acknowledgement'
+        Write-Host 'PASS: non-admin service registration read/write denied, interactive IPC, agent online transition, command delivery and acknowledgement'
     } finally {
         if($child -and -not $child.HasExited){Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue}
         if($child){$child.Dispose()}
