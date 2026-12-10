@@ -1,6 +1,7 @@
 import {checkResponse} from './openapi_response.mjs';
 // Real isolated HTTP/SQLite integration: no real router, PC, browser policy or external network.
 import assert from 'node:assert/strict';
+import {initializedFixture} from './initialized_fixture.mjs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -29,6 +30,7 @@ async function call(path,method='GET',auth=key,body,expected=200){
     return value;
 }
 try{
+    await initializedFixture(root,'LAB');
     await start();
     await call('admin/server-club','POST',key,{name:'LAB',confirm:true});
     const a=await call('admin/agents','POST',key,{name:'LAB-01',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'LAB-02',club:'LAB'});
