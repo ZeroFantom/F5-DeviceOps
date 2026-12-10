@@ -1,5 +1,6 @@
 // Real published RC4 -> current build -> restored RC4. Synthetic isolated data only.
 import assert from 'node:assert/strict';
+import {initializedFixture,staffFixture} from './initialized_fixture.mjs';
 import {mkdtemp,rm,readdir,readFile,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -16,10 +17,10 @@ const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener
 const base='http://127.0.0.1:'+port,sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let child;
 const env=data=>({...process.env,F5_DATA_DIR:data,F5_ADMIN_KEY:key,F5_VENDOR_CATALOG:'false',F5_LAN_DISCOVERY:'false',F5_NETWORK_GEO:'false',F5_ROUTEROS_URL:'',F5_ROUTEROS_USER:'',F5_ROUTEROS_PASSWORD:'',F5_NAS_PASSWORD:'',F5_SCENARIO_AI_MODEL:'',Logging__LogLevel__Default:'Warning'});
-async function start(exe,data){
+async function start(exe,data,expected='ok'){
  child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:env(data),stdio:'inherit'});
  let failure;child.on('error',e=>failure=e);
- for(let i=0;i<100;i++){if(failure)throw failure;if(child.exitCode!==null)throw Error('server exited');try{const health=await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json();if(health.status==='ok')return health;}catch{}await sleep(250);}
+ for(let i=0;i<100;i++){if(failure)throw failure;if(child.exitCode!==null)throw Error('server exited');try{const health=await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json();if(health.status===expected)return health;}catch{}await sleep(250);}
  throw Error('server startup timeout');
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null||!p.pid)return;const done=once(p,'exit');p.kill();await done;}
@@ -54,6 +55,15 @@ try{
  const folder=join(root,'.backups'),dirs=await readdir(folder);assert.equal(dirs.length,1);
  const snapshot=join(folder,dirs[0]);assert((await stat(join(snapshot,'.backup-complete.json'))).isFile());
  const before=await readFile(join(snapshot,'deviceops.sqlite3'));
+ // Migrated RC4 data without a receipt must not grant normal access.
+ await start(current,root,'initialization-required');
+ await admin('agents','GET',undefined,503);
+ await admin('session','POST',undefined,503);
+ await stop();
+ // The rest of the migration test checks operational data using an offline synthetic fixture.
+ // Do not overwrite any imported account: the RC4 test creates none.
+ try{const existing=JSON.parse(await readFile(join(root,'admin-accounts.json'),'utf8'));assert.deepEqual(existing,[]);await rm(join(root,'admin-accounts.json'));}catch(e){if(e.code!=='ENOENT')throw e;}
+ await initializedFixture(root,'MIGRATION-LAB');
  await start(current,root);
  assert.equal((await admin('server-club')).name,'MIGRATION-LAB');
  assert.deepEqual((await admin('agents')).map(x=>x.id).sort(),[pc.id,other.id].sort());
@@ -69,8 +79,8 @@ try{
  assert.equal(completed.state,'completed');
  const updated=await admin('station-groups','POST',{confirm:true,revision:migrated.revision,groups:[{...group,tariffZone:'vip'}]});
  assert.equal(updated.groups[0].tariffZone,'vip');
- const creds={login:'migration-'+uuid().slice(0,8),password:'Fixture-'+uuid(),name:'Migration operator'};
- const account=await admin('accounts','POST',creds);
+ const creds={login:staffFixture.login,password:staffFixture.password};
+ const account=(await admin('accounts')).find(x=>x.id===staffFixture.id);assert(account);
  assert.equal((await call('auth/session','POST',creds)).accountId,account.id);
  await stop();
  await start(current,root);
@@ -87,5 +97,5 @@ try{
  await stop();
  await start(current,root);
  assert.equal((await admin('station-groups')).groups[0].tariffZone,'vip','rollback changed upgraded data');
- console.log('PASS: published RC4 migration, agent/service tokens, job continuity, policies, tariff schema, new account and isolated rollback');
+ console.log('PASS: published RC4 migration, agent/service tokens, job continuity, policies, tariff schema, mandatory setup gate, initialized account and isolated rollback');
 }finally{await stop();await rm(root,{recursive:true,force:true});}
