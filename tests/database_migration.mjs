@@ -1,5 +1,6 @@
 // Isolated real-server test. Requires a built executable; no client operations are executed.
 import assert from 'node:assert/strict';
+import {initializedFixture} from './initialized_fixture.mjs';
 import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -19,6 +20,7 @@ async function put(path,data){await writeFile(join(root,path),JSON.stringify(dat
 async function start(){child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false'},stdio:'inherit'});let failed;child.on('error',e=>failed=e);for(let i=0;i<60;i++){if(failed)throw failed;if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health')).json()).status==='ok')return;}catch{}await sleep(250);}throw Error('server start timeout');}
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const exited=once(p,'exit');p.kill();await exited;}
 try{
+ await initializedFixture(root,'LAB');
  for(const name of ['hardware','events','software'])await mkdir(join(root,name));
  const agent={Id:id,Name:'MIGRATION-PC',Club:'LAB',TokenHash:hash(token),ServiceTokenHash:hash(serviceToken),LastSeen:null,Snapshot:null,Jobs:[]};
  await put('agents.json',[agent]);
