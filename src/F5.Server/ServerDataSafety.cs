@@ -1,11 +1,48 @@
 using Microsoft.Data.Sqlite;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using F5.Shared;
 
 internal static class ServerDataSafety {
     internal static string DataDirectory()=>Path.GetFullPath(Environment.GetEnvironmentVariable("F5_DATA_DIR")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","server"));
-    const string LockName=".server-instance.lock",Backups=".backups";
+    const string LockName=".server-instance.lock",Backups=".backups",Marker=".backup-complete.json";
+    const long MaxMarkerBytes=16*1024*1024;
+    sealed record SnapshotFile(string Path,long Bytes,string Sha256);
+    sealed record SnapshotManifest(string version,DateTimeOffset utc,SnapshotFile[] files);
+    static SnapshotFile[] Inventory(string root){
+        var result=new List<SnapshotFile>();
+        void Visit(string directory,bool top){
+            CheckLink(directory);
+            foreach(var file in Directory.EnumerateFiles(directory)){
+                CheckLink(file);
+                if(top&&(Path.GetFileName(file).Equals(LockName,StringComparison.OrdinalIgnoreCase)||
+                    Path.GetFileName(file).Equals(Marker,StringComparison.OrdinalIgnoreCase)))continue;
+                using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+                var length=input.Length;var hash=Convert.ToHexString(SHA256.HashData(input));
+                if(input.Length!=length)throw new IOException("Файл снимка изменился при проверке.");
+                result.Add(new(Path.GetRelativePath(root,file).Replace('\\','/'),length,hash));
+            }
+            foreach(var child in Directory.EnumerateDirectories(directory))Visit(child,false);
+        }
+        Visit(root,true);
+        return result.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray();
+    }
+    /// <summary>Проверяет неизменённый офлайн-снимок перед использованием; старые снимки без описи не считаются проверенными.</summary>
+    internal static void VerifyBackup(string root){
+        var marker=Path.Combine(root,Marker);
+        if(!Directory.Exists(root)||!File.Exists(marker))throw new IOException("Нет подтверждённого снимка F5.");
+        using var locked=Lock(root);CheckLink(marker);
+        SnapshotManifest manifest;
+        using(var input=new FileStream(marker,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            if(input.Length<1||input.Length>MaxMarkerBytes)throw new InvalidDataException("Недопустимый размер описи снимка.");
+            manifest=JsonSerializer.Deserialize<SnapshotManifest>(input)??throw new InvalidDataException("Некорректная опись снимка.");
+        }
+        if(string.IsNullOrWhiteSpace(manifest.version)||manifest.utc==default||manifest.files==null||
+            !manifest.files.Any(x=>x!=null&&x.Path=="deviceops.sqlite3")||
+            !manifest.files.SequenceEqual(Inventory(root)))
+            throw new InvalidDataException("Целостность снимка не подтверждена: отсутствуют файлы или изменилось содержимое.");
+    }
     static void CheckLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылки в каталоге данных не поддерживаются для резервной копии.");}
     internal static FileStream Lock(string root){
         Directory.CreateDirectory(root);CheckLink(root);
@@ -18,7 +55,10 @@ internal static class ServerDataSafety {
         foreach(var file in Directory.EnumerateFiles(source)){
             CheckLink(file);var name=Path.GetFileName(file);
             if(top&&new[]{LockName,".backup-complete.json","deviceops.sqlite3","deviceops.sqlite3-wal","deviceops.sqlite3-shm","deviceops.sqlite3-journal"}.Contains(name,StringComparer.OrdinalIgnoreCase))continue;
-            File.Copy(file,Path.Combine(target,name),false);
+            var destination=Path.Combine(target,name);
+            using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+            using var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            input.CopyTo(output);output.Flush(true);
         }
         foreach(var dir in Directory.EnumerateDirectories(source)){
             var name=Path.GetFileName(dir);if(top&&name.Equals(Backups,StringComparison.OrdinalIgnoreCase))continue;
@@ -45,10 +85,13 @@ internal static class ServerDataSafety {
                 throw new IOException("SQLite backup integrity check failed");
         }
         // Publish the completion marker only after the copy and integrity check succeeded.
-        var marker=Path.Combine(target,".backup-complete.json");var temp=marker+"."+Guid.NewGuid().ToString("N")+".tmp";
+        var inventory=Inventory(target);
+        var marker=Path.Combine(target,Marker);var temp=marker+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             using(var done=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-                JsonSerializer.Serialize(done,new{version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});done.Flush(true);
+                JsonSerializer.Serialize(done,new SnapshotManifest(ReleaseVersion.Current,DateTimeOffset.UtcNow,inventory));
+                if(done.Length>MaxMarkerBytes)throw new IOException("Опись снимка превышает допустимый размер.");
+                done.Flush(true);
             }
             File.Move(temp,marker,false);
         }finally{try{File.Delete(temp);}catch{/* Preserve the original backup failure. */}}

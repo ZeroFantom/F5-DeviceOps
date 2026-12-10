@@ -19,7 +19,9 @@ async function start(data){
  for(let i=0;i<80;i++){if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok')return;}catch{}await sleep(250);}throw Error('startup timeout');
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const done=once(p,'exit');p.kill();await done;}
-async function backup(data=root){const p=spawn(exe,['--backup-data'],{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+async function offline(data,command){const p=spawn(exe,[command],{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+const backup=(data=root)=>offline(data,'--backup-data');
+const verify=data=>offline(data,'--verify-backup');
 async function request(path,method='GET',body,token=key,status=200){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
 const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
 const uuid=()=>randomUUID().replaceAll('-','');
@@ -47,6 +49,17 @@ try{
  for(const name of ['admin-accounts.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
    assert.deepEqual(await readFile(join(snapshot,name)),await readFile(join(root,name)),name+' copied');
  }
+ assert.equal(await verify(snapshot),0,'fresh snapshot failed verification');
+ const manifest=JSON.parse(await readFile(join(snapshot,'.backup-complete.json'),'utf8'));
+ assert(manifest.files.some(x=>x.Path==='deviceops.sqlite3'&&x.Sha256.length===64));
+ const checkedFile=join(snapshot,'admin-accounts.json'),original=await readFile(checkedFile);
+ await writeFile(checkedFile,Buffer.concat([original,Buffer.from(' ')]));
+ assert.notEqual(await verify(snapshot),0,'modified file accepted');
+ await rm(checkedFile);assert.notEqual(await verify(snapshot),0,'missing file accepted');
+ await writeFile(checkedFile,original);
+ const extra=join(snapshot,'unexpected.fixture');await writeFile(extra,'unexpected');
+ assert.notEqual(await verify(snapshot),0,'extra file accepted');await rm(extra);
+ assert.equal(await verify(snapshot),0,'restored fixture failed verification');
  await start(snapshot);assert.equal((await call('server-club')).name,'BACKUP-LAB');assert.equal((await call('agents'))[0].id,pc.id);
  const login=await request('auth/session','POST',creds);
  assert.equal(login.accountId,account.id);

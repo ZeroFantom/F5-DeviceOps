@@ -21,6 +21,7 @@ if(args is ["--telegram-self-test"]){HealthAlerts.PersistenceTest();EquipmentAle
 
 if(args is ["--configure-guest-scenario-trust"]){Environment.ExitCode=ServerScenarioTrust.Run();return;}
 if(args is ["--backup-data"] or ["--backup-data","--interactive"]){try{Console.WriteLine("Резервная копия: "+ServerDataSafety.Backup(ServerDataSafety.DataDirectory()));}catch(Exception e){Console.Error.WriteLine("Резервная копия не создана: "+e.Message);Environment.ExitCode=1;}if(args.Length==2&&!Console.IsInputRedirected){Console.WriteLine("Нажмите Enter, чтобы закрыть окно.");Console.ReadLine();}return;}
+if(args is ["--verify-backup"]){try{ServerDataSafety.VerifyBackup(ServerDataSafety.DataDirectory());Console.WriteLine("Целостность резервной копии подтверждена.");}catch(Exception e){Console.Error.WriteLine("Снимок не подтверждён: "+e.GetType().Name);Environment.ExitCode=1;}return;}
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
 ServerWindowIcon.Apply();
 var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal)||(args.Length==0&&OperatingSystem.IsWindows()&&File.Exists(ManagedServerSettings.SettingsPath));
