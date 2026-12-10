@@ -74,7 +74,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
     internal void Map(WebApplication app){
         var setup=app.MapGroup("/api/v1/setup");
         setup.MapPost("/session",(HttpContext ctx,CodeRequest req)=>Exchange(ctx,req));
-        setup.MapGet("/state",(HttpContext ctx)=>Run(ctx,false,_=>Task.FromResult(State())));
+        setup.MapGet("/state", Task<IResult> (HttpContext ctx)=>Run(ctx,false,_=>Task.FromResult(State())));
         setup.MapPost("/club",(HttpContext ctx,ClubRequest req)=>Run(ctx,true,_=>Task.FromResult<IResult>(
             req.Confirm?Results.Ok(store.ConfigureClub(req.Name)):Error("Подтвердите название клуба."))));
         setup.MapPost("/owner",(HttpContext ctx,OwnerRequest req)=>Run(ctx,true,_=>{
@@ -89,7 +89,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                 return Task.FromResult(Error("Введите и подтвердите единый PIN из 6–10 цифр."));
             store.SetClubPin(req.Pin);return Task.FromResult<IResult>(Results.NoContent());
         }));
-        setup.MapPost("/https",(HttpContext ctx)=>Run(ctx,true,async ct=>{
+        setup.MapPost("/https", Task<IResult> (HttpContext ctx)=>Run(ctx,true,async ct=>{
             var fingerprint=tls==null?null:await tls.Verify(ct);
             return fingerprint==null?Error("HTTPS не подтверждён. Настройте LAN HTTPS и повторите проверку.",409):Results.Ok(new{origin=tls!.Origin,fingerprint});
         }));
@@ -109,7 +109,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
             var challenge=await telegram.BeginOwnerLink(binding,req.Target,ct);
             return challenge==null?Error("Сначала выберите владельца и подключите бота. Проверьте Telegram ID или @username.",409):Results.Ok(challenge);
         }));
-        setup.MapGet("/telegram/link",(HttpContext ctx)=>Run(ctx,false,_=>Task.FromResult<IResult>(
+        setup.MapGet("/telegram/link", Task<IResult> (HttpContext ctx)=>Run(ctx,false,_=>Task.FromResult<IResult>(
             telegram.OwnerLinkStatus(binding) is {} status?Results.Ok(status):Results.NoContent())));
         setup.MapPost("/telegram/confirm",(HttpContext ctx,LinkConfirm req)=>Run(ctx,true,async ct=>{
             if(!req.Confirm||!Guid.TryParseExact(req.ChallengeId,"N",out _))return Error("Подтвердите полученный Telegram ID.");
@@ -120,11 +120,11 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
             await storage.Save(new(store.RequireClub(),req.Root,req.User,req.Password),ct,(_,_)=>{});
             return Results.NoContent();
         }));
-        setup.MapPost("/nas/verify",(HttpContext ctx)=>Run(ctx,true,async ct=>{
+        setup.MapPost("/nas/verify", Task<IResult> (HttpContext ctx)=>Run(ctx,true,async ct=>{
             var revision=await storage.VerifyForInitialization(store.RequireClub(),ct);
             return Results.Ok(new{revision});
         }));
-        setup.MapPost("/check",(HttpContext ctx)=>Run(ctx,true,async ct=>{
+        setup.MapPost("/check", Task<IResult> (HttpContext ctx)=>Run(ctx,true,async ct=>{
             var result=await readiness.Collect(ct);
             return Results.Ok(new{ready=result.Evidence!=null,missing=result.Missing});
         }));
