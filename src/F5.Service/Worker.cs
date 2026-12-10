@@ -24,7 +24,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var stoppingToken=session.Token;
         ServiceSettings? recovered=null;
         long nextDiscovery=0;
-        int failedHeartbeats=0;
+        int failedHeartbeats=0;var connectionRetry=new ConnectionRetry();
         using var http=new HttpClient(LocalTls.Handler(u,cfg.TlsPin)){Timeout=TimeSpan.FromSeconds(10)};
         Task<HttpResponseMessage> Post(string path,object body)=>ServiceTransport.Post(http,u,cfg,path,body,stoppingToken);
         var journal=new EventJournal(Path.Combine(Operations.Root,"journal"),code=>log.LogWarning("Local event journal: {Code}",code));journal.Bind(cfg.Id);bool connected=false; var hardwareCollector=new HardwareMonitor();
@@ -55,6 +55,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         Job? active=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;var resultRetry=new ResultRetry();
         while(!stoppingToken.IsCancellationRequested){
             try {
+                var retryDelay=connectionRetry.Remaining(Environment.TickCount64);
+                if(retryDelay>TimeSpan.Zero)await Task.Delay(retryDelay,stoppingToken);
                 // The updater holds this gate while swapping binaries. Keep it through the entire job.
                 if(operationGate==null){try{operationGate=new FileStream(Path.Combine(Operations.Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){await Task.Delay(1000,stoppingToken);continue;}}
                 if(work is {IsCompleted:true}){try{pending=ResultRetry.Normalize(await work);}catch(Exception e){pending=new("failed","Фоновая операция: "+e.GetType().Name);}work=null;resultRetry.Reset();}
@@ -68,9 +70,12 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 }
                 var migrationPaused=File.Exists(Path.Combine(Operations.Root,"migration.json"));
                 using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),!migrationPaused&&InteractiveInstall.IsReady(),migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.ApexNetwork.Ready(),ZapretStageReady:true,WarpFallbackReady:F5.Network.WarpFallback.Ready(),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
-                if(!migrationPaused&&data?.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
-                failedHeartbeats=0;
+                failedHeartbeats=0;connectionRetry.Reset();
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
+                if(!migrationPaused&&data.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){
+                    try{webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
+                    catch(Exception policyError){webChecked=DateTimeOffset.UtcNow;log.LogWarning("Website policy apply: {Type}",policyError.GetType().Name);}
+                }
                 if(active==null&&!migrationPaused&&data?.Job is {} j){active=j;Volatile.Write(ref maintenanceActive,1);journal.Add("job-started",j.Id);Volatile.Write(ref progress,"Подготовка");work=Task.Run(async()=>{var result=await Operations.Run(j,central,message=>{
                     if(Interlocked.Exchange(ref progress,message)==message)return;
                     var now=Environment.TickCount64;var last=Interlocked.Read(ref lastProgressWake);
@@ -80,7 +85,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
             catch(Exception e){
                 if(Volatile.Read(ref connected)){journal.Add("disconnected");Volatile.Write(ref connected,false);}
                 log.LogWarning("Service communication/operation error: {ExceptionType}",e.GetType().Name);
-                if(e is HttpRequestException or TaskCanceledException){
+                connectionRetry.Failed(Environment.TickCount64,Random.Shared.Next(0,1001));
+                if(ConnectionRetry.MayRediscover(e)){
                     failedHeartbeats=Math.Min(failedHeartbeats+1,3);
                     var now=Environment.TickCount64;
                     if(failedHeartbeats>=3&&now>=nextDiscovery&&active==null&&operationGate!=null&&
@@ -97,11 +103,11 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                         }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
                         catch(Exception recoveryError){log.LogWarning("Server discovery recovery: {Type}",recoveryError.GetType().Name);}
                     }
-                }
+                }else failedHeartbeats=0;
             }
             finally{if(active==null){operationGate?.Dispose();operationGate=null;}}
             if(recovered!=null)break;
-            await journal.Flush(batch=>Post("events",batch));
+            if(Volatile.Read(ref connected)&&!stoppingToken.IsCancellationRequested)await journal.Flush(batch=>Post("events",batch));
             try{await wake.WaitAsync(TimeSpan.FromSeconds(10),stoppingToken);}catch(OperationCanceledException){break;}
         }
         operationGate?.Dispose();
