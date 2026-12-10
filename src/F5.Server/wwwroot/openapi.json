@@ -13640,6 +13640,76 @@
           }
         ]
       }
+    },
+    "/api/v1/admin/analytics/frames": {
+      "get": {
+        "summary": "Короткие замеры PresentMon для выбранной игры",
+        "description": "До 500 последних замеров за 1–168 часов. FPS приложения по интервалам Present(), не отображённые кадры. Low вычисляется отдельно для каждого замера.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 168,
+              "default": 24
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Замеры кадров",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": {
+                    "$ref": "#/components/schemas/FramePoint"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый параметр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -16642,6 +16712,16 @@
                 "type": "null"
               }
             ]
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -18666,6 +18746,117 @@
           "liveSeconds",
           "observedSeconds",
           "stations"
+        ]
+      },
+      "FrameSample": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 20000
+          },
+          "meanFrameMs": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10000
+          },
+          "p99FrameMs": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10000
+          },
+          "low1Fps": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10000
+          },
+          "low01Fps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 10000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "frames",
+          "meanFrameMs",
+          "p99FrameMs",
+          "low1Fps",
+          "low01Fps"
+        ]
+      },
+      "FramePoint": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stationId": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 20000
+          },
+          "fps": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10000
+          },
+          "meanFrameMs": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10000
+          },
+          "p99FrameMs": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10000
+          },
+          "low1Fps": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10000
+          },
+          "low01Fps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 10000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "stationId",
+          "station",
+          "frames",
+          "fps",
+          "meanFrameMs",
+          "p99FrameMs",
+          "low1Fps",
+          "low01Fps"
         ]
       }
     }

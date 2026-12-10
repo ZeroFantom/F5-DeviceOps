@@ -7,6 +7,7 @@ sealed class UsageCollector {
     readonly GpuUsageCollector gpu=new();
     readonly Cs2GsiCollector cs2=new();
     readonly DotaGsiCollector dota=new();
+    readonly FrameCollector frames=new();
     sealed class ResourceTotal { public double Cpu;public long Ram;public int CpuCount,RamCount,Count; public List<(int Pid,long Started)> Keys=new(); }
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Tick; }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -18,7 +19,7 @@ sealed class UsageCollector {
         if(!OperatingSystem.IsWindows())return null;
         try{
             using var self=Process.GetCurrentProcess();var session=self.SessionId;
-            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();return new(run,++sequence,[],null,true);}
+            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();frames.Reset();return new(run,++sequence,[],null,true);}
             var input=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
             var idle=!GetLastInputInfo(ref input)||unchecked((uint)Environment.TickCount-input.Tick)>120000;
             GetWindowThreadProcessId(GetForegroundWindow(),out var foregroundPid);
@@ -60,7 +61,9 @@ sealed class UsageCollector {
             if(!selected.Contains("cs2",StringComparer.OrdinalIgnoreCase))cs2.Reset();
             var match=selected.Contains("dota2",StringComparer.OrdinalIgnoreCase)?dota.Poll():null;
             if(!selected.Contains("dota2",StringComparer.OrdinalIgnoreCase))dota.Reset();
-            return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match);
+            var frameKey=!idle&&foreground!=null&&UsageCatalog.Game(foreground)!=null&&resources.TryGetValue(foreground,out var front)?front.Keys.FirstOrDefault(k=>k.Pid==(int)foregroundPid):default;
+            var frame=frames.Poll(frameKey.Pid>0?foreground:null,frameKey);
+            return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match,frame);
         }catch{return null;}
     }
 }

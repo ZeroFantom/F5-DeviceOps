@@ -29,6 +29,9 @@ sealed partial class ClubAnalytics {
         CREATE INDEX IF NOT EXISTS ix_analytics_sessions_history ON analytics_sessions(app,started DESC,session DESC);
         CREATE INDEX IF NOT EXISTS ix_analytics_sessions_seen ON analytics_sessions(seen);
         CREATE TABLE IF NOT EXISTS analytics_dota(day INTEGER NOT NULL,id TEXT NOT NULL,match TEXT NOT NULL,first INTEGER NOT NULL,last INTEGER NOT NULL,observed INTEGER NOT NULL,live INTEGER NOT NULL,PRIMARY KEY(day,id,match)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS analytics_frames(id TEXT NOT NULL,app TEXT NOT NULL,at INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,app,at)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ix_analytics_frames_app ON analytics_frames(app,at DESC);
+        CREATE INDEX IF NOT EXISTS ix_analytics_frames_at ON analytics_frames(at);
         CREATE TABLE IF NOT EXISTS analytics_usage_state(id TEXT PRIMARY KEY NOT NULL,payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS analytics_resources(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,cpu_sum REAL NOT NULL,cpu_peak REAL NOT NULL,cpu_count INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_peak INTEGER NOT NULL,ram_count INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_traffic(day INTEGER NOT NULL,id TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,peak_rx REAL NOT NULL,peak_tx REAL NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(day,id)) WITHOUT ROWID;
@@ -105,8 +108,29 @@ sealed partial class ClubAnalytics {
             if(first>0)WriteDota(c,t,previousDay,id,dota.MatchId,old!.At,DateTimeOffset.FromUnixTimeSeconds(day*86400),first,live>0?first:0);
             WriteDota(c,t,day,id,dota.MatchId,same&&observed>0?first>0?DateTimeOffset.FromUnixTimeSeconds(day*86400):old!.At:now,now,observed-first,live>0?live-first:0);
         }
+        if(!sample.Idle&&sample.Frame is {} frame&&UsageCatalog.ValidFrame(frame)&&
+            sample.Foreground!=null&&frame.Name.Equals(sample.Foreground,StringComparison.OrdinalIgnoreCase)&&
+            names.Contains(UsageCatalog.Key(frame.Name),StringComparer.Ordinal))
+            Database.Execute(c,t,"INSERT OR IGNORE INTO analytics_frames(id,app,at,payload) VALUES($id,$app,$at,$p)",
+                ("$id",id),("$app",UsageCatalog.Key(frame.Name)),("$at",Database.Time(now)),("$p",Database.Json(frame)));
         ObserveSessions(c,t,id,sample,now,names,foreground,continuous,seconds,old?.Foreground,map);
         Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota))));t.Commit();
+    }
+    public sealed record FramePoint(DateTimeOffset At,string StationId,string Station,int Frames,double Fps,double MeanFrameMs,double P99FrameMs,double Low1Fps,double? Low01Fps);
+    internal FramePoint[] ReadFrames(AgentView[] stations,string name,int hours,DateTimeOffset now){
+        var ids=stations.ToDictionary(a=>a.Id,a=>a.Name,StringComparer.Ordinal);
+        if(ids.Count==0)return [];
+        using var c=db.Open();
+        using var cmd=Database.Command(c,null,"""
+            SELECT id,at,payload FROM analytics_frames WHERE app=$app AND at BETWEEN $from AND $now
+                AND id IN (SELECT value FROM json_each($ids)) ORDER BY at DESC,id LIMIT 500
+            """,("$app","game:"+name),("$from",Database.Time(now.AddHours(-Math.Clamp(hours,1,168)))),("$now",Database.Time(now)),("$ids",Database.Json(ids.Keys.ToArray())));
+        using var r=cmd.ExecuteReader();var rows=new List<FramePoint>();
+        while(r.Read()){
+            var id=r.GetString(0);var x=Database.Decode<FrameSample>(r.GetString(2));
+            if(UsageCatalog.ValidFrame(x))rows.Add(new(DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(1)),id,ids[id],x.Frames,1000/x.MeanFrameMs,x.MeanFrameMs,x.P99FrameMs,x.Low1Fps,x.Low01Fps));
+        }
+        rows.Reverse();return rows.ToArray();
     }
     static void WriteDota(SqliteConnection c,SqliteTransaction t,long day,string id,string match,DateTimeOffset first,DateTimeOffset last,long observed,long live)=>Database.Execute(c,t,"""
         INSERT INTO analytics_dota(day,id,match,first,last,observed,live) VALUES($day,$id,$m,$f,$l,$o,$v)
@@ -255,6 +279,13 @@ sealed partial class ClubAnalytics {
             var steamSessions=a.ReadSessions([station],"steam",false,7,0,boundary.AddMinutes(3));
             if(steamSessions.Rows.Length!=2||steamSessions.Rows[0].State!="not-observed"||steamSessions.Rows[1].RunningSeconds!=10||
                 steamSessions.Rows[1].State!="gap"||steamSessions.Rows[1].Cpu.Samples!=1)throw new Exception("Session closure or duplicate accounting");
+            var frameAt=boundary.AddMinutes(10);var frameRun=Guid.NewGuid().ToString("N");
+            a.Observe(id,new(frameRun,1,["cs2"],"cs2",false,Frame:new("cs2",1000,10,20,25,10)),frameAt);
+            a.Observe(id,new(frameRun,1,["cs2"],"cs2",false,Frame:new("cs2",1000,10,20,25,10)),frameAt.AddSeconds(1));
+            a.Observe(id,new(frameRun,2,["cs2"],null,true,Frame:new("cs2",1000,10,20,25,10)),frameAt.AddSeconds(10));
+            var framePoints=a.ReadFrames([station],"Counter-Strike 2",24,frameAt.AddMinutes(1));
+            if(framePoints.Length!=1||framePoints[0].Fps!=100||framePoints[0].Low01Fps!=10||
+                a.ReadFrames([],"Counter-Strike 2",24,frameAt.AddMinutes(1)).Length!=0)throw new Exception("Frame capture deduplication and filter");
             var dotaAt=boundary.AddHours(1);var dotaRun=Guid.NewGuid().ToString("N");
             a.Observe(id,new(dotaRun,1,["dota2"],"dota2",false,DotaMatch:new("123","live")),dotaAt);
             a.Observe(id,new(dotaRun,2,["dota2"],"dota2",false,DotaMatch:new("123","live")),dotaAt.AddSeconds(10));

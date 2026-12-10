@@ -19,6 +19,11 @@ internal static class TelemetryEndpoints
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
             return Results.Ok(analytics.ReadSessions(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game,days??7,page??0,DateTimeOffset.UtcNow));
         });
+        admin.MapGet("/analytics/frames",(string name,string? id,int? hours)=>{
+            if(!UsageCatalog.ValidName(name)||hours is <1 or >168)return Results.BadRequest();
+            var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
+            return Results.Ok(analytics.ReadFrames(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,hours??24,DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/network-traffic",()=>Results.Ok(store.Views().Select(a=>traffic.Read(a,false))));
         admin.MapGet("/network-traffic/{id}",(string id)=>store.Views().FirstOrDefault(a=>a.Id==id) is {} a?Results.Ok(traffic.Read(a,true)):Results.NotFound());
         admin.MapGet("/network-traffic/{id}/limit",async Task<IResult>(string id,HttpContext ctx)=>store.Views().Any(a=>a.Id==id)?Results.Ok(await trafficLimits.Read(id,ctx.RequestAborted)):Results.NotFound());
