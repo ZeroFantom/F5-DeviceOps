@@ -149,7 +149,7 @@ sealed class TelegramClub
         catch(HttpRequestException e){throw new InvalidDataException($"Telegram · {method}: {e.HttpRequestError switch {HttpRequestError.NameResolutionError=>"ошибка DNS",HttpRequestError.SecureConnectionError=>"ошибка TLS",HttpRequestError.ProxyTunnelError=>"ошибка прокси",HttpRequestError.ConnectionError=>"нет TCP-соединения",_=>"сетевая ошибка"}}. Проверьте исходящий HTTPS к api.telegram.org:443.");}
         catch(Exception){throw new InvalidDataException($"Telegram · {method}: не удалось обработать ответ API.");}
     }
-    public async Task<object> Configure(Setup req,CancellationToken ct){
+    public async Task<object> Configure(Setup req,CancellationToken ct,bool removeWebhook=false){
         if(string.IsNullOrWhiteSpace(req.Club)||req.Club.Length>80||req.UserIds is null||req.UserIds.Length>100||req.UserIds.Any(x=>x<=0||x>4503599627370495))throw new InvalidDataException("Нужны клуб и до 100 Telegram ID.");
         // Legacy BaseUrl requests remain readable but are not used; the club server stays local.
         await writes.WaitAsync(ct);try{
@@ -166,13 +166,52 @@ sealed class TelegramClub
             if(users.Length>100)throw new InvalidDataException("Не более 100 сотрудников.");
             // Remove the former Mini App menu when switching an existing installation.
             // getMe and webhook removal are required; optional presentation calls must not block enrollment.
-            await Call(token,"deleteWebhook",new{drop_pending_updates=false},ct);
+            var webhook=await Call(token,"getWebhookInfo",new{},ct);
+            if(webhook.ValueKind!=JsonValueKind.Object||!webhook.TryGetProperty("url",out var webhookUrl)||webhookUrl.ValueKind!=JsonValueKind.String)
+                throw new InvalidDataException("Telegram не подтвердил состояние webhook.");
+            if(!string.IsNullOrEmpty(webhookUrl.GetString())){
+                if(!removeWebhook)throw new InvalidDataException("Активен webhook. Требуется явное подтверждение его отключения для перехода на локальный polling.");
+                await Call(token,"deleteWebhook",new{drop_pending_updates=false},ct);
+            }
             var warnings=new List<string>();
             async Task Optional(string method,object args){try{await Call(token,method,args,ct);}catch(InvalidDataException e){warnings.Add(e.Message);}}
             await Optional("setChatMenuButton",new{menu_button=new{type="commands"}});
             await Optional("setMyCommands",CommandMenu());
             var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),"",users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null,warnings.ToArray());
             Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;return View(saved);
+        }finally{writes.Release();}
+    }
+    // Setup-only methods are not exposed by the ordinary admin REST API.
+    // The setup controller must validate its local session before invoking them.
+    internal async Task<InitializationTelegram.Challenge?> BeginOwnerLink(InitializationTelegram setup,string? target,CancellationToken ct){
+        await writes.WaitAsync(ct);try{
+            Saved? s;lock(gate)s=records.Length==1?records[0]:null;
+            if(s==null)return null;
+            var token=protector.Unprotect(s.TokenCipher);
+            var me=await Call(token,"getMe",new{},ct);
+            if(me.ValueKind!=JsonValueKind.Object||!me.TryGetProperty("id",out var id)||id.ValueKind!=JsonValueKind.Number||!id.TryGetInt64(out var bot)||bot!=s.BotId)return null;
+            var webhook=await Call(token,"getWebhookInfo",new{},ct);
+            if(webhook.ValueKind!=JsonValueKind.Object||!webhook.TryGetProperty("url",out var url)||url.ValueKind!=JsonValueKind.String||!string.IsNullOrEmpty(url.GetString()))return null;
+            return setup.Begin(s.BotId,target);
+        }finally{writes.Release();}
+    }
+    internal InitializationTelegram.Status? OwnerLinkStatus(InitializationTelegram setup){
+        Saved? s;lock(gate)s=records.Length==1?records[0]:null;
+        return s==null?null:setup.Read(s.BotId);
+    }
+    internal async Task<bool> ConfirmOwnerLink(InitializationTelegram setup,string challengeId,long user,CancellationToken ct){
+        await writes.WaitAsync(ct);try{
+            Saved? s;lock(gate)s=records.Length==1?records[0]:null;
+            if(s==null)return false;
+            var employees=Employees(s);
+            if(!employees.Any(e=>e.UserId==user)&&employees.Length>=100)return false;
+            if(!setup.Confirm(s.BotId,challengeId,user))return false;
+            // Do not change any other employee, bot, notification or account.
+            if(!employees.Any(e=>e.UserId==user)){
+                var updated=employees.Append(Administrator(user)).ToArray();
+                Save([s with{UserIds=updated.Select(e=>e.UserId).ToArray(),Employees=updated}]);
+            }
+            return true;
         }finally{writes.Release();}
     }
     // Read-only checks: never consume updates, delete webhook or change the bot settings.
@@ -361,7 +400,7 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null){
         long bot=0,offset=0,menuBot=0;
         var menuRetry=DateTimeOffset.MinValue;
         var panels=new Dictionary<long,int>();
@@ -415,6 +454,13 @@ sealed class TelegramClub
                         using var answerTimeout=CancellationTokenSource.CreateLinkedTokenSource(ct);answerTimeout.CancelAfter(TimeSpan.FromSeconds(6));
                         try{await Call(token,"answerWidgetQuery",new{widget_query_id=queryId.GetString(),data=response},answerTimeout.Token);}
                         catch(Exception) when(!ct.IsCancellationRequested){/* A late or expired widget answer must not stop polling. */}
+                        continue;
+                    }
+                    if(update.TryGetProperty("message",out var setupMessage)&&setup!=null&&ReferenceEquals(Find(club.Id),club)&&setup.Observe(club.BotId,setupMessage) is {} candidate){
+                        try{
+                            await Call(token,"sendMessage",new{chat_id=candidate.UserId,text="F5 · Подтвердите привязку в локальном мастере сервера. Это сообщение проверяет доставку."},ct);
+                            if(ReferenceEquals(Find(club.Id),club))setup.MarkDelivered(candidate);
+                        }catch(InvalidDataException e){if(ReferenceEquals(Find(club.Id),club))deliveryStatus=new(club.BotId,DateTimeOffset.UtcNow,"error",e.Message);}
                         continue;
                     }
                     if(!update.TryGetProperty("message",out var message)||!message.TryGetProperty("chat",out var chat)||chat.GetProperty("type").GetString()!="private"||
