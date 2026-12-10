@@ -418,11 +418,12 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null){
         long bot=0,offset=0,menuBot=0;
         var menuRetry=DateTimeOffset.MinValue;
         var panels=new Dictionary<long,int>();
         while(!ct.IsCancellationRequested){
+            if(blocked?.Invoke()==true){await Task.Delay(Timeout.Infinite,ct);return;}
             Saved? club;lock(gate)club=records.Length==1?records[0]:null;
             if(club==null){await Task.Delay(3000,ct);continue;}
             if(bot!=club.BotId){bot=club.BotId;offset=0;panels.Clear();menuBot=0;menuRetry=DateTimeOffset.MinValue;}
@@ -458,6 +459,7 @@ sealed class TelegramClub
                 var updates=await Call(token,"getUpdates",new{offset,timeout=10,limit=20,allowed_updates=setupOnly?new[]{"message"}:new[]{"message","widget_query","shared_widget_query"}},ct);
                 if(ReferenceEquals(Find(club.Id),club))pollStatus=new(club.BotId,DateTimeOffset.UtcNow,"online");
                 foreach(var update in updates.EnumerateArray()){
+                    if(blocked?.Invoke()==true)break;
                     offset=Math.Max(offset,update.GetProperty("update_id").GetInt64()+1);
                     if(!setupOnly&&(update.TryGetProperty("widget_query",out var widget)||update.TryGetProperty("shared_widget_query",out widget))){
                         if(widget.ValueKind!=JsonValueKind.Object||!widget.TryGetProperty("id",out var queryId)||queryId.ValueKind!=JsonValueKind.String)continue;
