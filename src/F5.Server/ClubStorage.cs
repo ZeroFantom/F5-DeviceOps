@@ -25,6 +25,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     internal static object DefaultProfile()=>new{root=ConfiguredDefaultRoot(),user=DefaultUser,serverPasswordAvailable=!string.IsNullOrEmpty(DefaultPassword())};
     readonly IDataProtector protector = protection.CreateProtector("F5.ClubStorage.v1");
     readonly SemaphoreSlim io = new(3);
+    readonly NasRecoveryGate recovery=new();
     readonly SemaphoreSlim fileWrites=new(1,1);
     const string TrashName="F5TRASH";
     const int MaxTrash=2000;
@@ -102,6 +103,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public Task<TrashList> Trash(string club,CancellationToken ct)=>FileWrite(()=>With(club,cfg=>Task.FromResult(ListTrashCore(cfg,ct)),ct),ct);
     public Task<bool> ChangeTrash(string club,TrashAction req,CancellationToken ct)=>FileWrite(()=>With(club,cfg=>Task.FromResult(ChangeTrashCore(cfg,req,ct)),ct),ct);
     internal static void TrashSelfTest(){
+        NasRecoveryGate.SelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-trash-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{
             var cfg=new Saved("Test",root,"","",DateTimeOffset.UtcNow);
@@ -264,14 +266,29 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public object[] List(){lock(gate){if(!Directory.Exists(Dir))return [];return Directory.EnumerateFiles(Dir,"*.json").Select(p=>{try{return JsonSerializer.Deserialize<Saved>(File.ReadAllText(p));}catch{return null;}}).Where(s=>s!=null).Select(s=>(object)new {s!.Club,s.Root,s.User,s.Updated}).ToArray();}}
     [DllImport("advapi32.dll",EntryPoint="LogonUserW",CharSet=CharSet.Unicode,SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)]
     static extern bool LogonUser(string user,string? domain,string password,int logonType,int provider,out SafeAccessTokenHandle token);
-    async Task<T> Run<T>(Saved cfg,string password,Func<Saved,Task<T>> action,CancellationToken ct){WindowsOnly();if(!await io.WaitAsync(0,ct))throw new InvalidDataException("Хранилище занято: не более трёх операций одновременно.");try{
+    async Task<T> Run<T>(Saved cfg,string password,Func<Saved,Task<T>> action,CancellationToken ct){WindowsOnly();if(!await io.WaitAsync(0,ct))throw new InvalidDataException("Хранилище занято: не более трёх операций одновременно.");
+        NasRecoveryGate.Attempt? attempt=null;
+        try{
+        ct.ThrowIfCancellationRequested();
+        // Updated identifies the saved configuration, not the current DNS answer.
+        var key=cfg.Club.ToUpperInvariant()+"|"+cfg.Updated.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        attempt=recovery.Enter(key,Environment.TickCount64);
         var user=cfg.User;string? domain=null;var sep=user.IndexOf('\\');if(sep>=0){domain=user[..sep];user=user[(sep+1)..];}else if(!user.Contains('@'))domain=cfg.Root.Split('\\')[2];
         // Keep the original account domain even when the effective UNC uses the resolved IPv4.
         var host=cfg.Root.Split('\\')[2];
         var localIp=await NasLocalDns.Resolve(host,ct);
         var effective=localIp==null?cfg:cfg with{Root=@"\\"+localIp+"\\"+cfg.Root.Split('\\')[3]};
         if(!LogonUser(user,domain,password,9,3,out var token)){token?.Dispose();throw new Win32Exception(Marshal.GetLastWin32Error());}
-        using(token){return await WindowsIdentity.RunImpersonatedAsync(token,()=>action(effective));}
+        using(token){
+            // Synchronous SMB metadata calls must not execute on the HTTP request continuation.
+            // Keep the semaphore and impersonation alive until the real operation finishes.
+            var result=await Task.Run(()=>WindowsIdentity.RunImpersonatedAsync(token,()=>action(effective)),CancellationToken.None);
+            recovery.Complete(attempt.Value,Environment.TickCount64,true,0);attempt=null;
+            return result;
+        }
+    }catch(Exception e){
+        if(attempt is {} current){recovery.Complete(current,Environment.TickCount64,false,SmbCode(e));attempt=null;}
+        throw;
     }finally{io.Release();}}
     Task<T> With<T>(string club,Func<Saved,Task<T>> action,CancellationToken ct){WindowsOnly();var cfg=Read(club);return Run(cfg,protector.Unprotect(cfg.Secret),action,ct);}
     public async Task Save(Config req,CancellationToken ct,Action<string,int?> progress){
@@ -399,7 +416,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
     public static void Map(RouteGroupBuilder admin,ClubStorage storage,OperationTracker tracker,Store store,LanDiscovery discovery){
         async Task<IResult> Track(HttpContext ctx,string kind,Func<Action<string,int?>,Task<IResult>> run){var id=ctx.Request.Headers["X-F5-Operation"].ToString();if(string.IsNullOrEmpty(id))id=Guid.NewGuid().ToString("N");if(!tracker.Start(id,kind))return Results.Conflict(new {error="Операция уже существует или лимит операций исчерпан."});bool ok=false;try{var r=await run((stage,pct)=>tracker.Update(id,stage,pct));ok=true;return r;}finally{tracker.End(id,ok);}}
         // Never log exception messages or request bodies: SMB errors can include sensitive identifiers.
-        async Task<IResult> Safe(Func<Task<IResult>> run){try{return await run();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}catch(UnauthorizedAccessException){return Results.Json(new {error="SMB: доступ запрещён. Проверьте права и учётные данные."},statusCode:403);}catch(Exception e){var code=SmbCode(e);var message=SmbFailure(code);return Results.Json(new {error=message??"SMB недоступен или операция не завершилась. Проверьте NAS, права, сеть и настройки.",win32Code=code==0?(int?)null:code},statusCode:code is 5 or 65 or 86 or 1326 or 1909?403:502);}}
+        async Task<IResult> Safe(Func<Task<IResult>> run){try{return await run();}catch(NasRecoveryPending e){return Results.Json(new {error=e.Message},statusCode:503);}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}catch(UnauthorizedAccessException){return Results.Json(new {error="SMB: доступ запрещён. Проверьте права и учётные данные."},statusCode:403);}catch(Exception e){var code=SmbCode(e);var message=SmbFailure(code);return Results.Json(new {error=message??"SMB недоступен или операция не завершилась. Проверьте NAS, права, сеть и настройки.",win32Code=code==0?(int?)null:code},statusCode:code is 5 or 65 or 86 or 1326 or 1909?403:502);}}
         admin.MapGet("/storage",()=>Results.Ok(storage.List()));
         admin.MapGet("/storage/defaults",()=>Safe(()=>Task.FromResult<IResult>(Results.Ok(DefaultProfile()))));
         // Discovery hints never receive credentials or change the saved UNC.
