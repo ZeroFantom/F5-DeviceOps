@@ -72,6 +72,9 @@ var store = new Store(database,stationRecovery);
 var accounts=new AdminAccounts(dataDir,database);
 var adminSessions=new AdminSessions(key!,accounts);
 var initialization=new ServerInitialization(dataDir);
+var initializationGate=new InitializationGate(initialization);
+var initializationSessions=new InitializationSession(initialization);
+builder.Services.AddSingleton(initializationGate);
 var initializationOwner=new InitializationOwner(database,accounts,initialization);
 var initializationTelegram=new InitializationTelegram(initialization,initializationOwner,accounts,database:database);
 // Owner authority requires a personal cookie plus matching session marker, never the recovery key.
@@ -96,7 +99,7 @@ var traffic=new NetworkTrafficStore(analytics);
 var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
 var software = new SoftwareStore(database);
-var vendorCatalog = new VendorCatalog();
+var vendorCatalog = new VendorCatalog(initializationGate);
 builder.Services.AddSingleton(vendorCatalog);
 if (!string.Equals(Environment.GetEnvironmentVariable("F5_VENDOR_CATALOG"),"false",StringComparison.OrdinalIgnoreCase)) builder.Services.AddHostedService<VendorCatalog>(sp=>sp.GetRequiredService<VendorCatalog>());
 AutomaticLocalHttps? automaticHttps=null;
@@ -111,8 +114,13 @@ if(hosted is {} settings){
     if(matches.Count!=1||!matches[0].HasPrivateKey||matches[0].NotAfter<=DateTime.Now||matches[0].NotBefore>DateTime.Now)throw new InvalidOperationException("Сертификат HTTPS отсутствует, недействителен или без закрытого ключа.");
     var cert=matches[0];
     initializationTls=new InitializationTls(IPAddress.Loopback,new Uri(settings.Origin.TrimEnd('/')+"/"),cert,false);
-    builder.Configuration["AllowedHosts"]=settings.Host;
-    builder.WebHost.ConfigureKestrel(o=>o.ListenAnyIP(settings.Port,listen=>listen.UseHttps(cert)));
+    builder.Configuration["AllowedHosts"]=settings.Host+";localhost;127.0.0.1";
+    // The local operator can reach the setup wizard without a DNS or certificate-name exception.
+    var loopbackPort=settings.Port==AutomaticLocalHttps.Port?AutomaticLocalHttps.Port+1:AutomaticLocalHttps.Port;
+    builder.WebHost.ConfigureKestrel(o=>{
+        o.ListenAnyIP(settings.Port,listen=>listen.UseHttps(cert));
+        o.Listen(IPAddress.Loopback,loopbackPort);
+    });
 }else if(automaticHttps is {} localHttps){
     initializationTls=new InitializationTls(localHttps.Address,new Uri(localHttps.Origin+"/"),localHttps.Certificate,true);
     builder.Configuration["AllowedHosts"]="localhost;127.0.0.1;"+localHttps.Address;
@@ -123,10 +131,10 @@ if(hosted is {} settings){
     Console.WriteLine("F5 LAN HTTPS: "+localHttps.Origin+" (доверие через комплект Updater)");
 }else if (string.IsNullOrWhiteSpace(builder.Configuration["urls"])) builder.WebHost.UseUrls("http://127.0.0.1:5275");
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 512 * 1024);
-var discovery = new LanDiscovery(dataDir, !string.Equals(Environment.GetEnvironmentVariable("F5_LAN_DISCOVERY"), "false", StringComparison.OrdinalIgnoreCase));
+var discovery = new LanDiscovery(dataDir, !string.Equals(Environment.GetEnvironmentVariable("F5_LAN_DISCOVERY"), "false", StringComparison.OrdinalIgnoreCase),initializationGate);
 builder.Services.AddSingleton(discovery);
 var advertisedOrigin=hosted?.Origin??automaticHttps?.Origin??Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN");
-var bootstrap=new BootstrapEnrollment(store,database,advertisedOrigin,automaticHttps?.Pin);
+var bootstrap=new BootstrapEnrollment(store,database,advertisedOrigin,automaticHttps?.Pin,initializationGate);
 builder.Services.AddHostedService<BootstrapEnrollment>(_=>bootstrap);
 builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
@@ -136,6 +144,7 @@ var diagnosticStore = app.Services.GetRequiredService<DiagnosticStore>();
 var dependencyDiagnostics=app.Services.GetRequiredService<DependencyDiagnostics>();
 traffic.Diagnostics=dependencyDiagnostics;
 var workerDiagnostics = new WorkerDiagnostics(app.Logger, events.Audit, diagnosticStore);
+void RegisterOperational(string name,Func<CancellationToken,Task> work)=>workerDiagnostics.Register(app.Lifetime,name,ct=>initializationGate.AfterReady(work,ct));
 app.Use((HttpContext ctx, RequestDelegate next) => ApiDiagnostics.InvokeAsync(ctx, next, app.Logger, diagnosticStore));
 app.Use(async (ctx, next) => {
     if (!ctx.Request.IsHttps && (ctx.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip))) { ctx.Response.StatusCode = 403; await ctx.Response.WriteAsync("HTTPS required"); return; }
@@ -148,6 +157,10 @@ app.Use(async (ctx, next) => {
        ctx.Request.Path.StartsWithSegments("/api/v1/telegram",StringComparison.OrdinalIgnoreCase)){ctx.Response.StatusCode=404;return;}
     ctx.Response.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     if (ctx.Request.Path.StartsWithSegments("/api")) ctx.Response.Headers.CacheControl = "no-store";
+    await next();
+});
+app.Use((HttpContext ctx,RequestDelegate next)=>initializationGate.Invoke(ctx,next));
+app.Use(async (ctx,next)=>{
     if (ctx.Request.Path.StartsWithSegments("/api/v1/admin") && !(ctx.Request.Path=="/api/v1/admin/session"&&HttpMethods.IsGet(ctx.Request.Method)) && !adminSessions.Authorize(ctx,Bearer(ctx))) { ctx.Response.StatusCode = 401; return; }
     var auditActor=ctx.Request.Path.StartsWithSegments("/api/v1/admin")?adminSessions.Find(ctx,Bearer(ctx))?.AccountId:null;
     if(auditActor!=null&&accounts.FindActive(auditActor) is {} member)ctx.Items["f5-admin-account"]=member;
@@ -246,17 +259,27 @@ var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataPro
 assets.Nas=clubStorage;assets.Audit=events.Audit;
 ClubStorage.Map(admin,clubStorage,operations,store,discovery);
 var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>(),accounts);
+var initializationEndpoints=new InitializationEndpoints(initialization,initializationSessions,store,initializationOwner,accounts,initializationTelegram,telegram,clubStorage,initializationTls);
+initializationEndpoints.Map(app);
+workerDiagnostics.Register(app.Lifetime,"initialization-console",async ct=>{
+    if(initializationGate.Ready){await Task.Delay(Timeout.Infinite,ct);return;}
+    var addresses=app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
+    var local=addresses?.Select(a=>Uri.TryCreate(a,UriKind.Absolute,out var u)?u:null).Where(u=>u!=null&&u.IsLoopback&&u.Scheme=="http").FirstOrDefault();
+    if(local==null){Console.Error.WriteLine("Нет локального HTTP listener для мастера. Запустите F5 Server с обычной настройкой LAN HTTPS.");await Task.Delay(Timeout.Infinite,ct);return;}
+    await InitializationConsole.Run(initializationGate,initializationEndpoints,local,ct);
+    await Task.Delay(Timeout.Infinite,ct);
+});
 TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic,trafficLimits,guestTickets,guestLanRooms,initialization,CanManageStaff);
 admin.MapPost("/accounts/{id}/unlink-telegram",async Task<IResult>(HttpContext ctx,string id)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!CanManageStaff(ctx)||initialization.RequiresManagedStaff)return Results.StatusCode(403);
     return await telegram.UnlinkAccount(id,adminSessions,ctx.RequestAborted);
 });
-workerDiagnostics.Register(app.Lifetime, "telegram-health", ct => telegram.DeliverHealthAlerts(store,hardware,database,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram));
+RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store,hardware,database,events,ct));
+RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
+RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
+RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
@@ -405,7 +428,7 @@ agent.AddEndpointFilter(async (context,next)=>{
     return await next(context);
 });
 var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);
-workerDiagnostics.Register(app.Lifetime, "station-transfer-cleanup", ct => stationTransfers.Cleanup(ct));
+RegisterOperational("station-transfer-cleanup", ct => stationTransfers.Cleanup(ct));
 var desktopLayouts=new DesktopLayouts(store,signals,database);desktopLayouts.Map(admin,agent,Bearer);
 agent.MapPost("/admin-pin/verify",(HttpContext ctx,string id,AdminPinAttempt req)=>store.Auth(id,Bearer(ctx))?store.VerifyPin(id,req.Pin):Results.Unauthorized());
 guestAccounts.Map(admin,agent,store,guestSupport,Bearer);
@@ -481,7 +504,7 @@ admin.MapPost("/guest-support/{id}/ai-profile",(string id,AiTuningRequest req)=>
     var pc=store.Views().FirstOrDefault(a=>a.Id==id);if(pc==null)return Results.NotFound();if(!req.Confirm)return Results.BadRequest();
     try{var result=aiTuning.Change(pc,req);signals.Wake(id,false);return Results.Ok(result);}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
 });
-workerDiagnostics.Register(app.Lifetime, "ai-profile", async ct =>
+RegisterOperational("ai-profile", async ct =>
 {
     using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
     do
@@ -494,7 +517,7 @@ workerDiagnostics.Register(app.Lifetime, "ai-profile", async ct =>
         }
     } while (await timer.WaitForNextTickAsync(ct));
 });
-workerDiagnostics.Register(app.Lifetime, "guest-knowledge", ct => guestSupport.Run(ct));
+RegisterOperational("guest-knowledge", ct => guestSupport.Run(ct));
 agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():events.Append(id,"agent",batch)?Results.NoContent():Results.BadRequest());
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
