@@ -68,8 +68,9 @@ sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
         return base.OnDisconnectedAsync(exception);
     }
 }
-sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub> hub,DependencyDiagnostics diagnostics):BackgroundService {
+sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub> hub,DependencyDiagnostics diagnostics,InitializationGate? initializationGate=null):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
+        if(initializationGate!=null)await initializationGate.WaitReady(stoppingToken);
         using var tick=new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         var online="";var nextCheck=DateTimeOffset.MinValue;
         while(await tick.WaitForNextTickAsync(stoppingToken)){
