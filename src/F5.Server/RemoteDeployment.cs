@@ -26,6 +26,22 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         for(string? p=Path.GetFullPath(path);p!=null;p=Path.GetDirectoryName(p))if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Путь к ключу выпуска содержит ссылку.");
         return ReleaseTrust.PublicKey(File.ReadAllText(path));
     }
+    internal static bool MatchesApprovedUpdaterKey(string? key,string? fingerprint)=>
+        fingerprint==null||(key!=null&&ReleaseTrust.Fingerprint(key).Equals(fingerprint,StringComparison.OrdinalIgnoreCase));
+
+    internal static void SelfTest(){
+        using var a=RSA.Create(3072);using var b=RSA.Create(3072);
+        var approved=a.ToXmlString(false);var policy=b.ToXmlString(false);
+        var fingerprint=ReleaseTrust.Fingerprint(approved);
+        if(!MatchesApprovedUpdaterKey(approved,fingerprint)||
+            !MatchesApprovedUpdaterKey(approved,fingerprint.ToLowerInvariant())||
+            MatchesApprovedUpdaterKey(policy,fingerprint)||
+            MatchesApprovedUpdaterKey(null,fingerprint)||
+            !MatchesApprovedUpdaterKey(policy,null)||
+            !MatchesApprovedUpdaterKey(null,null))
+            throw new InvalidOperationException("Remote deployment final updater key approval failed");
+        Console.WriteLine("PASS: explicit updater fingerprint binds final deployment key; policy cannot silently replace it");
+    }
     object Status(){string? fingerprint=null;string? keyError=null;try{if(TrustedKey() is {} key)fingerprint=ReleaseTrust.Fingerprint(key);}catch{keyError="Доверенный публичный ключ выпуска недействителен.";}return new{ready=Ready(),networkOrigin=bootstrap.NetworkOrigin,tlsPin=bootstrap.TlsPin,version=ReleaseVersion.Current,channel="WinRM HTTPS",sshReady=Ready()&&SshDeployment.Ready()&&bootstrap.RemoteDefaults()!=null,sshTrusted=SshDeployment.TrustedHosts(discovery.SshCandidates()),updaterFingerprint=fingerprint,updaterKeyError=keyError,clubPolicy=bootstrap.RemoteDefaults() is {} d?new{d.Club,d.AgentUser,sshAdmin=d.Ssh.AdminUser}:null};}
     string Origin(HttpContext ctx){if(!AdminSessions.SameOrigin(ctx))throw new InvalidDataException("Недопустимый источник запроса.");if(bootstrap.NetworkOrigin is {} configured&&(ctx.Request.IsHttps||ctx.Connection.RemoteIpAddress is {} ip&&IPAddress.IsLoopback(ip)))return configured;var origin=$"https://{ctx.Request.Host}/";if(!ctx.Request.IsHttps||!Uri.TryCreate(origin,UriKind.Absolute,out var u)||u.IsLoopback||u.UserInfo.Length!=0||u.AbsolutePath!="/"||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Откройте веб-панель по доверенному сетевому HTTPS-адресу сервера.");return origin;}
     internal static void AddTree(ZipArchive z,string path,string prefix,ref long size,ref int count){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");foreach(var f in Directory.EnumerateFiles(path)){if((File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");size+=new FileInfo(f).Length;if(size>1_073_741_824||++count>20000)throw new InvalidDataException("Комплект слишком большой");z.CreateEntryFromFile(f,prefix+"/"+Path.GetFileName(f),CompressionLevel.Fastest);}foreach(var d in Directory.EnumerateDirectories(path))AddTree(z,d,prefix+"/"+Path.GetFileName(d),ref size,ref count);}
@@ -69,7 +85,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         if(req.UpdaterFingerprint!=null){try{releaseKey=TrustedKey();if(releaseKey==null||!ReleaseTrust.Fingerprint(releaseKey).Equals(req.UpdaterFingerprint,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Доверенный ключ выпуска изменился или не настроен. Обновите страницу и сверьте отпечаток."});}catch{return Results.Conflict(new{error="Доверенный публичный ключ выпуска недействителен."});}}
         SshProfile? ssh=null;string? sshUser=null;if(req.UseClubPolicy){var policy=bootstrap.RemoteDefaults();if(policy==null||!policy.Club.Equals(proposed.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Общие параметры другого клуба или не настроены."});req=req with{AgentUser=policy.AgentUser};releaseKey=policy.ReleasePublicKey;ssh=overSsh?null:policy.Ssh;sshUser=policy.Ssh.AdminUser;}
         // The final key (including a club-policy override) must match explicit administrator approval.
-        if(req.UpdaterFingerprint!=null&&(releaseKey==null||!ReleaseTrust.Fingerprint(releaseKey).Equals(req.UpdaterFingerprint,StringComparison.OrdinalIgnoreCase)))
+        if(!MatchesApprovedUpdaterKey(releaseKey,req.UpdaterFingerprint))
             return Results.Conflict(new{error="Ключ обновлений общей политики клуба не совпадает с подтверждённым отпечатком. Сверьте настройки перед развёртыванием."});
         if(string.IsNullOrWhiteSpace(req.AgentUser))return Results.BadRequest(new{error="Укажите существующего локального пользователя Agent или используйте политику клуба. Установка только службы больше не поддерживается этим способом."});
         if(!Ready())return Results.Conflict(new{error="Нужен Windows-сервер с доверенным комплектом текущей версии рядом с F5.Server."});
