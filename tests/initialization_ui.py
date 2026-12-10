@@ -67,11 +67,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading', name='Настройте F5 Server').wait_for()
             page.get_by_label('Одноразовый код').fill('B' * 32)
             page.get_by_role('button', name='Подтвердить локальный доступ').click()
-            page.get_by_role('alert').get_by_text('Неверный код').wait_for()
+            page.get_by_role('alert').filter(has_text='Неверный код').wait_for()
             assert page.get_by_label('Одноразовый код').input_value() == ''
             page.get_by_label('Одноразовый код').fill('A' * 32)
             page.get_by_role('button', name='Подтвердить локальный доступ').click()
-            page.get_by_label('Название клуба').fill('Fixture')
+            page.get_by_label('Название клуба', exact=True).fill('Fixture')
             page.get_by_text('Подтверждаю название клуба.', exact=True).click()
             page.get_by_role('button', name='Сохранить клуб').click()
             page.get_by_text('Клуб подтверждён.', exact=True).wait_for()
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('✕ NAS', exact=True).wait_for()
             page.get_by_text('Подтверждаю завершение настройки. Сервер выполнит окончательную проверку.', exact=True).click()
             page.get_by_role('button', name='Завершить инициализацию').click()
-            page.get_by_role('alert').get_by_text('Обязательные проверки не завершены.').wait_for()
+            page.get_by_role('alert').filter(has_text='Обязательные проверки не завершены.').wait_for()
             assert page.url.endswith('/setup')
             assert page.evaluate('localStorage.length + sessionStorage.length') == 0
             page.set_viewport_size({'width': 360, 'height': 760})
