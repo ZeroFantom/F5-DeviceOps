@@ -310,6 +310,8 @@ jobs:
           npm run build
       - name: Verify React preview under strict CSP
         run: python tests/react_preview.py
+      - name: Verify isolated first-run wizard
+        run: python tests/initialization_ui.py
       - name: Verify independent web pages and responsive navigation
         env:
           F5_SCREENSHOT_DIR: ui-screenshots
