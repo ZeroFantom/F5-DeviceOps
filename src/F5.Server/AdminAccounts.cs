@@ -76,6 +76,13 @@ internal sealed class AdminAccounts {
             Save([..rows,account]);return account;
         }
     }
+    /// <summary>Создаёт первый аккаунт только в пустом хранилище; для мастера первого запуска.</summary>
+    internal Account? CreateFirst(Credentials? input){
+        lock(gate){
+            if(rows.Length!=0)return null;
+            return Create(input);
+        }
+    }
     internal Account? Link(Credentials? input,long telegramId){
         if(telegramId is <=0 or >4503599627370495)return null;
         var account=Authenticate(input);if(account==null)return null;
