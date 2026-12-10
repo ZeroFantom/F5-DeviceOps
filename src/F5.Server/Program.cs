@@ -71,6 +71,9 @@ var stationRecovery=OperatingSystem.IsWindows()&&string.IsNullOrWhiteSpace(Envir
 var store = new Store(database,stationRecovery);
 var accounts=new AdminAccounts(dataDir,database);
 var adminSessions=new AdminSessions(key!,accounts);
+var initialization=new ServerInitialization(dataDir);
+// Owner authority requires a personal cookie plus matching session marker, never the recovery key.
+bool CanManageStaff(HttpContext ctx)=>initialization.CanManageStaff(adminSessions.Find(ctx,Bearer(ctx))?.AccountId);
 var signals = new RealtimeSignals(store,key!,adminSessions);
 store.Changed=signals.Fleet;store.Queued=signals.Wake;
 builder.Services.AddSingleton(signals);
@@ -202,6 +205,7 @@ admin.MapPost("/accounts/me/password",(HttpContext ctx,AdminAccounts.PasswordCha
 });
 admin.MapPost("/accounts/{id}/reset-password",(HttpContext ctx,string id,AdminAccounts.PasswordReset req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!CanManageStaff(ctx)||initialization.IsOwner(id))return Results.StatusCode(403);
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
     if(!accounts.ResetPassword(id,req))return Results.BadRequest(new{error="Проверьте аккаунт, подтверждение и новый пароль (12–128 символов)."});
     var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
@@ -211,16 +215,21 @@ admin.MapPost("/accounts/{id}/reset-password",(HttpContext ctx,string id,AdminAc
 });
 admin.MapDelete("/accounts/{id}",(HttpContext ctx,string id)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!CanManageStaff(ctx)||initialization.IsOwner(id))return Results.StatusCode(403);
     if(!accounts.SetEnabled(id,false))return Results.NotFound();
     adminSessions.RevokeAccount(id);
     return Results.NoContent();
 });
 admin.MapPost("/accounts/{id}/enable",(HttpContext ctx,string id)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!CanManageStaff(ctx)||initialization.IsOwner(id))return Results.StatusCode(403);
     return accounts.SetEnabled(id,true)?Results.NoContent():Results.NotFound();
 });
 admin.MapPost("/accounts",(HttpContext ctx,AdminAccounts.Credentials req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!CanManageStaff(ctx))return Results.StatusCode(403);
+    // The legacy endpoint cannot create an unlinked active account on an initialized server.
+    if(initialization.RequiresManagedStaff)return Results.Conflict(new{error="Создание сотрудника требует подтверждённого Telegram-приглашения."});
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
     var account=accounts.Create(req);
     if(account==null)return Results.BadRequest(new{error="Проверьте имя, уникальный логин (3–48 латинских символов), пароль от 12 символов."});
@@ -235,6 +244,7 @@ var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProte
 TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic,trafficLimits,guestTickets,guestLanRooms);
 admin.MapPost("/accounts/{id}/unlink-telegram",async Task<IResult>(HttpContext ctx,string id)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!CanManageStaff(ctx)||initialization.RequiresManagedStaff)return Results.StatusCode(403);
     return await telegram.UnlinkAccount(id,adminSessions,ctx.RequestAborted);
 });
 workerDiagnostics.Register(app.Lifetime, "telegram-health", ct => telegram.DeliverHealthAlerts(store,hardware,database,events,ct));
