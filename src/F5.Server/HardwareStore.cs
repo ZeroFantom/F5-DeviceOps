@@ -35,23 +35,42 @@ sealed class HardwareStore(Database database) {
         return new(missing.Length+added.Length==0?"match":"changed",baseline.CapturedAt,inv?.At,baseline.Models,missing,added);
     }
     PeripheralComparison Compare(string id,StationInventory? inv,DateTimeOffset now){
-        using var c=database.Open();return Compare(EquipmentHistory.Read<PeripheralBaseline>(c,null,BaselineKey(id)),inv,now);
+        using var c=database.Open();
+        var baseline=EquipmentHistory.Read<PeripheralBaseline>(c,null,BaselineKey(id));
+        var state=EquipmentHistory.Read<PeripheralConfirmation.State>(c,null,PeripheralConfirmation.Key(id));
+        return PeripheralConfirmation.Project(Compare(baseline,inv,now),state);
     }
     public void ObservePeripherals(string id,StationInventory? inv){
         var now=DateTimeOffset.UtcNow;
-        if(Models(inv,now)==null)return;
         using var c=database.Open();using var t=c.BeginTransaction();
+        using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return;
+        var state=EquipmentHistory.Read<PeripheralConfirmation.State>(c,t,PeripheralConfirmation.Key(id));
+        if(Models(inv,now)==null){
+            // A newer failed scan interrupts a candidate; a repeated heartbeat is not a new scan.
+            if(state!=null&&inv?.At is {} badAt&&badAt>state.At&&badAt<=now.AddMinutes(1)){
+                Database.Put(c,t,"settings",PeripheralConfirmation.Key(id),Database.Json(state with{At=badAt,Candidate=null}));
+                t.Commit();
+            }
+            return;
+        }
         var baseline=EquipmentHistory.Read<PeripheralBaseline>(c,t,BaselineKey(id));
         if(baseline==null){
             var observed=inv!.At!.Value;
             var detected=Models(inv,now)!;
             Database.Put(c,t,"settings",BaselineKey(id),Database.Json(new PeripheralBaseline(now,observed,detected)));
-            EquipmentHistory.Reset(c,t,id,"peripheral",observed,now);t.Commit();return;
+            EquipmentHistory.Reset(c,t,id,"peripheral",observed,now);
+            Database.Put(c,t,"settings",PeripheralConfirmation.Key(id),Database.Json(PeripheralConfirmation.Initial(observed)));
+            t.Commit();return;
         }
         if(inv!.At!.Value<=baseline.InventoryAt)return;
         var comparison=Compare(baseline,inv,now);
-        var details=comparison.Missing.Select(m=>"− "+m.Class+": "+m.Name).Concat(comparison.Added.Select(m=>"+ "+m.Class+": "+m.Name)).ToArray();
-        EquipmentHistory.Observe(c,t,id,"peripheral",comparison.State,details,inv.At.Value,now);
+        var observedAt=inv.At.Value;
+        var next=PeripheralConfirmation.Advance(state??PeripheralConfirmation.Initial(baseline.InventoryAt),comparison,observedAt);
+        if(next==state)return;
+        Database.Put(c,t,"settings",PeripheralConfirmation.Key(id),Database.Json(next));
+        var confirmed=PeripheralConfirmation.Project(comparison,next);
+        var details=confirmed.Missing.Select(m=>"− "+m.Class+": "+m.Name).Concat(confirmed.Added.Select(m=>"+ "+m.Class+": "+m.Name)).ToArray();
+        EquipmentHistory.Observe(c,t,id,"peripheral",confirmed.State,details,observedAt,now);
         t.Commit();
     }
     public bool CapturePeripheralBaseline(AgentView a,DateTimeOffset expected){
@@ -59,7 +78,7 @@ sealed class HardwareStore(Database database) {
         if(models==null||inv?.At!=expected)return false;
         using var c=database.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",a.Id)))if(check.ExecuteScalar()==null)return false;
-        Database.Put(c,t,"settings",BaselineKey(a.Id),Database.Json(new PeripheralBaseline(now,expected,models)));EquipmentHistory.Reset(c,t,a.Id,"peripheral",expected,now);t.Commit();return true;
+        Database.Put(c,t,"settings",BaselineKey(a.Id),Database.Json(new PeripheralBaseline(now,expected,models)));EquipmentHistory.Reset(c,t,a.Id,"peripheral",expected,now);Database.Put(c,t,"settings",PeripheralConfirmation.Key(a.Id),Database.Json(PeripheralConfirmation.Initial(expected)));t.Commit();return true;
     }
     static string ComponentKey(string id)=>"component-baseline:"+id;
     ComponentComparison CompareComponents(AgentView a,HardwareReading? reading,DateTimeOffset now){
@@ -89,25 +108,26 @@ sealed class HardwareStore(Database database) {
     }
     internal AgentView[] WithHealth(AgentView[] agents){
         if(agents.Length==0)return agents;
-        var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var peripheral=new Dictionary<string,PeripheralBaseline>(StringComparer.Ordinal);var components=new Dictionary<string,ComponentBaseline>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;
+        var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var peripheral=new Dictionary<string,PeripheralBaseline>(StringComparer.Ordinal);var components=new Dictionary<string,ComponentBaseline>(StringComparer.Ordinal);var confirmations=new Dictionary<string,PeripheralConfirmation.State>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
         foreach(var chunk in agents.Chunk(100)){
             var args=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
             using var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",args.Select(x=>x.Name))+")",args);
             using(var r=cmd.ExecuteReader())while(r.Read())latest[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
-            var keys=chunk.SelectMany(a=>new[]{BaselineKey(a.Id),ComponentKey(a.Id)}).Select((k,i)=>(Name:"$key"+i,Value:(object?)k)).ToArray();
+            var keys=chunk.SelectMany(a=>new[]{BaselineKey(a.Id),ComponentKey(a.Id),PeripheralConfirmation.Key(a.Id)}).Select((k,i)=>(Name:"$key"+i,Value:(object?)k)).ToArray();
             using var baselineCmd=Database.Command(c,t,"SELECT id,payload FROM settings WHERE id IN ("+string.Join(",",keys.Select(x=>x.Name))+")",keys);
             using var b=baselineCmd.ExecuteReader();while(b.Read()){
                 var key=b.GetString(0);var payload=b.GetString(1);
                 if(key.StartsWith("peripheral-baseline:",StringComparison.Ordinal))peripheral[key]=Database.Decode<PeripheralBaseline>(payload);
-                else components[key]=Database.Decode<ComponentBaseline>(payload);
+                else if(key.StartsWith("component-baseline:",StringComparison.Ordinal))components[key]=Database.Decode<ComponentBaseline>(payload);
+                else confirmations[key]=Database.Decode<PeripheralConfirmation.State>(payload);
             }
         }
         t.Commit();
         return agents.Select(a=>{
             latest.TryGetValue(a.Id,out var reading);var inv=Inventory(a);var h=HealthAssessment.Evaluate(reading,inv,now,a.Jobs);
             peripheral.TryGetValue(BaselineKey(a.Id),out var pb);components.TryGetValue(ComponentKey(a.Id),out var cb);
-            var p=Compare(pb,inv,now);var m=ComponentInventory.Compare(cb,reading,a.ServiceOnline,now);
+            var p=PeripheralConfirmation.Project(Compare(pb,inv,now),confirmations.GetValueOrDefault(PeripheralConfirmation.Key(a.Id)));var m=ComponentInventory.Compare(cb,reading,a.ServiceOnline,now);
             EquipmentCategory[] categories=[new("peripheral",p.State),..ComponentInventory.Keys.Select(k=>new EquipmentCategory(k,m.Categories.FirstOrDefault(x=>x.Key==k)?.State??"not-configured"))];
             return a with{Health=new(h.Score,h.Coverage,h.State,reading?.At),Equipment=Summarize(categories)};
         }).ToArray();
