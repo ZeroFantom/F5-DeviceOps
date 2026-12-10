@@ -4,7 +4,12 @@ public record DiskMetric(string Name,string Health,double? Temperature,double? W
 public record VolumeMetric(string Name,long Total,long Free);
 public record SoftwareMetric(string Name,string? Version);
 public record ProcessMetric(string Name,int Count);
-public record HardwareSample(string? Cpu,double? CpuLoad,double? CpuTemperature,long? RamTotal,long? RamFree,string? Board,string? Bios,string? Windows,GpuMetric[] Gpus,DiskMetric[] Disks,VolumeMetric[] Volumes,string[] Warnings,SoftwareMetric[]? Software=null,ProcessMetric[]? Processes=null,DateTimeOffset? DetailedAt=null,bool? FreshDetail=null,MonitorIdentity[]? Monitors=null,WindowsEventHealth? EventHealth=null);
+public record CpuPart(string Model,int? Cores,int? Threads);
+public record RamPart(string? Slot,string? Manufacturer,string? PartNumber,long? Capacity,int? ConfiguredSpeed);
+public record StoragePart(string Model,string? Bus,string? Media,long? Capacity);
+public record NetworkPart(string Model);
+public record HardwareParts(CpuPart[]? Processors,RamPart[]? Memory,StoragePart[]? Storage,NetworkPart[]? Network);
+public record HardwareSample(string? Cpu,double? CpuLoad,double? CpuTemperature,long? RamTotal,long? RamFree,string? Board,string? Bios,string? Windows,GpuMetric[] Gpus,DiskMetric[] Disks,VolumeMetric[] Volumes,string[] Warnings,SoftwareMetric[]? Software=null,ProcessMetric[]? Processes=null,DateTimeOffset? DetailedAt=null,bool? FreshDetail=null,MonitorIdentity[]? Monitors=null,WindowsEventHealth? EventHealth=null,HardwareParts? Parts=null);
 public record HardwarePoint(DateTimeOffset At,double? CpuLoad,double? CpuTemperature,double? RamLoad,double? GpuLoad,double? GpuTemperature,int? HealthScore=null,int? HealthCoverage=null,int? HealthRevision=null);
 public record HardwareReading(DateTimeOffset At,HardwareSample Sample);
 public record MonitorIdentity(string Model,string Code);

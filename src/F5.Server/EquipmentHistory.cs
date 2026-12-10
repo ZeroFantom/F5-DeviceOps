@@ -14,6 +14,7 @@ internal static class EquipmentHistory {
     static EquipmentHistoryState Load(SqliteConnection c,SqliteTransaction t,string id)=>Read<EquipmentHistoryState>(c,t,Key(id))??new(new(StringComparer.Ordinal),[]);
     static void Save(SqliteConnection c,SqliteTransaction t,string id,EquipmentHistoryState state)=>Database.Put(c,t,"settings",Key(id),Database.Json(state));
     static EquipmentHistoryState Event(EquipmentHistoryState state,DateTimeOffset now,string scope,string kind,string[] details)=>state with{Events=state.Events.Append(new EquipmentHistoryEvent(now,scope,kind,details.Select(x=>new string(x.Where(ch=>!char.IsControl(ch)).Take(160).ToArray())).Take(16).ToArray())).TakeLast(100).ToArray()};
+    internal static void PassportEvent(SqliteConnection c,SqliteTransaction t,string id,string scope,string kind,string[] details,DateTimeOffset now)=>Save(c,t,id,Event(Load(c,t,id),now,scope,kind,details));
     internal static void Reset(SqliteConnection c,SqliteTransaction t,string id,string scope,DateTimeOffset observed,DateTimeOffset now){
         var state=Load(c,t,id);
         foreach(var key in state.Last.Keys.Where(k=>k==scope||k.StartsWith(scope+":",StringComparison.Ordinal)).ToArray())state.Last.Remove(key);

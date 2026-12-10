@@ -137,7 +137,7 @@ internal sealed class StationDiagnostics(Database database)
                 !view.Read(pc,null,"warning",200).Select(x=>x.Code).ToHashSet().SetEquals(new[]{"ipc-timeout","realtime-unavailable"}) ||
                 view.Read(null,"updater",null,1).Single().StationId != other)
                 throw new InvalidOperationException("Station diagnostic projection failed.");
-            if(!events.Append(pc,"service",new([new(Guid.NewGuid().ToString("N"),now,"heartbeat-registration-rejected"),new(Guid.NewGuid().ToString("N"),now,"server-address-recovered")]))||
+            if(!new EventStore(db).Append(pc,"service",new([new(Guid.NewGuid().ToString("N"),now,"heartbeat-registration-rejected"),new(Guid.NewGuid().ToString("N"),now,"server-address-recovered")]))||
                 !view.Read(pc,"service","error",200).Any(x=>x.Code=="heartbeat-registration-rejected")||
                 !view.Read(pc,"service","warning",200).Any(x=>x.Code=="server-address-recovered"))
                 throw new InvalidOperationException("Connection diagnostic projection failed.");

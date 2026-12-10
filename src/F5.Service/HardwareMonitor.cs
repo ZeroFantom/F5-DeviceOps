@@ -13,10 +13,27 @@ sealed class HardwareMonitor {
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $warnings=[Collections.Generic.List[string]]::new()
-$r=@{cpu=$null;cpuLoad=$null;cpuTemperature=$null;ramTotal=$null;ramFree=$null;board=$null;bios=$null;windows=$null;gpus=@();disks=@();volumes=@();warnings=@();software=@();monitors=@()}
+$r=@{cpu=$null;cpuLoad=$null;cpuTemperature=$null;ramTotal=$null;ramFree=$null;board=$null;bios=$null;windows=$null;gpus=@();disks=@();volumes=@();warnings=@();software=@();monitors=@();parts=@{processors=$null;memory=$null;storage=$null;network=$null}}
 try { $p=@(Get-CimInstance Win32_Processor); $r.cpu=($p.Name -join ' / '); $r.cpuLoad=($p | Where-Object {$null -ne $_.LoadPercentage} | Measure-Object LoadPercentage -Average).Average } catch {$warnings.Add('CPU: CIM unavailable')}
 try { $o=Get-CimInstance Win32_OperatingSystem; $r.windows=$o.Caption+' / '+$o.Version+' / '+$o.BuildNumber; $r.ramTotal=[long]$o.TotalVisibleMemorySize*1024; $r.ramFree=[long]$o.FreePhysicalMemory*1024 } catch {$warnings.Add('RAM/OS: CIM unavailable')}
 try { $b=Get-CimInstance Win32_BaseBoard | Select-Object -First 1; $r.board=$b.Manufacturer+' '+$b.Product; $r.bios=(Get-CimInstance Win32_BIOS | Select-Object -First 1).SMBIOSBIOSVersion } catch {$warnings.Add('Board/BIOS: CIM unavailable')}
+# Model/capacity only: no serial numbers, MAC addresses, user names or hardware instance identifiers.
+try {
+    $items=@(Get-CimInstance Win32_Processor | Select-Object -First 17)
+    if($items.Count -gt 0 -and $items.Count -le 16){$r.parts.processors=@($items | ForEach-Object {@{model=([string]$_.Name).Trim();cores=if($_.NumberOfCores -gt 0){[int]$_.NumberOfCores}else{$null};threads=if($_.NumberOfLogicalProcessors -gt 0){[int]$_.NumberOfLogicalProcessors}else{$null}}})}
+} catch {}
+try {
+    $items=@(Get-CimInstance Win32_PhysicalMemory | Select-Object -First 65)
+    if($items.Count -gt 0 -and $items.Count -le 64){$r.parts.memory=@($items | ForEach-Object {@{slot=([string]$_.DeviceLocator).Trim();manufacturer=([string]$_.Manufacturer).Trim();partNumber=([string]$_.PartNumber).Trim();capacity=if($_.Capacity -gt 0){[long]$_.Capacity}else{$null};configuredSpeed=if($_.ConfiguredClockSpeed -gt 0){[int]$_.ConfiguredClockSpeed}else{$null}}})}
+} catch {}
+try {
+    $items=@(Get-PhysicalDisk | Select-Object -First 33)
+    if($items.Count -gt 0 -and $items.Count -le 32){$r.parts.storage=@($items | ForEach-Object {@{model=([string]$_.FriendlyName).Trim();bus=[string]$_.BusType;media=[string]$_.MediaType;capacity=if($_.Size -gt 0){[long]$_.Size}else{$null}}})}
+} catch {}
+try {
+    $items=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True' | Select-Object -First 33)
+    if($items.Count -gt 0 -and $items.Count -le 32){$r.parts.network=@($items | ForEach-Object {@{model=([string]$_.Name).Trim()}})}
+} catch {}
 # Optional existing LibreHardwareMonitor WMI provider. No driver installation or security changes.
 try { $t=@(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor | Where-Object {$_.SensorType -eq 'Temperature' -and $_.Identifier -match '^/(intelcpu|amdcpu)/' -and $_.Name -match 'Package|Tctl/Tdie|CPU Core \(Tdie\)' -and $null -ne $_.Value}); if($t.Count){$r.cpuTemperature=($t | Measure-Object Value -Maximum).Maximum} } catch {}
 if($null -eq $r.cpuTemperature){$warnings.Add('CPU temperature: compatible sensor unavailable')}

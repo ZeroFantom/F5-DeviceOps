@@ -9,6 +9,7 @@ sealed class HardwareStore(Database database) {
         &&s.Disks is {Length:<=16}&&s.Disks.All(d=>d!=null&&Text(d.Name)&&Text(d.Health)&&Range(d.Temperature,-20,150)&&Range(d.Wear,0,100))
         &&s.Volumes is {Length:<=32}&&s.Volumes.All(v=>v!=null&&Text(v.Name)&&v.Total>0&&v.Free>=0&&v.Free<=v.Total)
         &&(s.Monitors==null||s.Monitors.Length<=16&&s.Monitors.All(m=>m!=null&&Text(m.Model)&&Text(m.Code)&&!string.IsNullOrWhiteSpace(m.Model)&&!string.IsNullOrWhiteSpace(m.Code)))
+        &&AutomaticPassport.Valid(s.Parts)
         &&EventHealthPolicy.Valid(s.EventHealth,DateTimeOffset.UtcNow)
         &&s.Warnings is {Length:<=32}&&s.Warnings.All(Text)
         &&(s.Software==null||(s.Software.Length<=32&&s.Software.All(x=>x!=null&&Text(x.Name)&&Text(x.Version))))
@@ -41,7 +42,13 @@ sealed class HardwareStore(Database database) {
         if(Models(inv,now)==null)return;
         using var c=database.Open();using var t=c.BeginTransaction();
         var baseline=EquipmentHistory.Read<PeripheralBaseline>(c,t,BaselineKey(id));
-        if(baseline==null||inv!.At!.Value<=baseline.InventoryAt)return;
+        if(baseline==null){
+            var observed=inv!.At!.Value;
+            var detected=Models(inv,now)!;
+            Database.Put(c,t,"settings",BaselineKey(id),Database.Json(new PeripheralBaseline(now,observed,detected)));
+            EquipmentHistory.Reset(c,t,id,"peripheral",observed,now);t.Commit();return;
+        }
+        if(inv!.At!.Value<=baseline.InventoryAt)return;
         var comparison=Compare(baseline,inv,now);
         var details=comparison.Missing.Select(m=>"− "+m.Class+": "+m.Name).Concat(comparison.Added.Select(m=>"+ "+m.Class+": "+m.Name)).ToArray();
         EquipmentHistory.Observe(c,t,id,"peripheral",comparison.State,details,inv.At.Value,now);
@@ -123,6 +130,14 @@ sealed class HardwareStore(Database database) {
         var h=HealthAssessment.Evaluate(new(now,s),inventory,now,jobs);
         var point=new HardwarePoint(now,s.CpuLoad,s.FreshDetail==false?null:s.CpuTemperature,ram,s.Gpus.Select(g=>g.Load).DefaultIfEmpty().Max(),s.Gpus.Select(g=>g.Temperature).DefaultIfEmpty().Max(),h.Score,h.Coverage,2);
         var baseline=EquipmentHistory.Read<ComponentBaseline>(c,t,ComponentKey(id));
+        if(baseline==null&&s.FreshDetail!=false){
+            var models=ComponentInventory.Models(new(now,s),true,now);
+            if(models.Length==ComponentInventory.Keys.Length){
+                Database.Put(c,t,"settings",ComponentKey(id),Database.Json(new ComponentBaseline(now,now,models)));
+                EquipmentHistory.Reset(c,t,id,"components",now,now);
+            }
+        }
+        AutomaticPassport.Observe(c,t,id,s,now);
         if(baseline!=null){
             var cmp=ComponentInventory.Compare(baseline,new(now,s),true,now);
             EquipmentHistory.ObserveBatch(c,t,id,cmp.Categories.Select(category=>("components:"+category.Key,category.State,category.Expected.Select(v=>"− "+v).Concat(category.Current.Select(v=>"+ "+v)).ToArray())),now,now);
