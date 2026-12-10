@@ -2960,6 +2960,100 @@
         ]
       }
     },
+    "/api/v1/admin/club-admin-pin": {
+      "get": {
+        "summary": "Состояние единого PIN клуба",
+        "description": "Только признаки настройки, версия и дата изменения. Без PIN или верификатора.",
+        "responses": {
+          "200": {
+            "description": "Состояние PIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "updated": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Назначить или изменить единый PIN клуба",
+        "description": "Применяется ко всем существующим и будущим станциям, отзывает старые сеансы.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pin",
+                  "confirm"
+                ],
+                "properties": {
+                  "pin": {
+                    "type": "string",
+                    "format": "password",
+                    "pattern": "^[0-9]{6,10}$",
+                    "writeOnly": true
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "PIN сохранён"
+          },
+          "400": {
+            "description": "Некорректный PIN или нет подтверждения"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "409": {
+            "description": "Не настроен клуб или конфликт регистраций"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/agents/admin-pin": {
       "post": {
         "summary": "Назначить или заменить PIN администратора на выбранных ПК",
