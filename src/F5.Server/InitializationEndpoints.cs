@@ -153,7 +153,13 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
             var controller=new InitializationEndpoints(init,sessions,store,owner,accounts,binding,telegram,new ClubStorage(root,protection),null);
             var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=root});
             builder.WebHost.UseUrls("http://127.0.0.1:0");builder.Logging.ClearProviders();
-            await using var app=builder.Build();controller.Map(app);
+            await using var app=builder.Build();var gate=new InitializationGate(init);
+            app.Use((HttpContext ctx,RequestDelegate next)=>gate.Invoke(ctx,next));
+            controller.Map(app);
+            app.MapGet("/api/health",()=>new{status="ok"});
+            app.MapGet("/api/v1/admin/agents",()=>new{fixture=true});
+            app.MapPost("/api/v1/auth/session",()=>Results.Ok());
+            app.MapGet("/hubs/f5",()=>Results.Ok());
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await app.StartAsync(timeout.Token);
             try{
                 var origin=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
@@ -170,6 +176,25 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                     var raw=await response.Content.ReadAsStringAsync(timeout.Token);
                     return raw.Length==0?default:JsonSerializer.Deserialize<JsonElement>(raw);
                 }
+                async Task Expect(string path,HttpMethod method,int code){
+                    using var request=new HttpRequestMessage(method,path);
+                    request.Headers.TryAddWithoutValidation("Authorization","Bearer "+new string('A',64));
+                    using var response=await http.SendAsync(request,timeout.Token);
+                    if((int)response.StatusCode!=code)throw new Exception("Initialization gate "+path+" expected "+code+" got "+(int)response.StatusCode);
+                }
+                // The normal login, emergency key, agents, hub, static files and unknown paths are closed.
+                foreach(var path in new[]{"/api/v1/admin/agents","/api/v1/agent/a/heartbeat","/api/v1/service/a/heartbeat","/api/v1/bootstrap","/hubs/f5","/react/index.html","/api/openapi.json","/unknown"})
+                    await Expect(path,HttpMethod.Get,503);
+                await Expect("/api/v1/auth/session",HttpMethod.Post,503);
+                await Expect("/api/v1/admin/session",HttpMethod.Post,503);
+                await Expect("/",HttpMethod.Get,302);
+                using(var health=await http.GetAsync("/api/health",timeout.Token)){
+                    var status=await health.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:timeout.Token);
+                    if(status.GetProperty("status").GetString()!="initialization-required")throw new Exception("Setup health state");
+                }
+                var workerRan=false;
+                var worker=gate.AfterReady(_=>{workerRan=true;return Task.CompletedTask;},timeout.Token);
+                if(workerRan||worker.IsCompleted)throw new Exception("Operational worker started before initialization");
                 await Call("state",HttpMethod.Get,401);
                 var code=await controller.IssueLocalCode(timeout.Token);
                 await Call("session",HttpMethod.Post,403,new{code},originOverride:"http://other.example");
@@ -188,7 +213,20 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                    state.GetProperty("pin").ValueKind!=JsonValueKind.String||state.GetRawText().Contains("Fixture-password-123"))
                     throw new Exception("Setup state not restored or leaked password");
                 _=await controller.IssueLocalCode(timeout.Token);await Call("state",HttpMethod.Get,401);
-                Console.WriteLine("PASS: isolated setup REST authorization, local origin, owner, shared PIN and incomplete completion");
+                // Synthetic proof is used ONLY inside this isolated self-test host. No production bypass.
+                var receipt=init.Complete(new ServerInitialization.Evidence("CI",selected.GetProperty("id").GetString()!,123456,123457,
+                    new string('A',64),new string('B',64),"test",true,true,true,true,true,true,true,state.GetProperty("pin").GetString(),true));
+                await worker;
+                if(!workerRan||receipt.Schema!=2)throw new Exception("Operational worker did not resume");
+                await Expect("/api/v1/admin/agents",HttpMethod.Get,200);
+                await Expect("/setup",HttpMethod.Get,404);
+                await Expect("/api/v1/setup/state",HttpMethod.Get,404);
+                await Expect("/api/v1/setup/session",HttpMethod.Post,404);
+                using(var health=await http.GetAsync("/api/health",timeout.Token)){
+                    var status=await health.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:timeout.Token);
+                    if(status.GetProperty("status").GetString()!="ok")throw new Exception("Ready health state");
+                }
+                Console.WriteLine("PASS: setup REST, mandatory gate, worker isolation and one-time transition");
             }finally{await app.StopAsync(CancellationToken.None);}
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }
