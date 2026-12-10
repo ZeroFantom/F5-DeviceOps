@@ -36,6 +36,10 @@ function Test-StandaloneServer([switch]$Restored) {
     $p=$null
     try {
         $env:F5_DATA_DIR=$data
+        if (-not $Restored) {
+            & node (Join-Path $root 'tests/initialized_fixture.mjs') $data 'INSTALLER-LAB'
+            if ($LASTEXITCODE -ne 0) { throw 'Synthetic initialized installer test data failed' }
+        }
         # Exercise the actual on-disk admin.key path, rather than bypassing it with an environment key.
         [Environment]::SetEnvironmentVariable('F5_ADMIN_KEY',$null,'Process')
         $env:F5_VENDOR_CATALOG='false'
