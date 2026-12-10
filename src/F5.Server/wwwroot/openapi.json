@@ -14150,6 +14150,19 @@
                 "type": "null"
               }
             ]
+          },
+          "powerOnHours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 10000000
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -14488,6 +14501,19 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HardwareParts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uptimeSeconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 3155760000
               },
               {
                 "type": "null"
@@ -14956,6 +14982,16 @@
                 "items": {
                   "$ref": "#/components/schemas/EquipmentHistoryEvent"
                 }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EquipmentUsage"
               },
               {
                 "type": "null"
@@ -19794,6 +19830,94 @@
           "pageIndex",
           "pageSize",
           "rows"
+        ]
+      },
+      "EquipmentUsage": {
+        "type": "object",
+        "properties": {
+          "firstAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observedSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cpuMeasuredSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cpuHighSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gpuMeasuredSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gpuHighSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cpuPeakTemperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpuPeakTemperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastUptimeSeconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observations": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "firstAt",
+          "lastAt",
+          "observedSeconds",
+          "cpuMeasuredSeconds",
+          "cpuHighSeconds",
+          "gpuMeasuredSeconds",
+          "gpuHighSeconds",
+          "cpuPeakTemperature",
+          "gpuPeakTemperature",
+          "lastUptimeSeconds",
+          "observations"
         ]
       }
     }
