@@ -13765,6 +13765,92 @@
           }
         ]
       }
+    },
+    "/api/v1/admin/analytics/heatmap": {
+      "get": {
+        "summary": "Тепловая карта наблюдаемой активности по дням недели и часам",
+        "description": "Суммы по зарегистрированным станциям и часовым интервалам, до 30 дней. Без name — все игры. Фиксированное часовое смещение UTC; день недели 0=понедельник. Отсутствующие ячейки не означают нулевую активность.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "game",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30,
+              "default": 7
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": -720,
+              "maximum": 840,
+              "multipleOf": 60,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Тепловая карта",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityHeatmap"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый параметр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -19116,6 +19202,82 @@
           "to",
           "minimumSamples",
           "stations"
+        ]
+      },
+      "ActivityCell": {
+        "type": "object",
+        "properties": {
+          "weekday": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6
+          },
+          "hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "runningSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activeSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observedStarts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observedHours": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "weekday",
+          "hour",
+          "runningSeconds",
+          "activeSeconds",
+          "observedStarts",
+          "observedHours"
+        ]
+      },
+      "ActivityHeatmap": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "utcOffsetMinutes": {
+            "type": "integer",
+            "minimum": -720,
+            "maximum": 840,
+            "multipleOf": 60
+          },
+          "cells": {
+            "type": "array",
+            "maxItems": 168,
+            "items": {
+              "$ref": "#/components/schemas/ActivityCell"
+            }
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "stations",
+          "utcOffsetMinutes",
+          "cells"
         ]
       }
     }

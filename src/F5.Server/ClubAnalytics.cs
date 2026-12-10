@@ -132,6 +132,34 @@ sealed partial class ClubAnalytics {
         }
         rows.Reverse();return rows.ToArray();
     }
+    public sealed record ActivityCell(int Weekday,int Hour,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int ObservedHours);
+    public sealed record ActivityHeatmap(DateTimeOffset From,DateTimeOffset To,int Stations,int UtcOffsetMinutes,ActivityCell[] Cells);
+    internal ActivityHeatmap ReadHeatmap(AgentView[] stations,string? name,bool game,int days,int offset,DateTimeOffset now){
+        days=Math.Clamp(days,1,30);offset=Math.Clamp(offset,-720,840);
+        // Use complete UTC-hour buckets, shifted by a whole-hour display offset.
+        // An absent bucket is not evidence that the game or station was idle.
+        var end=Hour(now);var from=end-days*24+1;
+        var ids=stations.Select(a=>a.Id).Distinct(StringComparer.Ordinal).ToArray();
+        var key=name==null?null:game?"game:"+name:"app:"+name.ToLowerInvariant();
+        var rows=new List<(long Bucket,long Running,long Active,long Starts)>();
+        if(ids.Length>0&&(key==null||Detailed(key))){
+            using var c=db.Open();
+            using var cmd=Database.Command(c,null,"""
+                SELECT hour,SUM(running),SUM(active),SUM(starts) FROM analytics_hourly
+                WHERE hour BETWEEN $from AND $end AND id IN (SELECT value FROM json_each($ids))
+                    AND (($app IS NULL AND app LIKE 'game:%') OR app=$app)
+                GROUP BY hour ORDER BY hour
+                """,("$from",from),("$end",end),("$ids",Database.Json(ids)),("$app",key));
+            using var r=cmd.ExecuteReader();
+            while(r.Read())rows.Add((r.GetInt64(0),r.GetInt64(1),r.GetInt64(2),r.GetInt64(3)));
+        }
+        var cells=rows.GroupBy(x=>{
+            var local=DateTimeOffset.FromUnixTimeSeconds(x.Bucket*3600).ToOffset(TimeSpan.FromMinutes(offset));
+            return (Weekday:((int)local.DayOfWeek+6)%7,Hour:local.Hour);
+        }).Select(g=>new ActivityCell(g.Key.Weekday,g.Key.Hour,g.Sum(x=>x.Running),g.Sum(x=>x.Active),g.Sum(x=>x.Starts),g.Count()))
+            .OrderBy(x=>x.Weekday).ThenBy(x=>x.Hour).ToArray();
+        return new(DateTimeOffset.FromUnixTimeSeconds(from*3600),now,ids.Length,offset,cells);
+    }
     public sealed record PerformanceStation(string Id,string Name,long Samples,double? Fps,double? Low1Fps,double? Low01Fps,double? MeanFrameMs,double? MeanP99Ms,long RecentSamples,long BaselineSamples,double? RecentFps,double? BaselineFps,double? RecentLow1,double? BaselineLow1,double? FpsChangePercent,double? Low1ChangePercent,string Status);
     public sealed record PerformanceComparison(DateTimeOffset From,DateTimeOffset RecentFrom,DateTimeOffset To,int MinimumSamples,PerformanceStation[] Stations);
     internal PerformanceComparison ComparePerformance(AgentView[] stations,string name,int hours,DateTimeOffset now){
@@ -329,6 +357,13 @@ sealed partial class ClubAnalytics {
             var framePoints=a.ReadFrames([station],"Counter-Strike 2",24,frameAt.AddMinutes(1));
             if(framePoints.Length!=1||framePoints[0].Fps!=100||framePoints[0].Low01Fps!=10||
                 a.ReadFrames([],"Counter-Strike 2",24,frameAt.AddMinutes(1)).Length!=0)throw new Exception("Frame capture deduplication and filter");
+            var heatNow=frameAt.AddMinutes(1);
+            var heat=a.ReadHeatmap([station],"steam",false,7,180,heatNow);
+            if(heat.Cells.Length!=2||heat.Cells.Sum(x=>x.ActiveSeconds)!=10||heat.Cells.Sum(x=>x.ObservedStarts)!=1||
+                heat.Cells.Any(x=>x.Weekday!=3||x.ObservedHours!=1)||!heat.Cells.Any(x=>x.Hour==15)||!heat.Cells.Any(x=>x.Hour==16)||
+                a.ReadHeatmap([],"steam",false,7,180,heatNow).Cells.Length!=0||
+                a.ReadHeatmap([station],null,true,7,180,heatNow).Cells.Sum(x=>x.ActiveSeconds)!=10)
+                throw new Exception("Heatmap hour offset, game filter or station scope");
             var comparisonNow=frameAt.AddHours(24);var compareId=Guid.NewGuid().ToString("N");var emptyId=Guid.NewGuid().ToString("N");
             var comparePc=new AgentView(compareId,"COMPARE","LAB",null,null,[],false);
             var emptyPc=new AgentView(emptyId,"EMPTY","LAB",null,null,[],false);
