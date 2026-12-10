@@ -3,7 +3,7 @@ using F5.Shared;
 sealed class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
-    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground);
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null);
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
@@ -12,7 +12,8 @@ sealed class ClubAnalytics {
     public sealed record HourlyUsage(DateTimeOffset At,long RunningSeconds,long ActiveSeconds,long ObservedStarts,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples,GpuUsage? Graphics=null);
     public sealed record DailyUsage(DateTimeOffset At,string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts);
     public sealed record ResourceUsage(DateTimeOffset At,string Name,bool Game,bool Launcher,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples,GpuUsage? Graphics=null);
-    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations,DailyUsage[] Daily,ResourceUsage[] Resources);
+    public sealed record MapUsage(string Map,string Mode,long LoadedSeconds,long LiveSeconds,long ObservedEntries,int Stations);
+    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations,DailyUsage[] Daily,ResourceUsage[] Resources,MapUsage[] Cs2Maps);
     internal ClubAnalytics(Database database){
         db=database;using var c=db.Open();using var t=c.BeginTransaction();
         Database.Execute(c,t,"""
@@ -21,6 +22,7 @@ sealed class ClubAnalytics {
         CREATE INDEX IF NOT EXISTS ix_analytics_hourly_app ON analytics_hourly(app,hour);
         CREATE TABLE IF NOT EXISTS analytics_graphics(kind INTEGER NOT NULL,bucket INTEGER NOT NULL,app TEXT NOT NULL,id TEXT NOT NULL,gpu_sum REAL NOT NULL,gpu_peak REAL NOT NULL,gpu_count INTEGER NOT NULL,ded_sum REAL NOT NULL,ded_peak INTEGER NOT NULL,ded_count INTEGER NOT NULL,shared_sum REAL NOT NULL,shared_peak INTEGER NOT NULL,shared_count INTEGER NOT NULL,PRIMARY KEY(kind,bucket,app,id)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_analytics_graphics_app ON analytics_graphics(kind,app,bucket);
+        CREATE TABLE IF NOT EXISTS analytics_cs2_maps(day INTEGER NOT NULL,id TEXT NOT NULL,map TEXT NOT NULL,mode TEXT NOT NULL,loaded INTEGER NOT NULL,live INTEGER NOT NULL,entries INTEGER NOT NULL,PRIMARY KEY(day,id,map,mode)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_usage_state(id TEXT PRIMARY KEY NOT NULL,payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS analytics_resources(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,cpu_sum REAL NOT NULL,cpu_peak REAL NOT NULL,cpu_count INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_peak INTEGER NOT NULL,ram_count INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_traffic(day INTEGER NOT NULL,id TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,peak_rx REAL NOT NULL,peak_tx REAL NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(day,id)) WITHOUT ROWID;
@@ -79,8 +81,21 @@ sealed class ClubAnalytics {
                 WriteHour(c,t,Hour(now),id,group.Key,0,0,0,cpu,ram);
             }
         }
-        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground))));t.Commit();
+        var map=names.Contains("game:Counter-Strike 2",StringComparer.Ordinal)&&UsageCatalog.ValidCs2Map(sample.Cs2Map)?sample.Cs2Map:null;
+        if(map!=null){
+            var same=continuous&&old!.Cs2Map is {} prior&&prior.Map==map.Map&&prior.Mode==map.Mode;
+            var loaded=same?seconds:0;var live=same&&old!.Cs2Map!.Phase=="live"&&map.Phase=="live"?seconds:0;
+            var day=Day(now);var previousDay=old==null?day:Day(old.At);
+            var first=loaded>0&&previousDay<day?Math.Clamp(day*86400-old!.At.ToUnixTimeSeconds(),0,loaded):0;
+            if(first>0)WriteMap(c,t,previousDay,id,map,first,live>0?first:0,0);
+            if(loaded-first>0||!same)WriteMap(c,t,day,id,map,loaded-first,live>0?live-first:0,same?0:1);
+        }
+        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map))));t.Commit();
     }
+    static void WriteMap(SqliteConnection c,SqliteTransaction t,long day,string id,Cs2MapSample map,long loaded,long live,long entries)=>Database.Execute(c,t,"""
+        INSERT INTO analytics_cs2_maps(day,id,map,mode,loaded,live,entries) VALUES($day,$id,$map,$mode,$l,$v,$e)
+        ON CONFLICT(day,id,map,mode) DO UPDATE SET loaded=loaded+excluded.loaded,live=live+excluded.live,entries=entries+excluded.entries
+        """,("$day",day),("$id",id),("$map",map.Map),("$mode",map.Mode),("$l",loaded),("$v",live),("$e",entries));
     static void WriteUsage(SqliteConnection c,SqliteTransaction t,long day,string id,string n,long running,long active,long start)=>Database.Execute(c,t,"""
             INSERT INTO analytics_usage(day,id,app,running,active,starts) VALUES($day,$id,$app,$r,$a,$s)
             ON CONFLICT(day,id,app) DO UPDATE SET running=running+excluded.running,active=active+excluded.active,starts=starts+excluded.starts
@@ -169,20 +184,27 @@ sealed class ClubAnalytics {
                 cpuCount>0?g.Sum(x=>x.Cpu)/cpuCount:null,cpuCount>0?g.Max(x=>x.CpuPeak):null,
                 ramCount>0?g.Sum(x=>x.Ram)/ramCount:null,ramCount>0?g.Max(x=>x.RamPeak):null,cpuCount,ramCount,graphics.GetValueOrDefault(g.Key));
         }).OrderBy(x=>x.At).ThenBy(x=>x.Name).ToArray();
-        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations,daily,resources);
+        var mapRows=new List<(string Id,string Map,string Mode,long Loaded,long Live,long Entries)>();
+        using(var cmd=Database.Command(c,null,"SELECT id,map,mode,SUM(loaded),SUM(live),SUM(entries) FROM analytics_cs2_maps WHERE day BETWEEN $from AND $to GROUP BY id,map,mode",("$from",Day(from)),("$to",Day(now))))using(var r=cmd.ExecuteReader())while(r.Read())
+            if(ids.ContainsKey(r.GetString(0)))mapRows.Add((r.GetString(0),r.GetString(1),r.GetString(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5)));
+        var maps=mapRows.GroupBy(x=>(x.Map,x.Mode)).Select(g=>new MapUsage(g.Key.Map,g.Key.Mode,g.Sum(x=>x.Loaded),g.Sum(x=>x.Live),g.Sum(x=>x.Entries),g.Select(x=>x.Id).Distinct().Count()))
+            .OrderByDescending(x=>x.LiveSeconds).ThenByDescending(x=>x.LoadedSeconds).ThenBy(x=>x.Map,StringComparer.Ordinal).ThenBy(x=>x.Mode,StringComparer.Ordinal).Take(500).ToArray();
+        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations,daily,resources,maps);
     }
     internal static void SelfTest(){
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
             var db=new Database(dir);var a=new ClubAnalytics(db);var now=new DateTimeOffset(2026,1,1,12,0,0,TimeSpan.Zero);var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
             var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
-            a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false),now);
-            a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false,[new("cs2",25,1024L*1024*1024,72,2048L*1024*1024,512L*1024*1024)]),now.AddSeconds(10));
+            a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false,Cs2Map:new("de_mirage","competitive","live")),now);
+            a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false,[new("cs2",25,1024L*1024*1024,72,2048L*1024*1024,512L*1024*1024)],new("de_mirage","competitive","live")),now.AddSeconds(10));
             a.Observe(id,new(run,2,["cs2"],"cs2",false),now.AddSeconds(11));
             a.Observe(id,new(run,3,["cs2"],null,true),now.AddSeconds(20));
             a.Observe(id,new(run,4,["cs2"],"cs2",false),now.AddMinutes(2));
             a.Network(id,new([],8,4,[],"unavailable",DownloadBytes:10000000,UploadBytes:5000000,IntervalSeconds:10),new(now,8,4));
             a=new ClubAnalytics(new Database(dir));var result=a.Read([station],7,now.AddMinutes(3));var g=result.Games.Single();
             if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.GameStations.Single().ActiveSeconds!=10||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
+            var map=result.Cs2Maps.Single();
+            if(map.Map!="de_mirage"||map.LoadedSeconds!=10||map.LiveSeconds!=10||map.ObservedEntries!=1||map.Stations!=1)throw new Exception("CS2 map interval analytics");
             var resource=result.Resources.Single();
             if(resource.Graphics?.AverageGpuPercent!=72||resource.Graphics.PeakDedicatedBytes!=2048L*1024*1024||resource.Graphics.SharedSamples!=1||a.ReadHourly([station],"Counter-Strike 2",true,24,now.AddMinutes(3)).Single().Graphics?.PeakGpuPercent!=72)throw new Exception("GPU analytics persistence");
             if(resource.AverageCpuPercent!=25||resource.PeakRamBytes!=1024L*1024*1024||resource.CpuSamples!=1||

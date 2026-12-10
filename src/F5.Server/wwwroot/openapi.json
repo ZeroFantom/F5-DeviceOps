@@ -15587,6 +15587,13 @@
             "items": {
               "$ref": "#/components/schemas/ResourceUsage"
             }
+          },
+          "cs2Maps": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/MapUsage"
+            }
           }
         },
         "required": [
@@ -15600,7 +15607,8 @@
           "stations",
           "gameStations",
           "daily",
-          "resources"
+          "resources",
+          "cs2Maps"
         ]
       },
       "WorkerState": {
@@ -16511,6 +16519,16 @@
                 "items": {
                   "$ref": "#/components/schemas/UsageResource"
                 }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cs2Map": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cs2MapSample"
               },
               {
                 "type": "null"
@@ -18241,6 +18259,81 @@
           "gpuSamples",
           "dedicatedSamples",
           "sharedSamples"
+        ]
+      },
+      "Cs2MapSample": {
+        "type": "object",
+        "properties": {
+          "map": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "mode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "warmup",
+              "live",
+              "intermission",
+              "gameover"
+            ]
+          }
+        },
+        "required": [
+          "map",
+          "mode",
+          "phase"
+        ]
+      },
+      "MapUsage": {
+        "type": "object",
+        "properties": {
+          "map": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "mode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "loadedSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "liveSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "observedEntries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stations": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "map",
+          "mode",
+          "loadedSeconds",
+          "liveSeconds",
+          "observedEntries",
+          "stations"
         ]
       }
     }

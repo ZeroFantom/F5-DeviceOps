@@ -1,6 +1,7 @@
 namespace F5.Shared;
 public sealed record UsageResource(string Name,double? CpuPercent,long? RamBytes,double? GpuPercent=null,long? DedicatedGpuBytes=null,long? SharedGpuBytes=null);
-public sealed record UsageSample(string RunId,long Sequence,string[] Running,string? Foreground,bool Idle,UsageResource[]? Resources=null);
+public sealed record Cs2MapSample(string Map,string Mode,string Phase);
+public sealed record UsageSample(string RunId,long Sequence,string[] Running,string? Foreground,bool Idle,UsageResource[]? Resources=null,Cs2MapSample? Cs2Map=null);
 public static class UsageCatalog {
     static readonly Dictionary<string,string> Games=new(StringComparer.OrdinalIgnoreCase){
         ["cs2"]="Counter-Strike 2",["csgo"]="Counter-Strike",["dota2"]="Dota 2",["valorant-win64-shipping"]="VALORANT",["r5apex"]="Apex Legends",["r5apex_dx12"]="Apex Legends",["tslgame"]="PUBG: BATTLEGROUNDS",["fortniteclient-win64-shipping"]="Fortnite",["gta5"]="GTA V",["gta5_enhanced"]="GTA V",["fivem"]="FiveM",["league of legends"]="League of Legends",["overwatch"]="Overwatch 2",["rocketleague"]="Rocket League",["rainbowsix"]="Rainbow Six Siege",["rainbowsix_vulkan"]="Rainbow Six Siege",["robloxplayerbeta"]="Roblox",["minecraft.windows"]="Minecraft",["phasmophobia"]="Phasmophobia",["rustclient"]="Rust",["eldenring"]="Elden Ring",["deadbydaylight-win64-shipping"]="Dead by Daylight",["cod"]="Call of Duty",["warframe.x64"]="Warframe",["helldivers2"]="Helldivers 2",["marvel-win64-shipping"]="Marvel Rivals"
@@ -19,6 +20,8 @@ public static class UsageCatalog {
             (x.GpuPercent==null||double.IsFinite(x.GpuPercent.Value)&&x.GpuPercent.Value>=0&&x.GpuPercent.Value<=100))&&
         s.Resources.Select(x=>x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Resources.Length;
     static bool ValidBytes(long? value)=>value==null||value.Value>=0&&value.Value<=16L*1024*1024*1024*1024;
+    static bool MapKey(string? value)=>value is {Length:>0 and <=64}&&value.All(c=>c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_' or '-');
+    public static bool ValidCs2Map(Cs2MapSample? map)=>map!=null&&MapKey(map.Map)&&MapKey(map.Mode)&&map.Phase is "warmup" or "live" or "intermission" or "gameover";
     public static bool ValidName(string? n)=>n is {Length:>0 and <=80}&&n==n.Trim()&&!n.Any(c=>char.IsControl(c)||c is '/' or '\\' or ':');
     public static string? Game(string name)=>Games.GetValueOrDefault(name);
     public static bool Include(string name)=>ValidName(name)&&!NetworkRouting.IsTool(name)&&!name.StartsWith("F5.",StringComparison.OrdinalIgnoreCase)&&!new[]{"explorer","dwm","winlogon","logonui","lockapp","shellexperiencehost","startmenuexperiencehost","searchhost","textinputhost","taskmgr","applicationframehost","systemsettings","system","idle","sihost","taskhostw","steamwebhelper","msedgewebview2"}.Contains(name,StringComparer.OrdinalIgnoreCase);
