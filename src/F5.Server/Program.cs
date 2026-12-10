@@ -399,7 +399,7 @@ new GuestGraphLibrary(dataDir).Map(admin,agent,store,guestSupport,Bearer);
 new GuestScenarioDraftStore(dataDir).Map(admin);
 new GuestGraphDraftStore(dataDir).Map(admin);
 new GuestFeedback(database).Map(admin,agent,store,guestSupport,stationGroups,Bearer);
-guestTickets.Map(admin,agent,store,guestSupport,Bearer);
+guestTickets.Map(admin,agent,store,guestSupport,Bearer,accounts,hardware);
 agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim req)=>{
     if(req.Profile!="enhanced")return Results.BadRequest();
     IResult result=Results.Conflict();
