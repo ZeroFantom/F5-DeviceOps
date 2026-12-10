@@ -98,7 +98,14 @@ sealed class GuestAccounts(Database db){
         if(path==null)return false;
         var parts=path.Split('/',StringSplitOptions.RemoveEmptyEntries);
         if(parts.Length<5||!parts[0].Equals("api",StringComparison.OrdinalIgnoreCase)||!parts[1].Equals("v1",StringComparison.OrdinalIgnoreCase)||!parts[2].Equals("agent",StringComparison.OrdinalIgnoreCase))return false;
-        return parts[4].ToLowerInvariant() is "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library";
+        return parts[4].ToLowerInvariant() is "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library" or "guest-friends";
+    }
+    internal GuestAccountView? FindNick(string? nick){
+        var normalized=NickKey(nick);if(normalized==null)return null;
+        lock(gate){using var c=db.Open();var account=Find(c,null,Key(normalized));return account==null?null:new(account.Id,account.Nick);}
+    }
+    internal Dictionary<string,GuestAccountView> ActiveProfiles(){
+        lock(gate){Prune(DateTimeOffset.UtcNow);return active.ToDictionary(x=>x.Key,x=>x.Value.Profile,StringComparer.Ordinal);}
     }
     internal string Display(string station,string name){var p=Current(station);return p==null?name:p.Nick+" · "+name;}
     AdminProfileView[] List(Func<string,(string Name,bool Online)> station){

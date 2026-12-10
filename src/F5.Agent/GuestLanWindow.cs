@@ -37,7 +37,11 @@ internal sealed class GuestLanWindow : Window {
     string? joinedGame;
     readonly TextBlock connection=Label("Подключаемся к клубу…"),counts=Label("Комнаты · —"),ownRoom=Label("Нет опубликованной комнаты"),selectedCount=Label("Выбрано: 0");
     readonly DispatcherTimer refreshTimer=new(){Interval=TimeSpan.FromSeconds(4)};
-    readonly TextBox peerSearch=new(){Watermark="Найти компьютер",MaxLength=80};
+    readonly TextBox peerSearch=new(){Watermark="Найти по нику или ПК",MaxLength=80};
+    readonly TextBox friendNick=new(){Watermark="Точный ник друга",MaxLength=24};
+    readonly StackPanel friendCards=new(){Spacing=8};
+    readonly TextBlock friendStatus=Label("Заявки и друзья привязаны к вашему профилю.");
+    GuestFriendView[] friendRows=[];
     string? selfId;bool closed;string? pendingInvitation;bool pendingAutoJoin;GuestLanHostPlan? preparation;string? seenPreparation;
     TabControl tabs=null!;
     Button inviteButton=null!,chatSendButton=null!;
@@ -114,17 +118,18 @@ internal sealed class GuestLanWindow : Window {
         inviteButton=Button("Пригласить друзей",Invite);inviteButton.IsEnabled=false;
         peerSearch.TextChanged+=(_,_)=>RenderPeers();
         extendDuration.SelectedIndex=2;
-        var friends=new StackPanel{Spacing=12,Children={Label("Моя комната",20),ownRoom,Label("Участники и приглашения",18),outgoingPanel,Label("Продлить на (мин)"),extendDuration,Button("Сервер работает · продлить",Extend),Button("Закрыть мою комнату",CloseRoom),Label("Кого пригласить?",20),Label("Отметьте компьютеры друзей. Можно выбрать до 20."),peerSearch,new ScrollViewer{Content=peerList,MaxHeight=280},selectedCount,inviteButton}};
+        var friends=new StackPanel{Spacing=12,Children={Label("Моя комната",20),ownRoom,Label("Участники и приглашения",18),outgoingPanel,Label("Продлить на (мин)"),extendDuration,Button("Сервер работает · продлить",Extend),Button("Закрыть мою комнату",CloseRoom),Label("Кого пригласить?",20),Label("Отметьте гостей по нику или ПК. Можно выбрать до 20."),peerSearch,new ScrollViewer{Content=peerList,MaxHeight=280},selectedCount,inviteButton}};
         tabs.Items.Add(new TabItem{Header="Комнаты",Content=Card(left)});
         tabs.Items.Add(new TabItem{Header="Создать",Content=Card(right)});
-        tabs.Items.Add(new TabItem{Header="Моя комната и друзья",Content=Card(friends)});
+        tabs.Items.Add(new TabItem{Header="Моя комната",Content=Card(friends)});
         chatScroll.Content=chatFeed;chatSendButton=Button("Отправить",SendChat);chatSendButton.IsEnabled=false;
         chatPicker.SelectionChanged+=(_,_)=>{if(switchingChat)return;ClearChat();RefreshPeerSelection();if(!busy)_=RefreshLive();};
         chatInput.TextChanged+=(_,_)=>RefreshPeerSelection();
         var composer=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=8};
         composer.Children.Add(chatInput);Grid.SetColumn(chatSendButton,1);composer.Children.Add(chatSendButton);
         tabs.Items.Add(new TabItem{Header="Чат",Content=Card(new StackPanel{Spacing=12,Children={Label("Чат комнаты",22),chatHint,chatPicker,chatScroll,composer,Label("Сообщения доступны только участникам и исчезают при закрытии комнаты.",12)}})});
-        tabs.SelectionChanged+=(_,_)=>{if(tabs.SelectedIndex==3&&!busy)_=RefreshLive();};
+        tabs.Items.Add(new TabItem{Header="Друзья",Content=Card(new StackPanel{Spacing=12,Children={Label("Мои друзья",24),Label("Ник остаётся с гостем при переходе на другой компьютер."),friendNick,Button("Добавить в друзья",RequestFriend),friendStatus,new ScrollViewer{Content=friendCards,MaxHeight=410}}})});
+        tabs.SelectionChanged+=(_,_)=>{if((tabs.SelectedIndex==3||tabs.SelectedIndex==4)&&!busy)_=RefreshLive();};
         root.Children.Add(tabs);root.Children.Add(status);
         Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         Closed+=(_,_)=>{closed=true;refreshTimer.Stop();password.Text="";joinPassword.Text="";presetText.Text="";guide.Text="";hostGuide.Text="";receivedJoin=null;copyValue=null;attendanceReceipt=null;chatInput.Text="";ClearChat();};
@@ -234,12 +239,45 @@ internal sealed class GuestLanWindow : Window {
         RefreshPeerSelection();
     }
     internal void SelectInvitation(string id,bool launchOnAccept=false){pendingInvitation=id;pendingAutoJoin=launchOnAccept;if(!busy)_=RefreshLive();}
+    async Task RequestFriend(){
+        var nick=(friendNick.Text??"").Trim();if(nick.Length<2){friendStatus.Text="Введите ник друга.";return;}
+        using var result=await send(HttpMethod.Post,"guest-friends/request",new GuestFriendRequest(nick));
+        if(!result.IsSuccessStatusCode){friendStatus.Text=(int)result.StatusCode switch{409=>"Заявка уже существует.",429=>"Достигнут лимит заявок.",_=>"Ник не найден или недоступен."};return;}
+        friendNick.Text="";friendStatus.Text="Заявка отправлена.";await RefreshFriends();
+    }
+    async Task FriendAction(GuestFriendView row,string action){
+        using var result=await send(HttpMethod.Post,"guest-friends/decision",new GuestFriendDecision(row.ProfileId,action));
+        if(!result.IsSuccessStatusCode){friendStatus.Text="Заявка изменилась. Обновите список.";await RefreshFriends();return;}
+        friendStatus.Text=action=="accept"?"Друг добавлен.":"Список обновлён.";await RefreshFriends();
+    }
+    async Task InviteFriend(GuestFriendView row){
+        using var result=await send(HttpMethod.Post,"game-rooms/invite-friend",new GuestFriendInvite(row.ProfileId,true));
+        friendStatus.Text=result.IsSuccessStatusCode?"Приглашение отправлено или уже ожидает ответа.":"Нужна открытая комната и друг в сети.";
+        await RefreshFriends();
+    }
+    async Task RefreshFriends(){
+        try{
+            using var response=await send(HttpMethod.Get,"guest-friends",null);response.EnsureSuccessStatusCode();
+            var rows=await response.Content.ReadFromJsonAsync<GuestFriendView[]>()??[];
+            if(closed)return;
+            friendRows=rows;friendCards.Children.Clear();
+            if(rows.Length==0)friendCards.Children.Add(Label("Пока нет друзей. Добавьте по нику."));
+            foreach(var row in rows){
+                var buttons=new WrapPanel();
+                if(row.State=="incoming"){buttons.Children.Add(Button("Принять",()=>FriendAction(row,"accept")));buttons.Children.Add(Button("Отклонить",()=>FriendAction(row,"decline")));}
+                else if(row.State=="outgoing")buttons.Children.Add(Button("Отменить заявку",()=>FriendAction(row,"remove")));
+                else{if(row.Online)buttons.Children.Add(Button("Пригласить в комнату",()=>InviteFriend(row)));buttons.Children.Add(Button("Удалить из друзей",()=>FriendAction(row,"remove")));}
+                var detail=row.State=="incoming"?"Входящая заявка":row.State=="outgoing"?"Ожидает принятия":row.Online?"В сети · "+row.Station:"Не в сети клуба";
+                friendCards.Children.Add(Card(new StackPanel{Spacing=6,Children={Label(row.Nick,18),Label(detail,13),buttons}}));
+            }
+        }catch{friendRows=[];friendCards.Children.Clear();friendCards.Children.Add(Label("Список друзей недоступен. Повторяем подключение."));}
+    }
     async Task RefreshLive(){
         if(busy||closed)return;
         guestIdentity.Text=accountLabel?.Invoke()??"Гость";
         if(!allowed()){lobbyFresh=false;ClearChat();connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
         busy=true;
-        try{await Refresh();}
+        try{await Refresh();if(tabs.SelectedIndex==4)await RefreshFriends();}
         catch{if(!closed){lobbyFresh=false;ClearChat();connection.Text="Нет свежих данных · повторяем подключение";connection.Foreground=Brush.Parse("#E5BA87");if(inviteButton!=null)inviteButton.IsEnabled=false;}}
         finally{busy=false;RefreshPeerSelection();}
         if(!closed&&allowed()&&lobbyFresh&&pendingInvitation is {} id){

@@ -2,7 +2,7 @@ using F5.Shared;
 using System.Net;
 using System.Security.Cryptography;
 
-sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary library,GuestAccounts accounts){
+sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary library,GuestAccounts accounts,GuestFriends friends){
     sealed record Room(string Host,string Club,string Game,string Address,int Port,DateTimeOffset Expires,string Name,GuestGamePreset Preset,byte[]? Salt,byte[]? Hash,string Instance="",GuestLanTeamAssignment[]? Teams=null);
     sealed record Invitation(string Id,string Host,string Target,DateTimeOffset Expires);
     sealed record Preparation(GuestLanHostPlan Plan,string State,int Invited=0,string LaunchState="manual");
@@ -109,10 +109,22 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
                 var id=Guid.NewGuid().ToString("N");invites[id]=new(id,room.Host,target,now.AddMinutes(2));}
             return Results.NoContent();}
     }
+    IResult InviteFriend(string host,GuestFriendInvite req){
+        if(!req.Confirmed||!Guid.TryParseExact(req.ProfileId,"N",out _)||accounts.Current(host) is not {} me||!friends.AreFriends(me.Id,req.ProfileId))return Results.BadRequest();
+        var club=store.ClubOf(host);if(club==null)return Results.NotFound();
+        lock(gate){
+            Prune(DateTimeOffset.UtcNow);
+            var target=accounts.ActiveProfiles().FirstOrDefault(x=>x.Value.Id==req.ProfileId).Key;
+            if(target==null||!Ready(target,club))return Results.NotFound(new{error="Друг сейчас не в сети клуба."});
+            // Resolve at dispatch, rather than caching the last PC in the client.
+            if(accounts.Current(target)?.Id!=req.ProfileId)return Results.Conflict();
+            return Invite(new(host,[target],true),club);
+        }
+    }
     IResult InviteNames(string host,GuestLanNames req){
         if(req.Names==null||req.Names.Length is <1 or >20||req.Names.Any(n=>string.IsNullOrWhiteSpace(n)||n.Length>80))return Results.BadRequest();
         var club=store.ClubOf(host);if(club==null)return Results.NotFound();var pcs=store.Views().Where(x=>Eq(x.Club,club)).ToArray();var ids=new List<string>();
-        foreach(var name in req.Names){var matches=pcs.Where(x=>Eq(x.Name,name)).ToArray();if(matches.Length!=1)return Results.BadRequest(new{error="Имя ПК не найдено или неоднозначно."});ids.Add(matches[0].Id);}
+        foreach(var name in req.Names){var matches=pcs.Where(x=>Ready(x.Id,club)&&(Eq(x.Name,name)||Eq(accounts.Current(x.Id)?.Nick??"",name))).ToArray();if(matches.Length!=1)return Results.BadRequest(new{error="Ник или имя ПК не найдено либо неоднозначно."});ids.Add(matches[0].Id);}
         return Invite(new(host,ids.ToArray(),req.Confirmed),club);
     }
     GuestLanInvitation[] Pending(string target){
@@ -276,6 +288,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         admin.MapPost("/game-rooms/invite",(HttpContext c,GuestLanInviteRequest req)=>AdminSessions.SameOrigin(c)?Invite(req):Results.Unauthorized());
         agent.MapGet("/game-rooms",(HttpContext c,string id)=>!Auth(c,id)||store.ClubOf(id) is not {} club?Results.Unauthorized():Results.Ok(List(club)));
         agent.MapGet("/game-rooms/lobby",(HttpContext c,string id)=>!Auth(c,id)||store.ClubOf(id) is not {} club?Results.Unauthorized():Results.Ok(Lobby(id,club)));
+        agent.MapPost("/game-rooms/invite-friend",(HttpContext c,string id,GuestFriendInvite req)=>!Auth(c,id)?Results.Unauthorized():InviteFriend(id,req));
         agent.MapPost("/game-rooms/invite-peers",(HttpContext c,string id,GuestLanPeerInvite req)=>!Auth(c,id)?Results.Unauthorized():InvitePeers(id,req));
         agent.MapGet("/game-rooms/chat/{hostId}",(HttpContext c,string id,string hostId)=>!Auth(c,id)?Results.Unauthorized():ReadChat(id,hostId));
         agent.MapPost("/game-rooms/chat/{hostId}",(HttpContext c,string id,string hostId,GuestLanChatSend req)=>!Auth(c,id)?Results.Unauthorized():SendChat(id,hostId,req));
