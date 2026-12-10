@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/agents':[station],
                 'admin/station-groups':{'revision':0,'groups':[]},
                 'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
+                'admin/diagnostics/maintenance':{'evaluatedAt':now,'stations':1,'urgent':1,'attention':0,'insufficient':0,'noSignals':0,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'urgent','agentOnline':True,'serviceOnline':True,'measuredAt':now,'score':39,'coverage':67,'errors':1,'warnings':0,'infos':0,'issues':[{'code':'health-disk','category':'hardware','severity':'error','evidence':'Fixture disk failure','action':'Check disk','observedAt':now}]}]},
                 'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
                 'admin/guest-support/'+pcid:{'enabled':False,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},

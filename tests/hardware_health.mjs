@@ -60,6 +60,12 @@ try{
  checkResponse('get','/api/v1/admin/hardware/catalog',equipmentCatalog);assert(equipmentCatalog.rows.some(r=>r.distribution.some(x=>x.id===pc.id)));
  await call('admin/hardware/catalog','GET',pc.token,undefined,401);
  await call('admin/hardware/catalog?category=bad','GET',key,undefined,400);
+ const maintenance=await call('admin/diagnostics/maintenance?query='+encodeURIComponent('HEALTH-MOCK'));
+ checkResponse('get','/api/v1/admin/diagnostics/maintenance',maintenance);
+ assert.equal(maintenance.stations,maintenance.urgent+maintenance.attention+maintenance.insufficient+maintenance.noSignals);
+ const maintenancePc=maintenance.rows.find(x=>x.id===pc.id);assert(maintenancePc);assert.equal(maintenancePc.status,'insufficient');assert(maintenancePc.issues.some(x=>x.code==='maintenance-cpu-heat-coverage'));
+ await call('admin/diagnostics/maintenance','GET',pc.token,undefined,401);
+ await call('admin/diagnostics/maintenance?status=bad','GET',key,undefined,400);
  d=await call(path);assert.equal(d.componentBaseline.state,'match');assert.equal(d.componentBaseline.categories.length,5);assert.equal((await fleetEquipment()).state,'match');assert.equal((await fleetEquipment()).categories.length,6);assert.equal(d.health.score,100);assert.equal(d.equipmentHistory.at(-1).scope,'components');assert.equal(d.equipmentHistory.at(-1).kind,'baseline-set');
  await call(path,'GET',pc.token,undefined,401);
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});

@@ -15,6 +15,10 @@ internal static class DiagnosticEndpoints
             if (StationDiagnostics.FilterError(stationId, component, severity) is {} error) return Results.BadRequest(new { error });
             return Results.Ok(stationDiagnostics.Read(stationId, component, severity, limit ?? 100));
         });
+        admin.MapGet("/diagnostics/maintenance",(string? status,string? query,int? page,int? size)=>{
+            if(!FleetMaintenance.Valid(status,query)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();
+            return Results.Ok(hardware.ReadFleetMaintenance(store.Views(),status,query,page??0,size??25,DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/diagnostics/recommendations/{id}",(string id)=>{
             if(!Guid.TryParseExact(id,"N",out _))return Results.BadRequest(new {error="Неверный ID станции."});
             if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} pc)return Results.NotFound();

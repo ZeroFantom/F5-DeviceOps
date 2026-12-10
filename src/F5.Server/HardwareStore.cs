@@ -144,6 +144,31 @@ sealed class HardwareStore(Database database) {
         if(S("match","match").State!="match"||S("match","not-configured").State!="partial"||S("not-configured","not-configured").State!="not-configured"||S("unknown","match").State!="unknown"||S("changed","unknown","not-configured").State!="changed")throw new Exception("Equipment fleet state failed");
         Console.WriteLine("PASS: equipment summary distinguishes changes, partial baseline and unknown");
     }
+    internal FleetMaintenance.Page ReadFleetMaintenance(AgentView[] stations,string? status,string? query,int page,int size,DateTimeOffset now){
+        var rows=new List<FleetMaintenance.Row>();
+        using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
+        foreach(var chunk in stations.Chunk(100)){
+            var ids=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
+            var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);
+            using(var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",ids.Select(x=>x.Name))+")",ids))
+            using(var r=cmd.ExecuteReader())while(r.Read())latest[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+            var keys=chunk.SelectMany(a=>new[]{BaselineKey(a.Id),ComponentKey(a.Id),PeripheralConfirmation.Key(a.Id),MaintenanceTrends.Key(a.Id)}).Select((k,i)=>(Name:"$key"+i,Value:(object?)k)).ToArray();
+            var values=new Dictionary<string,string>(StringComparer.Ordinal);
+            using(var cmd=Database.Command(c,t,"SELECT id,payload FROM settings WHERE id IN ("+string.Join(",",keys.Select(x=>x.Name))+")",keys))
+            using(var r=cmd.ExecuteReader())while(r.Read())values[r.GetString(0)]=r.GetString(1);
+            T? Get<T>(string key) where T:class=>values.TryGetValue(key,out var json)?Database.Decode<T>(json):null;
+            foreach(var a in chunk){
+                var reading=latest.GetValueOrDefault(a.Id);var inv=Inventory(a);
+                var peripheral=PeripheralConfirmation.Project(Compare(Get<PeripheralBaseline>(BaselineKey(a.Id)),inv,now),Get<PeripheralConfirmation.State>(PeripheralConfirmation.Key(a.Id)));
+                var components=ComponentInventory.Compare(Get<ComponentBaseline>(ComponentKey(a.Id)),reading,a.ServiceOnline,now);
+                var health=HealthAssessment.Evaluate(reading,inv,now,a.Jobs);
+                var trends=MaintenanceTrends.Evaluate(Get<MaintenanceTrends.State>(MaintenanceTrends.Key(a.Id)),a,reading,now);
+                rows.Add(FleetMaintenance.Build(a,new(reading,[],inv,health,peripheral,components,Maintenance:trends),now));
+            }
+        }
+        t.Commit();
+        return FleetMaintenance.Filter(rows,status,query,page,size,now);
+    }
     internal FleetInventory.Page ReadCatalog(AgentView[] stations,string? category,string? query,string? manufacturer,bool freshOnly,int page,int size,DateTimeOffset now){
         var readings=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);

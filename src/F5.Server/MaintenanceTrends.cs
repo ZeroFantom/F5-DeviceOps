@@ -43,7 +43,7 @@ internal static class MaintenanceTrends {
     }
     static double? Mean(Thermal? t)=>t is {Mixed:false,Count:>0}?t.Sum/t.Count:null;
     static string F(double value)=>value.ToString("0.#",CultureInfo.InvariantCulture);
-    static MaintenanceReport Evaluate(State? state,AgentView station,HardwareReading? latest,DateTimeOffset now){
+    internal static MaintenanceReport Evaluate(State? state,AgentView station,HardwareReading? latest,DateTimeOffset now){
         var date=Date(now);var history=(state?.Days??[]).Where(x=>x.Date>=date-29&&x.Date<=date).ToArray();
         var days=history.Select(d=>new MaintenanceDay(Stamp(d.Date),Mean(d.Cpu),d.Cpu is {Mixed:false}?d.Cpu.Count:0,Mean(d.Gpu),d.Gpu is {Mixed:false}?d.Gpu.Count:0)).ToArray();
         var signals=new List<MaintenanceSignal>();
