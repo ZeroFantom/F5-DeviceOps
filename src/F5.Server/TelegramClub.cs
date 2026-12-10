@@ -418,7 +418,7 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null){
         long bot=0,offset=0,menuBot=0;
         var menuRetry=DateTimeOffset.MinValue;
         var panels=new Dictionary<long,int>();
@@ -427,9 +427,10 @@ sealed class TelegramClub
             if(club==null){await Task.Delay(3000,ct);continue;}
             if(bot!=club.BotId){bot=club.BotId;offset=0;panels.Clear();menuBot=0;menuRetry=DateTimeOffset.MinValue;}
             try{
+                var setupOnly=operational?.Invoke()==false;
                 var token=protector.Unprotect(club.TokenCipher);
                 // One consumer for all Telegram updates; no inbound HTTP or webhook.
-                if(!string.IsNullOrEmpty(club.BaseUrl)||!string.IsNullOrEmpty(club.MiniAppOrigin)){
+                if(!setupOnly&&(!string.IsNullOrEmpty(club.BaseUrl)||!string.IsNullOrEmpty(club.MiniAppOrigin))){
                     await writes.WaitAsync(ct);
                     try{
                         if(!ReferenceEquals(Find(club.Id),club))continue;
@@ -442,7 +443,7 @@ sealed class TelegramClub
                 }
                 // Refresh command discovery on existing installations, without requiring token re-entry.
                 // A failed menu update must not interrupt ordinary long polling.
-                if(menuBot!=club.BotId&&DateTimeOffset.UtcNow>=menuRetry){
+                if(!setupOnly&&menuBot!=club.BotId&&DateTimeOffset.UtcNow>=menuRetry){
                     using var menuTimeout=CancellationTokenSource.CreateLinkedTokenSource(ct);menuTimeout.CancelAfter(TimeSpan.FromSeconds(8));
                     try{
                         await writes.WaitAsync(menuTimeout.Token);
@@ -454,11 +455,11 @@ sealed class TelegramClub
                         }finally{writes.Release();}
                     }catch(Exception e) when(!ct.IsCancellationRequested){menuRetry=DateTimeOffset.UtcNow.AddSeconds(RetryDelay(e,60));}
                 }
-                var updates=await Call(token,"getUpdates",new{offset,timeout=10,limit=20,allowed_updates=new[]{"message","widget_query","shared_widget_query"}},ct);
+                var updates=await Call(token,"getUpdates",new{offset,timeout=10,limit=20,allowed_updates=setupOnly?new[]{"message"}:new[]{"message","widget_query","shared_widget_query"}},ct);
                 if(ReferenceEquals(Find(club.Id),club))pollStatus=new(club.BotId,DateTimeOffset.UtcNow,"online");
                 foreach(var update in updates.EnumerateArray()){
                     offset=Math.Max(offset,update.GetProperty("update_id").GetInt64()+1);
-                    if(update.TryGetProperty("widget_query",out var widget)||update.TryGetProperty("shared_widget_query",out widget)){
+                    if(!setupOnly&&(update.TryGetProperty("widget_query",out var widget)||update.TryGetProperty("shared_widget_query",out widget))){
                         if(widget.ValueKind!=JsonValueKind.Object||!widget.TryGetProperty("id",out var queryId)||queryId.ValueKind!=JsonValueKind.String)continue;
                         var response=TelegramWidgets.Error("Нет доступа. Откройте /panel в личном чате.");
                         if(TelegramWidgets.TryQuery(widget,out var viewer,out var messageId,out var request)&&
@@ -481,6 +482,7 @@ sealed class TelegramClub
                         }catch(InvalidDataException e){if(ReferenceEquals(Find(club.Id),club))deliveryStatus=new(club.BotId,DateTimeOffset.UtcNow,"error",e.Message);}
                         continue;
                     }
+                    if(setupOnly||operational?.Invoke()==false)continue;
                     if(!update.TryGetProperty("message",out var message)||!message.TryGetProperty("chat",out var chat)||chat.GetProperty("type").GetString()!="private"||
                        !message.TryGetProperty("from",out var from)||!message.TryGetProperty("text",out var text))continue;
                     var user=from.GetProperty("id").GetInt64();
