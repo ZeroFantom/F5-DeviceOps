@@ -262,6 +262,7 @@ var telegram=new TelegramClub(dataDir,app.Services.GetRequiredService<IDataProte
 var initializationEndpoints=new InitializationEndpoints(initialization,initializationSessions,store,initializationOwner,accounts,initializationTelegram,telegram,clubStorage,initializationTls);
 initializationEndpoints.Map(app);
 workerDiagnostics.Register(app.Lifetime,"initialization-console",async ct=>{
+    if(initializationGate.Damaged){Console.Error.WriteLine("Повреждена квитанция инициализации. Требуется локальное восстановление и перезапуск.");await Task.Delay(Timeout.Infinite,ct);return;}
     if(initializationGate.Ready){await Task.Delay(Timeout.Infinite,ct);return;}
     var addresses=app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
     var local=addresses?.Select(a=>Uri.TryCreate(a,UriKind.Absolute,out var u)?u:null).Where(u=>u!=null&&u.IsLoopback&&u.Scheme=="http").FirstOrDefault();
@@ -279,7 +280,7 @@ RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store,
 RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
 RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
