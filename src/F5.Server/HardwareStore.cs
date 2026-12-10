@@ -10,6 +10,7 @@ sealed class HardwareStore(Database database) {
         &&s.Volumes is {Length:<=32}&&s.Volumes.All(v=>v!=null&&Text(v.Name)&&v.Total>0&&v.Free>=0&&v.Free<=v.Total)
         &&(s.Monitors==null||s.Monitors.Length<=16&&s.Monitors.All(m=>m!=null&&Text(m.Model)&&Text(m.Code)&&!string.IsNullOrWhiteSpace(m.Model)&&!string.IsNullOrWhiteSpace(m.Code)))
         &&(s.UptimeSeconds==null||s.UptimeSeconds is >=0 and <=3155760000L)
+        &&ConfigurationProfiles.Valid(s.Configuration)
         &&AutomaticPassport.Valid(s.Parts)
         &&EventHealthPolicy.Valid(s.EventHealth,DateTimeOffset.UtcNow)
         &&s.Warnings is {Length:<=32}&&s.Warnings.All(Text)
@@ -168,6 +169,17 @@ sealed class HardwareStore(Database database) {
         }
         t.Commit();
         return FleetMaintenance.Filter(rows,status,query,page,size,now);
+    }
+    internal ConfigurationProfiles.Page ReadConfigurationProfiles(AgentView[] stations,string? status,string? query,int page,int size,DateTimeOffset now){
+        var readings=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);
+        using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
+        foreach(var chunk in stations.Chunk(100)){
+            var ids=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
+            using var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",ids.Select(x=>x.Name))+")",ids);
+            using var r=cmd.ExecuteReader();while(r.Read())readings[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+        }
+        t.Commit();
+        return ConfigurationProfiles.Build(stations,readings,status,query,page,size,now);
     }
     internal FleetInventory.Page ReadCatalog(AgentView[] stations,string? category,string? query,string? manufacturer,bool freshOnly,int page,int size,DateTimeOffset now){
         var readings=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);

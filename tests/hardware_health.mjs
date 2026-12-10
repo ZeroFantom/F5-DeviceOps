@@ -60,6 +60,12 @@ try{
  checkResponse('get','/api/v1/admin/hardware/catalog',equipmentCatalog);assert(equipmentCatalog.rows.some(r=>r.distribution.some(x=>x.id===pc.id)));
  await call('admin/hardware/catalog','GET',pc.token,undefined,401);
  await call('admin/hardware/catalog?category=bad','GET',key,undefined,400);
+ const configProfiles=await call('admin/hardware/configuration?query='+encodeURIComponent('HEALTH-MOCK'));
+ checkResponse('get','/api/v1/admin/hardware/configuration',configProfiles);
+ assert.equal(configProfiles.stations,configProfiles.different+configProfiles.matches+configProfiles.insufficient);
+ assert.equal(configProfiles.rows.find(x=>x.id===pc.id).status,'insufficient');
+ await call('admin/hardware/configuration','GET',pc.token,undefined,401);
+ await call('admin/hardware/configuration?status=bad','GET',key,undefined,400);
  const maintenance=await call('admin/diagnostics/maintenance?query='+encodeURIComponent('HEALTH-MOCK'));
  checkResponse('get','/api/v1/admin/diagnostics/maintenance',maintenance);
  assert.equal(maintenance.stations,maintenance.urgent+maintenance.attention+maintenance.insufficient+maintenance.noSignals);
