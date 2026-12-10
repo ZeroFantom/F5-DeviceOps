@@ -14,12 +14,13 @@ sealed class TelegramClub
     public record Employee(long UserId,string Name,string Role,string[] Permissions);
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
+    public record MiniAppSetup(string Origin,bool Confirm);
     static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
     static Employee Administrator(long id,string name="")=>new(id,name,"admin",AllPermissions);
     static Employee[] Employees(Saved s)=>(s.Employees??s.UserIds.Select(id=>Administrator(id)).ToArray()).Select(e=>Administrator(e.UserId,e.Name)).ToArray();
     static bool Allowed(Employee e,string permission)=>e.Role=="admin"&&AllPermissions.Contains(permission,StringComparer.Ordinal);
     static bool ValidEmployees(Employee[]? rows)=>rows!=null&&rows.Length<=100&&rows.All(e=>e!=null&&e.UserId>0&&e.UserId<=4503599627370495&&e.Name!=null&&e.Name.Length<=80)&&rows.Select(e=>e.UserId).Distinct().Count()==rows.Length;
-    sealed record Saved(string Id,string Club,string TokenCipher,string BaseUrl,long[] UserIds,long BotId,string Username,Employee[]? Employees=null,HealthAlertPolicy? HealthAlerts=null,EquipmentAlertPolicy? EquipmentAlerts=null,GuestAlertPolicy? GuestAlerts=null,string[]? SetupWarnings=null);
+    sealed record Saved(string Id,string Club,string TokenCipher,string BaseUrl,long[] UserIds,long BotId,string Username,Employee[]? Employees=null,HealthAlertPolicy? HealthAlerts=null,EquipmentAlertPolicy? EquipmentAlerts=null,GuestAlertPolicy? GuestAlerts=null,string[]? SetupWarnings=null,string? MiniAppOrigin=null);
     public record ActionRequest(string[] AgentIds,string Kind,string? Color,bool Confirmed,bool Notify=false,bool ConfirmServicing=false);
     public record ProcessAction(string LeaseId,int Pid,string StartedUtcTicks,bool Confirmed);
     sealed record Notice(string ClubId,long BotId,long User,string Kind,(string Pc,string Job)[] Jobs,DateTimeOffset Until);
@@ -65,7 +66,7 @@ sealed class TelegramClub
     sealed record DiagnosticStep(string Key,string State,string Detail);
     sealed record DiagnosticReport(DateTimeOffset At,DiagnosticStep[] Steps);
     static object? Status(PollStatus? p,long botId)=>p!=null&&p.BotId==botId?new{p.At,p.State,p.Detail}:null;
-    object View(Saved s)=>new {s.Id,s.Club,s.BaseUrl,userIds=Employees(s).Select(e=>e.UserId).ToArray(),employees=Employees(s),s.BotId,s.Username,healthAlerts=s.HealthAlerts??new HealthAlertPolicy(Recipients:[]),equipmentAlerts=s.EquipmentAlerts??new EquipmentAlertPolicy(Recipients:[]),guestAlerts=s.GuestAlerts??new GuestAlertPolicy(Recipients:[]),setupWarnings=s.SetupWarnings??[],connection=Status(pollStatus,s.BotId),delivery=Status(deliveryStatus,s.BotId)};
+    object View(Saved s)=>new {s.Id,s.Club,s.BaseUrl,s.MiniAppOrigin,userIds=Employees(s).Select(e=>e.UserId).ToArray(),employees=Employees(s),s.BotId,s.Username,healthAlerts=s.HealthAlerts??new HealthAlertPolicy(Recipients:[]),equipmentAlerts=s.EquipmentAlerts??new EquipmentAlertPolicy(Recipients:[]),guestAlerts=s.GuestAlerts??new GuestAlertPolicy(Recipients:[]),setupWarnings=s.SetupWarnings??[],connection=Status(pollStatus,s.BotId),delivery=Status(deliveryStatus,s.BotId)};
     public object[] List(){lock(gate)return records.Select(View).ToArray();}
     Saved? Find(string id){lock(gate)return records.FirstOrDefault(x=>x.Id==id);}
     void Save(Saved[] next){lock(gate){var temp=file+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(next,Json));File.Move(temp,file,true);records=next;}}
@@ -137,11 +138,43 @@ sealed class TelegramClub
             await Call(token,"deleteWebhook",new{drop_pending_updates=false},ct);
             var warnings=new List<string>();
             async Task Optional(string method,object args){try{await Call(token,method,args,ct);}catch(InvalidDataException e){warnings.Add(e.Message);}}
-            await Optional("setChatMenuButton",new{menu_button=new{type="default"}});
+            var miniOrigin=old?.MiniAppOrigin;
+            if(miniOrigin!=null)await Optional("setChatMenuButton",MiniMenu(miniOrigin,id));
+            else await Optional("setChatMenuButton",new{menu_button=new{type="default"}});
             await Optional("setMyCommands",new{commands=new[]{new{command="start",description="Подключение к боту F5"},new{command="help",description="Доступные команды"},new{command="status",description="Состояние компьютеров клуба"}}});
-            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),"",users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null,warnings.ToArray());
+            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),"",users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null,warnings.ToArray(),miniOrigin);
             Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;return View(saved);
         }finally{writes.Release();}
+    }
+    // Mini App and local polling are independent. Never accept arbitrary URLs/paths or probe a supplied host from the server.
+    internal static string MiniOrigin(string? input){
+        if(input is not {Length:>0 and <=512}||input.Any(char.IsControl)||
+            !Uri.TryCreate(input.Trim(),UriKind.Absolute,out var uri)||uri.Scheme!="https"||
+            uri.IsLoopback||uri.UserInfo.Length!=0||uri.AbsolutePath!="/"||uri.Query.Length!=0||uri.Fragment.Length!=0)
+            throw new InvalidDataException("Укажите доверенный HTTPS-адрес Mini App без пути, параметров и логина.");
+        return uri.GetLeftPart(UriPartial.Authority);
+    }
+    static object MiniMenu(string origin,string id)=>new{menu_button=new{type="web_app",text="F5 Control",web_app=new{url=origin+"/telegram/?club="+Uri.EscapeDataString(id)}}};
+    internal async Task<IResult> ConfigureMiniApp(string id,MiniAppSetup req,CancellationToken ct){
+        if(req==null||!req.Confirm)return Results.BadRequest(new{error="Подтвердите HTTPS-адрес Mini App."});
+        var origin=MiniOrigin(req.Origin);
+        await writes.WaitAsync(ct);
+        try{
+            var s=Find(id);if(s==null)return Results.NotFound();
+            await Call(protector.Unprotect(s.TokenCipher),"setChatMenuButton",MiniMenu(origin,s.Id),ct);
+            var next=s with{MiniAppOrigin=origin};Save(records.Select(x=>x.Id==id?next:x).ToArray());return Results.Ok(View(next));
+        }finally{writes.Release();}
+    }
+    internal static void MiniAppSelfTest(){
+        var origin=MiniOrigin("https://f5.example.test/");
+        var json=JsonSerializer.Serialize(MiniMenu(origin,"abc"),Json);
+        if(origin!="https://f5.example.test"||!json.Contains("https://f5.example.test/telegram/?club=abc")||!json.Contains("web_app"))
+            throw new InvalidOperationException("Mini App menu contract");
+        foreach(var bad in new[]{"http://f5.example.test","https://localhost","https://user@f5.example.test","https://f5.example.test/admin","https://f5.example.test/?a=b","https://f5.example.test/#x"}){
+            bool rejected=false;try{MiniOrigin(bad);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new InvalidOperationException("Unsafe Mini App origin accepted");
+        }
+        Console.WriteLine("PASS: Telegram Mini App HTTPS origin and menu contract");
     }
     // Read-only checks: never consume updates, delete webhook or change the bot settings.
     async Task<IResult> Diagnose(string id,CancellationToken ct){
@@ -459,6 +492,7 @@ sealed class TelegramClub
     }
     public static void Map(RouteGroupBuilder admin,WebApplication app,TelegramClub tg,Store store,SoftwareStore software,VendorCatalog vendors,HardwareStore hardware,EventStore events,Releases releases,LiveProcesses live,NetworkTrafficStore traffic,RouterTrafficLimits trafficLimits,GuestTickets tickets,GuestLanRooms gameRooms){
         admin.MapGet("/telegram",()=>tg.List());
+        admin.MapPost("/telegram/{id}/mini-app",async Task<IResult>(string id,MiniAppSetup req,HttpContext ctx)=>{if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();try{return await tg.ConfigureMiniApp(id,req,ctx.RequestAborted);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}catch{return Results.BadRequest(new{error="Не удалось подтвердить кнопку Mini App."});}});
         admin.MapPost("/telegram/{id}/diagnose",(string id,HttpContext ctx)=>!AdminSessions.SameOrigin(ctx)?Task.FromResult(Results.Unauthorized()):tg.Diagnose(id,ctx.RequestAborted));
         admin.MapPost("/telegram",async Task<IResult>(Setup req,HttpContext ctx)=>{try{return Results.Ok(await tg.Configure(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}catch{return Results.BadRequest(new{error="Не удалось сохранить конфигурацию Telegram."});}});
         admin.MapPost("/telegram/{id}/accounts/{accountId}/bind",async Task<IResult>(string id,string accountId,LocalBinding req,HttpContext ctx)=>{if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();return await tg.BindLocalAccount(id,accountId,req,events,ctx.RequestAborted);});
