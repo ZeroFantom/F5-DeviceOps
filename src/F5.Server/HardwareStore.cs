@@ -121,6 +121,17 @@ sealed class HardwareStore(Database database) {
         if(S("match","match").State!="match"||S("match","not-configured").State!="partial"||S("not-configured","not-configured").State!="not-configured"||S("unknown","match").State!="unknown"||S("changed","unknown","not-configured").State!="changed")throw new Exception("Equipment fleet state failed");
         Console.WriteLine("PASS: equipment summary distinguishes changes, partial baseline and unknown");
     }
+    internal FleetInventory.Page ReadCatalog(AgentView[] stations,string? category,string? query,string? manufacturer,bool freshOnly,int page,int size,DateTimeOffset now){
+        var readings=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);
+        using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
+        foreach(var chunk in stations.Chunk(100)){
+            var args=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
+            using var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",args.Select(x=>x.Name))+")",args);
+            using var r=cmd.ExecuteReader();while(r.Read())readings[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+        }
+        t.Commit();
+        return FleetInventory.Build(stations,readings,category,query,manufacturer,freshOnly,page,size,now);
+    }
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);
         var history=new List<HardwarePoint>();using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_points WHERE id=$id AND at>=$cut ORDER BY at DESC LIMIT 1440",("$id",id),("$cut",Database.Time(DateTimeOffset.UtcNow.AddHours(-24)))))using(var r=cmd.ExecuteReader())while(r.Read())history.Add(Database.Decode<HardwarePoint>(r.GetString(0)));t.Commit();history.Reverse();return new(latest,history.ToArray());}

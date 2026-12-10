@@ -46,6 +46,10 @@ internal static class TelemetryEndpoints
         admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
         admin.MapGet("/software/baselines", ()=>software.Baselines());
         admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
+        admin.MapGet("/hardware/catalog",(string? category,string? query,string? manufacturer,bool? freshOnly,int? page,int? size)=>{
+            if(!FleetInventory.FilterValid(category,query,manufacturer)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();
+            return Results.Ok(hardware.ReadCatalog(store.Views(),category,query,manufacturer,freshOnly??false,page??0,size??25,DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
         admin.MapPost("/agents/{id}/hardware/component-baseline", (string id,ComponentCaptureRequest req)=>{
             if(!req.Confirm)return Results.BadRequest(new {error="Требуется подтверждение сохранения эталона"});
