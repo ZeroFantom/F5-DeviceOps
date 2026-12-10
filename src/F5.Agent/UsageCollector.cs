@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using F5.Shared;
 sealed class UsageCollector {
     readonly string run=Guid.NewGuid().ToString("N");long sequence;long last=long.MinValue;
+    Dictionary<(int Pid,long Started), (long Tick,double CpuMs)> previous=new();
+    sealed class ResourceTotal { public double Cpu;public long Ram;public int CpuCount,RamCount,Count; }
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Tick; }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
@@ -13,18 +15,38 @@ sealed class UsageCollector {
         if(!OperatingSystem.IsWindows())return null;
         try{
             using var self=Process.GetCurrentProcess();var session=self.SessionId;
-            if(WTSGetActiveConsoleSessionId()!=(uint)session)return new(run,++sequence,[],null,true);
+            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();return new(run,++sequence,[],null,true);}
             var input=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
             var idle=!GetLastInputInfo(ref input)||unchecked((uint)Environment.TickCount-input.Tick)>120000;
             GetWindowThreadProcessId(GetForegroundWindow(),out var foregroundPid);
             var apps=new HashSet<string>(StringComparer.OrdinalIgnoreCase);string? foreground=null;
+            var next=new Dictionary<(int Pid,long Started),(long Tick,double CpuMs)>();
+            var resources=new Dictionary<string,ResourceTotal>(StringComparer.OrdinalIgnoreCase);
             foreach(var p in Process.GetProcesses()){using(p){try{if(p.SessionId!=session)continue;var n=p.ProcessName;if(!UsageCatalog.Include(n))continue;
                 if((uint)p.Id==foregroundPid){foreground=n;apps.Add(n);}
-                else if(p.MainWindowHandle!=IntPtr.Zero||UsageCatalog.Game(n)!=null)apps.Add(n);
+                else if(p.MainWindowHandle!=IntPtr.Zero||UsageCatalog.Game(n)!=null||UsageCatalog.Launcher(n)!=null)apps.Add(n);
+                if(UsageCatalog.Game(n)!=null||UsageCatalog.Launcher(n)!=null){
+                    if(!resources.TryGetValue(n,out var total))resources[n]=total=new ResourceTotal();
+                    total.Count++;
+                    try{var ram=p.WorkingSet64;if(ram>=0){total.Ram+=ram;total.RamCount++;}}catch{/* unavailable */}
+                    try{
+                        var key=(p.Id,p.StartTime.ToUniversalTime().Ticks);var cpu=p.TotalProcessorTime.TotalMilliseconds;
+                        next[key]=(now,cpu);
+                        if(previous.TryGetValue(key,out var old)&&now-old.Tick is >=5000 and <=25000&&cpu>=old.CpuMs){
+                            total.Cpu+=100*(cpu-old.CpuMs)/(now-old.Tick)/Environment.ProcessorCount;
+                            total.CpuCount++;
+                        }
+                    }catch{/* unavailable */}
+                }
             }catch{}}}
             var selected=apps.Order(StringComparer.OrdinalIgnoreCase).Take(64).ToList();
             if(foreground!=null&&!selected.Contains(foreground,StringComparer.OrdinalIgnoreCase)){if(selected.Count==64)selected.RemoveAt(63);selected.Add(foreground);}
-            return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle);
+            previous=next;
+            var measurements=selected.Where(resources.ContainsKey).Select(n=>{
+                var r=resources[n];return new UsageResource(n,r.CpuCount==r.Count?Math.Clamp(r.Cpu,0,100):null,
+                    r.RamCount==r.Count?r.Ram:null);
+            }).ToArray();
+            return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle,measurements);
         }catch{return null;}
     }
 }

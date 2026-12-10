@@ -8,12 +8,15 @@ sealed class ClubAnalytics {
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
     public sealed record GameStation(string Game,string Id,string Name,long ActiveSeconds,long RunningSeconds,long ObservedStarts);
-    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations);
+    public sealed record DailyUsage(DateTimeOffset At,string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts);
+    public sealed record ResourceUsage(DateTimeOffset At,string Name,bool Game,bool Launcher,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples);
+    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations,DailyUsage[] Daily,ResourceUsage[] Resources);
     internal ClubAnalytics(Database database){
         db=database;using var c=db.Open();using var t=c.BeginTransaction();
         Database.Execute(c,t,"""
         CREATE TABLE IF NOT EXISTS analytics_usage(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,running INTEGER NOT NULL,active INTEGER NOT NULL,starts INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_usage_state(id TEXT PRIMARY KEY NOT NULL,payload TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS analytics_resources(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,cpu_sum REAL NOT NULL,cpu_peak REAL NOT NULL,cpu_count INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_peak INTEGER NOT NULL,ram_count INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_traffic(day INTEGER NOT NULL,id TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,peak_rx REAL NOT NULL,peak_tx REAL NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(day,id)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_network_points(id TEXT NOT NULL,at INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,at)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_analytics_network_at ON analytics_network_points(at);
@@ -37,6 +40,20 @@ sealed class ClubAnalytics {
             var beforeMidnight=running>0&&previousDay<startDay?Math.Min(running,Math.Max(0,DateTimeOffset.FromUnixTimeSeconds(startDay*86400).ToUnixTimeSeconds()-old!.At.ToUnixTimeSeconds())):0;
             if(beforeMidnight>0)WriteUsage(c,t,previousDay,id,n,beforeMidnight,active>0?beforeMidnight:0,0);
             WriteUsage(c,t,startDay,id,n,running-beforeMidnight,active>0?active-beforeMidnight:0,start);
+            }
+        }
+        if(sample.Resources!=null&&UsageCatalog.ValidResources(sample)){
+            foreach(var group in sample.Resources.GroupBy(x=>UsageCatalog.Key(x.Name))){
+                var entries=group.ToArray();
+                double? cpu=entries.All(x=>x.CpuPercent.HasValue)?Math.Clamp(entries.Sum(x=>x.CpuPercent!.Value),0,100):null;
+                long? ram=entries.All(x=>x.RamBytes.HasValue)?entries.Sum(x=>x.RamBytes!.Value):null;
+                if(cpu==null&&ram==null)continue;
+                Database.Execute(c,t,"""
+                    INSERT INTO analytics_resources(day,id,app,cpu_sum,cpu_peak,cpu_count,ram_sum,ram_peak,ram_count)
+                    VALUES($day,$id,$app,$cpu,$cpu,$cn,$ram,$ram,$rn)
+                    ON CONFLICT(day,id,app) DO UPDATE SET cpu_sum=cpu_sum+excluded.cpu_sum,cpu_peak=MAX(cpu_peak,excluded.cpu_peak),cpu_count=cpu_count+excluded.cpu_count,
+                    ram_sum=ram_sum+excluded.ram_sum,ram_peak=MAX(ram_peak,excluded.ram_peak),ram_count=ram_count+excluded.ram_count
+                    """,("$day",Day(now)),("$id",id),("$app",group.Key),("$cpu",cpu??0),("$cn",cpu.HasValue?1:0),("$ram",ram??0),("$rn",ram.HasValue?1:0));
             }
         }
         Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground))));t.Commit();
@@ -72,20 +89,38 @@ sealed class ClubAnalytics {
         var traffic=new List<TrafficRank>();using(var cmd=Database.Command(c,null,"SELECT id,SUM(rx),SUM(tx),MAX(peak_rx),MAX(peak_tx),SUM(seconds) FROM analytics_traffic WHERE day>=$d GROUP BY id",("$d",Day(from))))using(var r=cmd.ExecuteReader())while(r.Read()){var id=r.GetString(0);if(ids.TryGetValue(id,out var name))traffic.Add(new(id,name,r.GetInt64(1),r.GetInt64(2),r.GetDouble(3),r.GetDouble(4),r.GetInt64(5)));}
         var activity=rows.GroupBy(x=>x.Id).Select(g=>new StationActivity(g.Key,ids[g.Key],g.Sum(x=>x.Active),g.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).Sum(x=>x.Active))).OrderByDescending(x=>x.ActiveSeconds).ToArray();
         var gameStations=rows.Where(x=>x.App.StartsWith("game:",StringComparison.Ordinal)).GroupBy(x=>x.App).SelectMany(g=>g.OrderByDescending(x=>x.Active).ThenBy(x=>ids[x.Id],StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).Select(x=>new GameStation(x.App[5..],x.Id,ids[x.Id],x.Active,x.Running,x.Starts))).ToArray();
-        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations);
+        var dailyRows=new List<(long Day,string App,long Running,long Active,long Starts)>();
+        using(var cmd=Database.Command(c,null,"SELECT day,id,app,running,active,starts FROM analytics_usage WHERE day BETWEEN $from AND $to",("$from",Day(from)),("$to",Day(now))))using(var r=cmd.ExecuteReader())while(r.Read())
+            if(ids.ContainsKey(r.GetString(1)))dailyRows.Add((r.GetInt64(0),r.GetString(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5)));
+        var daily=dailyRows.GroupBy(x=>(x.Day,x.App)).Select(g=>new DailyUsage(DateTimeOffset.FromUnixTimeSeconds(g.Key.Day*86400),g.Key.App[(g.Key.App.IndexOf(':')+1)..],g.Key.App.StartsWith("game:",StringComparison.Ordinal),g.Sum(x=>x.Running),g.Sum(x=>x.Active),g.Sum(x=>x.Starts))).OrderBy(x=>x.At).ThenBy(x=>x.Name).ToArray();
+        var resourceRows=new List<(long Day,string App,double Cpu,double CpuPeak,long CpuCount,double Ram,long RamPeak,long RamCount)>();
+        using(var cmd=Database.Command(c,null,"SELECT day,id,app,cpu_sum,cpu_peak,cpu_count,ram_sum,ram_peak,ram_count FROM analytics_resources WHERE day BETWEEN $from AND $to",("$from",Day(from)),("$to",Day(now))))using(var r=cmd.ExecuteReader())while(r.Read())
+            if(ids.ContainsKey(r.GetString(1)))resourceRows.Add((r.GetInt64(0),r.GetString(2),r.GetDouble(3),r.GetDouble(4),r.GetInt64(5),r.GetDouble(6),r.GetInt64(7),r.GetInt64(8)));
+        var resources=resourceRows.GroupBy(x=>(x.Day,x.App)).Select(g=>{
+            var name=g.Key.App[(g.Key.App.IndexOf(':')+1)..];var game=g.Key.App.StartsWith("game:",StringComparison.Ordinal);
+            var cpuCount=g.Sum(x=>x.CpuCount);var ramCount=g.Sum(x=>x.RamCount);
+            return new ResourceUsage(DateTimeOffset.FromUnixTimeSeconds(g.Key.Day*86400),name,game,!game&&UsageCatalog.Launcher(name)!=null,
+                cpuCount>0?g.Sum(x=>x.Cpu)/cpuCount:null,cpuCount>0?g.Max(x=>x.CpuPeak):null,
+                ramCount>0?g.Sum(x=>x.Ram)/ramCount:null,ramCount>0?g.Max(x=>x.RamPeak):null,cpuCount,ramCount);
+        }).OrderBy(x=>x.At).ThenBy(x=>x.Name).ToArray();
+        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations,daily,resources);
     }
     internal static void SelfTest(){
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
             var db=new Database(dir);var a=new ClubAnalytics(db);var now=DateTimeOffset.UtcNow;var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
             var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
             a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false),now);
-            a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false),now.AddSeconds(10));
+            a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false,[new("cs2",25,1024L*1024*1024)]),now.AddSeconds(10));
             a.Observe(id,new(run,2,["cs2"],"cs2",false),now.AddSeconds(11));
             a.Observe(id,new(run,3,["cs2"],null,true),now.AddSeconds(20));
             a.Observe(id,new(run,4,["cs2"],"cs2",false),now.AddMinutes(2));
             a.Network(id,new([],8,4,[],"unavailable",DownloadBytes:10000000,UploadBytes:5000000,IntervalSeconds:10),new(now,8,4));
             a=new ClubAnalytics(new Database(dir));var result=a.Read([station],7,now.AddMinutes(3));var g=result.Games.Single();
             if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.GameStations.Single().ActiveSeconds!=10||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
+            var resource=result.Resources.Single();
+            if(resource.AverageCpuPercent!=25||resource.PeakRamBytes!=1024L*1024*1024||resource.CpuSamples!=1||
+                result.Daily.Where(x=>x.Game).Sum(x=>x.ActiveSeconds)!=10)throw new Exception("Daily resource analytics");
+            if(UsageCatalog.ValidResources(new(run,5,["cs2"],"cs2",false,[new("cs2",101,1)])))throw new Exception("Invalid resource accepted");
             // The ranking for a selected game must cover the entire registered park, not only the first 100 PCs.
             var extra=Enumerable.Range(1,105).Select(i=>new AgentView(Guid.NewGuid().ToString("N"),$"PC-{i+1:000}","LAB",null,null,[],false)).ToArray();
             using(var conn=db.Open())using(var tx=conn.BeginTransaction()){foreach(var pc in extra)WriteUsage(conn,tx,Day(now),pc.Id,"game:Counter-Strike 2",20,10,1);tx.Commit();}

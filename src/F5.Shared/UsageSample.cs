@@ -1,9 +1,22 @@
 namespace F5.Shared;
-public sealed record UsageSample(string RunId,long Sequence,string[] Running,string? Foreground,bool Idle);
+public sealed record UsageResource(string Name,double? CpuPercent,long? RamBytes);
+public sealed record UsageSample(string RunId,long Sequence,string[] Running,string? Foreground,bool Idle,UsageResource[]? Resources=null);
 public static class UsageCatalog {
     static readonly Dictionary<string,string> Games=new(StringComparer.OrdinalIgnoreCase){
         ["cs2"]="Counter-Strike 2",["csgo"]="Counter-Strike",["dota2"]="Dota 2",["valorant-win64-shipping"]="VALORANT",["r5apex"]="Apex Legends",["r5apex_dx12"]="Apex Legends",["tslgame"]="PUBG: BATTLEGROUNDS",["fortniteclient-win64-shipping"]="Fortnite",["gta5"]="GTA V",["gta5_enhanced"]="GTA V",["fivem"]="FiveM",["league of legends"]="League of Legends",["overwatch"]="Overwatch 2",["rocketleague"]="Rocket League",["rainbowsix"]="Rainbow Six Siege",["rainbowsix_vulkan"]="Rainbow Six Siege",["robloxplayerbeta"]="Roblox",["minecraft.windows"]="Minecraft",["phasmophobia"]="Phasmophobia",["rustclient"]="Rust",["eldenring"]="Elden Ring",["deadbydaylight-win64-shipping"]="Dead by Daylight",["cod"]="Call of Duty",["warframe.x64"]="Warframe",["helldivers2"]="Helldivers 2",["marvel-win64-shipping"]="Marvel Rivals"
     };
+    static readonly Dictionary<string,string> Launchers=new(StringComparer.OrdinalIgnoreCase){
+        ["steam"]="Steam",["epicgameslauncher"]="Epic Games Launcher",["riotclientservices"]="Riot Client",
+        ["battle.net"]="Battle.net",["eadesktop"]="EA app",["ubisoftconnect"]="Ubisoft Connect",["upc"]="Ubisoft Connect",
+        ["tlauncher"]="TLauncher",["rockstarservice"]="Rockstar Games Launcher"
+    };
+    public static string? Launcher(string name)=>Launchers.GetValueOrDefault(name);
+    public static bool ValidResources(UsageSample s)=>s.Resources==null||s.Resources.Length<=64&&
+        s.Resources.All(x=>x!=null&&ValidName(x.Name)&&s.Running.Contains(x.Name,StringComparer.OrdinalIgnoreCase)&&
+            (Game(x.Name)!=null||Launcher(x.Name)!=null)&&
+            (x.CpuPercent==null||double.IsFinite(x.CpuPercent.Value)&&x.CpuPercent.Value>=0&&x.CpuPercent.Value<=100)&&
+            (x.RamBytes==null||x.RamBytes.Value>=0&&x.RamBytes.Value<=16L*1024*1024*1024*1024))&&
+        s.Resources.Select(x=>x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Resources.Length;
     public static bool ValidName(string? n)=>n is {Length:>0 and <=80}&&n==n.Trim()&&!n.Any(c=>char.IsControl(c)||c is '/' or '\\' or ':');
     public static string? Game(string name)=>Games.GetValueOrDefault(name);
     public static bool Include(string name)=>ValidName(name)&&!NetworkRouting.IsTool(name)&&!name.StartsWith("F5.",StringComparison.OrdinalIgnoreCase)&&!new[]{"explorer","dwm","winlogon","logonui","lockapp","shellexperiencehost","startmenuexperiencehost","searchhost","textinputhost","taskmgr","applicationframehost","systemsettings","system","idle","sihost","taskhostw","steamwebhelper","msedgewebview2"}.Contains(name,StringComparer.OrdinalIgnoreCase);
