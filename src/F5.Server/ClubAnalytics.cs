@@ -1,6 +1,6 @@
 using Microsoft.Data.Sqlite;
 using F5.Shared;
-sealed class ClubAnalytics {
+sealed partial class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
     sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null);
@@ -23,6 +23,10 @@ sealed class ClubAnalytics {
         CREATE TABLE IF NOT EXISTS analytics_graphics(kind INTEGER NOT NULL,bucket INTEGER NOT NULL,app TEXT NOT NULL,id TEXT NOT NULL,gpu_sum REAL NOT NULL,gpu_peak REAL NOT NULL,gpu_count INTEGER NOT NULL,ded_sum REAL NOT NULL,ded_peak INTEGER NOT NULL,ded_count INTEGER NOT NULL,shared_sum REAL NOT NULL,shared_peak INTEGER NOT NULL,shared_count INTEGER NOT NULL,PRIMARY KEY(kind,bucket,app,id)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_analytics_graphics_app ON analytics_graphics(kind,app,bucket);
         CREATE TABLE IF NOT EXISTS analytics_cs2_maps(day INTEGER NOT NULL,id TEXT NOT NULL,map TEXT NOT NULL,mode TEXT NOT NULL,loaded INTEGER NOT NULL,live INTEGER NOT NULL,entries INTEGER NOT NULL,PRIMARY KEY(day,id,map,mode)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS analytics_sessions(session TEXT PRIMARY KEY NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,started INTEGER NOT NULL,seen INTEGER NOT NULL,open INTEGER NOT NULL,payload TEXT NOT NULL);
+        CREATE UNIQUE INDEX IF NOT EXISTS ix_analytics_sessions_open ON analytics_sessions(id,app) WHERE open=1;
+        CREATE INDEX IF NOT EXISTS ix_analytics_sessions_history ON analytics_sessions(app,started DESC,session DESC);
+        CREATE INDEX IF NOT EXISTS ix_analytics_sessions_seen ON analytics_sessions(seen);
         CREATE TABLE IF NOT EXISTS analytics_usage_state(id TEXT PRIMARY KEY NOT NULL,payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS analytics_resources(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,cpu_sum REAL NOT NULL,cpu_peak REAL NOT NULL,cpu_count INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_peak INTEGER NOT NULL,ram_count INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_traffic(day INTEGER NOT NULL,id TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,peak_rx REAL NOT NULL,peak_tx REAL NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(day,id)) WITHOUT ROWID;
@@ -90,6 +94,7 @@ sealed class ClubAnalytics {
             if(first>0)WriteMap(c,t,previousDay,id,map,first,live>0?first:0,0);
             if(loaded-first>0||!same)WriteMap(c,t,day,id,map,loaded-first,live>0?live-first:0,same?0:1);
         }
+        ObserveSessions(c,t,id,sample,now,names,foreground,continuous,seconds,old?.Foreground,map);
         Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map))));t.Commit();
     }
     static void WriteMap(SqliteConnection c,SqliteTransaction t,long day,string id,Cs2MapSample map,long loaded,long live,long entries)=>Database.Execute(c,t,"""
@@ -205,6 +210,12 @@ sealed class ClubAnalytics {
             if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.GameStations.Single().ActiveSeconds!=10||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
             var map=result.Cs2Maps.Single();
             if(map.Map!="de_mirage"||map.LoadedSeconds!=10||map.LiveSeconds!=10||map.ObservedEntries!=1||map.Stations!=1)throw new Exception("CS2 map interval analytics");
+            var sessions=a.ReadSessions([station],"Counter-Strike 2",true,7,0,now.AddMinutes(3));
+            if(sessions.Rows.Length!=2||sessions.Rows[1].RunningSeconds!=20||sessions.Rows[1].ActiveSeconds!=10||
+                sessions.Rows[1].State!="gap"||sessions.Rows[1].Cpu.Average!=25||sessions.Rows[1].Gpu.Peak!=72||
+                sessions.Rows[1].LastMap!="de_mirage"||sessions.Rows[0].RunningSeconds!=0||
+                sessions.Rows[0].State!="gap"||sessions.HasMore||a.ReadSessions([],"Counter-Strike 2",true,7,0,now.AddMinutes(3)).Rows.Length!=0)
+                throw new Exception("Session history gaps, measured resources or station filter");
             var resource=result.Resources.Single();
             if(resource.Graphics?.AverageGpuPercent!=72||resource.Graphics.PeakDedicatedBytes!=2048L*1024*1024||resource.Graphics.SharedSamples!=1||a.ReadHourly([station],"Counter-Strike 2",true,24,now.AddMinutes(3)).Single().Graphics?.PeakGpuPercent!=72)throw new Exception("GPU analytics persistence");
             if(resource.AverageCpuPercent!=25||resource.PeakRamBytes!=1024L*1024*1024||resource.CpuSamples!=1||
@@ -221,6 +232,10 @@ sealed class ClubAnalytics {
                 hourly[0].AverageCpuPercent!=null||hourly[1].AverageCpuPercent!=12||
                 hourly[1].PeakRamBytes!=200||a.ReadHourly([],"steam",false,24,boundary).Length!=0)
                 throw new Exception("Hourly boundary, duplicate, gap or station filtering");
+            a.Observe(id,new(otherRun,4,[],null,true),boundary.AddMinutes(2).AddSeconds(10));
+            var steamSessions=a.ReadSessions([station],"steam",false,7,0,boundary.AddMinutes(3));
+            if(steamSessions.Rows.Length!=2||steamSessions.Rows[0].State!="not-observed"||steamSessions.Rows[1].RunningSeconds!=10||
+                steamSessions.Rows[1].State!="gap"||steamSessions.Rows[1].Cpu.Samples!=1)throw new Exception("Session closure or duplicate accounting");
             // The ranking for a selected game must cover the entire registered park, not only the first 100 PCs.
             var extra=Enumerable.Range(1,105).Select(i=>new AgentView(Guid.NewGuid().ToString("N"),$"PC-{i+1:000}","LAB",null,null,[],false)).ToArray();
             using(var conn=db.Open())using(var tx=conn.BeginTransaction()){foreach(var pc in extra)WriteUsage(conn,tx,Day(now),pc.Id,"game:Counter-Strike 2",20,10,1);tx.Commit();}

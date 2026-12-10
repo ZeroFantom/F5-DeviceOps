@@ -13555,6 +13555,91 @@
           }
         ]
       }
+    },
+    "/api/v1/admin/analytics/sessions": {
+      "get": {
+        "summary": "Наблюдаемые сессии выбранной игры или лаунчера",
+        "description": "Сессии разделяются на разрывах телеметрии; время после последнего наблюдения не засчитывается. Период выбирает пересекающиеся сессии целиком. До 50 строк на страницу, до 100 страниц.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "game",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница сессий",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый параметр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -18334,6 +18419,168 @@
           "liveSeconds",
           "observedEntries",
           "stations"
+        ]
+      },
+      "SessionMetric": {
+        "type": "object",
+        "properties": {
+          "average": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peak": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "samples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "average",
+          "peak",
+          "samples"
+        ]
+      },
+      "SessionRow": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "stationId": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "type": "boolean"
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "not-observed",
+              "gap"
+            ]
+          },
+          "runningSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "activeSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cpu": {
+            "$ref": "#/components/schemas/SessionMetric"
+          },
+          "ram": {
+            "$ref": "#/components/schemas/SessionMetric"
+          },
+          "gpu": {
+            "$ref": "#/components/schemas/SessionMetric"
+          },
+          "dedicated": {
+            "$ref": "#/components/schemas/SessionMetric"
+          },
+          "shared": {
+            "$ref": "#/components/schemas/SessionMetric"
+          },
+          "lastMap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastMode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "session",
+          "stationId",
+          "station",
+          "name",
+          "game",
+          "started",
+          "lastSeen",
+          "state",
+          "runningSeconds",
+          "activeSeconds",
+          "cpu",
+          "ram",
+          "gpu",
+          "dedicated",
+          "shared",
+          "lastMap",
+          "lastMode"
+        ]
+      },
+      "SessionPage": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/SessionRow"
+            }
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 99
+          }
+        },
+        "required": [
+          "rows",
+          "hasMore",
+          "page"
         ]
       }
     }
