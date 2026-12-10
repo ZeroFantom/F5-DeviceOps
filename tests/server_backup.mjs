@@ -19,9 +19,10 @@ async function start(data){
  for(let i=0;i<80;i++){if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok')return;}catch{}await sleep(250);}throw Error('startup timeout');
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const done=once(p,'exit');p.kill();await done;}
-async function offline(data,command){const p=spawn(exe,[command],{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+async function offline(data,...args){const p=spawn(exe,args,{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
 const backup=(data=root)=>offline(data,'--backup-data');
 const verify=data=>offline(data,'--verify-backup');
+const due=(data=root,hours='24')=>offline(data,'--backup-if-due',hours);
 async function request(path,method='GET',body,token=key,status=200){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
 const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
 const uuid=()=>randomUUID().replaceAll('-','');
@@ -42,6 +43,7 @@ try{
  const originalAccountFile=await readFile(join(root,'admin-accounts.json'));
  assert(!originalAccountFile.includes(creds.password),'plaintext password persisted');
  assert.notEqual(await backup(),0,'live backup was allowed');
+ assert.notEqual(await due(),0,'scheduled live backup was allowed');
  await stop();assert.equal(await backup(),0);
  const folder=join(root,'.backups');const dirs=await readdir(folder);assert.equal(dirs.length,1);
  const snapshot=join(folder,dirs[0]);assert((await stat(join(snapshot,'.backup-complete.json'))).isFile());assert((await stat(join(snapshot,'deviceops.sqlite3'))).size>0);
@@ -60,6 +62,14 @@ try{
  const extra=join(snapshot,'unexpected.fixture');await writeFile(extra,'unexpected');
  assert.notEqual(await verify(snapshot),0,'extra file accepted');await rm(extra);
  assert.equal(await verify(snapshot),0,'restored fixture failed verification');
+ assert.equal(await due(),0,'fresh verified copy did not suppress backup');
+ assert.equal((await readdir(folder)).length,1,'duplicate scheduled backup created');
+ assert.notEqual(await due(root,'0'),0,'invalid schedule interval accepted');
+ await writeFile(checkedFile,Buffer.concat([original,Buffer.from(' ')]));
+ assert.equal(await due(),0,'damaged snapshot prevented fresh backup');
+ assert.equal((await readdir(folder)).length,2,'damaged snapshot was not replaced by a new copy');
+ assert.deepEqual(await readFile(checkedFile),Buffer.concat([original,Buffer.from(' ')]),'scheduled backup deleted or changed old copy');
+ await writeFile(checkedFile,original);
  await start(snapshot);assert.equal((await call('server-club')).name,'BACKUP-LAB');assert.equal((await call('agents'))[0].id,pc.id);
  const login=await request('auth/session','POST',creds);
  assert.equal(login.accountId,account.id);
