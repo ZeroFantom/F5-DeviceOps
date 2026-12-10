@@ -1,5 +1,5 @@
 namespace F5.Shared;
-public sealed record UsageResource(string Name,double? CpuPercent,long? RamBytes);
+public sealed record UsageResource(string Name,double? CpuPercent,long? RamBytes,double? GpuPercent=null,long? DedicatedGpuBytes=null,long? SharedGpuBytes=null);
 public sealed record UsageSample(string RunId,long Sequence,string[] Running,string? Foreground,bool Idle,UsageResource[]? Resources=null);
 public static class UsageCatalog {
     static readonly Dictionary<string,string> Games=new(StringComparer.OrdinalIgnoreCase){
@@ -15,8 +15,10 @@ public static class UsageCatalog {
         s.Resources.All(x=>x!=null&&ValidName(x.Name)&&s.Running.Contains(x.Name,StringComparer.OrdinalIgnoreCase)&&
             (Game(x.Name)!=null||Launcher(x.Name)!=null)&&
             (x.CpuPercent==null||double.IsFinite(x.CpuPercent.Value)&&x.CpuPercent.Value>=0&&x.CpuPercent.Value<=100)&&
-            (x.RamBytes==null||x.RamBytes.Value>=0&&x.RamBytes.Value<=16L*1024*1024*1024*1024))&&
+            ValidBytes(x.RamBytes)&&ValidBytes(x.DedicatedGpuBytes)&&ValidBytes(x.SharedGpuBytes)&&
+            (x.GpuPercent==null||double.IsFinite(x.GpuPercent.Value)&&x.GpuPercent.Value>=0&&x.GpuPercent.Value<=100))&&
         s.Resources.Select(x=>x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Resources.Length;
+    static bool ValidBytes(long? value)=>value==null||value.Value>=0&&value.Value<=16L*1024*1024*1024*1024;
     public static bool ValidName(string? n)=>n is {Length:>0 and <=80}&&n==n.Trim()&&!n.Any(c=>char.IsControl(c)||c is '/' or '\\' or ':');
     public static string? Game(string name)=>Games.GetValueOrDefault(name);
     public static bool Include(string name)=>ValidName(name)&&!NetworkRouting.IsTool(name)&&!name.StartsWith("F5.",StringComparison.OrdinalIgnoreCase)&&!new[]{"explorer","dwm","winlogon","logonui","lockapp","shellexperiencehost","startmenuexperiencehost","searchhost","textinputhost","taskmgr","applicationframehost","systemsettings","system","idle","sihost","taskhostw","steamwebhelper","msedgewebview2"}.Contains(name,StringComparer.OrdinalIgnoreCase);

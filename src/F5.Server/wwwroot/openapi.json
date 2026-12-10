@@ -17938,6 +17938,16 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "graphics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GpuUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -18031,6 +18041,16 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "graphics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GpuUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -18078,10 +18098,149 @@
                 "type": "null"
               }
             ]
+          },
+          "gpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dedicatedGpuBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 17592186044416
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sharedGpuBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 17592186044416
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "name"
+        ]
+      },
+      "GpuUsage": {
+        "type": "object",
+        "properties": {
+          "averageGpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakGpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "averageDedicatedBytes": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakDedicatedBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "averageSharedBytes": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakSharedBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpuSamples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "dedicatedSamples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sharedSamples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "averageGpuPercent",
+          "peakGpuPercent",
+          "averageDedicatedBytes",
+          "peakDedicatedBytes",
+          "averageSharedBytes",
+          "peakSharedBytes",
+          "gpuSamples",
+          "dedicatedSamples",
+          "sharedSamples"
         ]
       }
     }

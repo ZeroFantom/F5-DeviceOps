@@ -4,7 +4,8 @@ using F5.Shared;
 sealed class UsageCollector {
     readonly string run=Guid.NewGuid().ToString("N");long sequence;long last=long.MinValue;
     Dictionary<(int Pid,long Started), (long Tick,double CpuMs)> previous=new();
-    sealed class ResourceTotal { public double Cpu;public long Ram;public int CpuCount,RamCount,Count; }
+    readonly GpuUsageCollector gpu=new();
+    sealed class ResourceTotal { public double Cpu;public long Ram;public int CpuCount,RamCount,Count; public List<(int Pid,long Started)> Keys=new(); }
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Tick; }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
@@ -15,7 +16,7 @@ sealed class UsageCollector {
         if(!OperatingSystem.IsWindows())return null;
         try{
             using var self=Process.GetCurrentProcess();var session=self.SessionId;
-            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();return new(run,++sequence,[],null,true);}
+            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();return new(run,++sequence,[],null,true);}
             var input=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
             var idle=!GetLastInputInfo(ref input)||unchecked((uint)Environment.TickCount-input.Tick)>120000;
             GetWindowThreadProcessId(GetForegroundWindow(),out var foregroundPid);
@@ -31,7 +32,7 @@ sealed class UsageCollector {
                     try{var ram=p.WorkingSet64;if(ram>=0){total.Ram+=ram;total.RamCount++;}}catch{/* unavailable */}
                     try{
                         var key=(p.Id,p.StartTime.ToUniversalTime().Ticks);var cpu=p.TotalProcessorTime.TotalMilliseconds;
-                        next[key]=(now,cpu);
+                        next[key]=(now,cpu);total.Keys.Add(key);
                         if(previous.TryGetValue(key,out var old)&&now-old.Tick is >=5000 and <=25000&&cpu>=old.CpuMs){
                             total.Cpu+=100*(cpu-old.CpuMs)/(now-old.Tick)/Environment.ProcessorCount;
                             total.CpuCount++;
@@ -42,9 +43,16 @@ sealed class UsageCollector {
             var selected=apps.Order(StringComparer.OrdinalIgnoreCase).Take(64).ToList();
             if(foreground!=null&&!selected.Contains(foreground,StringComparer.OrdinalIgnoreCase)){if(selected.Count==64)selected.RemoveAt(63);selected.Add(foreground);}
             previous=next;
+            var graphics=gpu.Poll(next.Keys.ToArray());
             var measurements=selected.Where(resources.ContainsKey).Select(n=>{
-                var r=resources[n];return new UsageResource(n,r.CpuCount==r.Count?Math.Clamp(r.Cpu,0,100):null,
-                    r.RamCount==r.Count?r.Ram:null);
+                var r=resources[n];
+                var values=r.Keys.Select(k=>graphics.GetValueOrDefault(k)).ToArray();
+                var complete=values.Length==r.Count;
+                double? busy=complete&&values.All(x=>x?.Gpu!=null)?values.Max(x=>x!.Gpu):null;
+                long? dedicated=complete&&values.All(x=>x?.Dedicated!=null)?values.Sum(x=>x!.Dedicated!.Value):null;
+                long? shared=complete&&values.All(x=>x?.Shared!=null)?values.Sum(x=>x!.Shared!.Value):null;
+                return new UsageResource(n,r.CpuCount==r.Count?Math.Clamp(r.Cpu,0,100):null,
+                    r.RamCount==r.Count?r.Ram:null,busy,dedicated,shared);
             }).ToArray();
             return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle,measurements);
         }catch{return null;}

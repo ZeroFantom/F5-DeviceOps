@@ -8,9 +8,10 @@ sealed class ClubAnalytics {
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
     public sealed record GameStation(string Game,string Id,string Name,long ActiveSeconds,long RunningSeconds,long ObservedStarts);
-    public sealed record HourlyUsage(DateTimeOffset At,long RunningSeconds,long ActiveSeconds,long ObservedStarts,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples);
+    public sealed record GpuUsage(double? AverageGpuPercent,double? PeakGpuPercent,double? AverageDedicatedBytes,long? PeakDedicatedBytes,double? AverageSharedBytes,long? PeakSharedBytes,long GpuSamples,long DedicatedSamples,long SharedSamples);
+    public sealed record HourlyUsage(DateTimeOffset At,long RunningSeconds,long ActiveSeconds,long ObservedStarts,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples,GpuUsage? Graphics=null);
     public sealed record DailyUsage(DateTimeOffset At,string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts);
-    public sealed record ResourceUsage(DateTimeOffset At,string Name,bool Game,bool Launcher,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples);
+    public sealed record ResourceUsage(DateTimeOffset At,string Name,bool Game,bool Launcher,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples,GpuUsage? Graphics=null);
     public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations,DailyUsage[] Daily,ResourceUsage[] Resources);
     internal ClubAnalytics(Database database){
         db=database;using var c=db.Open();using var t=c.BeginTransaction();
@@ -18,6 +19,8 @@ sealed class ClubAnalytics {
         CREATE TABLE IF NOT EXISTS analytics_usage(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,running INTEGER NOT NULL,active INTEGER NOT NULL,starts INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_hourly(hour INTEGER NOT NULL,app TEXT NOT NULL,id TEXT NOT NULL,running INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 0,starts INTEGER NOT NULL DEFAULT 0,cpu_sum REAL NOT NULL DEFAULT 0,cpu_peak REAL NOT NULL DEFAULT 0,cpu_count INTEGER NOT NULL DEFAULT 0,ram_sum REAL NOT NULL DEFAULT 0,ram_peak INTEGER NOT NULL DEFAULT 0,ram_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(hour,app,id)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS ix_analytics_hourly_app ON analytics_hourly(app,hour);
+        CREATE TABLE IF NOT EXISTS analytics_graphics(kind INTEGER NOT NULL,bucket INTEGER NOT NULL,app TEXT NOT NULL,id TEXT NOT NULL,gpu_sum REAL NOT NULL,gpu_peak REAL NOT NULL,gpu_count INTEGER NOT NULL,ded_sum REAL NOT NULL,ded_peak INTEGER NOT NULL,ded_count INTEGER NOT NULL,shared_sum REAL NOT NULL,shared_peak INTEGER NOT NULL,shared_count INTEGER NOT NULL,PRIMARY KEY(kind,bucket,app,id)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ix_analytics_graphics_app ON analytics_graphics(kind,app,bucket);
         CREATE TABLE IF NOT EXISTS analytics_usage_state(id TEXT PRIMARY KEY NOT NULL,payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS analytics_resources(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,cpu_sum REAL NOT NULL,cpu_peak REAL NOT NULL,cpu_count INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_peak INTEGER NOT NULL,ram_count INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_traffic(day INTEGER NOT NULL,id TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,peak_rx REAL NOT NULL,peak_tx REAL NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(day,id)) WITHOUT ROWID;
@@ -59,7 +62,14 @@ sealed class ClubAnalytics {
                 var entries=group.ToArray();
                 double? cpu=entries.All(x=>x.CpuPercent.HasValue)?Math.Clamp(entries.Sum(x=>x.CpuPercent!.Value),0,100):null;
                 long? ram=entries.All(x=>x.RamBytes.HasValue)?entries.Sum(x=>x.RamBytes!.Value):null;
-                if(cpu==null&&ram==null)continue;
+                double? gpu=entries.All(x=>x.GpuPercent.HasValue)?entries.Max(x=>x.GpuPercent):null;
+                long? dedicated=entries.All(x=>x.DedicatedGpuBytes.HasValue)?entries.Sum(x=>x.DedicatedGpuBytes!.Value):null;
+                long? shared=entries.All(x=>x.SharedGpuBytes.HasValue)?entries.Sum(x=>x.SharedGpuBytes!.Value):null;
+                if(cpu==null&&ram==null&&gpu==null&&dedicated==null&&shared==null)continue;
+                if(gpu!=null||dedicated!=null||shared!=null){
+                    WriteGraphics(c,t,0,Day(now),id,group.Key,gpu,dedicated,shared);
+                    WriteGraphics(c,t,1,Hour(now),id,group.Key,gpu,dedicated,shared);
+                }
                 Database.Execute(c,t,"""
                     INSERT INTO analytics_resources(day,id,app,cpu_sum,cpu_peak,cpu_count,ram_sum,ram_peak,ram_count)
                     VALUES($day,$id,$app,$cpu,$cpu,$cn,$ram,$ram,$rn)
@@ -82,6 +92,24 @@ sealed class ClubAnalytics {
         cpu_sum=cpu_sum+excluded.cpu_sum,cpu_peak=MAX(cpu_peak,excluded.cpu_peak),cpu_count=cpu_count+excluded.cpu_count,
         ram_sum=ram_sum+excluded.ram_sum,ram_peak=MAX(ram_peak,excluded.ram_peak),ram_count=ram_count+excluded.ram_count
         """,("$h",hour),("$app",key),("$id",id),("$r",running),("$a",active),("$s",starts),("$cpu",cpu??0),("$cn",cpu.HasValue?1:0),("$ram",ram??0),("$rn",ram.HasValue?1:0));
+    static void WriteGraphics(SqliteConnection c,SqliteTransaction t,int kind,long bucket,string id,string key,double? gpu,long? dedicated,long? shared)=>Database.Execute(c,t,"""
+        INSERT INTO analytics_graphics(kind,bucket,app,id,gpu_sum,gpu_peak,gpu_count,ded_sum,ded_peak,ded_count,shared_sum,shared_peak,shared_count)
+        VALUES($kind,$b,$app,$id,$gpu,$gpu,$gn,$ded,$ded,$dn,$shared,$shared,$sn)
+        ON CONFLICT(kind,bucket,app,id) DO UPDATE SET gpu_sum=gpu_sum+excluded.gpu_sum,gpu_peak=MAX(gpu_peak,excluded.gpu_peak),gpu_count=gpu_count+excluded.gpu_count,
+        ded_sum=ded_sum+excluded.ded_sum,ded_peak=MAX(ded_peak,excluded.ded_peak),ded_count=ded_count+excluded.ded_count,
+        shared_sum=shared_sum+excluded.shared_sum,shared_peak=MAX(shared_peak,excluded.shared_peak),shared_count=shared_count+excluded.shared_count
+        """,("$kind",kind),("$b",bucket),("$app",key),("$id",id),("$gpu",gpu??0),("$gn",gpu.HasValue?1:0),("$ded",dedicated??0),("$dn",dedicated.HasValue?1:0),("$shared",shared??0),("$sn",shared.HasValue?1:0));
+    static Dictionary<(long Bucket,string App),GpuUsage> ReadGraphics(SqliteConnection c,HashSet<string> ids,int kind,long from,long end,string? key=null){
+        var rows=new List<(long Bucket,string App,double Gpu,double GpuPeak,long GpuCount,double Ded,long DedPeak,long DedCount,double Shared,long SharedPeak,long SharedCount)>();
+        using(var cmd=Database.Command(c,null,"SELECT bucket,app,id,gpu_sum,gpu_peak,gpu_count,ded_sum,ded_peak,ded_count,shared_sum,shared_peak,shared_count FROM analytics_graphics WHERE kind=$kind AND bucket BETWEEN $from AND $end AND ($app IS NULL OR app=$app)",("$kind",kind),("$from",from),("$end",end),("$app",key)))using(var r=cmd.ExecuteReader())while(r.Read())
+            if(ids.Contains(r.GetString(2)))rows.Add((r.GetInt64(0),r.GetString(1),r.GetDouble(3),r.GetDouble(4),r.GetInt64(5),r.GetDouble(6),r.GetInt64(7),r.GetInt64(8),r.GetDouble(9),r.GetInt64(10),r.GetInt64(11)));
+        return rows.GroupBy(x=>(x.Bucket,x.App)).ToDictionary(g=>g.Key,g=>{
+            var gn=g.Sum(x=>x.GpuCount);var dn=g.Sum(x=>x.DedCount);var sn=g.Sum(x=>x.SharedCount);
+            return new GpuUsage(gn>0?g.Sum(x=>x.Gpu)/gn:null,gn>0?g.Max(x=>x.GpuPeak):null,
+                dn>0?g.Sum(x=>x.Ded)/dn:null,dn>0?g.Max(x=>x.DedPeak):null,
+                sn>0?g.Sum(x=>x.Shared)/sn:null,sn>0?g.Max(x=>x.SharedPeak):null,gn,dn,sn);
+        });
+    }
     internal HourlyUsage[] ReadHourly(AgentView[] stations,string name,bool game,int hours,DateTimeOffset now){
         var ids=stations.Select(a=>a.Id).ToHashSet(StringComparer.Ordinal);
         var key=game?"game:"+name:"app:"+name.ToLowerInvariant();
@@ -91,11 +119,12 @@ sealed class ClubAnalytics {
         var rows=new List<(long Hour,long Running,long Active,long Starts,double Cpu,double CpuPeak,long CpuCount,double Ram,long RamPeak,long RamCount)>();
         using(var cmd=Database.Command(c,null,"SELECT hour,id,running,active,starts,cpu_sum,cpu_peak,cpu_count,ram_sum,ram_peak,ram_count FROM analytics_hourly WHERE app=$app AND hour BETWEEN $from AND $end",("$app",key),("$from",from),("$end",end)))using(var r=cmd.ExecuteReader())while(r.Read())
             if(ids.Contains(r.GetString(1)))rows.Add((r.GetInt64(0),r.GetInt64(2),r.GetInt64(3),r.GetInt64(4),r.GetDouble(5),r.GetDouble(6),r.GetInt64(7),r.GetDouble(8),r.GetInt64(9),r.GetInt64(10)));
+        var graphics=ReadGraphics(c,ids,1,from,end,key);
         return rows.GroupBy(x=>x.Hour).Select(g=>{
             var cpuCount=g.Sum(x=>x.CpuCount);var ramCount=g.Sum(x=>x.RamCount);
             return new HourlyUsage(DateTimeOffset.FromUnixTimeSeconds(g.Key*3600),g.Sum(x=>x.Running),g.Sum(x=>x.Active),g.Sum(x=>x.Starts),
                 cpuCount>0?g.Sum(x=>x.Cpu)/cpuCount:null,cpuCount>0?g.Max(x=>x.CpuPeak):null,
-                ramCount>0?g.Sum(x=>x.Ram)/ramCount:null,ramCount>0?g.Max(x=>x.RamPeak):null,cpuCount,ramCount);
+                ramCount>0?g.Sum(x=>x.Ram)/ramCount:null,ramCount>0?g.Max(x=>x.RamPeak):null,cpuCount,ramCount,graphics.GetValueOrDefault((g.Key,key)));
         }).OrderBy(x=>x.At).ToArray();
     }
     internal void Network(string id,NetworkSample sample,NetworkTrafficStore.Point point){
@@ -132,12 +161,13 @@ sealed class ClubAnalytics {
         var resourceRows=new List<(long Day,string App,double Cpu,double CpuPeak,long CpuCount,double Ram,long RamPeak,long RamCount)>();
         using(var cmd=Database.Command(c,null,"SELECT day,id,app,cpu_sum,cpu_peak,cpu_count,ram_sum,ram_peak,ram_count FROM analytics_resources WHERE day BETWEEN $from AND $to",("$from",Day(from)),("$to",Day(now))))using(var r=cmd.ExecuteReader())while(r.Read())
             if(ids.ContainsKey(r.GetString(1)))resourceRows.Add((r.GetInt64(0),r.GetString(2),r.GetDouble(3),r.GetDouble(4),r.GetInt64(5),r.GetDouble(6),r.GetInt64(7),r.GetInt64(8)));
+        var graphics=ReadGraphics(c,ids.Keys.ToHashSet(StringComparer.Ordinal),0,Day(from),Day(now));
         var resources=resourceRows.GroupBy(x=>(x.Day,x.App)).Select(g=>{
             var name=g.Key.App[(g.Key.App.IndexOf(':')+1)..];var game=g.Key.App.StartsWith("game:",StringComparison.Ordinal);
             var cpuCount=g.Sum(x=>x.CpuCount);var ramCount=g.Sum(x=>x.RamCount);
             return new ResourceUsage(DateTimeOffset.FromUnixTimeSeconds(g.Key.Day*86400),name,game,!game&&UsageCatalog.Launcher(name)!=null,
                 cpuCount>0?g.Sum(x=>x.Cpu)/cpuCount:null,cpuCount>0?g.Max(x=>x.CpuPeak):null,
-                ramCount>0?g.Sum(x=>x.Ram)/ramCount:null,ramCount>0?g.Max(x=>x.RamPeak):null,cpuCount,ramCount);
+                ramCount>0?g.Sum(x=>x.Ram)/ramCount:null,ramCount>0?g.Max(x=>x.RamPeak):null,cpuCount,ramCount,graphics.GetValueOrDefault(g.Key));
         }).OrderBy(x=>x.At).ThenBy(x=>x.Name).ToArray();
         return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations,daily,resources);
     }
@@ -146,7 +176,7 @@ sealed class ClubAnalytics {
             var db=new Database(dir);var a=new ClubAnalytics(db);var now=new DateTimeOffset(2026,1,1,12,0,0,TimeSpan.Zero);var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
             var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
             a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false),now);
-            a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false,[new("cs2",25,1024L*1024*1024)]),now.AddSeconds(10));
+            a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false,[new("cs2",25,1024L*1024*1024,72,2048L*1024*1024,512L*1024*1024)]),now.AddSeconds(10));
             a.Observe(id,new(run,2,["cs2"],"cs2",false),now.AddSeconds(11));
             a.Observe(id,new(run,3,["cs2"],null,true),now.AddSeconds(20));
             a.Observe(id,new(run,4,["cs2"],"cs2",false),now.AddMinutes(2));
@@ -154,6 +184,7 @@ sealed class ClubAnalytics {
             a=new ClubAnalytics(new Database(dir));var result=a.Read([station],7,now.AddMinutes(3));var g=result.Games.Single();
             if(g.Name!="Counter-Strike 2"||g.ActiveSeconds!=10||g.RunningSeconds!=20||g.ObservedStarts!=1||result.GameStations.Single().ActiveSeconds!=10||result.Traffic.Single().DownloadBytes!=10000000||a.History(id,now.AddMinutes(3)).Length!=1)throw new Exception("Analytics persistence or interval accounting");
             var resource=result.Resources.Single();
+            if(resource.Graphics?.AverageGpuPercent!=72||resource.Graphics.PeakDedicatedBytes!=2048L*1024*1024||resource.Graphics.SharedSamples!=1||a.ReadHourly([station],"Counter-Strike 2",true,24,now.AddMinutes(3)).Single().Graphics?.PeakGpuPercent!=72)throw new Exception("GPU analytics persistence");
             if(resource.AverageCpuPercent!=25||resource.PeakRamBytes!=1024L*1024*1024||resource.CpuSamples!=1||
                 result.Daily.Where(x=>x.Game).Sum(x=>x.ActiveSeconds)!=10)throw new Exception("Daily resource analytics");
             if(UsageCatalog.ValidResources(new(run,5,["cs2"],"cs2",false,[new("cs2",101,1)])))throw new Exception("Invalid resource accepted");
