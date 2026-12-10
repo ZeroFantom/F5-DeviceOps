@@ -2,7 +2,7 @@
 // A trial never replays an earlier operation, and its slot is held until actual I/O completes.
 internal sealed class NasRecoveryGate {
     internal readonly record struct Attempt(string Key,long Generation,bool Trial);
-    sealed class State { internal int Failures; internal long Until; internal long Generation; internal bool Trial; }
+    sealed class State { internal int Failures; internal long Until; internal long Generation; internal bool Trial; internal int Active; }
     readonly object gate=new();
     readonly Dictionary<string,State> states=new(StringComparer.Ordinal);
     long generation;
@@ -11,7 +11,7 @@ internal sealed class NasRecoveryGate {
         lock(gate){
             if(!states.TryGetValue(key,out var state)){
                 if(states.Count>=256){
-                    foreach(var stale in states.Where(x=>!x.Value.Trial&&x.Value.Until<=now).Select(x=>x.Key).ToArray())states.Remove(stale);
+                    foreach(var stale in states.Where(x=>x.Value.Active==0&&!x.Value.Trial&&x.Value.Until<=now).Select(x=>x.Key).ToArray())states.Remove(stale);
                     if(states.Count>=256)throw new NasRecoveryPending();
                 }
                 states[key]=state=new State{Generation=++generation};
@@ -19,19 +19,22 @@ internal sealed class NasRecoveryGate {
             if(state.Trial||now<state.Until)throw new NasRecoveryPending();
             bool trial=state.Failures>0;
             if(trial)state.Trial=true;
+            state.Active++;
             return new(key,state.Generation,trial);
         }
     }
     internal void Complete(Attempt attempt,long now,bool success,int code){
         lock(gate){
-            if(!states.TryGetValue(attempt.Key,out var state)||state.Generation!=attempt.Generation)return;
+            if(!states.TryGetValue(attempt.Key,out var state))return;
+            state.Active--;
+            if(state.Generation!=attempt.Generation)return;
             if(NetworkFailure(code)){
                 state.Failures=Math.Min(state.Failures+1,4);
                 state.Until=now+Math.Min(60000,5000L*(1L<<state.Failures));
                 state.Trial=false;
                 state.Generation=++generation; // stale concurrent completions cannot reopen or clear this failure
-            }else if(attempt.Trial||success&&state.Failures==0){
-                states.Remove(attempt.Key);
+            }else if(attempt.Trial){
+                state.Failures=0;state.Until=0;state.Trial=false;state.Generation=++generation;
             }
             // Non-network failures do not count as outage evidence; a trial releases its slot.
         }
@@ -48,6 +51,8 @@ internal sealed class NasRecoveryGate {
         g.Complete(trial,10102,false,64);Block("club-A",30101);
         var recovered=g.Enter("club-A",30102);g.Complete(recovered,30103,true,0);
         var fresh=g.Enter("club-A",30104);if(fresh.Trial)throw new Exception("SMB retry reset");
+        var first=g.Enter("club-C",0);var second=g.Enter("club-C",0);
+        g.Complete(first,10,true,0);g.Complete(second,11,false,53);Block("club-C",12);
         var config=g.Enter("club-A:new",100);g.Complete(config,101,true,0);
         if(NetworkFailure(5)||NetworkFailure(1219)||NetworkFailure(1326)||!NetworkFailure(1460))throw new Exception("SMB failure classification");
         Console.WriteLine("PASS: SMB outage cooldown, independent configurations, stale completion and recovery");
