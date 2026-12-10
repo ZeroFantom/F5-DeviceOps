@@ -356,5 +356,29 @@ try{
     assert.deepEqual((await call('admin/website-rules')).categories[0].agentIds,[]);
     assert.equal((await call('admin/analytics')).games.length,0);
     await call('admin/analytics?id='+a.id,'GET',key,undefined,404);
+    // Shared club PIN is independent of station selection and applies to subsequent enrollments.
+    const pinState=await call('admin/club-admin-pin');
+    assert.equal(pinState.configured,false);
+    await call('admin/club-admin-pin','POST',b.token,{pin:'654321',confirm:true},401);
+    await call('admin/club-admin-pin','POST',key,{pin:'654321',confirm:false},400);
+    await call('admin/club-admin-pin','POST',key,{pin:'654321',confirm:true},204);
+    const pinConfig=await call('admin/club-admin-pin');
+    assert.equal(pinConfig.configured,true);assert(pinConfig.revision);
+    assert.deepEqual(Object.keys(pinConfig).sort(),['configured','revision','updated']);
+    await call('admin/agents/admin-pin','POST',key,{agentIds:[b.id],pin:'999999'},409);
+    const newPc=await call('admin/agents','POST',key,{name:'LAB-03',club:'LAB'});
+    const pinPath=pc=>'agent/'+pc.id+'/admin-pin/verify';
+    const oldGrant=await call(pinPath(b),'POST',b.token,{pin:'654321'});
+    const newGrant=await call(pinPath(newPc),'POST',newPc.token,{pin:'654321'});
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:oldGrant.session},403);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session});
+    await call('admin/club-admin-pin','POST',key,{pin:'765432',confirm:true},204);
+    await call('agent/'+b.id+'/admin-pin/software','POST',b.token,{session:oldGrant.session},403);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);
+    await call(pinPath(b),'POST',b.token,{pin:'654321'},403);
+    await stop();await start();
+    assert.equal((await call('admin/club-admin-pin')).configured,true);
+    await call(pinPath(newPc),'POST',newPc.token,{pin:'765432'});
+    console.log('PASS: shared club PIN, authorization, future stations, rotation and restart');
     console.log('PASS: real API groups, optimistic revisions, website policy isolation, traffic validation, analytics, authorization and SQLite restart');
 }finally{await stop();await rm(root,{recursive:true,force:true});}
