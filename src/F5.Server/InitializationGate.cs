@@ -24,7 +24,7 @@ internal sealed class InitializationGate(ServerInitialization initialization){
     static bool IsPage(PathString path)=>path=="/"||path=="/index.html"||path=="/setup";
     static bool ReadMethod(HttpContext ctx)=>HttpMethods.IsGet(ctx.Request.Method)||HttpMethods.IsHead(ctx.Request.Method);
     // Vite emits hashed JS/CSS files only; no arbitrary wwwroot or directory traversal.
-    static bool IsAsset(string path)=>Regex.IsMatch(path,@"\A/react/assets/[A-Za-z0-9_-]+\.(?:js|css)\z",RegexOptions.CultureInvariant);
+    static bool IsAsset(string path)=>path=="/favicon.ico"||Regex.IsMatch(path,@"\A/react/assets/[A-Za-z0-9_-]+\.(?:js|css)\z",RegexOptions.CultureInvariant);
     internal async Task Invoke(HttpContext ctx,RequestDelegate next){
         var path=ctx.Request.Path;
         var setupApi=path.StartsWithSegments("/api/v1/setup",StringComparison.OrdinalIgnoreCase);
