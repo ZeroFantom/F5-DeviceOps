@@ -560,48 +560,5 @@ sealed class TelegramClub
         admin.MapPost("/telegram/{id}/equipment-alerts",async Task<IResult>(string id,EquipmentAlertPolicy req,HttpContext ctx)=>{try{var result=await tg.SetEquipmentAlerts(id,req,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram equipment alert policy changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
         admin.MapPost("/telegram/{id}/health-alerts",async Task<IResult>(string id,HealthAlertPolicy req,HttpContext ctx)=>{try{var result=await tg.SetHealthAlerts(id,req,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram health alert policy changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
         admin.MapDelete("/telegram/{id}",async Task<IResult>(string id,HttpContext ctx)=>{if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();if(!StaffAllowed(ctx))return Results.StatusCode(403);return await tg.Remove(id,ctx.RequestAborted)?Results.NoContent():Results.NotFound();});
-        var mini=app.MapGroup("/api/v1/telegram/{clubId}");
-        mini.MapPost("/account/register",(HttpContext ctx,string clubId,AdminAccounts.Credentials req)=>ManagedStaff()?Task.FromResult<IResult>(Results.StatusCode(403)):tg.AccountAction(ctx,clubId,req,true,events));
-        mini.MapPost("/account/link",(HttpContext ctx,string clubId,AdminAccounts.Credentials req)=>ManagedStaff()?Task.FromResult<IResult>(Results.StatusCode(403)):tg.AccountAction(ctx,clubId,req,false,events));
-        bool Own(string id,string club)=>string.Equals(store.ClubOf(id),club,StringComparison.OrdinalIgnoreCase);
-        mini.MapGet("/game-rooms",(HttpContext ctx,string clubId)=>tg.Auth(ctx,clubId) is {} a?Results.Ok(gameRooms.List(a.Club)):Results.Unauthorized());
-        mini.MapPost("/game-rooms/invite",(HttpContext ctx,string clubId,GuestLanInviteRequest req)=>tg.Auth(ctx,clubId) is {} a?gameRooms.Invite(req,a.Club):Results.Unauthorized());
-        mini.MapGet("/guest-tickets",(HttpContext ctx,string clubId,string? status)=>{
-            if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();
-            if(!Allowed(a.Employee,"guest-tickets"))return Results.StatusCode(403);
-            return tickets.List(store,status,a.Club);
-        });
-        mini.MapPost("/guest-tickets/{id}/status",(HttpContext ctx,string clubId,string id,GuestTickets.Change req)=>{
-            if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();
-            if(!Allowed(a.Employee,"guest-tickets"))return Results.StatusCode(403);
-            var ids=store.Views().Where(x=>string.Equals(x.Club,a.Club,StringComparison.OrdinalIgnoreCase)).Select(x=>x.Id).ToHashSet(StringComparer.Ordinal);
-            var name=GuestTickets.CleanName(a.Employee.Name);if(name.Length==0)name="Сотрудник Telegram";
-            var account=tg.accounts.FindTelegram(a.User);if(account==null)return Results.Unauthorized();
-            return tickets.Update(id,req,new GuestTickets.Actor(account.Id,name),ids);
-        });
-        mini.MapGet("/fleet",(HttpContext ctx,string clubId)=>tg.Auth(ctx,clubId) is {} a?Results.Ok(new{club=a.Club,employee=new{a.Employee.Name,a.Employee.Role,a.Employee.Permissions},agents=(Allowed(a.Employee,"hardware")?hardware.WithHealth(store.Views().Where(x=>string.Equals(x.Club,a.Club,StringComparison.OrdinalIgnoreCase)).ToArray()):store.Views().Where(x=>string.Equals(x.Club,a.Club,StringComparison.OrdinalIgnoreCase)).ToArray()).Select(x=>new{x.Id,x.Name,x.Online,x.ServiceOnline,x.AutomationReady,x.LastSeen,x.ServiceLastSeen,version=x.Snapshot?.AgentVersion,x.ServiceVersion,x.FirmwareRestartReady,x.FixesReady,x.ApexNetworkReady,x.ZapretStageReady,x.WarpFallbackReady,x.WindowsHealthReady,x.WindowsServicingReady,x.StorageHealthReady,x.BootHealthReady,x.Health,x.Equipment,jobs=x.Jobs.Where(j=>Allowed(a.Employee,j.Kind)||Allowed(a.Employee,"events")).TakeLast(8)})}):Results.Unauthorized());
-        mini.MapGet("/pc/{id}/{section}",(HttpContext ctx,string clubId,string id,string section,int? limit)=>{if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();if(!Own(id,a.Club))return Results.NotFound();if(!Allowed(a.Employee,section))return Results.StatusCode(403);return section switch{"software"=>Results.Ok(software.Read(id,vendors.View(),store.RgbSnapshot(id))),"hardware"=>store.Views().FirstOrDefault(x=>x.Id==id&&string.Equals(x.Club,a.Club,StringComparison.OrdinalIgnoreCase)) is {} pc?Results.Ok(hardware.ReadStation(pc)):Results.NotFound(),"events"=>Results.Ok(events.View(id,limit??200)),"network-traffic"=>store.Views().FirstOrDefault(x=>x.Id==id&&string.Equals(x.Club,a.Club,StringComparison.OrdinalIgnoreCase)) is {} netPc?Results.Ok(traffic.Read(netPc,true)):Results.NotFound(),_=>Results.NotFound()};});
-        mini.MapGet("/pc/{id}/network-limit",(HttpContext ctx,string clubId,string id)=>{if(tg.Auth(ctx,clubId) is not {} a)return Task.FromResult<IResult>(Results.Unauthorized());if(!Own(id,a.Club))return Task.FromResult<IResult>(Results.NotFound());if(!Allowed(a.Employee,"network-traffic")||!Allowed(a.Employee,"network-limit"))return Task.FromResult<IResult>(Results.StatusCode(403));return ReadLimit();async Task<IResult> ReadLimit()=>Results.Ok(await trafficLimits.Read(id,ctx.RequestAborted));});
-        mini.MapPost("/pc/{id}/network-limit",async Task<IResult>(HttpContext ctx,string clubId,string id,TrafficLimitRequest req)=>{if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();if(!Own(id,a.Club))return Results.NotFound();if(!Allowed(a.Employee,"network-traffic")||!Allowed(a.Employee,"network-limit"))return Results.StatusCode(403);var result=await trafficLimits.Change(id,traffic.Target(id,store.Views()),req,ctx.RequestAborted);events.Audit("telegram traffic limit requested pc="+id+" mbps="+req.Mbps);return result;});
-        mini.MapPost("/pc/{id}/process-view",(HttpContext ctx,string clubId,string id,LeaseRequest req)=>{
-            if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();if(!Own(id,a.Club))return Results.NotFound();if(!Allowed(a.Employee,"process-view"))return Results.StatusCode(403);if(!Guid.TryParseExact(req.LeaseId,"N",out _))return Results.BadRequest();
-            try{return Results.Ok(live.Renew(id,ProcessLeaseId(clubId,a.User,req.LeaseId)));}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
-        });
-        mini.MapPost("/pc/{id}/process-view/stop",(HttpContext ctx,string clubId,string id,LeaseRequest req)=>{
-            if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();if(!Own(id,a.Club))return Results.NotFound();if(!Guid.TryParseExact(req.LeaseId,"N",out _))return Results.BadRequest();live.Stop(id,ProcessLeaseId(clubId,a.User,req.LeaseId));return Results.NoContent();
-        });
-        mini.MapPost("/pc/{id}/process-view/close",(HttpContext ctx,string clubId,string id,ProcessAction req)=>{
-            if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();if(!Own(id,a.Club))return Results.NotFound();if(!Allowed(a.Employee,"process-view")||!Allowed(a.Employee,"process-close"))return Results.StatusCode(403);if(!req.Confirmed||!Guid.TryParseExact(req.LeaseId,"N",out _))return Results.BadRequest();
-            try{live.Close(id,new CloseRequest(ProcessLeaseId(clubId,a.User,req.LeaseId),req.Pid,req.StartedUtcTicks));events.Audit("telegram process close user="+a.User+" pc="+id);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
-        });
-        mini.MapPost("/jobs",(HttpContext ctx,string clubId,ActionRequest req)=>{if(tg.Auth(ctx,clubId) is not {} a)return Results.Unauthorized();if(!Allowed(a.Employee,req.Kind))return Results.StatusCode(403);if(!req.Confirmed||req.AgentIds is null||req.AgentIds.Length is <1 or >100||req.AgentIds.Any(x=>!Own(x,a.Club))||!(MaintenanceJobs.Valid(req.Kind,req.Color)||(LauncherReview.Valid(req.Kind)&&req.Color==null)))return Results.BadRequest(new{error="Требуется подтверждение и ПК вашего клуба."});
-            if(MaintenanceJobs.Servicing(req.Kind)&&(!req.ConfirmServicing||req.AgentIds.Length!=1))return Results.BadRequest(new{error="Требуется подтверждение обслуживания одного свободного ПК."});
-            if((MaintenanceJobs.Servicing(req.Kind)||MaintenanceJobs.Restart(req.Kind)||MaintenanceJobs.NetworkFix(req.Kind))&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new{error="На выбранном ПК применяется релиз F5."});
-            if(req.Kind=="restart-firmware"&&req.AgentIds.Length!=1)return Results.BadRequest(new{error="Выберите один ПК для UEFI."});
-            var result=LauncherReview.Valid(req.Kind)?req.AgentIds.Distinct().Select(id=>{var j=store.Queue(id,req.Kind);return (object)new{id,status=j?.State??"not-found",jobId=j?.State=="queued"?j.Id:null};}).ToArray():store.Batch(new BatchJob(req.AgentIds,req.Kind,req.Color,MaintenanceJobs.Restart(req.Kind),(req.Kind=="update-steam"||MaintenanceJobs.PackageStage(req.Kind)),MaintenanceJobs.NetworkFix(req.Kind),req.ConfirmServicing));
-            events.Audit("telegram "+a.User+" "+req.Kind+" count="+req.AgentIds.Distinct().Count());
-            if(req.Notify){var tracked=Allowed(a.Employee,"job-notifications")&&tg.Track(clubId,a.User,req.Kind,result);ctx.Response.Headers["X-F5-Notification"]=tracked?"queued":"not-queued";if(!tracked)events.Audit("telegram notification not queued club="+clubId);}
-            return Results.Ok(result);
-        });
     }
 }
