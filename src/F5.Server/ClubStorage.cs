@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 using Microsoft.AspNetCore.Http.Features;
 
 // SMB access is confined to the configured share and performed with per-operation outbound credentials.
-sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
+sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,DependencyDiagnostics? diagnostics=null) {
     public const long MaxUpload = 2L * 1024 * 1024 * 1024;
     public const long MaxBrowserDownload = 512L * 1024 * 1024;
     const int MaxEntries = 2000;
@@ -287,7 +287,15 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection) {
             return result;
         }
     }catch(Exception e){
-        if(attempt is {} current){recovery.Complete(current,Environment.TickCount64,false,SmbCode(e));attempt=null;}
+        if(attempt is {} current){
+            var code=SmbCode(e);recovery.Complete(current,Environment.TickCount64,false,code);attempt=null;
+            // Do not log paths, credentials, raw exception messages or request cancellations.
+            if(!ct.IsCancellationRequested){
+                if(NasRecoveryGate.NetworkFailure(code))diagnostics?.Report(DependencyDiagnostics.Failure.NasNetwork,e);
+                else if(code==1219)diagnostics?.Report(DependencyDiagnostics.Failure.NasConflict,e);
+                else if(code is 5 or 65 or 86 or 1326 or 1909||e is UnauthorizedAccessException)diagnostics?.Report(DependencyDiagnostics.Failure.NasAccess,e);
+            }
+        }
         throw;
     }finally{io.Release();}}
     Task<T> With<T>(string club,Func<Saved,Task<T>> action,CancellationToken ct){WindowsOnly();var cfg=Read(club);return Run(cfg,protector.Unprotect(cfg.Secret),action,ct);}

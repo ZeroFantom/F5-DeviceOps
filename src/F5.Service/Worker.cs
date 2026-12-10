@@ -54,6 +54,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         WebsitePolicyReport? webReport=null;DateTimeOffset webChecked=DateTimeOffset.MinValue;
         Job? active=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;var resultRetry=new ResultRetry();
         while(!stoppingToken.IsCancellationRequested){
+            bool heartbeatPending=false;
             try {
                 var retryDelay=connectionRetry.Remaining(Environment.TickCount64);
                 if(retryDelay>TimeSpan.Zero)await Task.Delay(retryDelay,stoppingToken);
@@ -69,8 +70,9 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     catch(Exception e){resultRetry.Failed(Environment.TickCount64);journal.Add("result-delivery-failed",active?.Id);log.LogWarning("Result delivery will retry: {Type}",e.GetType().Name);Volatile.Write(ref progress,"Ожидание подтверждения результата");}
                 }
                 var migrationPaused=File.Exists(Path.Combine(Operations.Root,"migration.json"));
+                heartbeatPending=true;
                 using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),!migrationPaused&&InteractiveInstall.IsReady(),migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.ApexNetwork.Ready(),ZapretStageReady:true,WarpFallbackReady:F5.Network.WarpFallback.Ready(),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
-                failedHeartbeats=0;connectionRetry.Reset();
+                heartbeatPending=false;failedHeartbeats=0;connectionRetry.Reset();
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
                 if(!migrationPaused&&data.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){
                     try{webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
@@ -83,6 +85,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 },RefreshSoftware);if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){Volatile.Write(ref progress,"Обновление инвентаризации после установки");try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}}return result;});_=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);}
             }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception e){
+                if(heartbeatPending)journal.Add(ConnectionRetry.HeartbeatFailure(e,false));
                 if(Volatile.Read(ref connected)){journal.Add("disconnected");Volatile.Write(ref connected,false);}
                 log.LogWarning("Service communication/operation error: {ExceptionType}",e.GetType().Name);
                 connectionRetry.Failed(Environment.TickCount64,Random.Shared.Next(0,1001));
