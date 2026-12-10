@@ -16,6 +16,7 @@ sealed class GuestAccounts(Database db){
     readonly object gate=new();
     readonly Dictionary<string,Session> active=new(StringComparer.Ordinal);
     readonly Dictionary<string,(DateTimeOffset At,int Count)> attempts=new(StringComparer.Ordinal);
+    readonly Dictionary<string,(DateTimeOffset At,int Count)> loginAttempts=new(StringComparer.Ordinal);
     static string? NickKey(string? nick){
         if(nick==null||nick.Length is <2 or >24||!Regex.IsMatch(nick,@"\A[\p{L}\p{Nd}_.-]+\z",RegexOptions.CultureInvariant))return null;
         return nick.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
@@ -32,12 +33,22 @@ sealed class GuestAccounts(Database db){
     void Prune(DateTimeOffset now){
         foreach(var id in active.Where(x=>x.Value.Expires<=now||x.Value.Until<=now).Select(x=>x.Key).ToArray())active.Remove(id);
         foreach(var id in attempts.Where(x=>now-x.Value.At>=TimeSpan.FromMinutes(1)).Select(x=>x.Key).ToArray())attempts.Remove(id);
+        foreach(var key in loginAttempts.Where(x=>now-x.Value.At>=TimeSpan.FromMinutes(1)).Select(x=>x.Key).ToArray())loginAttempts.Remove(key);
     }
-    bool Attempt(string station,DateTimeOffset now){
+    bool Attempt(string station,DateTimeOffset now,string? loginKey=null){
         Prune(now);
         var attempt=attempts.GetValueOrDefault(station,(At:now,Count:0));
         if(attempt.Count>=5)return false;
-        attempts[station]=(attempt.At,attempt.Count+1);return true;
+        attempts[station]=(attempt.At,attempt.Count+1);
+        // Apply the same account budget to known and unknown normalized nicknames.
+        // Bound memory even if authenticated stations submit arbitrary nicknames.
+        if(loginKey==null)return true;
+        if(!loginAttempts.TryGetValue(loginKey,out var login)){
+            if(loginAttempts.Count>=MaxAccounts*2)return false;
+            login=(now,0);
+        }
+        if(login.Count>=10)return false;
+        loginAttempts[loginKey]=(login.At,login.Count+1);return true;
     }
     GuestAccountGrant Activate(string station,Account account,DateTimeOffset now){
         // Moving to another station invalidates the previous guest session.
@@ -50,7 +61,7 @@ sealed class GuestAccounts(Database db){
         var nick=req.Nick;var normalized=NickKey(nick);
         if(normalized==null||!PasswordValid(req.Password))return Results.BadRequest(new{error="Ник: 2–24 буквы, цифры, точка, дефис или подчёркивание. Пароль: 4–128 символов."});
         lock(gate){
-            var now=DateTimeOffset.UtcNow;if(!Attempt(station,now))return Results.StatusCode(429);
+            var now=DateTimeOffset.UtcNow;if(!Attempt(station,now,register?null:normalized))return Results.StatusCode(429);
             using var c=db.Open();
             var key=Key(normalized);
             if(register){
@@ -175,7 +186,15 @@ sealed class GuestAccounts(Database db){
                 RequiresProfile("/api/v1/agent/a/admin-pin/verify")||RequiresProfile("/api/v1/agent/a/heartbeat")||
                 RequiresProfile("/api/v1/agent/a/guest-account/login")||RequiresProfile("/api/v1/agent/a/guest-notice/ack"))
                 throw new InvalidOperationException("Guest profile route separation");
-            Console.WriteLine("PASS: guest profile registration, login, station migration, logout, persistence and route separation");
+            var limiter=new GuestAccounts(db);var now=DateTimeOffset.UtcNow;var loginKey=NickKey("Player_01")!;
+            for(var i=0;i<10;i++)if(!limiter.Attempt("rate-"+i,now,loginKey))throw new InvalidOperationException("Guest account budget exhausted early");
+            if(limiter.Attempt("rate-extra",now,NickKey("player_01"))||
+                !limiter.Attempt("rate-other",now,NickKey("Other"))||
+                !limiter.Attempt("rate-reset",now.AddMinutes(1),loginKey))
+                throw new InvalidOperationException("Guest account rate limit or reset failed");
+            for(var i=0;i<5;i++)if(!limiter.Attempt("rate-station",now.AddMinutes(1)))throw new InvalidOperationException("Guest station budget exhausted early");
+            if(limiter.Attempt("rate-station",now.AddMinutes(1)))throw new InvalidOperationException("Guest station limit failed");
+            Console.WriteLine("PASS: guest profile registration, login, station migration, logout, persistence, route separation and login rate limits");
         }finally{SqliteConnection.ClearAllPools();Directory.Delete(dir,true);}
     }
 }
