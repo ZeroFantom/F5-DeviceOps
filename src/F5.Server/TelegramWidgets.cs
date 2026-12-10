@@ -9,11 +9,11 @@ internal static class TelegramWidgets {
     internal static bool TryQuery(JsonElement query,out long user,out int message,out string data){
         user=0;message=0;data="";
         if(query.ValueKind!=JsonValueKind.Object||!query.TryGetProperty("from",out var from)||from.ValueKind!=JsonValueKind.Object||
-            !from.TryGetProperty("id",out var id)||!id.TryGetInt64(out user)||user<=0||
+            !from.TryGetProperty("id",out var id)||id.ValueKind!=JsonValueKind.Number||!id.TryGetInt64(out user)||user<=0||
             !query.TryGetProperty("chat",out var chat)||chat.ValueKind!=JsonValueKind.Object||
             !chat.TryGetProperty("type",out var kind)||kind.ValueKind!=JsonValueKind.String||kind.GetString()!="private"||
-            !chat.TryGetProperty("id",out var chatId)||!chatId.TryGetInt64(out var actual)||actual!=user||
-            !query.TryGetProperty("message_id",out var msg)||!msg.TryGetInt32(out message)||message<=0||
+            !chat.TryGetProperty("id",out var chatId)||chatId.ValueKind!=JsonValueKind.Number||!chatId.TryGetInt64(out var actual)||actual!=user||
+            !query.TryGetProperty("message_id",out var msg)||msg.ValueKind!=JsonValueKind.Number||!msg.TryGetInt32(out message)||message<=0||
             query.TryGetProperty("inline_message_id",out _)||query.TryGetProperty("widget_id",out _)||
             !query.TryGetProperty("data",out var value)||value.ValueKind!=JsonValueKind.String)return false;
         if(query.TryGetProperty("type",out var type)&&(type.ValueKind!=JsonValueKind.Object||
