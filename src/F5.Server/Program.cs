@@ -73,7 +73,7 @@ var accounts=new AdminAccounts(dataDir,database);
 var adminSessions=new AdminSessions(key!,accounts);
 var initialization=new ServerInitialization(dataDir);
 var initializationOwner=new InitializationOwner(database,accounts,initialization);
-var initializationTelegram=new InitializationTelegram(initialization,initializationOwner,accounts);
+var initializationTelegram=new InitializationTelegram(initialization,initializationOwner,accounts,database:database);
 // Owner authority requires a personal cookie plus matching session marker, never the recovery key.
 bool CanManageStaff(HttpContext ctx)=>initialization.CanManageStaff(adminSessions.Find(ctx,Bearer(ctx))?.AccountId);
 var signals = new RealtimeSignals(store,key!,adminSessions);
