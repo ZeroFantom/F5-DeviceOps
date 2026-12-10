@@ -156,10 +156,13 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
             await using var app=builder.Build();var gate=new InitializationGate(init);
             app.Use((HttpContext ctx,RequestDelegate next)=>gate.Invoke(ctx,next));
             controller.Map(app);
-            app.MapGet("/api/health",()=>new{status="ok"});
-            app.MapGet("/api/v1/admin/agents",()=>new{fixture=true});
-            app.MapPost("/api/v1/auth/session",()=>Results.Ok());
-            app.MapGet("/hubs/f5",()=>Results.Ok());
+            app.UseRouting();app.UseEndpoints(_=>{});
+            // Isolated fixture routes are terminal middleware, not production API declarations.
+            app.Run(async ctx=>{
+                if(ctx.Request.Path=="/api/health"){await ctx.Response.WriteAsJsonAsync(new{status="ok"});return;}
+                if(ctx.Request.Path=="/api/v1/admin/agents"){await ctx.Response.WriteAsJsonAsync(new{fixture=true});return;}
+                ctx.Response.StatusCode=404;
+            });
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await app.StartAsync(timeout.Token);
             try{
                 var origin=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
