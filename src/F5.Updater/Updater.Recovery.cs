@@ -14,12 +14,15 @@ using F5.Shared;
 // Проверка исходных компонентов, восстановление и подтверждение отката.
 sealed partial class Updater {
     /// <summary>Отпечаток имён, размеров и SHA-256 всех файлов исходного компонента.</summary>
-    static ComponentFingerprint Fingerprint(string path,string name){
+    static ComponentFingerprint Fingerprint(string path,string name,bool includeLegacyPause=false){
         if(!Directory.Exists(path))throw new IOException("Missing original component");
         CheckTree(path);
         using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var files=Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories)
             .Select(f=>(File:f,Relative:Path.GetRelativePath(path,f).Replace('\\','/')))
+            // The managed Agent pause marker is transient coordination state, not a binary.
+            // Exclude only the exact root-level marker; nested files remain protected.
+            .Where(f=>includeLegacyPause||name!="agent"||!f.Relative.Equals(UpdatePause.FileName,StringComparison.OrdinalIgnoreCase))
             .OrderBy(f=>f.Relative,StringComparer.Ordinal).Take(30001).ToArray();
         if(files.Length is <1 or >30000)throw new IOException("Invalid original file count");
         long total=0;
@@ -39,7 +42,11 @@ sealed partial class Updater {
         // Legacy transactions did not contain fingerprints; retain their original validation path.
         if(originals==null)return;
         var expected=originals.Single(x=>x.Name==name);
-        if(Fingerprint(path,name)!=expected)throw new InvalidDataException("Original component integrity mismatch: "+name);
+        if(Fingerprint(path,name)==expected)return;
+        // Older transactions included the pause marker. Accept their exact legacy hash
+        // while the original marker is still present, never a partial or guessed hash.
+        if(name=="agent"&&File.Exists(Path.Combine(path,UpdatePause.FileName))&&Fingerprint(path,name,true)==expected)return;
+        throw new InvalidDataException("Original component integrity mismatch: "+name);
     }
     static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
         // Validate ALL original components before removing any live directory.

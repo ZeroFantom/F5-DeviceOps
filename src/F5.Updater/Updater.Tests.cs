@@ -45,6 +45,21 @@ sealed partial class Updater {
                 !Directory.Exists(Path.Combine(intactBackup,"service")))throw new Exception("Corrupt original permitted live replacement");
             File.WriteAllText(corrupt,"original");RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
             RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
+            // A pause marker can be removed between a local rollback and its server
+            // heartbeat confirmation. The original executable fingerprint must stay valid.
+            var agentPath=intactParts[1].Item2;
+            var pause=Path.Combine(agentPath,UpdatePause.FileName);
+            File.WriteAllText(pause,"synthetic pause");
+            var legacy=Fingerprint(agentPath,"agent",true);
+            RequireFingerprint(agentPath,"agent",[legacy]);
+            if(Fingerprint(agentPath,"agent")!=originals[1])throw new Exception("Transient pause changed component fingerprint");
+            File.Delete(pause);
+            RequireFingerprint(agentPath,"agent",originals);
+            var nested=Path.Combine(agentPath,"nested");Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested,UpdatePause.FileName),"nested file");
+            rejected=false;try{RequireFingerprint(agentPath,"agent",originals);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Nested pause-named file escaped verification");
+            Directory.Delete(nested,true);
             var tx=Path.Combine(root,"transaction.json");Save(tx,new Transaction(target,previous,true,originals));
             var persisted=Package.Read<Transaction>(tx);ValidateTransaction(persisted);
             if(!persisted.Restored||persisted.Originals==null||!persisted.Originals.SequenceEqual(originals))throw new Exception("Recovery phase or integrity metadata lost");
