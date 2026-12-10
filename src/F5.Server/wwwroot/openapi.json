@@ -13710,6 +13710,61 @@
           }
         ]
       }
+    },
+    "/api/v1/admin/analytics/performance": {
+      "get": {
+        "summary": "Сравнение наблюдаемой производительности всех ПК клуба по игре",
+        "description": "Средние по всем замерам в выбранном интервале. Недавние 25% периода сравниваются с предыдущими 75%; порог возможной просадки 25%, минимум 5 замеров в каждой части. Не является контролируемым бенчмарком.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 168,
+              "default": 24
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Сравнение всех зарегистрированных ПК",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformanceComparison"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый параметр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -18857,6 +18912,210 @@
           "p99FrameMs",
           "low1Fps",
           "low01Fps"
+        ]
+      },
+      "PerformanceStation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "low1Fps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "low01Fps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meanFrameMs": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "meanP99Ms": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recentSamples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "baselineSamples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recentFps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baselineFps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recentLow1": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baselineLow1": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fpsChangePercent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "low1ChangePercent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "insufficient",
+              "possible-drop",
+              "no-drop-detected",
+              "no-data"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "samples",
+          "fps",
+          "low1Fps",
+          "low01Fps",
+          "meanFrameMs",
+          "meanP99Ms",
+          "recentSamples",
+          "baselineSamples",
+          "recentFps",
+          "baselineFps",
+          "recentLow1",
+          "baselineLow1",
+          "fpsChangePercent",
+          "low1ChangePercent",
+          "status"
+        ]
+      },
+      "PerformanceComparison": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recentFrom": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "minimumSamples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PerformanceStation"
+            }
+          }
+        },
+        "required": [
+          "from",
+          "recentFrom",
+          "to",
+          "minimumSamples",
+          "stations"
         ]
       }
     }

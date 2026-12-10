@@ -132,6 +132,49 @@ sealed partial class ClubAnalytics {
         }
         rows.Reverse();return rows.ToArray();
     }
+    public sealed record PerformanceStation(string Id,string Name,long Samples,double? Fps,double? Low1Fps,double? Low01Fps,double? MeanFrameMs,double? MeanP99Ms,long RecentSamples,long BaselineSamples,double? RecentFps,double? BaselineFps,double? RecentLow1,double? BaselineLow1,double? FpsChangePercent,double? Low1ChangePercent,string Status);
+    public sealed record PerformanceComparison(DateTimeOffset From,DateTimeOffset RecentFrom,DateTimeOffset To,int MinimumSamples,PerformanceStation[] Stations);
+    internal PerformanceComparison ComparePerformance(AgentView[] stations,string name,int hours,DateTimeOffset now){
+        var period=Math.Clamp(hours,1,168);var from=now.AddHours(-period);var recent=now.AddHours(-period/4.0);
+        const int minimum=5;
+        var ids=stations.ToDictionary(a=>a.Id,a=>a.Name,StringComparer.Ordinal);
+        var rows=new Dictionary<string,PerformanceStation>(StringComparer.Ordinal);
+        if(ids.Count>0){
+            using var c=db.Open();
+            // The persisted contract uses PascalCase JSON. Use every eligible capture in the range,
+            // not the latest-500 display sample. One capture has one vote in each mean.
+            using var cmd=Database.Command(c,null,"""
+                WITH points AS (
+                    SELECT id,at,1000.0/json_extract(payload,'$.MeanFrameMs') AS fps,
+                        json_extract(payload,'$.Low1Fps') AS low1,json_extract(payload,'$.Low01Fps') AS low01,
+                        json_extract(payload,'$.MeanFrameMs') AS frame,json_extract(payload,'$.P99FrameMs') AS p99
+                    FROM analytics_frames WHERE app=$app AND at BETWEEN $from AND $now
+                    AND id IN (SELECT value FROM json_each($ids))
+                )
+                SELECT id,COUNT(*),AVG(fps),AVG(low1),AVG(low01),AVG(frame),AVG(p99),
+                    SUM(CASE WHEN at >= $recent THEN 1 ELSE 0 END),SUM(CASE WHEN at < $recent THEN 1 ELSE 0 END),
+                    AVG(CASE WHEN at >= $recent THEN fps END),AVG(CASE WHEN at < $recent THEN fps END),
+                    AVG(CASE WHEN at >= $recent THEN low1 END),AVG(CASE WHEN at < $recent THEN low1 END)
+                FROM points WHERE fps>0 AND low1>0 GROUP BY id
+                """,("$app","game:"+name),("$from",Database.Time(from)),("$now",Database.Time(now)),
+                ("$recent",Database.Time(recent)),("$ids",Database.Json(ids.Keys.ToArray())));
+            using var r=cmd.ExecuteReader();
+            while(r.Read()){
+                var id=r.GetString(0);double? Value(int n)=>r.IsDBNull(n)?null:r.GetDouble(n);
+                var recentCount=r.GetInt64(7);var baselineCount=r.GetInt64(8);
+                var recentFps=Value(9);var baselineFps=Value(10);var recentLow=Value(11);var baselineLow=Value(12);
+                bool enough=recentCount>=minimum&&baselineCount>=minimum;
+                double? Change(double? current,double? baseline)=>enough&&current is double v&&baseline is double b&&b>0?100*(v-b)/b:null;
+                var fpsChange=Change(recentFps,baselineFps);var lowChange=Change(recentLow,baselineLow);
+                var status=!enough||fpsChange==null||lowChange==null?"insufficient":fpsChange<=-25||lowChange<=-25?"possible-drop":"no-drop-detected";
+                rows[id]=new(id,ids[id],r.GetInt64(1),Value(2),Value(3),Value(4),Value(5),Value(6),recentCount,baselineCount,recentFps,baselineFps,recentLow,baselineLow,fpsChange,lowChange,status);
+            }
+        }
+        var result=ids.Select(x=>rows.GetValueOrDefault(x.Key)??new PerformanceStation(x.Key,x.Value,0,null,null,null,null,null,0,0,null,null,null,null,null,null,"no-data"))
+            .OrderBy(x=>x.Status=="possible-drop"?0:x.Samples>=minimum?1:x.Samples>0?2:3)
+            .ThenByDescending(x=>x.Fps).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray();
+        return new(from,recent,now,minimum,result);
+    }
     static void WriteDota(SqliteConnection c,SqliteTransaction t,long day,string id,string match,DateTimeOffset first,DateTimeOffset last,long observed,long live)=>Database.Execute(c,t,"""
         INSERT INTO analytics_dota(day,id,match,first,last,observed,live) VALUES($day,$id,$m,$f,$l,$o,$v)
         ON CONFLICT(day,id,match) DO UPDATE SET first=MIN(first,excluded.first),last=MAX(last,excluded.last),observed=observed+excluded.observed,live=live+excluded.live
@@ -286,6 +329,25 @@ sealed partial class ClubAnalytics {
             var framePoints=a.ReadFrames([station],"Counter-Strike 2",24,frameAt.AddMinutes(1));
             if(framePoints.Length!=1||framePoints[0].Fps!=100||framePoints[0].Low01Fps!=10||
                 a.ReadFrames([],"Counter-Strike 2",24,frameAt.AddMinutes(1)).Length!=0)throw new Exception("Frame capture deduplication and filter");
+            var comparisonNow=frameAt.AddHours(24);var compareId=Guid.NewGuid().ToString("N");var emptyId=Guid.NewGuid().ToString("N");
+            var comparePc=new AgentView(compareId,"COMPARE","LAB",null,null,[],false);
+            var emptyPc=new AgentView(emptyId,"EMPTY","LAB",null,null,[],false);
+            using(var conn=db.Open())using(var tx=conn.BeginTransaction()){
+                for(var i=0;i<5;i++){
+                    foreach(var (at,mean,low) in new[]{(comparisonNow.AddHours(-12).AddMinutes(i),10.0,80.0),(comparisonNow.AddHours(-1).AddMinutes(i),20.0,40.0)})
+                        Database.Execute(conn,tx,"INSERT INTO analytics_frames(id,app,at,payload) VALUES($id,$app,$at,$p)",
+                            ("$id",compareId),("$app","game:Counter-Strike 2"),("$at",Database.Time(at)),("$p",Database.Json(new FrameSample("cs2",1000,mean,mean*2,low,null))));
+                }
+                tx.Commit();
+            }
+            var comparison=a.ComparePerformance([comparePc,emptyPc],"Counter-Strike 2",24,comparisonNow);
+            var drop=comparison.Stations.Single(x=>x.Id==compareId);
+            if(drop.Status!="possible-drop"||drop.Samples!=10||drop.RecentSamples!=5||drop.BaselineSamples!=5||
+                drop.FpsChangePercent!=-50||drop.Low1ChangePercent!=-50||drop.Fps!=75||
+                comparison.Stations.Single(x=>x.Id==emptyId).Status!="no-data"||
+                a.ComparePerformance([station],"Counter-Strike 2",24,comparisonNow).Stations.Single().Status!="insufficient"||
+                a.ComparePerformance([],"Counter-Strike 2",24,comparisonNow).Stations.Length!=0)
+                throw new Exception("Performance comparison sample coverage and self-baseline");
             var dotaAt=boundary.AddHours(1);var dotaRun=Guid.NewGuid().ToString("N");
             a.Observe(id,new(dotaRun,1,["dota2"],"dota2",false,DotaMatch:new("123","live")),dotaAt);
             a.Observe(id,new(dotaRun,2,["dota2"],"dota2",false,DotaMatch:new("123","live")),dotaAt.AddSeconds(10));
