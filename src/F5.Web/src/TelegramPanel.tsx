@@ -34,6 +34,7 @@ export function TelegramPanel({session,onExpire}:Props){
  const [bots,setBots]=useState<Bot[]>([]),[club,setClub]=useState<Club|null>(null),[draft,setDraft]=useState<Draft[]>([]);
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[readError,setReadError]=useState('');
  const token=useRef<HTMLInputElement>(null),nextKey=useRef(0);
+ const [removeWebhook,setRemoveWebhook]=useState(false);
  const bot=bots.length===1?bots[0]:null;
  useEffect(()=>{const c=new AbortController();const timer=window.setInterval(()=>{if(!document.hidden&&!busy)void readAdmin<Bot[]>('/telegram',session,c.signal).then(b=>{if(!c.signal.aborted){setBots(b);setReadError('');}}).catch(e=>{if(!c.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setReadError(messageOf(e));}});},5000);return()=>{c.abort();window.clearInterval(timer);};},[session,onExpire,busy]);
  function apply(rows:Bot[]){setDiagnostic(null);setBots(rows);setDraft(rows.length===1?rows[0].employees.map(e=>({userId:String(e.userId),name:e.name,key:++nextKey.current})):[]);}
@@ -43,7 +44,7 @@ export function TelegramPanel({session,onExpire}:Props){
  async function configure(e:FormEvent<HTMLFormElement>){e.preventDefault();if(!club?.name||club.conflict||bots.length>1)return;
   await run(async()=>{const rows=employees();const secret=token.current?.value.trim()||'';if(token.current)token.current.value='';
    if(bot&&(!window.confirm('Обновить токен и список приглашённых администраторов?')))return;
-   const result=await writeAdmin<Bot>('/telegram',session,{club:club.name,token:secret,userIds:rows.map(x=>x.userId)});
+   const result=await writeAdmin<Bot>('/telegram',session,{club:club.name,token:secret,userIds:rows.map(x=>x.userId),removeWebhook});setRemoveWebhook(false);
    // Preserve edited administrator names through the same validated employee endpoint.
    try{const updated=await writeAdmin<Bot>('/telegram/'+encodeURIComponent(result.id)+'/employees',session,{employees:rows});apply([updated]);setNotice('Бот сохранён. Ожидается подтверждение getUpdates. Откройте чат с ним и отправьте /start.');}
    catch(e){apply(await readAdmin<Bot[]>('/telegram',session));throw e;}
@@ -58,6 +59,7 @@ export function TelegramPanel({session,onExpire}:Props){
  {bot?.connection?.detail&&<p role="alert" className="feedback error">{bot.connection.detail}</p>}{bot?.setupWarnings?.map(w=><p key={w} className="feedback">{w}</p>)}{loading?<p role="status">Загрузка…</p>:bots.length>1?<p role="alert">Обнаружены несколько старых подключений. Удалите лишние подключения через настройки Telegram API.</p>:<form className="settings-form" onSubmit={configure}>
  <p>Клуб: {club?.name||'не выбран'}{bot?' · @'+bot.username:''}</p>
  <label>Токен BotFather<input ref={token} type="password" autoComplete="new-password" placeholder={bot?'Пусто — оставить сохранённый':'Токен бота'} required={!bot} disabled={busy}/></label>
+ <label><input type="checkbox" checked={removeWebhook} onChange={e=>setRemoveWebhook(e.target.checked)} disabled={busy}/> Если webhook уже настроен, разрешить его отключение для локального long polling</label>
  <h3>Приглашённые администраторы</h3>
  {draft.map(d=><div className="form-grid employee-editor" key={d.key}><label>Telegram ID<input inputMode="numeric" value={d.userId} disabled={busy} onChange={e=>setDraft(old=>old.map(x=>x.key===d.key?{...x,userId:e.target.value}:x))}/></label><label>Имя<input value={d.name} maxLength={80} disabled={busy} onChange={e=>setDraft(old=>old.map(x=>x.key===d.key?{...x,name:e.target.value}:x))}/></label><button type="button" className="secondary" disabled={busy} onClick={()=>setDraft(old=>old.filter(x=>x.key!==d.key))}>Удалить</button></div>)}
  <div className="toolbar"><button type="button" className="secondary" disabled={busy||draft.length>=100} onClick={()=>setDraft(old=>[...old,{userId:'',name:'',key:++nextKey.current}])}>Добавить ID</button>{bot&&<button type="button" className="secondary" disabled={busy} onClick={saveEmployees}>Сохранить приглашения</button>}</div>
