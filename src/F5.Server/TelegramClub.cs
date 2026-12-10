@@ -10,7 +10,7 @@ using F5.Shared;
 // One Telegram bot per club. Telegram users never receive the server administrator key.
 sealed class TelegramClub
 {
-    public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds);
+    public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds,bool RemoveWebhook=false);
     public record Employee(long UserId,string Name,string Role,string[] Permissions);
     const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь";
     static object CommandMenu()=>new{commands=new[]{
@@ -149,7 +149,7 @@ sealed class TelegramClub
         catch(HttpRequestException e){throw new InvalidDataException($"Telegram · {method}: {e.HttpRequestError switch {HttpRequestError.NameResolutionError=>"ошибка DNS",HttpRequestError.SecureConnectionError=>"ошибка TLS",HttpRequestError.ProxyTunnelError=>"ошибка прокси",HttpRequestError.ConnectionError=>"нет TCP-соединения",_=>"сетевая ошибка"}}. Проверьте исходящий HTTPS к api.telegram.org:443.");}
         catch(Exception){throw new InvalidDataException($"Telegram · {method}: не удалось обработать ответ API.");}
     }
-    public async Task<object> Configure(Setup req,CancellationToken ct,bool removeWebhook=false){
+    public async Task<object> Configure(Setup req,CancellationToken ct){
         if(string.IsNullOrWhiteSpace(req.Club)||req.Club.Length>80||req.UserIds is null||req.UserIds.Length>100||req.UserIds.Any(x=>x<=0||x>4503599627370495))throw new InvalidDataException("Нужны клуб и до 100 Telegram ID.");
         // Legacy BaseUrl requests remain readable but are not used; the club server stays local.
         await writes.WaitAsync(ct);try{
@@ -170,7 +170,7 @@ sealed class TelegramClub
             if(webhook.ValueKind!=JsonValueKind.Object||!webhook.TryGetProperty("url",out var webhookUrl)||webhookUrl.ValueKind!=JsonValueKind.String)
                 throw new InvalidDataException("Telegram не подтвердил состояние webhook.");
             if(!string.IsNullOrEmpty(webhookUrl.GetString())){
-                if(!removeWebhook)throw new InvalidDataException("Активен webhook. Требуется явное подтверждение его отключения для перехода на локальный polling.");
+                if(!req.RemoveWebhook)throw new InvalidDataException("Активен webhook. Требуется явное подтверждение его отключения для перехода на локальный polling.");
                 await Call(token,"deleteWebhook",new{drop_pending_updates=false},ct);
             }
             var warnings=new List<string>();
