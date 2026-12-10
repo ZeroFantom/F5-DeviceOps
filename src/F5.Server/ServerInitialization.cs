@@ -18,6 +18,17 @@ internal sealed class ServerInitialization {
     static bool TelegramNumber(long value)=>value is >0 and <=4503599627370495;
     static bool Valid(Receipt? r)=>r!=null&&r.Schema==1&&TextValid(r.Club,80)&&Guid.TryParseExact(r.OwnerId,"N",out _)&&TelegramNumber(r.BotId)&&TelegramNumber(r.TelegramId)&&HexFingerprint(r.TlsFingerprint)&&HexFingerprint(r.SshFingerprint)&&TextValid(r.StorageRevision,128)&&r.CompletedUtc!=default;
     internal Receipt? Read(){lock(gate)return ReadCore();}
+    // Migration phase: legacy installations retain their existing policy until the mandatory wizard is available.
+    // Once a receipt exists, only a personal owner session can mutate staff. The emergency key has no owner ID.
+    internal bool CanManageStaff(string? actorId){
+        var owner=Read()?.OwnerId;
+        return owner==null||string.Equals(owner,actorId,StringComparison.Ordinal);
+    }
+    internal bool IsOwner(string? id){
+        var owner=Read()?.OwnerId;
+        return owner!=null&&string.Equals(owner,id,StringComparison.Ordinal);
+    }
+    internal bool RequiresManagedStaff=>Read()!=null;
     Receipt? ReadCore(){
         FileStream input;
         try{
@@ -68,6 +79,9 @@ internal sealed class ServerInitialization {
             if(!invalid||init.Read()!=null)throw new InvalidOperationException("Invalid initialization identity accepted");
             var r=init.Complete(e);var reopened=new ServerInitialization(root);
             if(reopened.Read()!=r)throw new InvalidOperationException("Initialization receipt not persistent");
+            if(!reopened.RequiresManagedStaff||!reopened.CanManageStaff(e.OwnerId)||!reopened.IsOwner(e.OwnerId)||
+                reopened.CanManageStaff(null)||reopened.CanManageStaff(Guid.NewGuid().ToString("N"))||reopened.IsOwner(null))
+                throw new InvalidOperationException("Owner staff policy failed");
             var snapshot=File.ReadAllBytes(Path.Combine(root,FileName));bool duplicate=false;
             try{reopened.Complete(e with{Club="Other"});}catch(InvalidOperationException){duplicate=true;}
             if(!duplicate||!File.ReadAllBytes(Path.Combine(root,FileName)).SequenceEqual(snapshot))throw new InvalidOperationException("Initialization receipt overwritten");
