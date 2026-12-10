@@ -6,6 +6,7 @@ sealed class UsageCollector {
     Dictionary<(int Pid,long Started), (long Tick,double CpuMs)> previous=new();
     readonly GpuUsageCollector gpu=new();
     readonly Cs2GsiCollector cs2=new();
+    readonly DotaGsiCollector dota=new();
     sealed class ResourceTotal { public double Cpu;public long Ram;public int CpuCount,RamCount,Count; public List<(int Pid,long Started)> Keys=new(); }
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Tick; }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -17,7 +18,7 @@ sealed class UsageCollector {
         if(!OperatingSystem.IsWindows())return null;
         try{
             using var self=Process.GetCurrentProcess();var session=self.SessionId;
-            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();return new(run,++sequence,[],null,true);}
+            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();return new(run,++sequence,[],null,true);}
             var input=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
             var idle=!GetLastInputInfo(ref input)||unchecked((uint)Environment.TickCount-input.Tick)>120000;
             GetWindowThreadProcessId(GetForegroundWindow(),out var foregroundPid);
@@ -57,7 +58,9 @@ sealed class UsageCollector {
             }).ToArray();
             var map=selected.Contains("cs2",StringComparer.OrdinalIgnoreCase)?cs2.Poll():null;
             if(!selected.Contains("cs2",StringComparer.OrdinalIgnoreCase))cs2.Reset();
-            return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle,measurements,map);
+            var match=selected.Contains("dota2",StringComparer.OrdinalIgnoreCase)?dota.Poll():null;
+            if(!selected.Contains("dota2",StringComparer.OrdinalIgnoreCase))dota.Reset();
+            return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match);
         }catch{return null;}
     }
 }

@@ -15679,6 +15679,17 @@
             "items": {
               "$ref": "#/components/schemas/MapUsage"
             }
+          },
+          "dotaMatches": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/DotaMatchUsage"
+            }
+          },
+          "dotaUniqueMatches": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -15693,7 +15704,9 @@
           "gameStations",
           "daily",
           "resources",
-          "cs2Maps"
+          "cs2Maps",
+          "dotaMatches",
+          "dotaUniqueMatches"
         ]
       },
       "WorkerState": {
@@ -16614,6 +16627,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Cs2MapSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dotaMatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DotaMatchSample"
               },
               {
                 "type": "null"
@@ -18581,6 +18604,68 @@
           "rows",
           "hasMore",
           "page"
+        ]
+      },
+      "DotaMatchSample": {
+        "type": "object",
+        "properties": {
+          "matchId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "strategy",
+              "pregame",
+              "live",
+              "postgame"
+            ]
+          }
+        },
+        "required": [
+          "matchId",
+          "phase"
+        ]
+      },
+      "DotaMatchUsage": {
+        "type": "object",
+        "properties": {
+          "matchId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          },
+          "firstSeen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "liveSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "observedSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stations": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "matchId",
+          "firstSeen",
+          "lastSeen",
+          "liveSeconds",
+          "observedSeconds",
+          "stations"
         ]
       }
     }

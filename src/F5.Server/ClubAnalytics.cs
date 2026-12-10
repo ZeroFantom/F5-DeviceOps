@@ -3,7 +3,7 @@ using F5.Shared;
 sealed partial class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
-    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null);
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null);
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
@@ -13,7 +13,8 @@ sealed partial class ClubAnalytics {
     public sealed record DailyUsage(DateTimeOffset At,string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts);
     public sealed record ResourceUsage(DateTimeOffset At,string Name,bool Game,bool Launcher,double? AverageCpuPercent,double? PeakCpuPercent,double? AverageRamBytes,long? PeakRamBytes,long CpuSamples,long RamSamples,GpuUsage? Graphics=null);
     public sealed record MapUsage(string Map,string Mode,long LoadedSeconds,long LiveSeconds,long ObservedEntries,int Stations);
-    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations,DailyUsage[] Daily,ResourceUsage[] Resources,MapUsage[] Cs2Maps);
+    public sealed record DotaMatchUsage(string MatchId,DateTimeOffset FirstSeen,DateTimeOffset LastSeen,long LiveSeconds,long ObservedSeconds,int Stations);
+    public sealed record Report(int Days,DateTimeOffset From,DateTimeOffset To,UsageRank[] Games,UsageRank[] Applications,TrafficRank[] Traffic,StationActivity[] Activity,int Stations,GameStation[] GameStations,DailyUsage[] Daily,ResourceUsage[] Resources,MapUsage[] Cs2Maps,DotaMatchUsage[] DotaMatches,int DotaUniqueMatches);
     internal ClubAnalytics(Database database){
         db=database;using var c=db.Open();using var t=c.BeginTransaction();
         Database.Execute(c,t,"""
@@ -27,6 +28,7 @@ sealed partial class ClubAnalytics {
         CREATE UNIQUE INDEX IF NOT EXISTS ix_analytics_sessions_open ON analytics_sessions(id,app) WHERE open=1;
         CREATE INDEX IF NOT EXISTS ix_analytics_sessions_history ON analytics_sessions(app,started DESC,session DESC);
         CREATE INDEX IF NOT EXISTS ix_analytics_sessions_seen ON analytics_sessions(seen);
+        CREATE TABLE IF NOT EXISTS analytics_dota(day INTEGER NOT NULL,id TEXT NOT NULL,match TEXT NOT NULL,first INTEGER NOT NULL,last INTEGER NOT NULL,observed INTEGER NOT NULL,live INTEGER NOT NULL,PRIMARY KEY(day,id,match)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_usage_state(id TEXT PRIMARY KEY NOT NULL,payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS analytics_resources(day INTEGER NOT NULL,id TEXT NOT NULL,app TEXT NOT NULL,cpu_sum REAL NOT NULL,cpu_peak REAL NOT NULL,cpu_count INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_peak INTEGER NOT NULL,ram_count INTEGER NOT NULL,PRIMARY KEY(day,id,app)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS analytics_traffic(day INTEGER NOT NULL,id TEXT NOT NULL,rx INTEGER NOT NULL,tx INTEGER NOT NULL,peak_rx REAL NOT NULL,peak_tx REAL NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(day,id)) WITHOUT ROWID;
@@ -94,9 +96,22 @@ sealed partial class ClubAnalytics {
             if(first>0)WriteMap(c,t,previousDay,id,map,first,live>0?first:0,0);
             if(loaded-first>0||!same)WriteMap(c,t,day,id,map,loaded-first,live>0?live-first:0,same?0:1);
         }
+        var dota=names.Contains("game:Dota 2",StringComparer.Ordinal)&&UsageCatalog.ValidDotaMatch(sample.DotaMatch)?sample.DotaMatch:null;
+        if(dota!=null){
+            var same=continuous&&old!.DotaMatch?.MatchId==dota.MatchId;
+            var observed=same?seconds:0;var live=same&&old!.DotaMatch!.Phase=="live"&&dota.Phase=="live"?seconds:0;
+            var day=Day(now);var previousDay=old==null?day:Day(old.At);
+            var first=observed>0&&previousDay<day?Math.Clamp(day*86400-old!.At.ToUnixTimeSeconds(),0,observed):0;
+            if(first>0)WriteDota(c,t,previousDay,id,dota.MatchId,old!.At,DateTimeOffset.FromUnixTimeSeconds(day*86400),first,live>0?first:0);
+            WriteDota(c,t,day,id,dota.MatchId,same&&observed>0?first>0?DateTimeOffset.FromUnixTimeSeconds(day*86400):old!.At:now,now,observed-first,live>0?live-first:0);
+        }
         ObserveSessions(c,t,id,sample,now,names,foreground,continuous,seconds,old?.Foreground,map);
-        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map))));t.Commit();
+        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota))));t.Commit();
     }
+    static void WriteDota(SqliteConnection c,SqliteTransaction t,long day,string id,string match,DateTimeOffset first,DateTimeOffset last,long observed,long live)=>Database.Execute(c,t,"""
+        INSERT INTO analytics_dota(day,id,match,first,last,observed,live) VALUES($day,$id,$m,$f,$l,$o,$v)
+        ON CONFLICT(day,id,match) DO UPDATE SET first=MIN(first,excluded.first),last=MAX(last,excluded.last),observed=observed+excluded.observed,live=live+excluded.live
+        """,("$day",day),("$id",id),("$m",match),("$f",Database.Time(first)),("$l",Database.Time(last)),("$o",observed),("$v",live));
     static void WriteMap(SqliteConnection c,SqliteTransaction t,long day,string id,Cs2MapSample map,long loaded,long live,long entries)=>Database.Execute(c,t,"""
         INSERT INTO analytics_cs2_maps(day,id,map,mode,loaded,live,entries) VALUES($day,$id,$map,$mode,$l,$v,$e)
         ON CONFLICT(day,id,map,mode) DO UPDATE SET loaded=loaded+excluded.loaded,live=live+excluded.live,entries=entries+excluded.entries
@@ -194,7 +209,11 @@ sealed partial class ClubAnalytics {
             if(ids.ContainsKey(r.GetString(0)))mapRows.Add((r.GetString(0),r.GetString(1),r.GetString(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5)));
         var maps=mapRows.GroupBy(x=>(x.Map,x.Mode)).Select(g=>new MapUsage(g.Key.Map,g.Key.Mode,g.Sum(x=>x.Loaded),g.Sum(x=>x.Live),g.Sum(x=>x.Entries),g.Select(x=>x.Id).Distinct().Count()))
             .OrderByDescending(x=>x.LiveSeconds).ThenByDescending(x=>x.LoadedSeconds).ThenBy(x=>x.Map,StringComparer.Ordinal).ThenBy(x=>x.Mode,StringComparer.Ordinal).Take(500).ToArray();
-        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations,daily,resources,maps);
+        var dotaRows=new List<(string Id,string Match,long First,long Last,long Observed,long Live)>();
+        using(var cmd=Database.Command(c,null,"SELECT id,match,MIN(first),MAX(last),SUM(observed),SUM(live) FROM analytics_dota WHERE day BETWEEN $from AND $to GROUP BY id,match",("$from",Day(from)),("$to",Day(now))))using(var r=cmd.ExecuteReader())while(r.Read())
+            if(ids.ContainsKey(r.GetString(0)))dotaRows.Add((r.GetString(0),r.GetString(1),r.GetInt64(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5)));
+        var matches=dotaRows.GroupBy(x=>x.Match).Select(g=>new DotaMatchUsage(g.Key,DateTimeOffset.FromUnixTimeMilliseconds(g.Min(x=>x.First)),DateTimeOffset.FromUnixTimeMilliseconds(g.Max(x=>x.Last)),g.Sum(x=>x.Live),g.Sum(x=>x.Observed),g.Select(x=>x.Id).Distinct().Count())).OrderByDescending(x=>x.LastSeen).ThenBy(x=>x.MatchId,StringComparer.Ordinal).ToArray();
+        return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations,daily,resources,maps,matches.Take(500).ToArray(),matches.Length);
     }
     internal static void SelfTest(){
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
@@ -236,6 +255,12 @@ sealed partial class ClubAnalytics {
             var steamSessions=a.ReadSessions([station],"steam",false,7,0,boundary.AddMinutes(3));
             if(steamSessions.Rows.Length!=2||steamSessions.Rows[0].State!="not-observed"||steamSessions.Rows[1].RunningSeconds!=10||
                 steamSessions.Rows[1].State!="gap"||steamSessions.Rows[1].Cpu.Samples!=1)throw new Exception("Session closure or duplicate accounting");
+            var dotaAt=boundary.AddHours(1);var dotaRun=Guid.NewGuid().ToString("N");
+            a.Observe(id,new(dotaRun,1,["dota2"],"dota2",false,DotaMatch:new("123","live")),dotaAt);
+            a.Observe(id,new(dotaRun,2,["dota2"],"dota2",false,DotaMatch:new("123","live")),dotaAt.AddSeconds(10));
+            a.Observe(id,new(dotaRun,3,["dota2"],"dota2",false,DotaMatch:new("123","postgame")),dotaAt.AddSeconds(20));
+            var dotaReport=a.Read([station],7,dotaAt.AddMinutes(1));
+            if(dotaReport.DotaUniqueMatches!=1||dotaReport.DotaMatches.Single().LiveSeconds!=10||dotaReport.DotaMatches.Single().ObservedSeconds!=20)throw new Exception("Dota match interval accounting");
             // The ranking for a selected game must cover the entire registered park, not only the first 100 PCs.
             var extra=Enumerable.Range(1,105).Select(i=>new AgentView(Guid.NewGuid().ToString("N"),$"PC-{i+1:000}","LAB",null,null,[],false)).ToArray();
             using(var conn=db.Open())using(var tx=conn.BeginTransaction()){foreach(var pc in extra)WriteUsage(conn,tx,Day(now),pc.Id,"game:Counter-Strike 2",20,10,1);tx.Commit();}
