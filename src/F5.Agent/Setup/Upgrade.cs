@@ -95,9 +95,10 @@ sealed partial class SetupForm {
         var backup=BackupOf(p);var stage=Path.Combine(backup,"stage");Directory.CreateDirectory(stage);Protect(backup);
         Stage(0,"1/6. Подготовка копии компонентов…");
         await Task.Run(()=>{foreach(var part in parts)CopyTree(Path.Combine(Kit,part.Name),Path.Combine(stage,part.Name));if(hasUpdater)File.Copy(UpdaterVersion,Path.Combine(backup,"version.old"));});
-        WriteMigration(MigrationMarker,p);ComponentEventSpool.Add(Root,"updater","migration-started"); // durable record before changing tasks or live binaries
+        WriteMigration(MigrationMarker,p); // durable record before changing tasks or live binaries
         FileStream? gate=null;
         try {
+            ComponentEventSpool.Add(Root,"updater","migration-started");
             Stage(1,"2/6. Приостановка фонового обновления и автоматизации…");SetTask(UpdaterTask,updaterEnabled==null?null:false);SetTask(WorkerTask,workerEnabled==null?null:false);
             CheckUpdaterIdle();gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));if(!Idle()||VersionAt(Path.Combine(Root,"bin"))!=previous||VersionAt(Agent)!=previous)throw new IOException("Активные процессы F5 или версия изменилась во время подготовки");
             Stage(2,"3/6. Остановка службы…");await StopService();
@@ -106,7 +107,20 @@ sealed partial class SetupForm {
             File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;
             Stage(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
             Stage(5,"6/6. Завершение перехода…");SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");TryStartManagedAgent();Say("Готово. Резервные бинарники: "+backup+". Запустите агент в обычном сеансе; Worker настройте заново при необходимости.");
-        }catch(Exception e){ComponentEventSpool.Add(Root,"updater","migration-review");Say("Переход не подтверждён: "+e.GetType().Name+". Журнал сохранён. Выполните «Восстановить прерванную миграцию» после проверки, что нет активных задач.");throw;}finally{gate?.Dispose();}
+        }catch(Exception e){
+            gate?.Dispose();gate=null;
+            // После удаления журнала переход уже завершён: не отменяем подтверждённую установку.
+            if(!File.Exists(MigrationMarker))throw;
+            Say("Переход не подтверждён: "+e.GetType().Name+". Попытка безопасного отката…");
+            try{
+                // migration.lock и run.lock всё ещё удерживаются текущим переходом.
+                await RestoreMigrationLocked(p);
+            }catch(Exception rollback){
+                ComponentEventSpool.Add(Root,"updater","migration-review");
+                throw new IOException("Автоматический откат не подтверждён ("+rollback.GetType().Name+"). Если журнал сохранён, выполните восстановление прерванной миграции после диагностики.",new AggregateException(e,rollback));
+            }
+            throw new IOException("Обновление не выполнено ("+e.GetType().Name+"); прежняя версия восстановлена, heartbeat подтверждён.",e);
+        }finally{gate?.Dispose();}
     }
     static void WriteVersion(string value)=>WriteMigrationFile(UpdaterVersion,stream=>stream.Write(System.Text.Encoding.UTF8.GetBytes(value)));
     async Task RecoverMigration(){
@@ -114,8 +128,13 @@ sealed partial class SetupForm {
         using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));var p=ReadMigration<UpgradePlan>(MigrationMarker);CheckMigrationPaths(p);
         CheckMigrationRestore(p);
         if(!Idle()||!await Confirm("Восстановить прежние компоненты "+p.Previous+" из резервной копии? Закройте агент и Worker, завершите задания."))return;
+        using var runLock=p.HasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;
+        await RestoreMigrationLocked(p);
+    }
+    /// <summary>Единый откат для аварийного и ручного восстановления; вызывается под migration.lock и, если установлен Updater, run.lock.</summary>
+    async Task RestoreMigrationLocked(UpgradePlan p){
+        CheckMigrationPaths(p);CheckMigrationRestore(p);CheckUpdaterIdle();
         SetTask(UpdaterTask,p.UpdaterEnabled==null?null:false);SetTask(WorkerTask,p.WorkerEnabled==null?null:false);
-        using var runLock=p.HasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();
         using(var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"))){if(!Idle())throw new IOException("Активные процессы F5");CheckMigrationRestore(p);Say("Остановка службы и восстановление прежних файлов…");await StopService();var backup=BackupOf(p);
             await Task.Run(()=>{foreach(var part in UpgradeParts(p).Reverse())DirectorySwap.Restore(part.Live,Path.Combine(backup,part.Name),Path.Combine(backup,"failed-"+part.Name));if(p.LegacyAutomation){var old=Path.Combine(backup,"automation-bin");if(Directory.Exists(old)){if(Directory.Exists(Path.Combine(Root,"automation-bin")))throw new IOException("Конфликт старой автоматизации");Directory.Move(old,Path.Combine(Root,"automation-bin"));}}Protect(Agent,true);if(p.HasUpdater)WriteVersion(ReadMigrationText(Path.Combine(backup,"version.old"),256).Trim());});File.Delete(Path.Combine(Root,"service-health.json"));}
         Say("Проверка связи прежней версии…");await StartService();await WaitVersion(p.Previous);SetTask(WorkerTask,p.WorkerEnabled);SetTask(UpdaterTask,p.UpdaterEnabled);File.Delete(MigrationMarker);ComponentEventSpool.Add(Root,"updater","migration-restored");Say("Прежняя версия восстановлена; heartbeat подтверждён.");
@@ -148,7 +167,25 @@ sealed partial class SetupForm {
             Directory.CreateDirectory(Path.Combine(backup,"failed-service"));
             rejected=false;try{CheckRestoreSources(parts,backup,(_,_)=>{});}catch(IOException){rejected=true;}
             if(!rejected)throw new Exception("Migration quarantine conflict accepted");
-            Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight");
+            // Прерванная миграция: заменена только служба, агент остаётся исходным.
+            var fixture=Path.Combine(root,"partial");Directory.CreateDirectory(fixture);
+            var oldParts=Path.Combine(fixture,"backup");Directory.CreateDirectory(oldParts);
+            var staged=Path.Combine(fixture,"stage");Directory.CreateDirectory(staged);
+            var partialParts=new[]{(Name:"service",Live:Path.Combine(fixture,"service")),(Name:"agent",Live:Path.Combine(fixture,"agent"))};
+            foreach(var part in partialParts){Directory.CreateDirectory(part.Live);File.WriteAllText(Path.Combine(part.Live,"version.fixture"),"old");}
+            var registration=Path.Combine(fixture,"settings.fixture");File.WriteAllText(registration,"synthetic-registration");
+            File.WriteAllText(Path.Combine(staged,"version.fixture"),"new");
+            DirectorySwap.Apply(partialParts[0].Live,staged,Path.Combine(oldParts,"service"));
+            CheckRestoreSources(partialParts,oldParts,(source,_)=>{
+                if(File.ReadAllText(Path.Combine(source,"version.fixture"))!="old")throw new InvalidDataException("Invalid rollback source");
+            });
+            foreach(var part in partialParts.Reverse())
+                DirectorySwap.Restore(part.Live,Path.Combine(oldParts,part.Name),Path.Combine(oldParts,"failed-"+part.Name));
+            if(partialParts.Any(part=>File.ReadAllText(Path.Combine(part.Live,"version.fixture"))!="old")||
+                File.ReadAllText(registration)!="synthetic-registration"||
+                File.ReadAllText(Path.Combine(oldParts,"failed-service","version.fixture"))!="new")
+                throw new Exception("Partial migration rollback");
+            Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight, partial rollback");
         }finally{Directory.Delete(root,true);}
     }
 }
