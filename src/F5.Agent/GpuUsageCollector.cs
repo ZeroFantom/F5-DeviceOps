@@ -35,7 +35,7 @@ sealed class GpuUsageCollector {
         var memory=new Dictionary<int,(long Dedicated,long Shared)>();
         bool enginesOk=false,memoryOk=false;
         try{
-            using var search=new ManagementObjectSearcher("root\\cimv2","SELECT Name,UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine",new EnumerationOptions{Timeout=TimeSpan.FromSeconds(4),ReturnImmediately=true});
+            using var search=new ManagementObjectSearcher("root\\cimv2","SELECT Name,UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine",new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(4),ReturnImmediately=true});
             using var rows=search.Get();
             foreach(ManagementObject row in rows){using(row){
                 var id=Pid(row["Name"] as string);if(!wanted.Contains(id)||row["UtilizationPercentage"]==null)continue;
@@ -45,7 +45,7 @@ sealed class GpuUsageCollector {
             enginesOk=true;
         }catch{/* Unsupported or inaccessible driver counter. */}
         try{
-            using var search=new ManagementObjectSearcher("root\\cimv2","SELECT Name,DedicatedUsage,SharedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory",new EnumerationOptions{Timeout=TimeSpan.FromSeconds(4),ReturnImmediately=true});
+            using var search=new ManagementObjectSearcher("root\\cimv2","SELECT Name,DedicatedUsage,SharedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory",new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(4),ReturnImmediately=true});
             using var rows=search.Get();
             foreach(ManagementObject row in rows){using(row){
                 var id=Pid(row["Name"] as string);if(!wanted.Contains(id)||row["DedicatedUsage"]==null||row["SharedUsage"]==null)continue;
