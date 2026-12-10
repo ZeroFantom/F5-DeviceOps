@@ -6,12 +6,14 @@ using System.Text.RegularExpressions;
 /// <summary>Одноразовое подтверждение личного Telegram старшего администратора.
 /// Только единственный polling worker передаёт сюда подлинные обновления Bot API.
 /// Не принимает Telegram ID как доказательство от HTTP-клиента.</summary>
-internal sealed class InitializationTelegram(ServerInitialization initialization,InitializationOwner owner,AdminAccounts accounts,TimeProvider? clock=null){
+internal sealed class InitializationTelegram(ServerInitialization initialization,InitializationOwner owner,AdminAccounts accounts,TimeProvider? clock=null,Database? database=null){
     readonly object gate=new();
     readonly TimeProvider time=clock??TimeProvider.System;
     static readonly TimeSpan Lifetime=TimeSpan.FromMinutes(10);
     sealed record Pending(string Id,string OwnerId,long BotId,byte[] Hash,long? ExpectedId,string? ExpectedUsername,DateTimeOffset Issued,DateTimeOffset Expires,Candidate? Candidate=null,bool Delivered=false);
     Pending? pending;
+    const string ProofKey="initialization-telegram:v1";
+    internal sealed record VerifiedLink(string OwnerId,long BotId,long UserId,DateTimeOffset ConfirmedUtc);
     internal sealed record Challenge(string Id,string Command,DateTimeOffset Expires);
     internal sealed record Candidate(string ChallengeId,long BotId,long UserId,string? Username);
     internal sealed record Status(string Id,DateTimeOffset Expires,long? UserId,string? Username,bool Delivered);
@@ -89,7 +91,24 @@ internal sealed class InitializationTelegram(ServerInitialization initialization
         lock(gate){
             if(pending is not {} p||!Current(p)||p.BotId!=currentBotId||p.Id!=challengeId||!p.Delivered||p.Candidate?.UserId!=userId)return false;
             if(!accounts.BindInvitedTelegram(p.OwnerId,userId))return false;
+            if(database!=null){
+                using var db=database.Open();using var tx=db.BeginTransaction();
+                Database.Put(db,tx,"settings",ProofKey,Database.Json(new VerifiedLink(p.OwnerId,p.BotId,userId,Now)));
+                tx.Commit();
+            }
             pending=null;return true;
+        }
+    }
+    // Persist only the verified identifiers. A previously manually linked ID is not a proof.
+    internal VerifiedLink? Verified(long currentBotId){
+        lock(gate){
+            if(database==null||initialization.Read()!=null)return null;
+            using var db=database.Open();using var cmd=Database.Command(db,null,"SELECT payload FROM settings WHERE id=$id",("$id",ProofKey));
+            if(cmd.ExecuteScalar() is not string json)return null;
+            var proof=Database.Decode<VerifiedLink>(json);
+            if(!Guid.TryParseExact(proof.OwnerId,"N",out _)||!ValidId(proof.BotId)||!ValidId(proof.UserId)||proof.ConfirmedUtc==default)
+                throw new InvalidDataException("Invalid Telegram setup proof");
+            return proof.BotId==currentBotId&&owner.Current()?.Id==proof.OwnerId&&accounts.FindTelegram(proof.UserId)?.Id==proof.OwnerId?proof:null;
         }
     }
     internal void Revoke(){lock(gate)pending=null;}
@@ -102,7 +121,7 @@ internal sealed class InitializationTelegram(ServerInitialization initialization
         try{
             var init=new ServerInitialization(root);var accounts=new AdminAccounts(root);var owners=new InitializationOwner(new Database(root),accounts,init);
             var selected=owners.Select(new("owner","Fixture-password-123","Owner"),false)??throw new Exception("Owner fixture");
-            var clock=new TestClock();var link=new InitializationTelegram(init,owners,accounts,clock);
+            var clock=new TestClock();var db=new Database(root);var link=new InitializationTelegram(init,owners,accounts,clock,db);
             const long bot=123456,user=123457;
             JsonElement Message(string text,long id=user,long? chatId=null,string type="private",string name="owner_test",bool isBot=false,DateTimeOffset? sent=null)=>
                 JsonSerializer.SerializeToElement(new{chat=new{id=chatId??id,type},from=new{id,username=name,is_bot=isBot},date=(sent??clock.Current).ToUnixTimeSeconds(),text});
@@ -117,6 +136,8 @@ internal sealed class InitializationTelegram(ServerInitialization initialization
             if(!link.MarkDelivered(candidate)||link.Confirm(bot+1,c.Id,user)||link.Confirm(bot,c.Id,user+1)||!link.Confirm(bot,c.Id,user)||
                 accounts.FindTelegram(user)?.Id!=selected.Id||link.Confirm(bot,c.Id,user))
                 throw new Exception("Exact binding/consumption failed");
+            var reopened=new InitializationTelegram(init,owners,accounts,clock,new Database(root));
+            if(reopened.Verified(bot)?.UserId!=user||reopened.Verified(bot+1)!=null)throw new Exception("Verified Telegram proof did not persist or matched another bot");
             if(link.Begin(bot,(user+1).ToString())!=null)throw new Exception("Migration changed existing Telegram identity");
             c=link.Begin(bot,user.ToString())!;clock.Current+=Lifetime;
             if(link.Observe(bot,Message(c.Command))!=null)throw new Exception("Expired challenge accepted");
