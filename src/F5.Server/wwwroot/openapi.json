@@ -6,6 +6,1032 @@
     "description": "REST API 1.1.0: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
+    "/api/v1/setup/session": {
+      "post": {
+        "summary": "Обмен одноразового локального кода на сеанс",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{64}$"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "expiresAt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/state": {
+      "get": {
+        "summary": "Состояние этапов мастера без секретов",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "club": {
+                      "type": "object"
+                    },
+                    "owner": {},
+                    "existingAccounts": {
+                      "type": "integer"
+                    },
+                    "pin": {},
+                    "https": {},
+                    "ssh": {
+                      "type": "object"
+                    },
+                    "telegram": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "link": {},
+                    "nas": {}
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        }
+      }
+    },
+    "/api/v1/setup/club": {
+      "post": {
+        "summary": "Подтвердить название клуба",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/owner": {
+      "post": {
+        "summary": "Создать первого владельца или подтвердить существующий аккаунт",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "login": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "telegramLinked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "login",
+                    "name",
+                    "telegramLinked"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "repeatPassword": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true
+                  },
+                  "existing": {
+                    "type": "boolean"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "login",
+                  "password",
+                  "existing",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/pin": {
+      "post": {
+        "summary": "Задать единый PIN клуба",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Операция выполнена без тела ответа"
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pin": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6,10}$",
+                    "writeOnly": true
+                  },
+                  "repeatPin": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6,10}$",
+                    "writeOnly": true
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "pin",
+                  "repeatPin",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/https": {
+      "post": {
+        "summary": "Проверить действующий HTTPS listener",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "origin": {
+                      "type": "string"
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "origin",
+                    "fingerprint"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        }
+      }
+    },
+    "/api/v1/setup/ssh": {
+      "post": {
+        "summary": "Подготовить и подтвердить SSH-пару",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "publicKey": {
+                      "type": "string"
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "publicKey",
+                    "fingerprint"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/telegram": {
+      "post": {
+        "summary": "Подключить или перепроверить локального бота",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true
+                  },
+                  "removeWebhook": {
+                    "type": "boolean"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "removeWebhook",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/telegram/link": {
+      "post": {
+        "summary": "Выдать одноразовый challenge владельца",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
+                    "expires": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "command",
+                    "expires"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": []
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Получить состояние подтверждения Telegram",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Нет активного challenge"
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        }
+      }
+    },
+    "/api/v1/setup/telegram/confirm": {
+      "post": {
+        "summary": "Подтвердить проверенного получателя",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Операция выполнена без тела ответа"
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "userId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1,
+                    "maximum": 4503599627370495
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "challengeId",
+                  "userId",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/nas": {
+      "post": {
+        "summary": "Сохранить NAS после проверки SMB",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Операция выполнена без тела ответа"
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "root": {
+                    "type": "string"
+                  },
+                  "user": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "root",
+                  "user",
+                  "password",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/nas/verify": {
+      "post": {
+        "summary": "Повторно проверить сохранённый NAS",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revision"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        }
+      }
+    },
+    "/api/v1/setup/check": {
+      "post": {
+        "summary": "Собрать свежие серверные доказательства",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "missing": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ready",
+                    "missing"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        }
+      }
+    },
+    "/api/v1/setup/complete": {
+      "post": {
+        "summary": "Однократно завершить обязательную настройку",
+        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
+        "security": [
+          {
+            "setupSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "completedUtc": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "ready",
+                    "completedUtc"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет действующего допуска мастера"
+          },
+          "403": {
+            "description": "Запрос не с разрешённого локального адреса или origin"
+          },
+          "404": {
+            "description": "Мастер завершён или пока не активирован"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Проверка состояния сервера",
@@ -13585,6 +14611,11 @@
   },
   "components": {
     "securitySchemes": {
+      "setupSession": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Одноразовый отдельный локальный сеанс мастера, не admin.key."
+      },
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
