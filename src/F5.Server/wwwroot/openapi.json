@@ -13478,6 +13478,83 @@
           }
         }
       }
+    },
+    "/api/v1/admin/analytics/hourly": {
+      "get": {
+        "summary": "Почасовые измерения выбранной игры или лаунчера",
+        "description": "UTC; текущий час неполный, пропущенные измерения отсутствуют. Средние значения по доступным замерам.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "game",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 168,
+              "default": 24
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Почасовая история",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HourlyUsage"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый параметр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -15498,6 +15575,18 @@
             "items": {
               "$ref": "#/components/schemas/GameStation"
             }
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DailyUsage"
+            }
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResourceUsage"
+            }
           }
         },
         "required": [
@@ -15509,7 +15598,9 @@
           "traffic",
           "activity",
           "stations",
-          "gameStations"
+          "gameStations",
+          "daily",
+          "resources"
         ]
       },
       "WorkerState": {
@@ -16411,6 +16502,20 @@
           },
           "idle": {
             "type": "boolean"
+          },
+          "resources": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "$ref": "#/components/schemas/UsageResource"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -17721,6 +17826,262 @@
           "version",
           "state",
           "detail"
+        ]
+      },
+      "DailyUsage": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "type": "boolean"
+          },
+          "runningSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "activeSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "observedStarts": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "at",
+          "name",
+          "game",
+          "runningSeconds",
+          "activeSeconds",
+          "observedStarts"
+        ]
+      },
+      "ResourceUsage": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "game": {
+            "type": "boolean"
+          },
+          "launcher": {
+            "type": "boolean"
+          },
+          "averageCpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakCpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "averageRamBytes": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakRamBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuSamples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ramSamples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "at",
+          "name",
+          "game",
+          "launcher",
+          "averageCpuPercent",
+          "peakCpuPercent",
+          "averageRamBytes",
+          "peakRamBytes",
+          "cpuSamples",
+          "ramSamples"
+        ]
+      },
+      "HourlyUsage": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runningSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "activeSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "observedStarts": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "averageCpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakCpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "averageRamBytes": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peakRamBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuSamples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ramSamples": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "at",
+          "runningSeconds",
+          "activeSeconds",
+          "observedStarts",
+          "averageCpuPercent",
+          "peakCpuPercent",
+          "averageRamBytes",
+          "peakRamBytes",
+          "cpuSamples",
+          "ramSamples"
+        ]
+      },
+      "UsageResource": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "cpuPercent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ramBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 17592186044416
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
         ]
       }
     }
