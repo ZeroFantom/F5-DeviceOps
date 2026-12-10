@@ -24,6 +24,7 @@ import {StationsPanel} from './StationsPanel';
 import {OperationsPanel} from './OperationsPanel';
 import {EventsPanel} from './EventsPanel';
 import {RealtimeProvider,RealtimeStatus} from './Realtime';
+import {InitializationWizard} from './InitializationWizard';
 import './style.css';
 
 type NavItem=[string,string,string];
@@ -59,4 +60,5 @@ function App(){const [route,setRoute]=useState(getRoute),[open,setOpen]=useState
  const Page=page;
  return <RealtimeProvider session={session}><div className="shell"><a href="#main-content" className="skip-link" onClick={e=>{e.preventDefault();document.getElementById('main-content')?.focus();}}>К содержимому</a><Sidebar route={route} open={open} setOpen={setOpen}/><main id="main-content" tabIndex={-1}><header className="page-header"><div className="page-title"><div className="eyebrow"><span>F5 DEVICEOPS</span><span className="crumb-separator">/</span><span>{group}</span></div><h1>{title}</h1><p>{descriptions[route]}</p></div><div className="header-actions"><RealtimeStatus/><a className="profile-link" href="#staff" aria-label="Мой профиль"><Icon path="M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5 20v-2a7 7 0 0 1 14 0v2"/><span>{session.name||'Администратор'}</span></a><button className="secondary" onClick={signout}>Выйти</button></div></header>{error&&<p className="feedback error" role="alert">{error}</p>}<div className="page-content" key={route}>{Page&&<Page session={session} onExpire={expire}/>}</div></main></div></RealtimeProvider>;
 }
-const mount=document.getElementById('root');if(!mount)throw Error('Missing React root');createRoot(mount).render(<App/>);
+const mount=document.getElementById('root');if(!mount)throw Error('Missing React root');// The server will expose /setup only during mandatory initialization. Do not mount ordinary session restoration here.
+createRoot(mount).render(location.pathname==='/setup'?<InitializationWizard onComplete={()=>location.replace('/')}/>:<App/>);
