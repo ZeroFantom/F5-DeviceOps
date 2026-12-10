@@ -101,9 +101,10 @@ sealed class HardwareStore(Database database) {
     internal HardwareView ReadRecommendationInput(AgentView a,DateTimeOffset now){
         using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",a.Id));
         var reading=cmd.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;var inv=Inventory(a);
-        return new(reading,[],inv,HealthAssessment.Evaluate(reading,inv,now,a.Jobs),Compare(a.Id,inv,now),CompareComponents(a,reading,now));
+        return new(reading,[],inv,HealthAssessment.Evaluate(reading,inv,now,a.Jobs),Compare(a.Id,inv,now),CompareComponents(a,reading,now),Maintenance:MaintenanceTrends.Read(c,a,reading,now));
     }
-    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id),Usage=ReadUsage(a.Id)};}
+    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id),Usage=ReadUsage(a.Id),Maintenance=ReadMaintenance(a,data.Latest,now)};}
+    MaintenanceReport ReadMaintenance(AgentView a,HardwareReading? latest,DateTimeOffset now){using var c=database.Open();return MaintenanceTrends.Read(c,a,latest,now);}
     EquipmentUsage? ReadUsage(string id){using var c=database.Open();return EquipmentHistory.Read<EquipmentRuntime.State>(c,null,EquipmentRuntime.Key(id))?.Usage;}
     EquipmentHistoryEvent[] ReadEquipmentHistory(string id){
         using var c=database.Open();return EquipmentHistory.Read<EquipmentHistoryState>(c,null,EquipmentHistory.Key(id))?.Events??[];
@@ -172,6 +173,7 @@ sealed class HardwareStore(Database database) {
         }
         AutomaticPassport.Observe(c,t,id,s,now);
         EquipmentRuntime.Observe(c,t,id,s,now);
+        MaintenanceTrends.Observe(c,t,id,s,now);
         if(baseline!=null){
             var cmp=ComponentInventory.Compare(baseline,new(now,s),true,now);
             EquipmentHistory.ObserveBatch(c,t,id,cmp.Categories.Select(category=>("components:"+category.Key,category.State,category.Expected.Select(v=>"− "+v).Concat(category.Current.Select(v=>"+ "+v)).ToArray())),now,now);

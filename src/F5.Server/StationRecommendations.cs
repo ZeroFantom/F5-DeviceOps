@@ -51,6 +51,8 @@ internal static class StationRecommendations
             }
             if(hardware.Health?.Score==null)Add("health-incomplete","hardware","info","Недостаточное покрытие индекса здоровья","Проверьте отсутствующие датчики и результаты диагностических заданий.",reading!.At);
         }
+        foreach(var signal in hardware.Maintenance?.Signals??[])
+            Add(signal.Code,"hardware",signal.Severity,signal.Evidence,signal.Action,signal.At);
         if(station.Online&&hardware.PeripheralBaseline?.State=="changed")
             Add("peripheral-baseline-changed","hardware","warning","Периферия отличается от сохранённого эталона","Сверьте фактические модели и согласованные замены; не считайте отличие кражей.",hardware.PeripheralBaseline.InventoryAt);
         if(station.ServiceOnline&&hardware.ComponentBaseline?.State=="changed")
