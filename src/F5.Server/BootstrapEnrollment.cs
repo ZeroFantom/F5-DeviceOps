@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using F5.Shared;
 sealed record BootstrapApproval(string Id,string Code);
 sealed record SshIdentityPreparation(bool Confirm);
-sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin,string? tlsPin=null):BackgroundService {
+sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin,string? tlsPin=null,InitializationGate? initializationGate=null):BackgroundService {
     const string Settings="bootstrap-defaults";
     readonly object gate=new();
     readonly Dictionary<string,Entry> pending=new(StringComparer.Ordinal);
@@ -80,7 +80,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
             await Task.Delay(TimeSpan.FromSeconds(30),ct);
         }
     }
-    protected override Task ExecuteAsync(CancellationToken ct)=>Task.WhenAll(PrepareTrust(ct),Discover(ct));
+    protected override async Task ExecuteAsync(CancellationToken ct){if(initializationGate!=null)await initializationGate.WaitReady(ct);await Task.WhenAll(PrepareTrust(ct),Discover(ct));}
     /// <summary>Объявляет сетевой HTTPS-адрес и восстанавливает UDP-прослушивание после ошибки сокета.</summary>
     async Task Discover(CancellationToken ct){
         if(origin==null)return;
