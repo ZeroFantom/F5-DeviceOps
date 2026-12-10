@@ -4,14 +4,20 @@ using System.Text.RegularExpressions;
 /// До готовности разрешает только локальную страницу и её ресурсы, setup API и обезличенный health.
 /// Не зависит от admin.key, F5_DATA_DIR, заголовков клиента или режима запуска.</summary>
 internal sealed class InitializationGate(ServerInitialization initialization){
-    int ready;
-    internal bool Ready{
-        get{
-            if(Volatile.Read(ref ready)!=0)return true;
-            if(initialization.Read()==null)return false;
-            Interlocked.Exchange(ref ready,1);return true;
+    enum State{Pending,Ready,Damaged}
+    readonly object stateLock=new();
+    State state;
+    State Current(){
+        lock(stateLock){
+            // A damaged receipt is latched until a controlled restart after local recovery.
+            if(state!=State.Pending)return state;
+            try{if(initialization.Read()!=null)state=State.Ready;}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or System.Security.SecurityException or InvalidDataException){state=State.Damaged;}
+            return state;
         }
     }
+    internal bool Ready=>Current()==State.Ready;
+    internal bool Damaged=>Current()==State.Damaged;
     // Workers await the same server-side receipt, not a browser signal. Once ready,
     // a temporary dependency outage cannot reopen the first-run wizard.
     internal async Task WaitReady(CancellationToken ct){
@@ -28,14 +34,13 @@ internal sealed class InitializationGate(ServerInitialization initialization){
     internal async Task Invoke(HttpContext ctx,RequestDelegate next){
         var path=ctx.Request.Path;
         var setupApi=path.StartsWithSegments("/api/v1/setup",StringComparison.OrdinalIgnoreCase);
-        bool enabled;
-        try{enabled=Ready;}
-        catch(Exception) {
+        var current=Current();
+        if(current==State.Damaged){
             // Corrupt receipt is not a new install. Refuse all operations, including setup.
             ctx.Response.StatusCode=503;ctx.Response.Headers.CacheControl="no-store";
             await ctx.Response.WriteAsJsonAsync(new{error="Повреждена квитанция инициализации. Требуется локальное восстановление."});return;
         }
-        if(enabled){
+        if(current==State.Ready){
             if(setupApi||path=="/setup"){ctx.Response.StatusCode=404;ctx.Response.Headers.CacheControl="no-store";return;}
             await next(ctx);return;
         }
