@@ -39,7 +39,13 @@ try{
  await writeFile(receipt,'{}',{flag:'wx'});
  await start(503);
  await expect('/setup',503);await expect('/api/v1/setup/state',503);await expect('/api/v1/admin/agents',503);
- await stop();await rm(receipt);
+ // Deleting a damaged receipt while the process is running must not turn it into a fresh setup.
+ await rm(receipt);
+ await delay(1200);
+ await expect('/api/health',503);await expect('/setup',503);
+ await expect('/api/v1/setup/session',503,'POST',{code:'0'.repeat(32)});
+ await expect('/api/v1/admin/agents',503);
+ await stop();
  // Test fixture only: normal operational tests require an already-completed installation.
  try{const rows=JSON.parse(await readFile(join(root,'admin-accounts.json'),'utf8'));assert.deepEqual(rows,[]);await rm(join(root,'admin-accounts.json'));}catch(e){if(e.code!=='ENOENT')throw e;}
  await initializedFixture(root,'LAB');await start('ok');
