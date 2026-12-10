@@ -1,5 +1,6 @@
 // Real server data exclusion and offline backup test. No production data.
 import assert from 'node:assert/strict';
+import {initializedFixture,staffFixture} from './initialized_fixture.mjs';
 import {mkdtemp,rm,readdir,readFile,stat,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -27,9 +28,10 @@ async function request(path,method='GET',body,token=key,status=200){const r=awai
 const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
 const uuid=()=>randomUUID().replaceAll('-','');
 try{
+ await initializedFixture(root,'BACKUP-LAB');
  await start(root);await call('server-club','POST',{name:'BACKUP-LAB',confirm:true});const pc=await call('agents','POST',{name:'Backup PC',club:'BACKUP-LAB'});
- const creds={login:'backup-'+uuid().slice(0,8),password:'Fixture-'+uuid(),name:'Backup operator'};
- const account=await call('accounts','POST',creds);
+ const creds={login:staffFixture.login,password:staffFixture.password};
+ const account=(await call('accounts')).find(x=>x.id===staffFixture.id);assert(account);
  const group={id:uuid(),name:'Backup VIP',club:'BACKUP-LAB',agentIds:[pc.id],tariffZone:'vip'};
  const groups=await call('station-groups');
  const groupState=await call('station-groups','POST',{revision:groups.revision,groups:[group],confirm:true});
@@ -48,7 +50,7 @@ try{
  const folder=join(root,'.backups');const dirs=await readdir(folder);assert.equal(dirs.length,1);
  const snapshot=join(folder,dirs[0]);assert((await stat(join(snapshot,'.backup-complete.json'))).isFile());assert((await stat(join(snapshot,'deviceops.sqlite3'))).size>0);
  assert(!(await readdir(snapshot)).includes('.server-instance.lock'));
- for(const name of ['admin-accounts.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
+ for(const name of ['server-initialization.json','admin-accounts.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
    assert.deepEqual(await readFile(join(snapshot,name)),await readFile(join(root,name)),name+' copied');
  }
  assert.equal(await verify(snapshot),0,'fresh snapshot failed verification');
