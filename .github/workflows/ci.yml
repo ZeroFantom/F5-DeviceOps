@@ -196,6 +196,8 @@ jobs:
           $env:F5_VENDOR_CATALOG = "false"
           $env:F5_ADMIN_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
           $env:F5_DATA_DIR = Join-Path $env:RUNNER_TEMP 'f5-smoke'
+          node tests/initialized_fixture.mjs $env:F5_DATA_DIR LAB
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic initialized test data failed' }
           $p = Start-Process -FilePath "$PWD/out/server/F5.Server.exe" -WorkingDirectory "$PWD/out/server" -ArgumentList '--urls','http://127.0.0.1:5275' -PassThru
           try {
             $ready = $false
