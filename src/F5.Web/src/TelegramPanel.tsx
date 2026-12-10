@@ -4,7 +4,7 @@ import {readAdmin,writeAdmin,deleteAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
 export interface Employee {userId:number;name:string;role:string;permissions:string[]}
 interface AlertPolicy {enabled:boolean;recipients:number[]|null;threshold?:number;minimumCoverage?:number;cooldownMinutes?:number}
-export interface Bot {id:string;club:string;username:string;miniAppOrigin?:string|null;employees:Employee[];healthAlerts?:AlertPolicy;equipmentAlerts?:AlertPolicy;guestAlerts?:AlertPolicy;setupWarnings?:string[];connection?:{at:string;state:string;detail?:string}|null;delivery?:{at:string;state:string;detail?:string}|null}
+export interface Bot {id:string;club:string;username:string;employees:Employee[];healthAlerts?:AlertPolicy;equipmentAlerts?:AlertPolicy;guestAlerts?:AlertPolicy;setupWarnings?:string[];connection?:{at:string;state:string;detail?:string}|null;delivery?:{at:string;state:string;detail?:string}|null}
 interface Diagnostic {at:string;steps:{key:string;state:string;detail:string}[]}
 const checkNames:Record<string,string>={token:'Хранилище токена',getMe:'Токен и HTTPS',webhook:'Режим получения',poll:'Получение обновлений',delivery:'Ответ в личный чат'};
 const stamp=(at?:string)=>at&&Number.isFinite(Date.parse(at))?new Date(at).toLocaleString('ru-RU'):'—';
@@ -33,7 +33,7 @@ function Alerts({kind,bot,busy,onSave}:{kind:AlertKind;bot:Bot;busy:boolean;onSa
 export function TelegramPanel({session,onExpire}:Props){
  const [bots,setBots]=useState<Bot[]>([]),[club,setClub]=useState<Club|null>(null),[draft,setDraft]=useState<Draft[]>([]);
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[diagnostic,setDiagnostic]=useState<Diagnostic|null>(null),[readError,setReadError]=useState('');
- const token=useRef<HTMLInputElement>(null),miniOrigin=useRef<HTMLInputElement>(null),nextKey=useRef(0);
+ const token=useRef<HTMLInputElement>(null),nextKey=useRef(0);
  const bot=bots.length===1?bots[0]:null;
  useEffect(()=>{const c=new AbortController();const timer=window.setInterval(()=>{if(!document.hidden&&!busy)void readAdmin<Bot[]>('/telegram',session,c.signal).then(b=>{if(!c.signal.aborted){setBots(b);setReadError('');}}).catch(e=>{if(!c.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setReadError(messageOf(e));}});},5000);return()=>{c.abort();window.clearInterval(timer);};},[session,onExpire,busy]);
  function apply(rows:Bot[]){setDiagnostic(null);setBots(rows);setDraft(rows.length===1?rows[0].employees.map(e=>({userId:String(e.userId),name:e.name,key:++nextKey.current})):[]);}
@@ -62,12 +62,7 @@ export function TelegramPanel({session,onExpire}:Props){
  {draft.map(d=><div className="form-grid employee-editor" key={d.key}><label>Telegram ID<input inputMode="numeric" value={d.userId} disabled={busy} onChange={e=>setDraft(old=>old.map(x=>x.key===d.key?{...x,userId:e.target.value}:x))}/></label><label>Имя<input value={d.name} maxLength={80} disabled={busy} onChange={e=>setDraft(old=>old.map(x=>x.key===d.key?{...x,name:e.target.value}:x))}/></label><button type="button" className="secondary" disabled={busy} onClick={()=>setDraft(old=>old.filter(x=>x.key!==d.key))}>Удалить</button></div>)}
  <div className="toolbar"><button type="button" className="secondary" disabled={busy||draft.length>=100} onClick={()=>setDraft(old=>[...old,{userId:'',name:'',key:++nextKey.current}])}>Добавить ID</button>{bot&&<button type="button" className="secondary" disabled={busy} onClick={saveEmployees}>Сохранить приглашения</button>}</div>
  <div className="toolbar"><button disabled={busy||!club?.name||club.conflict}>{busy?'Выполняется…':bot?'Обновить подключение':'Подключить бота'}</button>{bot&&<button type="button" className="secondary" disabled={busy} onClick={()=>{if(window.confirm('Отключить бота от сервера?'))void run(async()=>{await deleteAdmin('/telegram/'+encodeURIComponent(bot.id),session);apply([]);setNotice('Бот отключён.');});}}>Отключить</button>}<a href="#staff">Привязать аккаунты</a></div>
- </form>}{bot&&<form className="settings-card" key={bot.id+':'+(bot.miniAppOrigin||'')} onSubmit={e=>{e.preventDefault();const origin=miniOrigin.current?.value.trim()||'';if(!window.confirm('Настроить кнопку F5 Control для этого HTTPS-адреса?'))return;void run(async()=>{const result=await writeAdmin<Bot>('/telegram/'+encodeURIComponent(bot.id)+'/mini-app',session,{origin,confirm:true});setBots([result]);setNotice('Кнопка Mini App подтверждена Telegram API. Проверьте запуск в Telegram.');});}}>
- <h3>Telegram Mini App · F5 Control</h3><p>Телефон должен иметь доступ к доверенному HTTPS-адресу. Для удалённой работы используйте согласованный VPN или отдельный HTTPS-прокси только для Mini App.</p>
- <label>HTTPS-адрес Mini App<input ref={miniOrigin} type="url" required defaultValue={bot.miniAppOrigin||''} placeholder="https://f5.example.org" disabled={busy}/></label>
- <button type="submit" className="secondary" disabled={busy}>Настроить кнопку Mini App</button>
- {bot.miniAppOrigin&&<p>Сохранённый адрес: {bot.miniAppOrigin}</p>}
- </form>}{error&&<p role="alert">{error}</p>}{notice&&<p className="online" role="status">{notice}</p>}</section>
+ </form>}{bot&&<section className="settings-card"><h3>Telegram Widgets · F5 Pocket Control</h3><p>Откройте личный чат с ботом и отправьте /panel. Панель работает через long polling без публичного адреса, домена или входящих портов. /status — текстовая сводка.</p></section>}{error&&<p role="alert">{error}</p>}{notice&&<p className="online" role="status">{notice}</p>}</section>
  {bot&&<div className="settings-columns">{(['health','equipment','guest'] as const).map(kind=><Alerts key={bot.id+kind} kind={kind} bot={bot} busy={busy} onSave={saveAlert}/>)}</div>}
  <section className="settings-card"><h3>Команды в Telegram</h3><p>/start · /help · /status. Управление рабочими станциями остаётся в локальной веб-панели.</p></section></div>;
 }
