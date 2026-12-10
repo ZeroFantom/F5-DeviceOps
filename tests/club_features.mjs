@@ -228,8 +228,17 @@ try{
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'new',status:'accepted',confirmed:true},409);
     assert.equal((await call('agent/'+a.id+'/guest-ticket','GET',a.token)).status,'accepted');
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].assignee,'Администратор веб-панели');
-    await call('telegram/'+uuid()+'/guest-tickets','GET',a.token,undefined,401);
-    await call('telegram/'+uuid()+'/guest-tickets/'+ticket.id+'/status','POST',a.token,{expected:'accepted',status:'closed',confirmed:true},401);
+    // Mini App is retired: neither station nor administrator credentials may reach these routes.
+    const retiredTelegram='telegram/'+uuid();
+    for(const credential of [a.token,key]){
+        await call(retiredTelegram+'/guest-tickets','GET',credential,undefined,404);
+        await call(retiredTelegram+'/guest-tickets/'+ticket.id+'/status','POST',credential,{expected:'accepted',status:'closed',confirmed:true},404);
+        await call(retiredTelegram+'/fleet','GET',credential,undefined,404);
+        await call(retiredTelegram+'/jobs','POST',credential,{},404);
+        await call(retiredTelegram+'/account/register','POST',credential,{},404);
+        await call(retiredTelegram+'/account/link','POST',credential,{},404);
+    }
+    assert.equal((await call('agent/'+a.id+'/guest-ticket','GET',a.token)).status,'accepted');
     await call('admin/guest-support/ui-automation','POST',a.token,uiPolicy,401);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,confirmed:false},400);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,204);
