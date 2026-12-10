@@ -60,6 +60,11 @@ try{
  checkResponse('get','/api/v1/admin/hardware/catalog',equipmentCatalog);assert(equipmentCatalog.rows.some(r=>r.distribution.some(x=>x.id===pc.id)));
  await call('admin/hardware/catalog','GET',pc.token,undefined,401);
  await call('admin/hardware/catalog?category=bad','GET',key,undefined,400);
+ const mapLayout=await call('admin/club-map');checkResponse('get','/api/v1/admin/club-map',mapLayout);
+ const mapLive=await call('admin/club-map/live');checkResponse('get','/api/v1/admin/club-map/live',mapLive);assert(mapLive.stations.some(x=>x.id===pc.id));
+ await call('admin/club-map','GET',pc.token,undefined,401);
+ await call('admin/club-map/live','GET',pc.token,undefined,401);
+ await call('admin/club-map','POST',key,{confirm:false,revision:mapLayout.revision,seats:[],zones:[]},400);
  const configProfiles=await call('admin/hardware/configuration?query='+encodeURIComponent('HEALTH-MOCK'));
  checkResponse('get','/api/v1/admin/hardware/configuration',configProfiles);
  assert.equal(configProfiles.stations,configProfiles.different+configProfiles.matches+configProfiles.insufficient);

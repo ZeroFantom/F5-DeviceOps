@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'active':False,'saved':False}
             fixtures = {
                 'admin/agents':[station],
+                'admin/club-map':{'revision':1,'seats':[{'stationId':pcid,'x':1,'y':1}],'zones':[{'name':'Основной зал','x':0,'y':0,'width':6,'height':4}]},
+                'admin/club-map/live':{'evaluatedAt':now,'stations':[{'id':pcid,'name':'LAB-01','agentOnline':True,'serviceOnline':True,'healthScore':85,'healthCoverage':67,'equipment':'match','measuredAt':now,'cpuTemperature':70,'gpuTemperature':65,'cpuLoad':40,'gpuLoad':60,'fps':None,'game':None,'fpsAt':None}]},
                 'admin/station-groups':{'revision':0,'groups':[]},
                 'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
                 'admin/diagnostics/maintenance':{'evaluatedAt':now,'stations':1,'urgent':1,'attention':0,'insufficient':0,'noSignals':0,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'urgent','agentOnline':True,'serviceOnline':True,'measuredAt':now,'score':39,'coverage':67,'errors':1,'warnings':0,'infos':0,'issues':[{'code':'health-disk','category':'hardware','severity':'error','evidence':'Fixture disk failure','action':'Check disk','observedAt':now}]}]},
@@ -305,7 +307,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_label('Поиск гостя',exact=True).fill('TestGuest')
             page.get_by_role('button',name='Завершить сеанс TestGuest',exact=True).click()
             page.get_by_text('Без активного сеанса',exact=True).wait_for()
-            for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
+            for link in ['Мониторинг','Карта клуба','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
                 page.wait_for_timeout(350)

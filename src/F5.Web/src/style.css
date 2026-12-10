@@ -99,3 +99,20 @@ body{background:var(--f5-atmosphere)}.shell{background:var(--f5-atmosphere)}.sid
 .heat-cell.heat-5{background-color:rgba(59,130,246,.50)}
 .heat-cell.heat-6{background-color:rgba(59,130,246,.58)}
 .heat-cell.heat-7{background-color:rgba(59,130,246,.66)}
+
+/* Club floor plan: SVG geometry is data, styling is static CSP-safe CSS. */
+.club-map-scroll{overflow:auto;max-width:100%;border:1px solid var(--border,#64748b55);border-radius:12px}
+.club-map-canvas{display:block;width:100%;min-width:880px;height:auto;touch-action:manipulation}
+.club-map-cell{fill:transparent;stroke:currentColor;stroke-opacity:.12;stroke-width:1}
+.club-map-zone{fill:#6366f1;fill-opacity:.09;stroke:#818cf8;stroke-opacity:.8;stroke-dasharray:5 3;pointer-events:none}
+.club-map-seat{stroke:currentColor;stroke-opacity:.6;stroke-width:1.5;fill:#64748b;fill-opacity:.18}
+.club-map-good{fill:#16a34a;fill-opacity:.35;stroke:#22c55e}
+.club-map-warn{fill:#d97706;fill-opacity:.35;stroke:#f59e0b}
+.club-map-bad{fill:#dc2626;fill-opacity:.35;stroke:#ef4444}
+.club-map-unknown{fill:#64748b;fill-opacity:.16;stroke:#94a3b8}
+.club-map-text{fill:currentColor;pointer-events:none;font-size:12px}
+.club-map-interactive{cursor:pointer}
+.club-map-interactive:focus-visible .club-map-seat,.club-map-interactive:focus-visible .club-map-cell{stroke:#818cf8;stroke-opacity:1;stroke-width:3}
+.club-map-edit-fields{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.club-map-edit-fields label{min-width:90px;max-width:240px}
+.club-map-edit-fields input[type=number]{width:90px}

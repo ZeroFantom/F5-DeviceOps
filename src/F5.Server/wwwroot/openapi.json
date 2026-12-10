@@ -14118,6 +14118,111 @@
           }
         }
       }
+    },
+    "/api/v1/admin/club-map": {
+      "get": {
+        "summary": "Сохранённая физическая планировка клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMapLayout"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Сохранить планировку с проверкой ревизии",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMapLayout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
+          },
+          "409": {
+            "description": "Конфликт клуба или устаревшая ревизия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClubMapUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/club-map/live": {
+      "get": {
+        "summary": "Актуальные слои карты клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMapLive"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -20590,6 +20695,278 @@
           "pageIndex",
           "pageSize",
           "rows"
+        ]
+      },
+      "ClubMapSeat": {
+        "type": "object",
+        "properties": {
+          "stationId": {
+            "type": "string"
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 17
+          }
+        },
+        "required": [
+          "stationId",
+          "x",
+          "y"
+        ]
+      },
+      "ClubMapZone": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 17
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 24
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 18
+          }
+        },
+        "required": [
+          "name",
+          "x",
+          "y",
+          "width",
+          "height"
+        ]
+      },
+      "ClubMapLayout": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seats": {
+            "type": "array",
+            "maxItems": 432,
+            "items": {
+              "$ref": "#/components/schemas/ClubMapSeat"
+            }
+          },
+          "zones": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/ClubMapZone"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "seats",
+          "zones"
+        ]
+      },
+      "ClubMapUpdate": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seats": {
+            "type": "array",
+            "maxItems": 432,
+            "items": {
+              "$ref": "#/components/schemas/ClubMapSeat"
+            }
+          },
+          "zones": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/ClubMapZone"
+            }
+          }
+        },
+        "required": [
+          "confirm",
+          "revision",
+          "seats",
+          "zones"
+        ]
+      },
+      "ClubMapLiveStation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "agentOnline": {
+            "type": "boolean"
+          },
+          "serviceOnline": {
+            "type": "boolean"
+          },
+          "healthScore": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "healthCoverage": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "equipment": {
+            "type": "string"
+          },
+          "measuredAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuTemperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpuTemperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpuLoad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpuLoad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "game": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fpsAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "agentOnline",
+          "serviceOnline",
+          "healthScore",
+          "healthCoverage",
+          "equipment",
+          "measuredAt",
+          "cpuTemperature",
+          "gpuTemperature",
+          "cpuLoad",
+          "gpuLoad",
+          "fps",
+          "game",
+          "fpsAt"
+        ]
+      },
+      "ClubMapLive": {
+        "type": "object",
+        "properties": {
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubMapLiveStation"
+            }
+          }
+        },
+        "required": [
+          "evaluatedAt",
+          "stations"
         ]
       }
     }
