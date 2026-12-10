@@ -31,6 +31,49 @@ sealed class SshDeployment {
             return SshManagement.Validate(new("admin",File.ReadAllText(pub).Trim())).PublicKey;
         }catch{return null;}
     }
+    // Fingerprint the actual SSH wire-format key, not its optional comment.
+    internal static string? PublicKeyFingerprint(string? expected,string? derived){
+        try{
+            if(expected==null||derived==null)return null;
+            var a=SshManagement.Validate(new("admin",expected.Trim())).PublicKey.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            var b=SshManagement.Validate(new("admin",derived.Trim())).PublicKey.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            if(a.Length<2||b.Length<2||a[0]!="ssh-ed25519"||b[0]!=a[0])return null;
+            var left=Convert.FromBase64String(a[1]);var right=Convert.FromBase64String(b[1]);
+            if(!CryptographicOperations.FixedTimeEquals(left,right))return null;
+            return Convert.ToHexString(SHA256.HashData(left));
+        }catch{return null;}
+    }
+    /// <summary>Проверяет штатным ssh-keygen соответствие защищённой пары без вывода закрытого ключа.</summary>
+    internal static async Task<string?> VerifyInitializationIdentity(CancellationToken ct){
+        if(!OperatingSystem.IsWindows()||OpenSshClientSetup.State()!="ready")return null;
+        try{
+            var cfg=Settings();
+            var expected=SuggestedPublicKey();if(expected==null)return null;
+            var exe=LocalFile(Path.Combine(Environment.SystemDirectory,"OpenSSH","ssh-keygen.exe"),100*1024*1024);
+            var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"-y","-P","","-f",cfg.Identity})start.ArgumentList.Add(arg);
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            using var p=Process.Start(start)??throw new IOException("SSH identity check unavailable");
+            p.StandardInput.Close();
+            try{
+                var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
+                await p.WaitForExitAsync(timeout.Token);var derived=await output;_ = await errors;
+                if(p.ExitCode!=0||derived.Length>1024||!string.Equals(expected,SuggestedPublicKey(),StringComparison.Ordinal))return null;
+                return PublicKeyFingerprint(expected,derived);
+            }catch{try{if(!p.HasExited)p.Kill(true);}catch{}throw;}
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch{return null;}
+    }
+    internal static void InitializationIdentitySelfTest(){
+        static string Key(byte seed){
+            byte[] blob=[0,0,0,11,..Encoding.ASCII.GetBytes("ssh-ed25519"),0,0,0,32,..Enumerable.Repeat(seed,32)];
+            return "ssh-ed25519 "+Convert.ToBase64String(blob);
+        }
+        var a=Key(1);var b=Key(2);var fingerprint=PublicKeyFingerprint(a+" comment",a+" another");
+        if(fingerprint is not {Length:64}||PublicKeyFingerprint(a,b)!=null||PublicKeyFingerprint(a,"invalid")!=null||PublicKeyFingerprint(null,a)!=null)
+            throw new Exception("SSH initialization identity comparison failed");
+        Console.WriteLine("PASS: SSH initialization public key identity and fingerprint");
+    }
     internal static bool Ready(){try{_ = Settings();return true;}catch{return false;}}
     internal static string[] Pins(string ip,IEnumerable<string> lines){
         if(!SshManagement.PrivateIp(ip))throw new InvalidDataException("Недопустимый IPv4.");
