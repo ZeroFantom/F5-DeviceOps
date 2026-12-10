@@ -8,7 +8,7 @@ sealed class DatabaseMaintenance(Database database,DependencyDiagnostics diagnos
                 Database.Execute(c,t,"DELETE FROM hardware_points WHERE at<$cut",("$cut",Database.Time(now.AddHours(-24))));
                 Database.Execute(c,t,"DELETE FROM events WHERE received<$cut",("$cut",Database.Time(now.AddDays(-7))));
                 Database.Execute(c,t,"DELETE FROM analytics_network_points WHERE at<$cut",("$cut",Database.Time(now.AddHours(-4))));
-                var day=now.ToUnixTimeSeconds()/86400-89;Database.Execute(c,t,"DELETE FROM analytics_usage WHERE day<$d",("$d",day));Database.Execute(c,t,"DELETE FROM analytics_traffic WHERE day<$d",("$d",day));Database.Execute(c,t,"DELETE FROM analytics_resources WHERE day<$d",("$d",day));t.Commit();}
+                var day=now.ToUnixTimeSeconds()/86400-89;Database.Execute(c,t,"DELETE FROM analytics_usage WHERE day<$d",("$d",day));Database.Execute(c,t,"DELETE FROM analytics_traffic WHERE day<$d",("$d",day));Database.Execute(c,t,"DELETE FROM analytics_resources WHERE day<$d",("$d",day));Database.Execute(c,t,"DELETE FROM analytics_hourly WHERE hour<$h",("$h",now.ToUnixTimeSeconds()/3600-719));t.Commit();}
                 using var cmd=Database.Command(c,null,"PRAGMA wal_checkpoint(PASSIVE)");using var r=cmd.ExecuteReader();while(r.Read()){};
             }catch(Exception e){diagnostics.Report(DependencyDiagnostics.Failure.DatabaseMaintenance,e);}
         }
