@@ -59,6 +59,10 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/network-traffic/'+pcid:traffic,
                 'admin/network-traffic/'+pcid+'/limit':{'available':False,'state':'unavailable','mbps':None,'target':None,'detail':'Fixture'},
                 'admin/analytics':{'days':7,'from':now,'to':now,'stations':1,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},
+                'admin/analytics/heatmap':{'from':now,'to':now,'stations':1,'utcOffsetMinutes':0,'cells':[{'weekday':3,'hour':15,'runningSeconds':3600,'activeSeconds':1800,'observedStarts':2,'observedHours':1}]},
+                'admin/diagnostics/stations':[{'id':'diag-station','stationId':pcid,'component':'service','at':now,'receivedAt':now,'severity':'error','code':'heartbeat-registration-rejected','jobId':None,'recommendation':'Проверьте регистрацию.'}],
+                'admin/diagnostics/errors':{'entries':[{'id':'diag-server','at':now,'severity':'warning','code':'NAS_NETWORK_FAILED','component':'server','context':'storage-network','errorId':None,'status':None,'recommendation':'Проверьте NAS.'}],'droppedSinceStart':0,'retentionDays':7,'maxEntries':5000},
+                'admin/diagnostics/workers':[{'name':'telegram-health','state':'running','changedAt':now,'failureCount':0,'lastFailureAt':None,'lastCode':None,'recommendation':None}],
                 'admin/bootstrap':{'ready':False,'automaticReady':False,'origin':None,'defaults':None,'suggestions':{'agentUser':'USER'},'sshSetup':{'client':'missing','identity':'missing','hostTrust':'missing','reason':'openssh-client-missing'},'pending':[]},
                 'admin/deployment/remote':{'ready':False,'version':'1.1.0','sshReady':False,'sshTrusted':[]},
                 'admin/storage/defaults':{'root':nasroot,'user':'fixture','serverPasswordAvailable':True},
@@ -238,6 +242,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Завершено',exact=True).last.wait_for()
             page.get_by_role('link',name='Журнал событий').click()
             page.get_by_text('Fixture event',exact=True).wait_for()
+            page.get_by_role('heading',name='Централизованная диагностика').wait_for()
+            page.get_by_text('error / heartbeat-registration-rejected',exact=True).wait_for()
+            page.get_by_text('server / NAS_NETWORK_FAILED',exact=True).wait_for()
+            page.get_by_text('telegram-health',exact=True).wait_for()
             page.get_by_role('link',name='Хранилище').click()
             page.get_by_text('Найден локальный IP: 192.168.9.252. TCP 445 доступен.').wait_for()
             page.get_by_role('button',name='Использовать серверный пароль').click()
