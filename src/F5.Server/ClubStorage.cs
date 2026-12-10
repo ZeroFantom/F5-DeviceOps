@@ -323,11 +323,61 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
             for(int i=0;i<dirs.Length;i++){ct.ThrowIfCancellationRequested();var d=dirs[i];var parts=d.Split('/');var parent=Resolve(effective,string.Join('/',parts[..^1]));var target=Path.Combine(parent,parts[^1]);if(Directory.Exists(target))CheckNotLink(target);else{Directory.CreateDirectory(target);CheckNotLink(target);}progress("Каталог: "+d,20+(i+1)*65/dirs.Length);}
             // Confirm write access with a unique, temporary probe; never overwrite existing files.
             var probe=Path.Combine(Resolve(effective,dirs[^1]),".f5-upload-"+Guid.NewGuid().ToString("N")+".part");
-            try{using var f=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None);f.WriteByte(0);f.Flush();}finally{File.Delete(probe);}
+            ProbeReadWrite(probe,ct);
             progress("Права записи подтверждены",90);return Task.FromResult(true);
         },ct);
         progress("Сохранение защищённой конфигурации",95);
         lock(gate){Directory.CreateDirectory(Dir);var path=ConfigPath(club);var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(cfg));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
+    }
+    // Read back a random marker and delete only the unique file created by this invocation.
+    // A failed CreateNew must not delete an existing file.
+    static void ProbeReadWrite(string probe,CancellationToken ct){
+        var marker=RandomNumberGenerator.GetBytes(32);bool created=false;
+        try{
+            ct.ThrowIfCancellationRequested();
+            using(var f=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                created=true;f.Write(marker);f.Flush(true);
+            }
+            ct.ThrowIfCancellationRequested();
+            using(var f=new FileStream(probe,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                if(f.Length!=marker.Length)throw new IOException("NAS probe length mismatch");
+                var read=new byte[marker.Length];f.ReadExactly(read);
+                if(!CryptographicOperations.FixedTimeEquals(marker,read))throw new IOException("NAS probe content mismatch");
+            }
+        }finally{if(created)File.Delete(probe);}
+    }
+    /// <summary>Повторно проверяет сохранённый NAS без замены учётных данных.
+    /// Возвращает ревизию только после реального чтения, записи, чтения маркера и удаления.</summary>
+    internal async Task<string> VerifyForInitialization(string club,CancellationToken ct){
+        await configWrites.WaitAsync(ct);
+        try{
+            var expected=Revision(club)??throw new InvalidDataException("Сначала настройте NAS клуба.");
+            await With(club,effective=>{
+                var root=Resolve(effective,"");
+                using(var e=Directory.EnumerateFileSystemEntries(root).GetEnumerator())e.MoveNext();
+                var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(club.ToUpperInvariant())))[..16];
+                var folder=Resolve(effective,"F5-DeviceOps/clubs/"+slug+"/exports");
+                ProbeReadWrite(Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part"),ct);
+                return Task.FromResult(true);
+            },ct);
+            if(Revision(club)!=expected)throw new InvalidDataException("Конфигурация NAS изменилась во время проверки.");
+            return expected;
+        }finally{configWrites.Release();}
+    }
+    internal static void InitializationProbeSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-nas-probe-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        try{
+            var probe=Path.Combine(root,"probe");
+            ProbeReadWrite(probe,CancellationToken.None);
+            if(File.Exists(probe))throw new Exception("NAS probe not removed");
+            File.WriteAllText(probe,"existing");
+            bool collision=false;try{ProbeReadWrite(probe,CancellationToken.None);}catch(IOException){collision=true;}
+            if(!collision||File.ReadAllText(probe)!="existing")throw new Exception("Existing NAS file modified");
+            using var cancel=new CancellationTokenSource();cancel.Cancel();
+            bool cancelled=false;try{ProbeReadWrite(Path.Combine(root,"cancelled"),cancel.Token);}catch(OperationCanceledException){cancelled=true;}
+            if(!cancelled||File.Exists(Path.Combine(root,"cancelled")))throw new Exception("Cancelled probe created file");
+            Console.WriteLine("PASS: NAS initialization read/write probe, collision and cleanup");
+        }finally{Directory.Delete(root,true);}
     }
     string PackageFolder(Saved cfg){
         var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cfg.Club.ToUpperInvariant())))[..16];
