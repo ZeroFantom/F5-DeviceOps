@@ -322,13 +322,10 @@ jobs:
           if-no-files-found: ignore
       - name: Verify Telegram employee editing
         run: python tests/telegram_staff_ui.py
-      - name: Verify Telegram Mini App fleet, permission and process lifecycle
+      - name: Verify native Telegram widget fleet, pagination and denied access
         env:
-          F5_TELEGRAM_SCREENSHOT: telegram-mini.png
-          F5_PROCESS_SCREENSHOT: telegram-process.png
-        run: |
-          python tests/telegram_ui.py
-          python tests/telegram_process_ui.py
+          F5_TELEGRAM_SCREENSHOT: telegram-widget.png
+        run: python tests/telegram_ui.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
