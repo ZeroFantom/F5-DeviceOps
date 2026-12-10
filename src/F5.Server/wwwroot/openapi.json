@@ -2680,6 +2680,45 @@
       },
       "post": {
         "summary": "Подключить или обновить единственного Telegram-бота сервера",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "club",
+                  "token",
+                  "userIds"
+                ],
+                "properties": {
+                  "club": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true,
+                    "description": "Пустая строка сохраняет существующий токен"
+                  },
+                  "userIds": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "removeWebhook": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Явное согласие на отключение уже настроенного webhook"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Успешно"
