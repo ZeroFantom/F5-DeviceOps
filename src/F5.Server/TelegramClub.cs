@@ -214,6 +214,24 @@ sealed class TelegramClub
             return true;
         }finally{writes.Release();}
     }
+    /// <summary>Проверяет подтверждённого владельца и действующего бота без второго polling consumer.</summary>
+    internal async Task<InitializationTelegram.VerifiedLink?> VerifyInitializationOwner(string club,InitializationTelegram setup,CancellationToken ct){
+        await writes.WaitAsync(ct);
+        try{
+            Saved? s;lock(gate)s=records.Length==1?records[0]:null;
+            if(s==null||s.Club!=club)return null;
+            var proof=setup.Verified(s.BotId);
+            if(proof==null||!Employees(s).Any(e=>e.UserId==proof.UserId))return null;
+            var token=protector.Unprotect(s.TokenCipher);
+            var me=await Call(token,"getMe",new{},ct);
+            if(me.ValueKind!=JsonValueKind.Object||!me.TryGetProperty("id",out var id)||id.ValueKind!=JsonValueKind.Number||!id.TryGetInt64(out var bot)||bot!=s.BotId)return null;
+            var webhook=await Call(token,"getWebhookInfo",new{},ct);
+            if(webhook.ValueKind!=JsonValueKind.Object||!webhook.TryGetProperty("url",out var url)||url.ValueKind!=JsonValueKind.String||!string.IsNullOrEmpty(url.GetString()))return null;
+            var status=pollStatus;
+            if(status==null||status.BotId!=bot||status.State!="online"||DateTimeOffset.UtcNow-status.At>TimeSpan.FromSeconds(60))return null;
+            return ReferenceEquals(Find(s.Id),s)&&setup.Verified(bot)==proof?proof:null;
+        }finally{writes.Release();}
+    }
     // Read-only checks: never consume updates, delete webhook or change the bot settings.
     async Task<IResult> Diagnose(string id,CancellationToken ct){
         if(!await diagnosticGate.WaitAsync(0,ct))return Results.StatusCode(429);
