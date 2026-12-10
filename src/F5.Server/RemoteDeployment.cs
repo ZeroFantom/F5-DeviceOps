@@ -68,6 +68,9 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         string? releaseKey=null;
         if(req.UpdaterFingerprint!=null){try{releaseKey=TrustedKey();if(releaseKey==null||!ReleaseTrust.Fingerprint(releaseKey).Equals(req.UpdaterFingerprint,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Доверенный ключ выпуска изменился или не настроен. Обновите страницу и сверьте отпечаток."});}catch{return Results.Conflict(new{error="Доверенный публичный ключ выпуска недействителен."});}}
         SshProfile? ssh=null;string? sshUser=null;if(req.UseClubPolicy){var policy=bootstrap.RemoteDefaults();if(policy==null||!policy.Club.Equals(proposed.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Общие параметры другого клуба или не настроены."});req=req with{AgentUser=policy.AgentUser};releaseKey=policy.ReleasePublicKey;ssh=overSsh?null:policy.Ssh;sshUser=policy.Ssh.AdminUser;}
+        // The final key (including a club-policy override) must match explicit administrator approval.
+        if(req.UpdaterFingerprint!=null&&(releaseKey==null||!ReleaseTrust.Fingerprint(releaseKey).Equals(req.UpdaterFingerprint,StringComparison.OrdinalIgnoreCase)))
+            return Results.Conflict(new{error="Ключ обновлений общей политики клуба не совпадает с подтверждённым отпечатком. Сверьте настройки перед развёртыванием."});
         if(string.IsNullOrWhiteSpace(req.AgentUser))return Results.BadRequest(new{error="Укажите существующего локального пользователя Agent или используйте политику клуба. Установка только службы больше не поддерживается этим способом."});
         if(!Ready())return Results.Conflict(new{error="Нужен Windows-сервер с доверенным комплектом текущей версии рядом с F5.Server."});
         if(!await single.WaitAsync(0))return Results.Conflict(new{error="Уже выполняется развёртывание другого ПК."});
