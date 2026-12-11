@@ -64,7 +64,11 @@ internal static class DiagnosticEndpoints
             }
             using var lease=aiPolicy.Begin(ctx.RequestAborted);
             if(lease==null)return Results.Json(new{error="Admin AI отключён старшим администратором."},statusCode:403);
-            try{return await AdminAiModel.Ask(req,sources.ToArray(),()=>authorizeAi(ctx)&&!lease.IsCancellationRequested,lease.Token);}
+            try{
+                var result=await AdminAiModel.Ask(req,sources.ToArray(),()=>authorizeAi(ctx)&&!lease.IsCancellationRequested,lease.Token);
+                // Policy revocation is not a personal-session authentication failure.
+                return lease.IsCancellationRequested&&!ctx.RequestAborted.IsCancellationRequested?Results.StatusCode(403):result;
+            }
             catch(OperationCanceledException) when(!ctx.RequestAborted.IsCancellationRequested&&lease.IsCancellationRequested){return Results.StatusCode(403);}
         });
         admin.MapGet("/diagnostics/ai-tools", (HttpContext ctx) => {
