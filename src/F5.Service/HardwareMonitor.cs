@@ -4,7 +4,7 @@ using System.Text.Json;
 using F5.Shared;
 
 // Fixed, local read-only collector. Never accepts executable text or arguments from the API.
-sealed class HardwareMonitor {
+sealed class HardwareMonitor(string? stationId=null) {
     readonly FastHardware fast=new();
     HardwareSample? cached; DateTimeOffset? detailedAt; DateTimeOffset nextDetailed; bool detailFailed;
     static readonly TimeSpan DetailedInterval=TimeSpan.FromMinutes(10);
@@ -60,6 +60,20 @@ try {
         if($name -and $code){@{model=$name;code=$code}}
     })
 } catch {$warnings.Add('Monitor EDID: WMI unavailable')}
+try {
+    $r.wiredAdapters=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True AND AdapterTypeID=0' | Where-Object {$_.MACAddress -match '^[0-9A-Fa-f][02468AaCcEe](:[0-9A-Fa-f]{2}){5}$' -and $_.MACAddress -ne '00:00:00:00:00:00' -and $_.Name -and $_.Name.Length -le 128} | Select-Object -First 16 | ForEach-Object {@{name=[string]$_.Name;mac=[string]$_.MACAddress}})
+} catch {$warnings.Add('Ethernet adapters: CIM unavailable')}
+# Local observations only; never activate AMT, probe ports, or send device instance IDs.
+$h=@{meiDetected=$null;lmsState='unknown'}
+try {
+    $devices=@(Get-PnpDevice -PresentOnly -Class System -ErrorAction Stop)
+    $h.meiDetected=[bool](@($devices | Where-Object {$_.InstanceId -match '^PCI\\VEN_8086&' -and $_.FriendlyName -match 'Management Engine Interface'}).Count -gt 0)
+} catch {}
+try {
+    $lms=@(Get-CimInstance Win32_Service -Filter "Name='LMS'" -ErrorAction Stop)
+    $h.lmsState=if($lms.Count -eq 0){'not-detected'}elseif($lms.Count -eq 1){switch($lms[0].State){'Running'{'running'} 'Stopped'{'stopped'} default{'other'}}}else{'unknown'}
+} catch {}
+$r.manageability=$h
 $r.warnings=@($warnings.ToArray())
 ConvertTo-Json -InputObject $r -Depth 6 -Compress
 """;
@@ -88,7 +102,7 @@ ConvertTo-Json -InputObject $r -Depth 6 -Compress
         var sample=cached??new HardwareSample(null,null,null,null,null,null,null,null,[],[],[],["Detailed inventory unavailable"]);
         var (total,free)=FastHardware.Memory();
         var cpu=fast.Cpu();
-        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth,UptimeSeconds=Math.Max(0,Environment.TickCount64/1000)};
+        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth,UptimeSeconds=Math.Max(0,Environment.TickCount64/1000),Preparation=stationId==null?null:StationPreparation.Read(Operations.Root,stationId),PreparationRecheck=stationId==null?null:StationPreparation.Read(Operations.Root,stationId,true),PreparationSupported=stationId!=null};
         if(detailFailed&&cached!=null)sample=sample with{Warnings=[..sample.Warnings.Take(31),"Detailed inventory refresh pending"]};
         var smi=new[]{Path.Combine(Environment.SystemDirectory,"nvidia-smi.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"NVIDIA Corporation","NVSMI","nvidia-smi.exe")}.FirstOrDefault(File.Exists);
         if(smi!=null){try{

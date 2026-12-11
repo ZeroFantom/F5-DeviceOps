@@ -27,9 +27,9 @@
 - [ ] `src/F5.Server/TelegramClub.cs`
 - [ ] `src/F5.Server/TelemetryEndpoints.cs`
 - [ ] `src/F5.Server/wwwroot/openapi.json`
-- [ ] `src/F5.Service/HardwareMonitor.cs`
-- [ ] `src/F5.Service/Program.cs`
-- [ ] `src/F5.Service/Worker.cs`
+- [x] `src/F5.Service/HardwareMonitor.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
+- [x] `src/F5.Service/Program.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
+- [x] `src/F5.Service/Worker.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
 - [ ] `src/F5.Shared/BootstrapPairing.cs`
 - [ ] `src/F5.Shared/Contracts.cs`
 - [ ] `src/F5.Shared/Hardware.cs`
