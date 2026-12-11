@@ -6,6 +6,10 @@ if (-not $Version) { $Version = $declared }
 if ($Version -ne $declared) { throw 'Version must match Directory.Build.props and embedded web assets' }
 $contained = $SelfContained.IsPresent.ToString().ToLowerInvariant()
 $web = Join-Path $root 'src/F5.Web'
+foreach ($entry in @('src/F5.Web/index.html','src/F5.Server/wwwroot/index.html')) {
+    if (-not (Select-String -LiteralPath (Join-Path $root $entry) -SimpleMatch "data-release=`"$Version`"" -Quiet)) { throw "Web source release mismatch: $entry" }
+}
+if ((Get-Content (Join-Path $root 'src/F5.Server/wwwroot/openapi.json') -Raw | ConvertFrom-Json).info.version -ne $Version) { throw 'OpenAPI source version mismatch' }
 Push-Location $web
 try {
     & npm.cmd ci --no-audit --ignore-scripts
@@ -16,6 +20,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'React build failed' }
 } finally { Pop-Location }
 if (-not (Test-Path (Join-Path $web 'dist/index.html') -PathType Leaf)) { throw 'React entry point is missing' }
+if (-not (Select-String -LiteralPath (Join-Path $web 'dist/index.html') -SimpleMatch "data-release=`"$Version`"" -Quiet)) { throw 'Built React release mismatch' }
 foreach ($part in @('Server','Agent','Service','Updater')) {
     $project = Join-Path $root "src\F5.$part\F5.$part.csproj"
     $output = Join-Path $root ('out\' + $part.ToLowerInvariant())

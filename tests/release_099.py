@@ -5,7 +5,8 @@ import json
 p=Path(__file__).resolve().parents[1]
 v=ET.parse(p/'Directory.Build.props').findtext('./PropertyGroup/Version')
 assert json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['info']['version']==v
-assert f'data-release="{v}"' in (p/'src/F5.Server/wwwroot/index.html').read_text()
+for html in ('src/F5.Server/wwwroot/index.html', 'src/F5.Web/index.html'):
+    assert f'data-release="{v}"' in (p/html).read_text(encoding='utf-8-sig'), f"Web release mismatch: {html}"
 assert 'or "0.9.9" or "1.0.0" or "1.1.0" || v==ReleaseVersion.Current' in (p/'src/F5.Agent/Setup/Upgrade.cs').read_text()
 ci=(p/'.github/workflows/ci.yml').read_text()
 order=['./scripts/Build.ps1 -SelfContained','./scripts/Smoke.ps1','./scripts/Test-WindowsService.ps1','./scripts/Package-Windows.ps1','./scripts/Test-WindowsInstaller.ps1','name: F5-DeviceOps-win-x64']
