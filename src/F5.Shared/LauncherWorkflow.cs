@@ -17,7 +17,7 @@ public static class LauncherWorkflow {
     public static Product? FromKind(string? kind)=>kind?.StartsWith("update-launcher-",StringComparison.Ordinal)==true?Find(kind[16..]):null;
     public const int UiAttempts=3;
     // A profile is local, administrator-provisioned approval, not a payload from Web or an account login.
-    public sealed record Profile(string Key,string ClientPath,string PackageSha256,string? TargetVersion,string? WindowTitle,string? UpdateButton,bool AllowCli,bool AllowUi,bool AllowReinstall,string? TargetClientVersion=null);
+    public sealed record Profile(string Key,string ClientPath,string PackageSha256,string? TargetVersion,string? WindowTitle,string? UpdateButton,bool AllowCli,bool AllowUi,bool AllowReinstall,string? TargetClientVersion=null,string PackageType="exe");
     public static bool CanonicalC(string? path){
         if(string.IsNullOrWhiteSpace(path)||!path.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase)||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||path.Any(char.IsControl))return false;
         return !path[3..].Split('\\').Any(x=>string.IsNullOrWhiteSpace(x)||x is "." or ".."||x.Contains(':')||x.EndsWith('.')||x.EndsWith(' '));
@@ -27,9 +27,9 @@ public static class LauncherWorkflow {
     public static bool Valid(Profile? p)=>p!=null&&Find(p.Key) is {} product&&CanonicalC(p.ClientPath)&&product.ClientFiles.Contains(p.ClientPath.Split('\\').Last(),StringComparer.OrdinalIgnoreCase)&&CentralAssets.HashValid(p.PackageSha256)&&
         (!p.AllowCli||(product.WingetId!=null&&GameManifestIdentity.Token(p.TargetVersion,64)))&&
         (!p.AllowUi||p.WindowTitle is {Length:>0 and <=120}&&p.WindowTitle==product.Name&&ClientButton(p.UpdateButton))&&
-        (p.AllowCli||p.AllowUi||p.AllowReinstall)&&
+        (p.AllowCli||p.AllowUi||p.AllowReinstall)&&p.PackageType is ("exe" or "msi")&&
         (p.TargetClientVersion==null||p.TargetClientVersion.Length is >0 and <=128&&!p.TargetClientVersion.Any(char.IsControl));
-    public enum Result { Unavailable, CleanNoChange, Updated, Current, Uncertain }
+    public enum Result { Unavailable, CleanNoChange, Updated, Current, Reinstalled, Uncertain }
     public static async Task<Result> Execute(Func<Task<Result>> cli,Func<int,Task<Result>> ui,Func<Task<Result>> reinstall,Action<string> progress){
         progress("CLI: проверка штатного метода");
         var result=await cli();
@@ -60,7 +60,7 @@ public static class LauncherWorkflow {
         for(string? p=path;p!=null;p=Path.GetDirectoryName(p))
             if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылки в пути не допускаются.");
     }
-    public static string ApprovedPackage(string root,Profile p)=>Path.Combine(root,"launcher-profiles","packages",p.PackageSha256.ToUpperInvariant()+".exe");
+    public static string ApprovedPackage(string root,Profile p)=>Path.Combine(root,"launcher-profiles","packages",p.PackageSha256.ToUpperInvariant()+"."+p.PackageType);
     public static string? VersionOf(Profile profile){
         RequireOrdinaryFile(profile.ClientPath);
         if(profile.Key=="steam"){
@@ -75,6 +75,8 @@ public static class LauncherWorkflow {
         var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(profile.ClientPath).ProductVersion?.Trim();
         return version is {Length:>0 and <=256}?version:null;
     }
+    public sealed record ExecutionResult(string State,string Before,string? After);
+    public static bool TerminalSuccess(string state)=>state is "Updated" or "Current" or "Reinstalled";
     public static bool Increased(string key,string before,string after){
         if(key=="steam")return before.Length==10&&after.Length==10&&before.All(char.IsAsciiDigit)&&after.All(char.IsAsciiDigit)&&string.CompareOrdinal(after,before)>0;
         return Version.TryParse(before,out var a)&&Version.TryParse(after,out var b)&&b>a;
