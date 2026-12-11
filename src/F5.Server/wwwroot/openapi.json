@@ -19515,13 +19515,17 @@
                     },
                     "sessionState": {
                       "type": "string"
+                    },
+                    "reviewPending": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "mode",
                     "activity",
                     "ready",
-                    "sessionState"
+                    "sessionState",
+                    "reviewPending"
                   ]
                 }
               }
@@ -19532,6 +19536,137 @@
           },
           "404": {
             "description": "Станция не найдена"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/game-recovery-jobs": {
+      "get": {
+        "summary": "История заданий восстановления и свидетельств сотрудника",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "История",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StationJob"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/game-recovery-jobs/{jobId}/review": {
+      "post": {
+        "summary": "Подтверждение фактического итога сотрудником",
+        "description": "Не повторяет команду и не удостоверяет автоматический результат лаунчера. Только после терминального состояния задания.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "verified-working",
+                      "verified-failed",
+                      "stopped-unverified"
+                    ]
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "outcome",
+                  "note",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Итог сохранён",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения или неверные поля"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Итог уже зафиксирован или задание не завершено"
           }
         }
       }
@@ -22681,6 +22816,50 @@
               "null"
             ],
             "description": "ID временного окна, к которому привязано восстановление игры."
+          },
+          "gameDeliveredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "gameReview": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "verified-working",
+                      "verified-failed",
+                      "stopped-unverified"
+                    ]
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "outcome",
+                  "note",
+                  "actor",
+                  "at"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
