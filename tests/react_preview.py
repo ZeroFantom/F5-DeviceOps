@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'active':False,'saved':False}
             fixtures = {
                 'admin/agents':[station],
+                'admin/station-compatibility':[{'id':pcid,'name':station['name'],'serviceOnline':True,'protection':'unknown','guestSession':'unknown','observation':None}],
+                'admin/station-compatibility/'+pcid+'/policy':{'policy':{'revision':0,'mode':'unknown'},'maintenance':None,'sessionState':'unknown'},
                 'admin/club-map':{'revision':1,'seats':[{'stationId':pcid,'x':1,'y':1}],'zones':[{'name':'Основной зал','x':0,'y':0,'width':6,'height':4}]},
                 'admin/club-map/live':{'evaluatedAt':now,'stations':[{'id':pcid,'name':'LAB-01','agentOnline':True,'serviceOnline':True,'healthScore':85,'healthCoverage':67,'equipment':'match','measuredAt':now,'cpuTemperature':70,'gpuTemperature':65,'cpuLoad':40,'gpuLoad':60,'fps':None,'game':None,'fpsAt':None}]},
                 'admin/station-groups':{'revision':0,'groups':[]},
