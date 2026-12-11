@@ -47,6 +47,17 @@ internal static partial class Program {
                 .Where(x=>x.Version!=null&&File.Exists(x.Path)).OrderByDescending(x=>x.Version).Select(x=>x.Path).FirstOrDefault();
         }catch(UnauthorizedAccessException){return null;}catch(DirectoryNotFoundException){return null;}
     }
+    static bool OfficialWingetSource(string exe,Action pulse){
+        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var arg in new[]{"source","list","--name","winget","--disable-interactivity"})info.ArgumentList.Add(arg);
+        using var process=Process.Start(info)??throw new IOException("WinGet source check failed");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        var deadline=DateTime.UtcNow.AddSeconds(20);
+        while(!process.WaitForExit(500)){pulse();if(DateTime.UtcNow>=deadline){process.Kill();return false;}}
+        if(!Task.WaitAll([stdout,stderr],TimeSpan.FromSeconds(2)))return false;
+        var output=stdout.Result;
+        return process.ExitCode==0&&output.Length<=16384&&output.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Contains("https://cdn.winget.microsoft.com/cache",StringComparer.OrdinalIgnoreCase);
+    }
     static int RunLauncherCommand(string exe,IEnumerable<string> args,Action pulse,TimeSpan limit){
         CheckLauncherDesktop();pulse();
         var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(exe)!};
@@ -131,13 +142,14 @@ internal static partial class Program {
         if(!LauncherStopped(p))throw new InvalidOperationException("Лаунчер или его процессы ещё работают.");
         VerifyLauncherFile(p.ClientPath,product.Publishers,null,pulse);
         var before=LauncherWorkflow.VersionOf(p)??throw new InvalidDataException("Версия клиента не подтверждена.");
-        if(before!=request.BeforeVersion)throw new InvalidDataException("Версия клиента изменилась после допуска.");
+        if(request.Expires<DateTimeOffset.UtcNow||before!=request.BeforeVersion)throw new InvalidDataException("Версия клиента изменилась после допуска.");
         var result=LauncherWorkflow.Execute(
             ()=>{
                 if(p.TargetClientVersion==before)return Task.FromResult(R.Current);
                 if(!p.AllowCli)return Task.FromResult(R.Unavailable);
                 var winget=FindWinget();if(winget==null)return Task.FromResult(R.Unavailable);
                 VerifyLauncherFile(winget,["Microsoft Corporation"],null,pulse);
+                if(!OfficialWingetSource(winget,pulse))return Task.FromResult(R.Unavailable);
                 if(LauncherWorkflow.VersionOf(p)!=before||!LauncherStopped(p))return Task.FromResult(R.Uncertain);
                 var exit=RunLauncherCommand(winget,["upgrade","--id",product.WingetId!,"--exact","--source","winget","--version",p.TargetVersion!,"--silent","--disable-interactivity"],pulse,TimeSpan.FromMinutes(10));
                 var observed=ObserveVersion(p,before);
