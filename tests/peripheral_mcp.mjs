@@ -16,7 +16,11 @@ async function rpc(method,params={}){
 }
 try{
  assert.equal((await rpc('tools/list')).error.code,-32002);
+ const duplicateInit=await rpc('initialize',{protocolVersion:''});
+ assert.equal(duplicateInit.error.code,-32602);
  await rpc('initialize',{protocolVersion:'2025-11-25'});
+ send({jsonrpc:'2.0',method:'notifications/initialized',params:{_meta:42}});
+ assert.equal((await rpc('tools/list')).error.code,-32002);
  send({jsonrpc:'2.0',method:'notifications/initialized'});
  const tools=(await rpc('tools/list')).result.tools;
  assert.deepEqual(tools.map(t=>t.name),['f5_peripheral_assess']);
