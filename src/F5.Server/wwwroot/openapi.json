@@ -18388,7 +18388,10 @@
               "atx-reset",
               "amt-on",
               "amt-off",
-              "amt-reset"
+              "amt-reset",
+              "dash-on",
+              "dash-off",
+              "dash-reset"
             ]
           },
           "reason": {
@@ -18427,7 +18430,10 @@
               "atx-reset",
               "amt-on",
               "amt-off",
-              "amt-reset"
+              "amt-reset",
+              "dash-on",
+              "dash-off",
+              "dash-reset"
             ]
           },
           "origin": {
@@ -18543,6 +18549,23 @@
               "off-hard",
               "off-soft"
             ]
+          },
+          "dashActions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "dash-on",
+                "dash-off",
+                "dash-reset"
+              ]
+            },
+            "description": "Available admin API transitions at observation; not authorization for Telegram."
           }
         },
         "required": [
