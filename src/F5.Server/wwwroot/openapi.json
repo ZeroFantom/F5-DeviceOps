@@ -16086,6 +16086,68 @@
         }
       }
     },
+    "/api/v1/admin/diagnostics/ai-readiness": {
+      "get": {
+        "summary": "Проверка локального AI без генерации",
+        "description": "Только при включённом Admin AI, ручной запрос к фиксированному loopback API /v1/models. Наличие модели в списке не подтверждает её загрузку или способность отвечать.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Результат проверки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "state",
+                    "at",
+                    "modelListed"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-configured",
+                        "busy",
+                        "unavailable",
+                        "invalid-response",
+                        "timeout",
+                        "model-listed",
+                        "model-not-listed"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "modelListed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Лишние параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Admin AI отключён"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка"
+          }
+        }
+      }
+    },
     "/api/v1/admin/diagnostics/ai-settings": {
       "get": {
         "summary": "Настройки Admin AI",
