@@ -148,7 +148,8 @@ sealed partial class SetupForm {
             Directory.CreateDirectory(Path.Combine(backup,"failed-service"));
             rejected=false;try{CheckRestoreSources(parts,backup,(_,_)=>{});}catch(IOException){rejected=true;}
             if(!rejected)throw new Exception("Migration quarantine conflict accepted");
-            Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight");
+            UpdaterRepairMetadataSelfTest(root);
+            Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight, incomplete Updater recovery");
         }finally{Directory.Delete(root,true);}
     }
 }

@@ -7,12 +7,14 @@ using F5.Shared;
 namespace F5.AgentInternal.Setup;
 sealed partial class SetupForm {
     static string UpdaterRepairMarker=>Path.Combine(UpdaterRoot,"self-repair.json");
-    sealed record UpdaterRepairPlan(string Id,string Previous,string Target,string PreviousHash,string TargetHash,bool Enabled);
+    sealed record UpdaterRepairPlan(string Id,string Previous,string Target,string PreviousHash,string TargetHash,bool Enabled,bool PreviousIncomplete=false,bool PreviousAbsent=false,bool? TargetEnabled=null);
     static string UpdaterHash(string directory){
         CheckTree(directory);using var sha=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach(var file in Directory.EnumerateFiles(directory,"*",SearchOption.AllDirectories).OrderBy(x=>Path.GetRelativePath(directory,x),StringComparer.Ordinal)){
+        var files=Directory.EnumerateFiles(directory,"*",SearchOption.AllDirectories).Take(30001).OrderBy(x=>Path.GetRelativePath(directory,x),StringComparer.Ordinal).ToArray();
+        if(files.Length>30000)throw new IOException("Слишком много файлов Updater");long total=0;
+        foreach(var file in files){
             sha.AppendData(System.Text.Encoding.UTF8.GetBytes(Path.GetRelativePath(directory,file).Replace('\\','/')+"\0"));
-            using var stream=File.OpenRead(file);sha.AppendData(SHA256.HashData(stream));
+            using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);checked{total+=stream.Length;}if(total>2147483648L)throw new IOException("Слишком большой каталог Updater");sha.AppendData(SHA256.HashData(stream));
         }
         return Convert.ToHexString(sha.GetHashAndReset());
     }
@@ -35,8 +37,56 @@ sealed partial class SetupForm {
         if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new IOException("Задача Updater изменена, требуется ручная проверка.");
         return (bool)task.Enabled;
     }
+    static bool UpdaterPathAbsent(string path){
+        try{_ = File.GetAttributes(path);return false;}
+        catch(FileNotFoundException){return true;}catch(DirectoryNotFoundException){return true;}
+    }
+    static (string Version,string Hash,bool Incomplete,bool Absent) ObserveUpdaterOriginal(string live){
+        if(UpdaterPathAbsent(live))return ("unknown",new string('0',64),true,true);
+        CheckTree(live);
+        // Reject recognizable newer/unsupported components even when the kit is incomplete.
+        foreach(var name in new[]{"F5.Updater.dll","F5.Shared.dll"}){
+            var file=Path.Combine(live,name);if(!File.Exists(file))continue;
+            Version? observed;
+            try{observed=AssemblyName.GetAssemblyName(file).Version;}
+            catch(Exception e) when(e is IOException or BadImageFormatException){continue;}
+            if(observed==null||observed.Build<0||!SupportedPrevious(observed.ToString(3))||observed>Version.Parse(ReleaseVersion.Current))
+                throw new IOException("Не поддерживается обнаруженная версия Updater");
+        }
+        string version;
+        try{version=UpdaterBuild(live);}
+        catch(Exception e) when(e is IOException or BadImageFormatException or InvalidDataException){return ("unknown",UpdaterHash(live),true,false);}
+        if(!SupportedPrevious(version)||Version.Parse(version)>Version.Parse(ReleaseVersion.Current))throw new IOException("Версия Updater не поддерживается");
+        return (version,UpdaterHash(live),false,false);
+    }
+    static void CheckUpdaterOriginal(string path,UpdaterRepairPlan plan){
+        if(plan.PreviousAbsent){
+            if(!UpdaterPathAbsent(path))throw new IOException("Исходный отсутствующий каталог изменился");
+        }else if(plan.PreviousIncomplete){
+            if(UpdaterHash(path)!=plan.PreviousHash)throw new IOException("Исходные неполные файлы Updater изменились");
+        }else CheckUpdaterHash(path,plan.Previous,plan.PreviousHash);
+    }
+    static void RestoreUpdaterOriginal(string live,string old,string failed,UpdaterRepairPlan plan,Action<string> verifyReplacement){
+        if(!UpdaterPathAbsent(failed))verifyReplacement(failed);
+        if(plan.PreviousAbsent){
+            if(!UpdaterPathAbsent(old))throw new IOException("Неожиданная резервная копия отсутствовавшего Updater");
+            if(!UpdaterPathAbsent(live)){
+                if(!UpdaterPathAbsent(failed))throw new IOException("Конфликт замен Updater");
+                verifyReplacement(live);Directory.Move(live,failed);
+            }
+        }else{
+            bool backed=!UpdaterPathAbsent(old);
+            CheckUpdaterOriginal(backed?old:live,plan);
+            if(backed&&!UpdaterPathAbsent(live)){
+                if(!UpdaterPathAbsent(failed))throw new IOException("Конфликт замен Updater");
+                verifyReplacement(live);
+            }
+            DirectorySwap.Restore(live,old,failed);
+        }
+        CheckUpdaterOriginal(live,plan);
+    }
     static string RepairFolder(UpdaterRepairPlan plan){
-        if(!Guid.TryParseExact(plan.Id,"N",out _)||!SupportedPrevious(plan.Previous)||!SupportedPrevious(plan.Target)||plan.PreviousHash is not {Length:64}||plan.TargetHash is not {Length:64}||!plan.PreviousHash.All(Uri.IsHexDigit)||!plan.TargetHash.All(Uri.IsHexDigit))throw new InvalidDataException("Недопустимый журнал восстановления Updater.");
+        if(!Guid.TryParseExact(plan.Id,"N",out _)||(!plan.PreviousIncomplete&&!SupportedPrevious(plan.Previous)||plan.PreviousIncomplete&&plan.Previous!="unknown")||plan.PreviousAbsent&&(!plan.PreviousIncomplete||plan.PreviousHash!=new string('0',64))||!SupportedPrevious(plan.Target)||plan.PreviousHash is not {Length:64}||plan.TargetHash is not {Length:64}||!plan.PreviousHash.All(Uri.IsHexDigit)||!plan.TargetHash.All(Uri.IsHexDigit))throw new InvalidDataException("Недопустимый журнал восстановления Updater.");
         return Path.Combine(UpdaterRoot,"repair-"+plan.Id);
     }
     static void CheckUpdaterHash(string dir,string version,string hash){if(UpdaterBuild(dir)!=version||UpdaterHash(dir)!=hash)throw new IOException("Файлы Updater не соответствуют журналу.");}
@@ -45,27 +95,57 @@ sealed partial class SetupForm {
         if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите прерванную замену Updater.");
         CheckTree(UpdaterRoot);var live=Path.Combine(UpdaterRoot,"bin");var source=Path.Combine(Kit,"updater");
         _=ReleaseTrust.PublicKey(ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384));
-        var previous=UpdaterBuild(live);var target=UpdaterBuild(source);if(!SupportedPrevious(previous)||target!=ReleaseVersion.Current||Version.Parse(target)<Version.Parse(previous))throw new IOException("Версия комплекта не подходит.");
-        var enabled=VerifiedUpdaterTask();if(!await Confirm("Обновить только Updater "+previous+" → "+target+" из доверенного комплекта? Служба, агент, настройки и ключ выпуска останутся без изменений."))return;
+        var original=ObserveUpdaterOriginal(live);var target=UpdaterBuild(source);if(target!=ReleaseVersion.Current||!original.Incomplete&&Version.Parse(target)<Version.Parse(original.Version))throw new IOException("Версия комплекта не подходит.");
+        var enabled=VerifiedUpdaterTask();
+        var description=original.Absent?"отсутствует":original.Incomplete?"неполный, версия не подтверждена":original.Version;
+        if(!await Confirm("Восстановить/обновить только Updater ("+description+" → "+target+") из проверенного локального комплекта? Служба, агент, настройки и ключ выпуска останутся без изменений. При откате неполный оригинал не будет запущен."))return;
+        var targetEnabled=enabled||await Confirm("После успешного самотеста включить ранее отключённую задачу Updater?");
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();
         if(File.Exists(UpdaterRepairMarker)||File.Exists(MigrationMarker))throw new IOException("Есть незавершённое обслуживание.");
-        var plan=new UpdaterRepairPlan(Guid.NewGuid().ToString("N"),previous,target,UpdaterHash(live),UpdaterHash(source),enabled);
+        if(ObserveUpdaterOriginal(live)!=original||VerifiedUpdaterTask()!=enabled)throw new IOException("Исходное состояние изменилось");
+        var plan=new UpdaterRepairPlan(Guid.NewGuid().ToString("N"),original.Version,target,original.Hash,UpdaterHash(source),enabled,original.Incomplete,original.Absent,targetEnabled);
         var dir=RepairFolder(plan);Directory.CreateDirectory(dir);Protect(dir);var stage=Path.Combine(dir,"stage");
         await Task.Run(()=>CopyTree(source,stage));CheckUpdaterHash(stage,target,plan.TargetHash);await TestUpdater(stage);
         WriteMigration(UpdaterRepairMarker,plan);
-        try{SetTask(UpdaterTask,false);CheckUpdaterIdle();CheckUpdaterHash(live,previous,plan.PreviousHash);
-            DirectorySwap.Apply(live,stage,Path.Combine(dir,"backup"));CheckUpdaterHash(live,target,plan.TargetHash);await TestUpdater(live);
-            SetTask(UpdaterTask,enabled);File.Delete(UpdaterRepairMarker);Say("Updater заменён; самотест пройден. Прежние файлы: "+dir);
+        try{SetTask(UpdaterTask,false);CheckUpdaterIdle();CheckUpdaterOriginal(live,plan);
+            if(plan.PreviousAbsent)Directory.Move(stage,live);
+            else DirectorySwap.Apply(live,stage,Path.Combine(dir,"backup"));
+            CheckUpdaterHash(live,target,plan.TargetHash);await TestUpdater(live);
+            SetTask(UpdaterTask,plan.TargetEnabled??plan.Enabled);File.Delete(UpdaterRepairMarker);Say("Updater заменён; самотест пройден. Прежние файлы и журнал обслуживания: "+dir);
         }catch{Say("Замена не подтверждена. Используйте восстановление Updater; задача приостановлена, если журнал сохранён.");throw;}
+    }
+    static void UpdaterRepairMetadataSelfTest(string root){
+        var fixture=Path.Combine(root,"updater-repair");Directory.CreateDirectory(fixture);
+        var live=Path.Combine(fixture,"live");var old=Path.Combine(fixture,"old");var failed=Path.Combine(fixture,"failed");
+        var original=ObserveUpdaterOriginal(live);
+        if(!original.Absent||!original.Incomplete)throw new Exception("Absent Updater evidence");
+        Directory.CreateDirectory(live);File.WriteAllText(Path.Combine(live,"fixture"),"replacement");
+        var targetHash=UpdaterHash(live);
+        var plan=new UpdaterRepairPlan(Guid.NewGuid().ToString("N"),original.Version,ReleaseVersion.Current,original.Hash,targetHash,true,true,true,true);
+        _=RepairFolder(plan);
+        void Verify(string path){if(UpdaterHash(path)!=targetHash)throw new IOException("Replacement mismatch");}
+        File.WriteAllText(Path.Combine(live,"fixture"),"unexpected");
+        bool rejected=false;try{RestoreUpdaterOriginal(live,old,failed,plan,Verify);}catch(IOException){rejected=true;}
+        if(!rejected||!Directory.Exists(live))throw new Exception("Unexpected Updater replacement removed");
+        File.WriteAllText(Path.Combine(live,"fixture"),"replacement");
+        RestoreUpdaterOriginal(live,old,failed,plan,Verify);RestoreUpdaterOriginal(live,old,failed,plan,Verify);
+        if(!UpdaterPathAbsent(live)||!Directory.Exists(failed))throw new Exception("Absent Updater not restored");
+        Directory.Delete(failed,true);Directory.CreateDirectory(live);File.WriteAllText(Path.Combine(live,"partial"),"original");
+        original=ObserveUpdaterOriginal(live);if(!original.Incomplete||original.Absent)throw new Exception("Incomplete Updater evidence");
+        plan=plan with{PreviousHash=original.Hash,PreviousAbsent=false};
+        Directory.Move(live,old);Directory.CreateDirectory(live);File.WriteAllText(Path.Combine(live,"fixture"),"replacement");
+        RestoreUpdaterOriginal(live,old,failed,plan,Verify);RestoreUpdaterOriginal(live,old,failed,plan,Verify);
+        if(File.ReadAllText(Path.Combine(live,"partial"))!="original")throw new Exception("Incomplete Updater bytes lost");
     }
     async Task RecoverUpdaterRepair(){
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(!File.Exists(UpdaterRepairMarker)){Say("Нет незавершённой замены Updater.");return;}
         var plan=ReadMigration<UpdaterRepairPlan>(UpdaterRepairMarker);var dir=RepairFolder(plan);
-        if(!await Confirm("Восстановить предыдущие файлы Updater?"))return;
+        if(!await Confirm(plan.PreviousIncomplete?"Вернуть прежнее неполное или отсутствующее состояние Updater? Задача останется отключённой.":"Восстановить предыдущие файлы Updater?"))return;
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();_=VerifiedUpdaterTask();SetTask(UpdaterTask,false);CheckTree(dir);
         var live=Path.Combine(UpdaterRoot,"bin");var old=Path.Combine(dir,"backup");
-        CheckUpdaterHash(Directory.Exists(old)?old:live,plan.Previous,plan.PreviousHash);
-        DirectorySwap.Restore(live,old,Path.Combine(dir,"failed"));CheckUpdaterHash(live,plan.Previous,plan.PreviousHash);await TestUpdater(live);
-        SetTask(UpdaterTask,plan.Enabled);File.Delete(UpdaterRepairMarker);Say("Предыдущий Updater восстановлен.");
+        RestoreUpdaterOriginal(live,old,Path.Combine(dir,"failed"),plan,path=>CheckUpdaterHash(path,plan.Target,plan.TargetHash));
+        if(!plan.PreviousIncomplete){await TestUpdater(live);SetTask(UpdaterTask,plan.Enabled);}
+        File.Delete(UpdaterRepairMarker);
+        Say(plan.PreviousIncomplete?"Исходное неполное состояние возвращено; задача отключена. Для работы нужен проверенный комплект.":"Предыдущий Updater восстановлен.");
     }
 }
