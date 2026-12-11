@@ -33,14 +33,14 @@ internal sealed partial class GuestMcp {
     enum GuestTool {
         [McpCommand("open_browser","Открыть браузер")] Browser,
         [McpCommand("apex_launch","Запросить запуск установленной Apex Legends через Steam")] Apex,
-        [McpCommand("open_page","Открыть публичную HTTPS-страницу",Argument="url")] Page,
-        [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color")] PcRgb,
-        [McpCommand("rgb_mouse","Цвет мыши",Argument="color")] MouseRgb,
-        [McpCommand("warp_connect","Включить WARP",NetworkRequired=true)] Warp,
-        [McpCommand("fixnet_launch","Запустить Fixnet",NetworkRequired=true)] Fixnet,
-        [McpCommand("zapret_start","Запустить утверждённый профиль Zapret для Discord и YouTube на текущем ПК",NetworkRequired=true)] Zapret,
-        [McpCommand("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК",NetworkRequired=true)] ApexNetwork,
-        [McpCommand("apex_warp","Подключить утверждённый резервный WARP для Apex",NetworkRequired=true)] ApexWarp
+        [McpCommand("open_page","Открыть публичную HTTPS-страницу",Argument="url",ArgumentKind=McpArgumentKind.HttpsUrl)] Page,
+        [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] PcRgb,
+        [McpCommand("rgb_mouse","Цвет мыши",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] MouseRgb,
+        [McpCommand("warp_connect","Включить WARP",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Warp,
+        [McpCommand("fixnet_launch","Запустить Fixnet",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Fixnet,
+        [McpCommand("zapret_start","Запустить утверждённый профиль Zapret для Discord и YouTube на текущем ПК",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Zapret,
+        [McpCommand("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК",NetworkRequired=true,Risk=McpRisk.NetworkChange)] ApexNetwork,
+        [McpCommand("apex_warp","Подключить утверждённый резервный WARP для Apex",NetworkRequired=true,Risk=McpRisk.NetworkChange)] ApexWarp
     }
     static readonly McpCommandCatalog.Descriptor[] Catalog=McpCommandCatalog.Read<GuestTool>();
     static object[] Tools(bool network)=>Catalog.Where(x=>network||!x.NetworkRequired).Select(x=>x.Tool()).ToArray();
@@ -89,9 +89,8 @@ internal sealed partial class GuestMcp {
             var name=toolName.GetString();
             var values=args.GetProperty("arguments");
             if(values.ValueKind!=JsonValueKind.Object||approved==null||approved.Name!=name||!Allowed(approved,network))return ToolResult(id,new(false,Denied));
-            var argName=name=="open_page"?"url":name is "rgb_pc" or "rgb_mouse"?"color":null;
-            var count=values.EnumerateObject().Count();
-            if(argName==null?count!=0:count!=1||!values.TryGetProperty(argName,out var val)||val.ValueKind!=JsonValueKind.String||val.GetString()!=approved.Value)return ToolResult(id,new(false,Denied));
+            var descriptor=Catalog.SingleOrDefault(x=>x.Name==name&&(network||!x.NetworkRequired));
+            if(descriptor==null||!descriptor.Matches(values,approved.Value))return ToolResult(id,new(false,Denied));
             ct.ThrowIfCancellationRequested();
             // Re-evaluate the host-owned permission only after matching the exact approved arguments.
             if(!allowed())return ToolResult(id,new(false,Denied));
@@ -111,7 +110,8 @@ internal sealed partial class GuestMcp {
             return new(false,Denied);
         var tools=await session.Dispatch(Request("tools/list"),null,network,allowed,ct);
         if(!tools.TryGetProperty("result",out var catalog)||!catalog.GetProperty("tools").EnumerateArray().Any(t=>t.GetProperty("name").GetString()==approved.Name))return new(false,Denied);
-        var args=new Dictionary<string,string>();if(approved.Name=="open_page")args["url"]=approved.Value!;else if(approved.Name is "rgb_pc" or "rgb_mouse")args["color"]=approved.Value!;
+        var descriptor=Catalog.Single(x=>x.Name==approved.Name);
+        var args=new Dictionary<string,string>();if(descriptor.Argument is {} arg)args[arg]=approved.Value!;
         var reply=await session.Dispatch(Request("tools/call",new{name=approved.Name,arguments=args}),approved,network,allowed,ct);
         if(!reply.TryGetProperty("result",out var result))return new(false,"К сожалению, не удалось выполнить действие. Пожалуйста, обратитесь к администратору.");
         return new(!result.GetProperty("isError").GetBoolean(),result.GetProperty("content")[0].GetProperty("text").GetString()??Denied);
