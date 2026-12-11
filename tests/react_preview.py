@@ -60,6 +60,11 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
                 'admin/guest-support/'+pcid:{'enabled':False,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
                 'admin/guest-support/'+pcid+'/ai-profile':{'state':{'profile':{'key':'standard','model':'fixture','context':4096,'input':2048,'output':512},'automatic':True,'autoDownload':False},'recommendation':{'profile':None,'reason':'Нет свежих данных','samples':0},'runtime':None,'history':[]},
+                'admin/agents/'+pcid+'/ssh-candidate':{'state':'not-observed','ip':None,'machine':None,'fingerprint':None,'at':None,'probeState':None,'lastProbe':None,'autoPending':False,'probeOrigin':None},
+                'admin/agents/'+pcid+'/power-control':{'wolConfigured':False,'wolReady':False,'atxConfigured':False,'atxState':'not-configured','windowsOnline':True,'history':[]},
+                'admin/agents/'+pcid+'/audio-status':{'enabled':True,'state':'observed','at':now,'output':{'muted':True,'volume':40},'microphone':{'muted':False,'volume':70}},
+                'admin/agents/'+pcid+'/peripheral-presence':{'at':now,'state':'observed','devices':[{'instance':'a'*64,'kind':'mouse','name':'PnP fixture mouse','errorCode':0}],'changes':[]},
+                'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}],'wear':[{'control':'left','count':12000000,'source':'Fixture counter','at':now,'generation':0}],'maintenance':[{'at':now,'action':'reading','control':'left','previousCount':None,'count':12000000,'source':'Fixture counter','note':None,'generation':0}]}],
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
                 'admin/website-rules':{'revision':0,'categories':[]},
                 'admin/website-rules/status':[{'id':pcid,'name':'LAB-01','state':'conflict','revision':0,'reportedRevision':0,'serviceOnline':True,'reason':'external-policy','browser':'chrome','checkedAt':now,'receivedAt':now,'categoryCount':1,'domainCount':1,'domains':['example.org']}],
@@ -91,6 +96,9 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/guest-accounts':[{'id':'1'*32,'nick':'TestGuest','created':now,'lastLogin':now,'session':{'id':'2'*32,'stationId':pcid,'station':'LAB-01','started':now,'expires':now,'stationOnline':True}},{'id':'3'*32,'nick':'OfflineGuest','session':None}],
                 'admin/game-rooms/presets':[],
                 'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
+                'admin/peripheral-incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'pnp-repeated-error','device':'Fixture mouse','errorCode':10,'jobId':None}},{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'operator-issue','device':None,'errorCode':None,'jobId':'c'*32,'findings':[{'key':'audio-right','state':'attention'}]}}],'total':2,'limit':50,'offset':0,'from':now},
+                'admin/incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':1,'at':now,'provider':'User32','eventId':1074,'process':'shutdown.exe','jobId':'b'*32},'origin':'telegram','actor':'fixture','jobState':'completed','sessionObservation':{'provider':'smartshell','externalStationId':'42','externalSessionId':'12','firstSeen':now,'lastSeen':now,'relation':'prior'}}},{'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':2,'at':now,'provider':'Microsoft-Windows-Kernel-Power','eventId':41,'bugCheckCode':278}}}],'total':2,'limit':50,'offset':0,'from':now},
+                'admin/integrations/smartshell':{'state':'read-ok','at':now,'stations':[{'externalId':'42','displayName':'VIP-01'}],'sessionMonitor':{'mappingState':'configured','state':'read-ok','at':now,'stations':[{'stationId':pcid,'externalStationId':'42','externalSessionId':'12','state':'occupied'}]}},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
                 'admin/telegram':[],
                 'admin/accounts':[],
@@ -202,9 +210,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
             assert page.locator('nav a').evaluate_all("nodes=>nodes.map(n=>n.getAttribute('href'))") == [
-                '#stations','#hardware','#clubmap','#network','#webrules','#traffic','#analytics','#deployment','#storage',
-                '#assets','#studio','#releases','#operations','#gamerooms','#guests','#tickets','#events','#telegram','#staff','#api'
+                '#stations','#hardware','#incidents','#clubmap','#network','#webrules','#traffic','#analytics','#deployment','#storage',
+                '#assets','#studio','#releases','#operations','#gamerooms','#guests','#tickets','#integrations','#events','#telegram','#staff','#api'
             ], 'Sidebar routes differ from the expected navigation contract'
+            page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            page.get_by_role('heading',name='Аппаратное управление питанием').wait_for()
+            page.get_by_text('WoL: Не настроен · ATX: Не настроен · Windows: На связи',exact=True).wait_for()
+            assert page.get_by_role('button',name='ATX · аппаратный Reset',exact=True).is_disabled()
+            page.get_by_role('button',name='Закрыть',exact=True).click()
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('missing')
@@ -278,6 +291,25 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Обработано: 1 из 1.',exact=False).wait_for()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
+            page.get_by_role('link',name='Инциденты',exact=True).click()
+            page.get_by_text('shutdown.exe',exact=False).wait_for()
+            page.get_by_text('BugCheck: 0x00000116',exact=True).wait_for()
+            page.get_by_text('Код PnP: 10',exact=True).wait_for()
+            page.get_by_text('Правый аудиоканал · Требуется проверка',exact=True).wait_for()
+            page.get_by_text('SmartShell · 12',exact=True).wait_for()
+            page.get_by_text('fixture',exact=True).wait_for()
+            page.get_by_role('link',name='Интеграции',exact=True).click()
+            page.get_by_role('button',name='Проверить подключение').click()
+            page.get_by_text('VIP-01',exact=True).first.wait_for()
+            page.get_by_text('Активная сессия · 12',exact=True).wait_for()
+            page.get_by_role('link',name='Мониторинг',exact=True).click()
+            page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
+            page.get_by_role('button',name='Открыть паспорт',exact=True).click()
+            page.get_by_text('ЛКМ · поколение 1',exact=True).wait_for()
+            page.get_by_text('60.0% от указанного номинала',exact=False).wait_for()
+            page.get_by_text('История обслуживания (1)',exact=True).wait_for()
+            page.get_by_text('Мышь · PnP fixture mouse',exact=True).wait_for()
+            page.get_by_text('Mute включён · 40%',exact=True).wait_for()
             # Visit all authenticated routes without requiring real hardware.
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Правила сайтов',exact=True).click()
             page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()
@@ -381,4 +413,4 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         server.shutdown()
         server.server_close()
-print('PASS: React RC5 hashed assets, CSP, session, SignalR, 17 routes, batch request, NAS discovery, mobile and logout')
+print('PASS: React RC5 hashed assets, CSP, session, SignalR, 19 routes, incident and SmartShell fixtures, batch request, NAS discovery, mobile and logout')

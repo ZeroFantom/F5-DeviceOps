@@ -45,8 +45,8 @@
 - [x] `src/F5.Web/src/main.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
 - [x] `tests/admin_pin.mjs` — reconciled both test contracts.
 - [x] `tests/admin_session.mjs` — reconciled both test contracts.
-- [ ] `tests/club_features.mjs`
-- [ ] `tests/react_preview.py`
+- [x] `tests/club_features.mjs` — reconciled test coverage and combined navigation.
+- [x] `tests/react_preview.py` — reconciled test coverage and combined navigation.
 
 ## Намеренно не перенесены
 
@@ -54,3 +54,5 @@
 - `src/F5.Server/wwwroot/telegram/mini.js` — устаревшие ресурсы Telegram WebApp, не должны возвращать отключённый маршрут; поддерживается Telegram Widget.
 
 Пока остаются пересечения, нельзя считать обе ветки объединёнными. Не отмечать вторую ветку merge-parent до согласования всех изменений и явных исключений.
+
+Guest gaming-profile transfer routes now use the RC7 live-profile endpoint filter; integration fixtures cover denied access before registration and authenticated redemption. Full integration CI is required; the source reconciliation is not release acceptance.

@@ -110,7 +110,7 @@ sealed class GuestAccounts(Database db){
         if(path==null)return false;
         var parts=path.Split('/',StringSplitOptions.RemoveEmptyEntries);
         if(parts.Length<5||!parts[0].Equals("api",StringComparison.OrdinalIgnoreCase)||!parts[1].Equals("v1",StringComparison.OrdinalIgnoreCase)||!parts[2].Equals("agent",StringComparison.OrdinalIgnoreCase))return false;
-        return parts[4].ToLowerInvariant() is "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library" or "guest-friends";
+        return parts[4].ToLowerInvariant() is "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library" or "guest-friends" or "gaming-profile";
     }
     internal GuestAccountView? FindNick(string? nick){
         var normalized=NickKey(nick);if(normalized==null)return null;
@@ -203,7 +203,7 @@ sealed class GuestAccounts(Database db){
             if(third.Profile.Id!=first.Profile.Id||restarted.Current("station-b")!=null)throw new InvalidOperationException("Guest account persistence");
             using var c=db.Open();var row=Find(c,null,Key(NickKey(req.Nick)!))!;
             if(Database.Json(row).Contains(req.Password,StringComparison.Ordinal)||row.Hash.Length!=64||row.Salt.Length!=64)throw new InvalidOperationException("Guest password storage");
-            if(!RequiresProfile("/api/v1/agent/a/game-rooms/lobby")||!RequiresProfile("/api/v1/agent/a/guest-ideas")||
+            if(!RequiresProfile("/api/v1/agent/a/game-rooms/lobby")||!RequiresProfile("/api/v1/agent/a/guest-ideas")||!RequiresProfile("/api/v1/agent/a/gaming-profile/issue")||
                 RequiresProfile("/api/v1/agent/a/admin-pin/verify")||RequiresProfile("/api/v1/agent/a/heartbeat")||
                 RequiresProfile("/api/v1/agent/a/guest-account/login")||RequiresProfile("/api/v1/agent/a/guest-notice/ack"))
                 throw new InvalidOperationException("Guest profile route separation");
