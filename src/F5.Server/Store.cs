@@ -65,8 +65,15 @@ sealed class Store {
             var s1=Session(store.VerifyPin(first.Id,"222222"));var s2=Session(store.VerifyPin(second.Id,"222222"));
             if(!store.PinStatus(first.Id,s1).SessionValid||!store.PinStatus(second.Id,s2).SessionValid||store.PinStatus(second.Id,s1).SessionValid)
                 throw new Exception("PIN grant station binding failed");
+            store.RevokePin(second.Id,s1);
+            if(!store.PinStatus(second.Id,s2).SessionValid)throw new Exception("Cross-station PIN logout");
+            store.RevokePin(first.Id,s1);
+            if(store.PinStatus(first.Id,s1).SessionValid)throw new Exception("PIN logout did not revoke session");
+            var replacement=Session(store.VerifyPin(first.Id,"222222"));
+            store.RevokePin(first.Id,s1);
+            if(!store.PinStatus(first.Id,replacement).SessionValid)throw new Exception("Late PIN logout revoked replacement");
             store.SetClubPin("333333");
-            if(store.PinStatus(first.Id,s1).SessionValid||store.PinStatus(second.Id,s2).SessionValid||Status(store.VerifyPin(first.Id,"222222"))!=403)
+            if(store.PinStatus(first.Id,replacement).SessionValid||store.PinStatus(second.Id,s2).SessionValid||Status(store.VerifyPin(first.Id,"222222"))!=403)
                 throw new Exception("PIN rotation did not revoke grants");
             var reopened=new Store(new Database(root),ledger);
             if(!reopened.ClubPinConfigured||!reopened.PinStatus(second.Id,null).Configured||reopened.PinStatus(second.Id,s2).SessionValid)
@@ -258,6 +265,16 @@ sealed class Store {
     /// <param name="id">ID станции.</param>
     /// <param name="token">Необязательный секрет локального сеанса.</param>
     /// <returns>Признаки настройки PIN и действующего разрешения.</returns>
+    /// <summary>Отзывает только предъявленный сеанс; запоздалый выход не затрагивает новый PIN-сеанс.</summary>
+    internal void RevokePin(string id,string? token){
+        lock(gate){
+            if(!PinStatus(id,token).SessionValid)return;
+            pinGrants.Remove(id);
+            if(records.Find(a=>a.Id==id) is {} station&&station.Snapshot is {MaintenanceAllowed:true} snapshot)
+                Save(station with{Snapshot=snapshot with{MaintenanceAllowed=false}});
+            Changed?.Invoke();
+        }
+    }
     public AdminPinStatus PinStatus(string id,string? token){lock(gate){var configured=records.Any(a=>a.Id==id&&PinConfigured(a));if(!configured||!AdminPins.ValidSession(token)||!pinGrants.TryGetValue(id,out var grant))return new(configured,false);if(grant.ExpiresAt<=DateTimeOffset.UtcNow){pinGrants.Remove(id);return new(configured,false);}return new(true,CryptographicOperations.FixedTimeEquals(Convert.FromHexString(grant.Hash),Convert.FromHexString(AdminPins.Hash(token!))));}}
     public string? ClubOf(string id){lock(gate)return records.Find(x=>x.Id==id)?.Club;}
     public string? ActiveInstall(string id,string jobId){lock(gate){var a=records.Find(x=>x.Id==id);return a?.Jobs.FirstOrDefault(j=>j.Id==jobId&&j.State=="delivered"&&CentralAssets.KindValid(j.Kind))?.Kind;}}
