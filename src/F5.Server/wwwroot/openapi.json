@@ -13014,15 +13014,32 @@
                       "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
                     },
                     "conflictObservation": {
-                      "type": ["object", "null"],
+                      "type": [
+                        "object",
+                        "null"
+                      ],
                       "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
                       "properties": {
-                        "ip": {"type": "string"},
-                        "machine": {"type": "string"},
-                        "fingerprint": {"type": "string"},
-                        "at": {"type": "string", "format": "date-time"}
+                        "ip": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
                       },
-                      "required": ["ip", "machine", "fingerprint", "at"]
+                      "required": [
+                        "ip",
+                        "machine",
+                        "fingerprint",
+                        "at"
+                      ]
                     },
                     "probeOrigin": {
                       "type": [
@@ -13033,6 +13050,19 @@
                         "initial",
                         "manual",
                         null
+                      ]
+                    },
+                    "recoveryAttempt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "recoveryOutcome": {
+                      "type": [
+                        "string",
+                        "null"
                       ]
                     }
                   },
@@ -13171,15 +13201,32 @@
                       "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
                     },
                     "conflictObservation": {
-                      "type": ["object", "null"],
+                      "type": [
+                        "object",
+                        "null"
+                      ],
                       "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
                       "properties": {
-                        "ip": {"type": "string"},
-                        "machine": {"type": "string"},
-                        "fingerprint": {"type": "string"},
-                        "at": {"type": "string", "format": "date-time"}
+                        "ip": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
                       },
-                      "required": ["ip", "machine", "fingerprint", "at"]
+                      "required": [
+                        "ip",
+                        "machine",
+                        "fingerprint",
+                        "at"
+                      ]
                     },
                     "probeOrigin": {
                       "type": [
@@ -13190,6 +13237,225 @@
                         "initial",
                         "manual",
                         null
+                      ]
+                    },
+                    "recoveryAttempt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "recoveryOutcome": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "ip",
+                    "machine",
+                    "fingerprint",
+                    "at",
+                    "probeState",
+                    "lastProbe",
+                    "autoPending",
+                    "probeOrigin"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate/recover": {
+      "post": {
+        "summary": "Подтверждённое восстановление конфликтующей SSH-привязки",
+        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "previousFingerprint": {
+                    "type": "string"
+                  },
+                  "newFingerprint": {
+                    "type": "string"
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "confirm",
+                  "previousFingerprint",
+                  "newFingerprint",
+                  "observedAt"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-observed",
+                        "candidate",
+                        "conflict"
+                      ]
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "machine": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "probeState": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "checking",
+                        "verified",
+                        "read-only",
+                        "windows-server",
+                        "trust-review",
+                        "unsupported",
+                        "denied",
+                        null
+                      ]
+                    },
+                    "lastProbe": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "autoPending": {
+                      "type": "boolean",
+                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
+                    },
+                    "conflictObservation": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
+                      "properties": {
+                        "ip": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "ip",
+                        "machine",
+                        "fingerprint",
+                        "at"
+                      ]
+                    },
+                    "probeOrigin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "initial",
+                        "manual",
+                        null
+                      ]
+                    },
+                    "recoveryAttempt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "recoveryOutcome": {
+                      "type": [
+                        "string",
+                        "null"
                       ]
                     }
                   },

@@ -3,10 +3,12 @@ using F5.Shared;
 using Microsoft.Data.Sqlite;
 
 // Authenticated, local HTTPS enrollment evidence only. Not a deployment pin and not a
-// successful SSH login. Never mutate external known_hosts or replace an existing binding.
+// successful SSH login. Never mutate external known_hosts. Replacement requires explicit recovery.
 internal static class StationSshTrust {
     internal record ConflictObservation(string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt);
-    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null,bool AutoPending=false,string? ProbeOrigin=null,ConflictObservation? Conflict=null);
+    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null,bool AutoPending=false,string? ProbeOrigin=null,ConflictObservation? Conflict=null,DateTimeOffset? RecoveryAttempt=null,string? RecoveryOutcome=null);
+    internal record RecoveryHistory(DateTimeOffset At,string Actor,string PreviousFingerprint,string NewFingerprint,string PreviousIp,string NewIp);
+    internal record RecoveryRequest(bool Confirm,string? PreviousFingerprint,string? NewFingerprint,DateTimeOffset ObservedAt);
     static readonly SemaphoreSlim Probes=new(1,1);
     internal static string Key(string id)=>"station-ssh-candidate:"+id;
     static string Fingerprint(string key)=>"SHA256:"+Convert.ToBase64String(SHA256.HashData(Convert.FromBase64String(key.Split(' ')[1]))).TrimEnd('=');
@@ -33,7 +35,7 @@ internal static class StationSshTrust {
         using var reader=cmd.ExecuteReader();
         while(reader.Read()){
             var other=Database.Decode<Candidate>(reader.GetString(0));
-            if(other.Id!=id&&(other.Ip==ip||other.HostPublicKey==hostKey))return true;
+            if(other.Id!=id&&(other.Ip==ip||other.HostPublicKey==hostKey||other.Conflict?.Ip==ip||other.Conflict?.HostPublicKey==hostKey))return true;
         }
         return false;
     }
@@ -80,10 +82,58 @@ internal static class StationSshTrust {
             return Results.Ok(View(db,id));
         }finally{Probes.Release();}
     }
+    static Candidate? RecoveryTarget(Candidate? row,RecoveryRequest req,SshProfile? policy,DateTimeOffset now){
+        if(row is not {State:"conflict",Conflict:{} observed}||!req.Confirm||policy==null||
+           req.PreviousFingerprint!=Fingerprint(row.HostPublicKey)||req.NewFingerprint!=Fingerprint(observed.HostPublicKey)||req.ObservedAt!=observed.ObservedAt||
+           observed.ServerPublicKey!=policy.PublicKey||observed.AdminUser!=policy.AdminUser||observed.ObservedAt>now.AddMinutes(2)||
+           now-observed.ObservedAt>TimeSpan.FromMinutes(10)||!SshManagement.PrivateIp(observed.Ip))return null;
+        return new Candidate(row.Id,observed.Ip,observed.Machine,observed.HostPublicKey,observed.ServerPublicKey,observed.AdminUser,observed.ObservedAt,"candidate");
+    }
+    internal static Candidate? ClaimRecovery(SqliteConnection c,SqliteTransaction t,string id,RecoveryRequest req,SshProfile? policy,DateTimeOffset now){
+        var old=EquipmentHistory.Read<Candidate>(c,t,Key(id));
+        var target=RecoveryTarget(old,req,policy,now);
+        if(old==null||target==null||(old.RecoveryAttempt is {} attempt&&now-attempt<TimeSpan.FromSeconds(30))||
+           Collision(c,t,id,target.Ip,target.HostPublicKey))return null;
+        Database.Put(c,t,"settings",Key(id),Database.Json(old with{RecoveryAttempt=now,RecoveryOutcome="checking",AutoPending=false}));
+        return target;
+    }
+    internal static bool FinishRecovery(SqliteConnection c,SqliteTransaction t,Candidate target,RecoveryRequest req,SshProfile? policy,DateTimeOffset started,DateTimeOffset now,string actor,string outcome){
+        var old=EquipmentHistory.Read<Candidate>(c,t,Key(target.Id));
+        if(old==null||old.RecoveryAttempt!=started||old.RecoveryOutcome!="checking"||
+           RecoveryTarget(old,req,policy,now)!=target||Collision(c,t,target.Id,target.Ip,target.HostPublicKey))return false;
+        if(outcome!="verified"){
+            Database.Put(c,t,"settings",Key(target.Id),Database.Json(old with{RecoveryOutcome=outcome}));return true;
+        }
+        var historyKey="station-ssh-recovery-history:"+target.Id;
+        var history=EquipmentHistory.Read<RecoveryHistory[]>(c,t,historyKey)??Array.Empty<RecoveryHistory>();
+        var entry=new RecoveryHistory(now,actor,Fingerprint(old.HostPublicKey),Fingerprint(target.HostPublicKey),old.Ip,target.Ip);
+        Database.Put(c,t,"settings",historyKey,Database.Json(history.Prepend(entry).Take(100).ToArray()));
+        Database.Put(c,t,"settings",Key(target.Id),Database.Json(target with{ProbeState="verified",LastProbe=started,ProbeOrigin="manual",RecoveryAttempt=started,RecoveryOutcome="verified"}));
+        return true;
+    }
+    internal static async Task<IResult> Recover(Database db,string dataDir,string id,RecoveryRequest req,Func<SshProfile?> currentPolicy,string actor,CancellationToken ct){
+        if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая проверка SSH выполняется."});
+        try{
+            var started=DateTimeOffset.UtcNow;Candidate target;
+            using(var c=db.Open())using(var t=c.BeginTransaction()){
+                var claimed=ClaimRecovery(c,t,id,req,currentPolicy(),started);
+                if(claimed==null)return Results.Conflict(new{error="Конфликт изменился, отчёт устарел или ключ/адрес занят. Перепроверьте станцию."});
+                target=claimed;t.Commit();
+            }
+            var outcome=await SshDeployment.ProbeCandidate(dataDir,target,ct);
+            ct.ThrowIfCancellationRequested();
+            using(var c=db.Open())using(var t=c.BeginTransaction()){
+                if(!FinishRecovery(c,t,target,req,currentPolicy(),started,DateTimeOffset.UtcNow,actor,outcome))
+                    return Results.Conflict(new{error="Наблюдение или политика изменились во время проверки; замена отклонена."});
+                t.Commit();
+            }
+            return Results.Ok(View(db,id));
+        }finally{Probes.Release();}
+    }
     internal static object View(Database db,string id){
         using var c=db.Open();var row=EquipmentHistory.Read<Candidate>(c,null,Key(id));
         var state=row==null?"not-observed":Collision(c,null,id,row.Ip,row.HostPublicKey)?"conflict":row.State;
-        return new{state,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
+        return new{state,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
     }
     internal static void SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
@@ -113,6 +163,20 @@ internal static class StationSshTrust {
             if(Read(id) is not {State:"conflict",Ip:"192.168.10.2",AutoPending:false,Conflict:{Ip:"192.168.10.3"} latest}||
                latest.HostPublicKey!=changed.SshHost!.HostPublicKey||latest.ObservedAt!=changed.At||Eligible(Read(id),policy,now))
                 throw new Exception("SSH conflict evidence lost or stale report accepted");
+            var request=new RecoveryRequest(true,Fingerprint(host.HostPublicKey),Fingerprint(changed.SshHost!.HostPublicKey),changed.At);
+            if(ClaimRecovery(c,t,id,request with{Confirm=false},policy,now)!=null||
+               ClaimRecovery(c,t,id,request with{ObservedAt=now},policy,now)!=null)throw new Exception("Unconfirmed or stale recovery");
+            var recovery=ClaimRecovery(c,t,id,request,policy,now)??throw new Exception("Recovery not claimed");
+            if(ClaimRecovery(c,t,id,request,policy,now)!=null||
+               !FinishRecovery(c,t,recovery,request,policy,now,now,"test","denied")||Read(id)?.State!="conflict")
+                throw new Exception("Failed recovery replaced original");
+            var retry=now.AddSeconds(31);
+            recovery=ClaimRecovery(c,t,id,request,policy,retry)??throw new Exception("Recovery retry not claimed");
+            if(!FinishRecovery(c,t,recovery,request,policy,retry,retry,"test","verified")||
+               Read(id) is not {State:"candidate",Conflict:null,ProbeState:"verified",AutoPending:false}||
+               Read(id)?.HostPublicKey!=changed.SshHost!.HostPublicKey||
+               EquipmentHistory.Read<RecoveryHistory[]>(c,t,"station-ssh-recovery-history:"+id)?.Length!=1)
+                throw new Exception("Verified recovery not persisted");
             var fresh=new string('c',32);var manual=new string('d',32);var recheck=new string('e',32);
             StationPreparationReport New(string station,byte key)=>report with{StationId=station,SshHost=host with{HostPublicKey=KeyMaterial(key)}};
             Observe(c,t,fresh,"192.168.10.5",New(fresh,3),policy,now,true);

@@ -297,6 +297,17 @@ admin.MapPost("/agents/{id}/ssh-candidate/check",async Task<IResult>(string id,S
     if(!a.ServiceOnline||policy==null||!a.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужна онлайн-служба и действующая политика SSH клуба."});
     return await StationSshTrust.Check(database,dataDir,id,policy.Ssh,ctx.RequestAborted);
 });
+admin.MapPost("/agents/{id}/ssh-candidate/recover",async Task<IResult>(string id,StationSshTrust.RecoveryRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm||string.IsNullOrEmpty(req.PreviousFingerprint)||string.IsNullOrEmpty(req.NewFingerprint))return Results.BadRequest(new{error="Подтвердите оба отпечатка и дату наблюдения."});
+    if(!store.Exists(id))return Results.NotFound();
+    SshProfile? CurrentPolicy(){
+        var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
+        return station!=null&&station.ServiceOnline&&policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)?policy.Ssh:null;
+    }
+    var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
+    return await StationSshTrust.Recover(database,dataDir,id,req,CurrentPolicy,actor,ctx.RequestAborted);
+});
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);
 admin.MapGet("/peripheral-incidents",(string? id,int? days,int? limit,int? offset)=>{
