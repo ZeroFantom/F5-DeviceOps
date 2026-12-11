@@ -16106,7 +16106,8 @@
                   "required": [
                     "state",
                     "at",
-                    "modelListed"
+                    "modelListed",
+                    "memory"
                   ],
                   "properties": {
                     "state": {
@@ -16127,6 +16128,45 @@
                     },
                     "modelListed": {
                       "type": "boolean"
+                    },
+                    "memory": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "state",
+                        "availableMiB",
+                        "outputTokens"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "unknown",
+                            "low-memory",
+                            "economy",
+                            "standard"
+                          ]
+                        },
+                        "availableMiB": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "outputTokens": {
+                          "type": "integer",
+                          "enum": [
+                            0,
+                            256,
+                            512
+                          ]
+                        }
+                      }
                     }
                   }
                 }
