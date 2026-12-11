@@ -70,6 +70,7 @@ internal sealed partial class LocalWindow : Window {
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1060;Height=740;MinWidth=790;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(Send,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
+        guest.OpenAdministrator=Reveal;
         var root=new Grid{RowDefinitions=new RowDefinitions("52,*,54")};shell=new Border{Background=Canvas,CornerRadius=new CornerRadius(18),BorderBrush=Line,BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Margin=new Thickness(10,0,10,0),Background=Brushes.Transparent};
         var dragRegion=new Border{Background=Brushes.Transparent,Padding=new Thickness(12,0),Child=Label("F5  /  DEVICEOPS     •     LOCAL STATION",14,Violet)};
@@ -78,7 +79,7 @@ internal sealed partial class LocalWindow : Window {
         head.Children.Add(dragRegion);
         Button Caption(string glyph,string tip,Action action){var b=new Button{Content=glyph,Width=32,Height=28,MinWidth=0,MinHeight=0,Padding=new Thickness(0),CornerRadius=new CornerRadius(8),FontSize=14,Background=Surface,Foreground=Ink,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};ToolTip.SetTip(b,tip);b.Click+=(_,_)=>action();return b;}
         var chrome=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,VerticalAlignment=VerticalAlignment.Center};
-        chrome.Children.Add(Caption("🔒","Заблокировать администратора",LockAdmin));chrome.Children.Add(Caption("−","Свернуть",MinimizeToTray));
+        chrome.Children.Add(Caption("🔒","Выйти из режима администратора и вернуться к гостю",()=>{LockAdmin();if(guest.HasGuestSession&&guest.GuestEntryAvailable)guest.OpenLan();}));chrome.Children.Add(Caption("−","Свернуть",MinimizeToTray));
         var maximize=Caption("□","Развернуть или восстановить",()=>{WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;});chrome.Children.Add(maximize);
         var close=Caption("×","Закрыть в трей",MinimizeToTray);close.Foreground=Brush.Parse("#FF9EAC");chrome.Children.Add(close);
         PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty)maximize.Content=WindowState==WindowState.Maximized?"❐":"□";};
@@ -97,8 +98,8 @@ internal sealed partial class LocalWindow : Window {
         var unlockButton=Btn("Войти как администратор",Unlock,true,guard:false);unlockButton.HorizontalAlignment=HorizontalAlignment.Stretch;unlockButton.HorizontalContentAlignment=HorizontalAlignment.Center;unlockButton.Margin=new Thickness(0);pinPanel.Children.Add(unlockButton);
         pinPanel.Children.Add(pinHint);
         pinPanel.Children.Add(new Border{Height=1,Background=Line,Margin=new Thickness(0,4)});
-        pinPanel.Children.Add(Label("Гость · ник и пароль",12,Muted));
-        var guestButton=Btn("Войти как гость / регистрация",async()=>{if(!guest.GuestEntryAvailable){pinHint.Text="Гостевой режим отключён или нет связи.";return;}LockAdmin();guest.OpenLan();await Task.CompletedTask;},guard:false);guestButton.HorizontalAlignment=HorizontalAlignment.Stretch;guestButton.HorizontalContentAlignment=HorizontalAlignment.Center;guestButton.Margin=new Thickness(0);pinPanel.Children.Add(guestButton);
+        pinPanel.Children.Add(Label("Гость · ник и пароль. Действующий профиль сохраняется при входе администратора.",12,Muted));
+        var guestButton=Btn("Вернуться к гостю / вход и регистрация",async()=>{if(!guest.GuestEntryAvailable){pinHint.Text="Гостевой режим отключён или нет связи.";return;}LockAdmin();guest.OpenLan();await Task.CompletedTask;},guard:false);guestButton.HorizontalAlignment=HorizontalAlignment.Stretch;guestButton.HorizontalContentAlignment=HorizontalAlignment.Center;guestButton.Margin=new Thickness(0);pinPanel.Children.Add(guestButton);
         pinPanel.Children.Add(Label("Станция подключается через службу F5. Если установка ещё не завершена, дождитесь автоматического подключения.",12,Muted));
         pinBox.KeyDown+=async(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;await Unlock();}};
         var pinCard=new Border{Width=420,MaxWidth=420,Margin=new Thickness(20),Padding=new Thickness(26),BorderThickness=new Thickness(1),BorderBrush=Line,CornerRadius=new CornerRadius(20),Background=Surface,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Child=pinPanel};
