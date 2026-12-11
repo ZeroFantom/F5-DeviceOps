@@ -15467,6 +15467,199 @@
         }
       }
     },
+    "/api/v1/admin/diagnostics/ai-station/{id}": {
+      "get": {
+        "summary": "Диагностический контекст отдельной станции для Admin AI",
+        "description": "Только чтение. События перезапуска не определяют причину и не являются количеством физических перезагрузок. Манифест игры не доказывает запуск. Query параметры запрещены.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ограниченный снимок свидетельств",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema",
+                    "at",
+                    "agentOnline",
+                    "serviceOnline",
+                    "healthState",
+                    "healthScore",
+                    "coverage",
+                    "restarts",
+                    "games",
+                    "limitations"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "agentOnline": {
+                      "type": "boolean"
+                    },
+                    "serviceOnline": {
+                      "type": "boolean"
+                    },
+                    "healthState": {
+                      "type": "string",
+                      "enum": [
+                        "good",
+                        "attention",
+                        "poor",
+                        "unknown"
+                      ]
+                    },
+                    "healthScore": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "coverage": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "restarts": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "sampled",
+                        "totalRetained",
+                        "unexpectedShutdownSignals",
+                        "kernelPowerSignals",
+                        "bugcheckSignals",
+                        "plannedSignals",
+                        "jobCorrelations",
+                        "mayBeIncomplete"
+                      ],
+                      "properties": {
+                        "sampled": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "totalRetained": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unexpectedShutdownSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "kernelPowerSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "bugcheckSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "plannedSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "jobCorrelations": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "mayBeIncomplete": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "games": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "key",
+                          "state"
+                        ],
+                        "properties": {
+                          "key": {
+                            "type": "string",
+                            "enum": [
+                              "roblox",
+                              "pubg",
+                              "fortnite",
+                              "phasmophobia",
+                              "warzone"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "unknown",
+                              "manifest",
+                              "candidate",
+                              "not-detected"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "limitations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный ID или параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Ошибка получения измерений"
+          }
+        }
+      }
+    },
     "/api/v1/admin/diagnostics/ai-context": {
       "get": {
         "summary": "Диагностический контекст Admin AI",
