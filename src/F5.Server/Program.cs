@@ -521,149 +521,8 @@ admin.MapPost("/agents/{id}/signal-rgb",(string id,SignalRgbRequest req)=>{
     if(!req.Confirm||!MaintenanceJobs.SignalRgb(kind)||!MaintenanceJobs.Valid(kind,value))return Results.BadRequest();
     return store.Queue(id,kind,value) switch {null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется новый агент, PIN и локальное разрешение RGB"}),var j=>Results.Ok(j)};
 });
-GameUpdatePlanner.Plan? CalculateGamePlan(GameUpdatePlanner.Request req){
-    var all=store.Views();
-    var selected=all.Where(a=>req.AgentIds.Contains(a.Id,StringComparer.Ordinal)).ToArray();
-    if(selected.Length!=req.AgentIds.Length)return null;
-    if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return null;
-    var now=DateTimeOffset.UtcNow;
-    var inputs=selected.Select(a=>{
-        var policy=compatibilityPolicy.Read(a.Id);
-        return new GameUpdatePlanner.Input(a.Id,a.Name,a.Club,a.Online,a.ServiceOnline,store.PcBusy(a.Id),store.GameReviewPending(a.Id),policy.Policy.Mode,policy.Maintenance?.Until,analytics.GameActivity(a.Id,now),software.ReadSample(a.Id),releases.Target(a.Id)?.State=="applying",hardware.ReadLatest(a.Id));
-    }).ToArray();
-    var measured=all.Where(a=>a.Club==selected[0].Club).Select(a=>traffic.Read(a,false)).ToArray();
-    return GameUpdatePlanner.Build(req,inputs,DateTimeOffset.UtcNow,GameUpdatePlanner.Measure(measured,DateTimeOffset.UtcNow));
-}
-var gamePlans=new GameUpdateReservations(database);
-string GamePlanActor(HttpContext ctx)=>adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
-admin.MapPost("/game-updates/plan",(HttpContext ctx,GameUpdatePlanner.Request req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!GameUpdatePlanner.Valid(req))return Results.BadRequest(new{error="Выберите поддерживаемую игру, 1–100 уникальных ПК и допустимый бюджет загрузки."});
-    var selected=store.Views().Where(a=>req.AgentIds.Contains(a.Id,StringComparer.Ordinal)).ToArray();
-    if(selected.Length!=req.AgentIds.Length)return Results.NotFound();
-    if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return Results.BadRequest(new{error="План может охватывать только один клуб."});
-    var plan=CalculateGamePlan(req);return plan==null?Results.Conflict(new{error="Состав станций изменился."}):Results.Ok(plan);
-});
-async Task<IResult> PlanBackupIntegrity(string id,string action,HttpContext ctx){
-    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);
-    if(saved==null)return Results.NotFound();
-    var appId=ClubStorage.GameBackupApp(saved.Request.Game);
-    var reference=saved.Plan.Stations.SingleOrDefault(x=>x.Id==saved.Request.ReferenceStationId);
-    if(appId==null||reference?.ProductId!=appId||!GameManifestIdentity.SteamNumber(saved.Plan.ReferenceBuild)||reference.BuildVersion!=saved.Plan.ReferenceBuild)
-        return Results.Conflict(new{error="Для описи требуется эталонная сборка поддерживаемой игры Steam."});
-    try{
-        var club=store.RequireClub(saved.Club);
-        if(action=="capture"){
-            var current=store.Views().FirstOrDefault(x=>x.Id==reference.Id);
-            var evidence=current==null?null:GameDiagnostics.VersionEvidence(saved.Request.Game,software.ReadSample(reference.Id),DateTimeOffset.UtcNow);
-            if(current==null||!current.Online||!current.ServiceOnline||current.Club!=saved.Club||evidence?.ProductId!=appId||evidence.BuildVersion!=saved.Plan.ReferenceBuild)
-                return Results.Conflict(new{error="Эталон недоступен или его сборка изменилась."});
-        }
-        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
-        limit.CancelAfter(action=="status"?TimeSpan.FromSeconds(10):TimeSpan.FromMinutes(15));
-        return Results.Ok(await clubStorage.GameBackupIntegrity(club,saved.Request.Game,saved.Plan.ReferenceBuild!,action,limit.Token));
-    }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
-    catch(UnauthorizedAccessException){return Results.StatusCode(403);}
-    catch(OperationCanceledException){return Results.StatusCode(503);}
-    catch(Exception e) when(e is IOException or System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException){
-        return Results.Json(new{error="Не удалось прочитать NAS или сохранить опись; проверка не завершена."},statusCode:503);
-    }
-}
-admin.MapGet("/game-updates/plans/{id}/backup/integrity",(string id,HttpContext ctx)=>PlanBackupIntegrity(id,"status",ctx));
-admin.MapPost("/game-updates/plans/{id}/backup/integrity/{action}",(string id,string action,GameRecoveryRequest req,HttpContext ctx)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Task.FromResult<IResult>(Results.Unauthorized());
-    if(!req.Confirm||action is not ("capture" or "verify"))return Task.FromResult<IResult>(Results.BadRequest(new{error="Подтвердите создание описи или проверку."}));
-    return PlanBackupIntegrity(id,action,ctx);
-});
-async Task<IResult> PlanBackup(string id,bool prepare,HttpContext ctx){
-    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);
-    if(saved==null)return Results.NotFound();
-    var appId=ClubStorage.GameBackupApp(saved.Request.Game);
-    var reference=saved.Plan.Stations.SingleOrDefault(x=>x.Id==saved.Request.ReferenceStationId);
-    if(appId==null||reference?.ProductId!=appId||!GameManifestIdentity.SteamNumber(saved.Plan.ReferenceBuild)||reference.BuildVersion!=saved.Plan.ReferenceBuild)
-        return Results.Conflict(new{error="Для NAS нужна сохранённая эталонная сборка поддерживаемой игры Steam."});
-    if(prepare){
-        var current=store.Views().FirstOrDefault(x=>x.Id==reference.Id);
-        var evidence=current==null?null:GameDiagnostics.VersionEvidence(saved.Request.Game,software.ReadSample(reference.Id),DateTimeOffset.UtcNow);
-        if(current==null||!current.Online||!current.ServiceOnline||current.Club!=saved.Club||evidence?.ProductId!=appId||evidence.BuildVersion!=saved.Plan.ReferenceBuild)
-            return Results.Conflict(new{error="Эталон недоступен или его сборка изменилась. Пересчитайте план."});
-    }
-    try{
-        var club=store.RequireClub(saved.Club);
-        if(clubStorage.Revision(club)==null)return Results.Conflict(new{error="NAS клуба не настроен."});
-        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
-        limit.CancelAfter(TimeSpan.FromSeconds(30));
-        return Results.Ok(await clubStorage.GameBackup(club,saved.Request.Game,saved.Plan.ReferenceBuild!,prepare,limit.Token));
-    }catch(InvalidDataException){return Results.BadRequest(new{error="Каталог или настройка SMB не соответствует требованиям."});}
-    catch(UnauthorizedAccessException){return Results.StatusCode(403);}
-    catch(OperationCanceledException){return Results.StatusCode(503);}
-    catch(Exception e) when(e is IOException or System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException){
-        return Results.Json(new{error="NAS недоступен; проверьте настройки хранилища и права."},statusCode:503);
-    }
-}
-admin.MapGet("/game-updates/plans/{id}/backup",(string id,HttpContext ctx)=>PlanBackup(id,false,ctx));
-admin.MapPost("/game-updates/plans/{id}/backup",(string id,GameRecoveryRequest req,HttpContext ctx)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Task.FromResult<IResult>(Results.Unauthorized());
-    if(!req.Confirm)return Task.FromResult<IResult>(Results.BadRequest(new{error="Подтвердите создание каталога NAS."}));
-    return PlanBackup(id,true,ctx);
-});
-admin.MapGet("/game-updates/plans",()=>Results.Ok(gamePlans.Read(DateTimeOffset.UtcNow)));
-admin.MapPost("/game-updates/plans",(HttpContext ctx,GameUpdateReservations.SaveRequest req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!req.Confirm||!GameUpdatePlanner.Valid(req.Request))return Results.BadRequest(new{error="Подтвердите параметры плана."});
-    var plan=CalculateGamePlan(req.Request);
-    if(plan==null)return Results.Conflict(new{error="Состав станций изменился или охватывает несколько клубов."});
-    var saved=gamePlans.Save(req.Request,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
-    return saved==null?Results.Conflict(new{error="Нет кандидатов или достигнут предел 50 планов."}):Results.Ok(saved);
-});
-admin.MapPost("/game-updates/plans/{id}/reserve",(HttpContext ctx,string id,GameUpdateReservations.ClaimRequest req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!req.Confirm||req.Wave<1)return Results.BadRequest();
-    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
-    var plan=CalculateGamePlan(saved.Request);if(plan==null)return Results.Conflict(new{error="Состав станций изменился."});
-    var reserved=gamePlans.Claim(id,req.Wave,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
-    return reserved==null?Results.Conflict(new{error="Волна изменилась, потеряла допуск или в клубе уже есть резерв."}):Results.Ok(reserved);
-});
-admin.MapPost("/game-updates/plans/{id}/start",(HttpContext ctx,string id,GameUpdateReservations.StartRequest req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!req.Confirm||!Guid.TryParseExact(req.ReservationId,"N",out _))return Results.BadRequest();
-    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
-    var plan=CalculateGamePlan(saved.Request);if(plan==null)return Results.Conflict(new{error="Состав станций изменился."});
-    var started=gamePlans.Start(id,req,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
-    return started==null?Results.Conflict(new{error="Требуются действующий резерв, эталон, порог диска, полный учёт нагрузки и повторный допуск."}):Results.Ok(started);
-});
-admin.MapPost("/game-updates/plans/{id}/scan",(HttpContext ctx,string id,GameUpdateReservations.ScanRequest req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!req.Confirm||!Guid.TryParseExact(req.RunId,"N",out _)||!Guid.TryParseExact(req.StationId,"N",out _))return Results.BadRequest();
-    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
-    if(!(saved.Runs??[]).Any(r=>r.Id==req.RunId&&r.Closed==null&&r.StationIds.Contains(req.StationId)&&!r.Reviews.Any(v=>v.StationId==req.StationId)))
-        return Results.Conflict(new{error="Станция не ожидает сверки активной волны."});
-    var station=store.Views().FirstOrDefault(a=>a.Id==req.StationId);
-    if(station==null||!station.Online||!station.ServiceOnline||station.Club!=saved.Club||releases.Target(station.Id)?.State=="applying"||GameWindow(station.Id)==null)
-        return Results.Conflict(new{error="Требуются связь, действующее окно и отсутствие известной игровой активности."});
-    var job=store.QueueSoftwareScan(station.Id);
-    return job?.State=="queued"?Results.Ok(job):Results.Conflict(new{error="Станция занята или Service несовместим."});
-});
-admin.MapPost("/game-updates/plans/{id}/review",(HttpContext ctx,string id,GameUpdateReservations.ReviewRequest req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!GameUpdateReservations.ValidReview(req))return Results.BadRequest();
-    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
-    if(!(saved.Runs??[]).Any(r=>r.Id==req.RunId&&r.Closed==null&&r.StationIds.Contains(req.StationId)))return Results.Conflict(new{error="Станция не входит в активную волну."});
-    var station=store.Views().FirstOrDefault(a=>a.Id==req.StationId);
-    var sample=station==null?null:software.ReadSample(req.StationId);
-    var scan=sample?.ScanJobId is {} scanId?store.SoftwareScanJob(req.StationId,scanId):null;
-    var result=gamePlans.Review(id,req,sample,station?.Club,GamePlanActor(ctx),DateTimeOffset.UtcNow,scan);
-    return result==null?Results.Conflict(new{error="Итог уже зафиксирован или нет свежего подтверждения эталонной сборки после старта."}):Results.Ok(result);
-});
-admin.MapPost("/game-updates/plans/{id}/release",(HttpContext ctx,string id,GameUpdateReservations.ReleaseRequest req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!req.Confirm||!Guid.TryParseExact(req.ReservationId,"N",out _))return Results.BadRequest();
-    return gamePlans.Release(id,req.ReservationId,DateTimeOffset.UtcNow)?Results.NoContent():Results.Conflict(new{error="Резерв истёк или изменился."});
-});
-admin.MapDelete("/game-updates/plans/{id}",(HttpContext ctx,string id)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    return gamePlans.Delete(id,DateTimeOffset.UtcNow)?Results.NoContent():Results.Conflict(new{error="План не найден или зарезервирован."});
-});
+// Legacy experimental game plans are deliberately not exposed. The external club server owns game images.
+admin.MapMethods("/game-updates/{**path}",["GET","POST","DELETE"],()=>Results.Json(new{error="Обновление игр выполняет внешняя система управления клубом."},statusCode:410));
 admin.MapGet("/agents/{id}/game-maintenance",(string id)=>{
     if(!store.Exists(id))return Results.NotFound();
     var policy=compatibilityPolicy.Read(id);
@@ -849,20 +708,9 @@ agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req
     if(!store.Auth(id,Bearer(ctx)))return Results.Unauthorized();
     store.RevokePin(id,req.Session);return Results.NoContent();
 });
-// Disabled by default; only the explicitly configured station may consume a pilot permit.
-agent.MapPost("/admin-pin/game-update-pilot",(HttpContext ctx,string id,AdminPinSession req)=>{
-    IResult result=Results.StatusCode(403);
-    if(!store.AgentWrite(id,Bearer(ctx),()=>{
-        if(!string.Equals(Environment.GetEnvironmentVariable("F5_GAME_UPDATE_PILOT_STATION"),id,StringComparison.Ordinal)||
-           !store.PinStatus(id,req.Session).SessionValid||GameWindow(id)==null||store.PcBusy(id)||store.GameReviewPending(id)||
-           releases.Target(id)?.State=="applying")return;
-        var saved=gamePlans.PilotPlan(id,DateTimeOffset.UtcNow);
-        if(saved==null)return;
-        var run=saved.Runs!.Single(r=>r.Closed==null);var plan=CalculateGamePlan(saved.Request);
-        if(plan!=null&&gamePlans.ClaimPilot(saved.Id,run.Id,id,plan,DateTimeOffset.UtcNow))result=Results.NoContent();
-    }))return Results.Unauthorized();
-    return result;
-});
+// Game content is maintained by the club image/snapshot system, never by DeviceOps.
+agent.MapPost("/admin-pin/game-update-pilot",(HttpContext ctx,string id,AdminPinSession req)=>
+    !store.Auth(id,Bearer(ctx))?Results.Unauthorized():Results.StatusCode(410));
 agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());
 agent.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId, JobResult req) => {
