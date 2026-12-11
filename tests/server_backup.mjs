@@ -1,10 +1,10 @@
 // Real server data exclusion and offline backup test. No production data.
 import assert from 'node:assert/strict';
 import {initializedFixture,staffFixture} from './initialized_fixture.mjs';
-import {mkdtemp,rm,readdir,readFile,stat,mkdir,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,readdir,readFile,stat,mkdir,writeFile,cp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
@@ -80,6 +80,27 @@ try{
    assert.equal(await offline(root,'--stage-backup',snapshot,staged),0,'verified snapshot staging failed');
    assert.equal(await verify(staged),0,'staged snapshot failed verification');
    assert.deepEqual(await readFile(join(staged,'deviceops.sqlite3')),await readFile(join(snapshot,'deviceops.sqlite3')));
+   assert.deepEqual(await readFile(join(staged,'.backup-complete.json')),await readFile(join(snapshot,'.backup-complete.json')),'staging changed the verified manifest');
+   assert.equal(await verify(snapshot),0,'staging changed the source snapshot');
+   assert(!(await readdir(staged)).some(name=>name.startsWith('.f5-sqlite-check-')),'private SQLite check directory was published');
+   // A matching SHA-256 inventory alone does not establish that the database is readable.
+   const invalidSnapshot=join(stagingParent,'invalid-sqlite');
+   await cp(snapshot,invalidSnapshot,{recursive:true});
+   const invalidDb=Buffer.from('not a SQLite database');
+   await writeFile(join(invalidSnapshot,'deviceops.sqlite3'),invalidDb);
+   const invalidMarker=join(invalidSnapshot,'.backup-complete.json');
+   const invalidManifest=JSON.parse(await readFile(invalidMarker,'utf8'));
+   const sidecars=['deviceops.sqlite3-wal','deviceops.sqlite3-shm','deviceops.sqlite3-journal'];
+   for(const name of sidecars)await rm(join(invalidSnapshot,name),{force:true});
+   invalidManifest.files=invalidManifest.files.filter(x=>!sidecars.includes(x.Path)).map(x=>x.Path==='deviceops.sqlite3'
+     ?{...x,Bytes:invalidDb.length,Sha256:createHash('sha256').update(invalidDb).digest('hex').toUpperCase()}:x);
+   await writeFile(invalidMarker,JSON.stringify(invalidManifest));
+   assert.equal(await verify(invalidSnapshot),0,'invalid SQLite fixture inventory does not match');
+   const invalidDestination=join(stagingParent,'invalid-destination');
+   assert.notEqual(await offline(root,'--stage-backup',invalidSnapshot,invalidDestination),0,'unreadable SQLite staged despite matching hashes');
+   assert(!(await readdir(stagingParent)).includes('invalid-destination'),'unreadable database published');
+   assert(!(await readdir(stagingParent)).some(name=>name.startsWith('.f5-restore-')),'incomplete private staging directory remains');
+
    assert.notEqual(await offline(root,'--stage-backup',snapshot,staged),0,'existing destination overwritten');
    assert.notEqual(await offline(root,'--stage-backup',snapshot,join(root,'restore')),0,'live data subtree accepted');
    const damagedFile=join(snapshot,'admin-accounts.json'),originalBytes=await readFile(damagedFile);
