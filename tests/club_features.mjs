@@ -50,6 +50,21 @@ try{
     await service(b,{version:'1.0.0',compatibility:{...compatibility,products:[{product:'unknown',running:true}]}});
     assert.equal((await compat()).find(x=>x.id===b.id).observation,null);
     console.log('PASS: authenticated compatibility observation, isolation, unknown and out-of-order evidence');
+    const policyPath='admin/station-compatibility/'+a.id;
+    await call(policyPath+'/policy','GET',a.token,undefined,401);
+    assert.deepEqual((await call(policyPath+'/policy')).policy,{revision:0,mode:'unknown'});
+    await call(policyPath+'/maintenance','POST',key,{revision:0,minutes:15,confirm:true},409);
+    await call(policyPath+'/policy','POST',key,{revision:0,mode:'frozen',confirm:false},400);
+    assert.deepEqual(await call(policyPath+'/policy','POST',key,{revision:0,mode:'frozen',confirm:true}),{revision:1,mode:'frozen'});
+    await call(policyPath+'/policy','POST',key,{revision:0,mode:'ordinary',confirm:true},409);
+    const maintenance=await call(policyPath+'/maintenance','POST',key,{revision:1,minutes:15,confirm:true});
+    const declared=await call(policyPath+'/policy');
+    assert.equal(declared.maintenance.id,maintenance.id);assert.equal(declared.sessionState,'unknown');
+    await call('admin/station-compatibility/'+b.id+'/maintenance/'+maintenance.id,'DELETE',key,undefined,404);
+    await call(policyPath+'/maintenance/'+maintenance.id,'DELETE',key,undefined,204);
+    assert.equal((await call(policyPath+'/policy')).maintenance,null);
+    await call(policyPath+'/maintenance','POST',key,{revision:1,minutes:15,confirm:true});
+
     assert.deepEqual(await call('admin/operations'),[]);
     await call('admin/operations','GET',a.token,undefined,401);
     await call('admin/operations?status=invalid','GET',key,undefined,400);
@@ -349,6 +364,8 @@ try{
     assert.equal(report.traffic[0].downloadBytes,2500000);assert.equal(report.traffic[0].uploadBytes,1250000);assert.equal(report.traffic[0].measuredSeconds,20);
     assert.equal((await call('admin/analytics?id='+b.id)).games.length,0);
     await stop();await start();
+    assert.deepEqual((await call(policyPath+'/policy')).policy,{revision:1,mode:'frozen'});
+    assert.equal((await call(policyPath+'/policy')).maintenance,null);
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].ticket.id,ticket.id);
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].assignee,'Администратор веб-панели');
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'accepted',status:'closed',confirmed:true},204);
