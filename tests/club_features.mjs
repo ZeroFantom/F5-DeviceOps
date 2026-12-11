@@ -89,6 +89,9 @@ try{
         const candidatePath='admin/agents/'+pc.id+'/ssh-candidate';
         await call(candidatePath,'GET',pc.token,undefined,401);
         const candidate=await call(candidatePath);checkResponse('get','/api/v1/admin/agents/{id}/ssh-candidate',candidate);assert.equal(candidate.state,'not-observed');
+        await call(candidatePath+'/check','POST',pc.token,{confirm:true},401);
+        await call(candidatePath+'/check','POST',key,{confirm:false},400);
+        await call(candidatePath+'/check','POST',key,{confirm:true},409);
         const path='admin/agents/'+pc.id+'/hardware/preparation-recheck';
         await call(path,'POST',pc.token,{confirm:true},401);
         await call(path,'POST',key,{confirm:false},400);

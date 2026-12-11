@@ -288,6 +288,14 @@ admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{l
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
 admin.MapGet("/agents/{id}/ssh-candidate",(string id)=>store.Exists(id)?Results.Ok(StationSshTrust.View(database,id)):Results.NotFound());
+admin.MapPost("/agents/{id}/ssh-candidate/check",async Task<IResult>(string id,SshCandidateCheckRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm)return Results.BadRequest(new{error="Подтвердите проверку SSH выбранного ПК."});
+    if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
+    var policy=bootstrap.RemoteDefaults();
+    if(!a.ServiceOnline||policy==null||!a.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужна онлайн-служба и действующая политика SSH клуба."});
+    return await StationSshTrust.Check(database,dataDir,id,policy.Ssh,ctx.RequestAborted);
+});
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);
 admin.MapGet("/peripheral-incidents",(string? id,int? days,int? limit,int? offset)=>{
@@ -556,6 +564,7 @@ static class Secrets {
     public static string Hash(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
     public static bool Match(string supplied, string expected) => CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(supplied)), Encoding.ASCII.GetBytes(expected));
 }
+record SshCandidateCheckRequest(bool Confirm);
 record ServerClubRequest(string Name,bool Confirm);
 record EnrollmentRow(string Machine,string Name,string Club="");
 record EnrollmentCreated(string Machine,string Name,string Club,string Id,string Token,string ServiceToken);

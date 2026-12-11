@@ -12985,6 +12985,29 @@
                         "null"
                       ],
                       "format": "date-time"
+                    },
+                    "probeState": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "checking",
+                        "verified",
+                        "read-only",
+                        "windows-server",
+                        "trust-review",
+                        "unsupported",
+                        "denied",
+                        null
+                      ]
+                    },
+                    "lastProbe": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
                     }
                   },
                   "required": [
@@ -12992,7 +13015,9 @@
                     "ip",
                     "machine",
                     "fingerprint",
-                    "at"
+                    "at",
+                    "probeState",
+                    "lastProbe"
                   ]
                 }
               }
@@ -13003,6 +13028,138 @@
           },
           "404": {
             "description": "ПК не найден"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate/check": {
+      "post": {
+        "summary": "Проверить вход по кандидату SSH",
+        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-observed",
+                        "candidate",
+                        "conflict"
+                      ]
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "machine": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "probeState": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "checking",
+                        "verified",
+                        "read-only",
+                        "windows-server",
+                        "trust-review",
+                        "unsupported",
+                        "denied",
+                        null
+                      ]
+                    },
+                    "lastProbe": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "ip",
+                    "machine",
+                    "fingerprint",
+                    "at",
+                    "probeState",
+                    "lastProbe"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
           }
         }
       }
