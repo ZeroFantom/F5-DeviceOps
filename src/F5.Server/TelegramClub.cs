@@ -185,7 +185,7 @@ sealed class TelegramClub
             throw new InvalidDataException("Выберите поддерживаемый тип прокси Telegram.");
         if(settings.Address is not {Length:>0 and <=512}||!Uri.TryCreate(settings.Address.Trim(),UriKind.Absolute,out var uri)||
            uri.Scheme!=mode||string.IsNullOrWhiteSpace(uri.Host)||uri.Port<=0||uri.UserInfo.Length!=0||
-           uri.AbsolutePath!="/"||uri.Query.Length!=0||uri.Fragment.Length!=0)
+           (uri.AbsolutePath!="/"&&uri.AbsolutePath!="")||uri.Query.Length!=0||uri.Fragment.Length!=0)
             throw new InvalidDataException("Укажите адрес прокси с портом без логина, пароля, пути или параметров.");
         if(settings.User?.Length>256||settings.Password?.Length>256||(!string.IsNullOrEmpty(settings.Password)&&string.IsNullOrEmpty(settings.User)))
             throw new InvalidDataException("Проверьте реквизиты прокси Telegram.");
@@ -505,13 +505,26 @@ sealed class TelegramClub
             using var doc=JsonDocument.Parse(user.ToString());return doc.RootElement.GetProperty("id").GetInt64();
         }catch{return null;}
     }
+    static bool ProxySelfTest(){
+        foreach(var mode in new[]{"http","https","socks4","socks4a","socks5"}){
+            var proxy=ValidateProxy(new(mode,mode+"://127.0.0.1:1080","test",mode.StartsWith("socks4")?null:"fixture"));
+            using var client=CreateProxyClient(proxy);
+            if(client==null||proxy.Mode!=mode)return false;
+        }
+        using var direct=CreateProxyClient(new("direct"));
+        if(direct==null||CreateProxyClient(new("system"))!=null)return false;
+        foreach(var invalid in new ProxySettings[]{new("ftp","ftp://127.0.0.1:1080"),new("http","http://user:fixture@127.0.0.1:1080"),new("http","https://127.0.0.1:1080"),new("socks4","socks4://127.0.0.1:1080","test","fixture"),new("http","http://127.0.0.1:1080/path")}){
+            try{ValidateProxy(invalid);return false;}catch(InvalidDataException e){if(e.Message.Contains("fixture"))return false;}
+        }
+        return true;
+    }
     public static bool SelfTest(){
         const string token="123456:TEST_TOKEN_EXAMPLE_1234567890";
         const string init="auth_date=1800000000&query_id=AAExample&user=%7B%22id%22%3A123456789%2C%22first_name%22%3A%22Test%22%7D&hash=3196ccaa40d972b5c35db7447d8a6fb29c3de139c3fd058999d6d031e3e64cca";
         var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
         using var sample=JsonDocument.Parse("""{"parameters":{"retry_after":72}}""");
         var rejection=Rejected("getUpdates",429,token,sample.RootElement);
-        return RetryDelay(rejection,5)==72&&!rejection.Message.Contains(token)&&
+        return ProxySelfTest()&&RetryDelay(rejection,5)==72&&!rejection.Message.Contains(token)&&
             ApiFailure("sendMessage",400,"Bad Request: chat not found "+token).Contains("/start")&&
             !ApiFailure("sendMessage",400,token).Contains(token)&&HealthAlerts.SelfTest() && MaintenanceJobs.SupportsFullscreen("0.9.2") && !MaintenanceJobs.SupportsFullscreen("0.9.1") && !MaintenanceJobs.Privileged("agent-fullscreen") && ValidEmployees([Administrator(123)]) && AllPermissions.All(p=>Allowed(Administrator(123),p)) && !Allowed(Administrator(123),"unknown") && ProcessLeaseId("club",123,"a")!=ProcessLeaseId("club",124,"a") && !ValidEmployees([Administrator(123),Administrator(123)]) && Validate(init,token,now)==123456789 && Validate(init,token+"x",now)==null && Validate(init.Replace("123456789","987654321"),token,now)==null && Validate(init+"&auth_date=1800000000",token,now)==null && Validate(init,token,now.AddHours(2))==null && Validate(init,token,now.AddMinutes(6),TimeSpan.FromMinutes(5))==null;
     }
@@ -769,7 +782,11 @@ sealed class TelegramClub
             var events=new EventStore(new Database(root));
             var sessions=new AdminSessions("test-only-server-key-not-used-in-auth",accounts);
             var saved=new Saved(clubId,"Test club",tg.protector.Protect(token),"https://example.invalid",[101,102,103],123456,"test_bot");
+            var proxyFixture=new ProxySettings("socks5","socks5://127.0.0.1:1080","fixture-user","fixture-secret");
+            saved=saved with{ProxyCipher=tg.protector.Protect(JsonSerializer.Serialize(proxyFixture,Json))};
             tg.Save([saved]);
+            var reopenedProxy=new TelegramClub(root,provider,accounts);
+            if(reopenedProxy.SavedProxy(reopenedProxy.Find(clubId))!=proxyFixture||File.ReadAllText(tg.file).Contains("fixture-secret")||JsonSerializer.Serialize(tg.View(saved)).Contains("fixture-secret"))throw new Exception("Proxy persistence or secret protection failed");
             static void Check(bool value,string label){if(!value)throw new InvalidOperationException("Telegram accounts: "+label);}
             DefaultHttpContext Context(long user,DateTimeOffset? at=null){
                 var date=(at??DateTimeOffset.UtcNow).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);

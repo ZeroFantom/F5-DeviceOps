@@ -18,7 +18,7 @@ internal sealed class InitializationReadiness(Store store,InitializationOwner ow
         var tlsPin=tls==null?null:await Check(()=>tls.Verify(ct),ct);
         var sshPin=await Check(()=>SshDeployment.VerifyInitializationIdentity(ct),ct);
         // Telegram is optional; do not make a network request if no verified link exists.
-        var link=selected==null||binding.Verified(telegram.StaffBotId())==null?null:await Check(()=>telegram.VerifyInitializationOwner(club,binding,ct),ct);
+        var link=selected==null||telegram.StaffBotId()==0?null:await Check(async()=>binding.Verified(telegram.StaffBotId())==null?null:await telegram.VerifyInitializationOwner(club,binding,ct),ct);
         var nas=await Check<string>(async()=>await storage.VerifyForInitialization(club,ct),ct);
         ct.ThrowIfCancellationRequested();
         var current=store.ClubState();
