@@ -28,7 +28,7 @@ static class LauncherClientUpdate {
         if(LauncherWorkflow.ReadProfile(Operations.Root,product.Key).Digest!=digest)throw new InvalidOperationException("Профиль изменён во время обслуживания.");
         var after=Observe(profile);
         if(result.Before!=before||result.After!=after||!LauncherWorkflow.TerminalSuccess(result.State)||
-            result.State=="Updated"&&!LauncherWorkflow.Increased(product.Key,before,after)||
+            result.State=="Updated"&&!LauncherWorkflow.ConfirmedIncrease(profile,before,after)||
             result.State is ("Current" or "Reinstalled")&&(after!=before||profile.TargetClientVersion!=after))
             throw new InvalidOperationException("Обслуживание не подтверждено: "+result.State+". "+before+" → "+after+".");
         File.Delete(resultPath);
