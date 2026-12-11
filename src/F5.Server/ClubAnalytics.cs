@@ -43,6 +43,15 @@ sealed partial class ClubAnalytics {
     static long Hour(DateTimeOffset now)=>now.ToUnixTimeSeconds()/3600;
     static bool Detailed(string key)=>key.StartsWith("game:",StringComparison.Ordinal)||key.StartsWith("app:",StringComparison.Ordinal)&&UsageCatalog.Launcher(key[4..])!=null;
     static string[] Names(UsageSample s)=>s.Running.Where(UsageCatalog.Include).Select(UsageCatalog.Key).Distinct(StringComparer.Ordinal).ToArray();
+    // The sample covers known processes only. No observation is not proof of an idle club session.
+    internal string GameActivity(string id,DateTimeOffset now){
+        using var c=db.Open();
+        using var cmd=Database.Command(c,null,"SELECT payload FROM analytics_usage_state WHERE id=$id",("$id",id));
+        if(cmd.ExecuteScalar() is not string json)return "unknown";
+        var sample=Database.Decode<Previous>(json);
+        if(sample==null||sample.At>now||now-sample.At>TimeSpan.FromSeconds(25)||sample.Running==null)return "unknown";
+        return sample.Running.Any(x=>x.StartsWith("game:",StringComparison.Ordinal))?"game-observed":"no-known-game";
+    }
     internal void Observe(string id,UsageSample sample,DateTimeOffset now){
         if(!UsageCatalog.Valid(sample))return;
         using var c=db.Open();using var t=c.BeginTransaction();
