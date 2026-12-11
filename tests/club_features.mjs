@@ -50,6 +50,27 @@ try{
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
     const guestPath=pc=>'agent/'+pc.id+'/';
+    const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};
+    const issue=guestPath(a)+'gaming-profile/issue',redeem=guestPath(b)+'gaming-profile/redeem';
+    await call(issue,'POST',a.serviceToken,{profile:gaming,confirmed:true},401);
+    await call(issue,'POST',a.token,{profile:gaming,confirmed:false},400);
+    await call(issue,'POST',a.token,{profile:{...gaming,dpi:0},confirmed:true},400);
+    const firstCode=await call(issue,'POST',a.token,{profile:gaming,confirmed:true});
+    checkResponse('post','/api/v1/agent/{id}/gaming-profile/issue',firstCode);
+    const newCode=await call(issue,'POST',a.token,{profile:gaming,confirmed:true});
+    assert.match(newCode.code,/^[A-F0-9]{4}(-[A-F0-9]{4}){5}$/);
+    await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},401);
+    await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id]},204);
+    try {
+      await call(redeem,'POST',b.token,{code:firstCode.code,confirmed:true},404);
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:false},400);
+      await call(guestPath(a)+'gaming-profile/redeem','POST',a.token,{code:newCode.code,confirmed:true},404);
+      const received=await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true});
+      checkResponse('post','/api/v1/agent/{id}/gaming-profile/redeem',received);
+      assert.deepEqual(received,gaming);
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},404);
+    } finally {await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id],enabled:false},204);}
+
     await call('admin/guest-scenario-catalog','GET',a.token,undefined,401);
     const catalog=await call('admin/guest-scenario-catalog');
     assert.equal(catalog.maxSteps,4);
