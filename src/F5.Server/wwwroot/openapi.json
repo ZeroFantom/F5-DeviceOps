@@ -19981,6 +19981,1333 @@
           }
         }
       }
+    },
+    "/api/v1/admin/game-updates/plans": {
+      "get": {
+        "summary": "Сохранённые планы",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "club": {
+                        "type": "string"
+                      },
+                      "created": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "actor": {
+                        "type": "string"
+                      },
+                      "request": {
+                        "type": "object",
+                        "properties": {
+                          "game": {
+                            "type": "string",
+                            "enum": [
+                              "pubg",
+                              "phasmophobia",
+                              "fortnite"
+                            ]
+                          },
+                          "agentIds": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-fA-F0-9]{32}$"
+                            }
+                          },
+                          "maxParallel": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10
+                          },
+                          "budgetMbps": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10000
+                          },
+                          "perStationMbps": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10000
+                          },
+                          "referenceStationId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^[a-fA-F0-9]{32}$"
+                          },
+                          "minFreeGiB": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 1,
+                            "maximum": 4096
+                          },
+                          "useObservedLoad": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "game",
+                          "agentIds",
+                          "maxParallel",
+                          "budgetMbps",
+                          "perStationMbps"
+                        ]
+                      },
+                      "plan": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "game": {
+                            "type": "string",
+                            "enum": [
+                              "pubg",
+                              "phasmophobia",
+                              "fortnite"
+                            ]
+                          },
+                          "waveCapacity": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10
+                          },
+                          "budgetMbps": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10000
+                          },
+                          "perStationMbps": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10000
+                          },
+                          "eligible": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "blocked": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "executionSupported": {
+                            "type": "boolean",
+                            "const": false
+                          },
+                          "stations": {
+                            "type": "array",
+                            "maxItems": 100,
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[a-fA-F0-9]{32}$"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "club": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "candidate",
+                                    "blocked"
+                                  ]
+                                },
+                                "reasons": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "wave": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "productId": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "buildVersion": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "buildComparison": {
+                                  "type": "string",
+                                  "enum": [
+                                    "unknown",
+                                    "matches-reference",
+                                    "differs-reference",
+                                    "identity-mismatch"
+                                  ]
+                                },
+                                "installDrive": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "freeBytes": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "storageState": {
+                                  "type": "string",
+                                  "enum": [
+                                    "not-requested",
+                                    "unknown",
+                                    "insufficient",
+                                    "meets-threshold"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "club",
+                                "state",
+                                "reasons"
+                              ]
+                            }
+                          },
+                          "referenceStationId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "referenceBuild": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "minFreeGiB": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "availableBudgetMbps": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "networkLoad": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "stationCount": {
+                                    "type": "integer"
+                                  },
+                                  "freshCount": {
+                                    "type": "integer"
+                                  },
+                                  "observedDownloadMbps": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
+                                  "observedUploadMbps": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "stationCount",
+                                  "freshCount"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "game",
+                          "waveCapacity",
+                          "budgetMbps",
+                          "perStationMbps",
+                          "eligible",
+                          "blocked",
+                          "executionSupported",
+                          "stations"
+                        ]
+                      },
+                      "active": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{32}$"
+                              },
+                              "wave": {
+                                "type": "integer"
+                              },
+                              "stationIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{32}$"
+                                }
+                              },
+                              "budgetMbps": {
+                                "type": "integer"
+                              },
+                              "until": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "actor": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "wave",
+                              "stationIds",
+                              "budgetMbps",
+                              "until",
+                              "actor"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "club",
+                      "created",
+                      "actor",
+                      "request",
+                      "plan"
+                    ]
+                  },
+                  "maxItems": 50
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт, изменившийся допуск или предел"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить повторно рассчитанный план",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request": {
+                    "type": "object",
+                    "properties": {
+                      "game": {
+                        "type": "string",
+                        "enum": [
+                          "pubg",
+                          "phasmophobia",
+                          "fortnite"
+                        ]
+                      },
+                      "agentIds": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 100,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-fA-F0-9]{32}$"
+                        }
+                      },
+                      "maxParallel": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10
+                      },
+                      "budgetMbps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "perStationMbps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                      },
+                      "referenceStationId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "minFreeGiB": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 1,
+                        "maximum": 4096
+                      },
+                      "useObservedLoad": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "game",
+                      "agentIds",
+                      "maxParallel",
+                      "budgetMbps",
+                      "perStationMbps"
+                    ]
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "request",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "club": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "actor": {
+                      "type": "string"
+                    },
+                    "request": {
+                      "type": "object",
+                      "properties": {
+                        "game": {
+                          "type": "string",
+                          "enum": [
+                            "pubg",
+                            "phasmophobia",
+                            "fortnite"
+                          ]
+                        },
+                        "agentIds": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-fA-F0-9]{32}$"
+                          }
+                        },
+                        "maxParallel": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10
+                        },
+                        "budgetMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "perStationMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "referenceStationId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^[a-fA-F0-9]{32}$"
+                        },
+                        "minFreeGiB": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 1,
+                          "maximum": 4096
+                        },
+                        "useObservedLoad": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "game",
+                        "agentIds",
+                        "maxParallel",
+                        "budgetMbps",
+                        "perStationMbps"
+                      ]
+                    },
+                    "plan": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "game": {
+                          "type": "string",
+                          "enum": [
+                            "pubg",
+                            "phasmophobia",
+                            "fortnite"
+                          ]
+                        },
+                        "waveCapacity": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10
+                        },
+                        "budgetMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "perStationMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "eligible": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "blocked": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "executionSupported": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "stations": {
+                          "type": "array",
+                          "maxItems": 100,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-fA-F0-9]{32}$"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "club": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "candidate",
+                                  "blocked"
+                                ]
+                              },
+                              "reasons": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "wave": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "productId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "buildVersion": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "buildComparison": {
+                                "type": "string",
+                                "enum": [
+                                  "unknown",
+                                  "matches-reference",
+                                  "differs-reference",
+                                  "identity-mismatch"
+                                ]
+                              },
+                              "installDrive": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "freeBytes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "storageState": {
+                                "type": "string",
+                                "enum": [
+                                  "not-requested",
+                                  "unknown",
+                                  "insufficient",
+                                  "meets-threshold"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "club",
+                              "state",
+                              "reasons"
+                            ]
+                          }
+                        },
+                        "referenceStationId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "referenceBuild": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "minFreeGiB": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "availableBudgetMbps": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "networkLoad": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "stationCount": {
+                                  "type": "integer"
+                                },
+                                "freshCount": {
+                                  "type": "integer"
+                                },
+                                "observedDownloadMbps": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "observedUploadMbps": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "stationCount",
+                                "freshCount"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "game",
+                        "waveCapacity",
+                        "budgetMbps",
+                        "perStationMbps",
+                        "eligible",
+                        "blocked",
+                        "executionSupported",
+                        "stations"
+                      ]
+                    },
+                    "active": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{32}$"
+                            },
+                            "wave": {
+                              "type": "integer"
+                            },
+                            "stationIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{32}$"
+                              }
+                            },
+                            "budgetMbps": {
+                              "type": "integer"
+                            },
+                            "until": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "actor": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "wave",
+                            "stationIds",
+                            "budgetMbps",
+                            "until",
+                            "actor"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "club",
+                    "created",
+                    "actor",
+                    "request",
+                    "plan"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт, изменившийся допуск или предел"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/game-updates/plans/{id}/reserve": {
+      "post": {
+        "summary": "Резервировать расчётную волну",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "wave": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "wave",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "club": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "actor": {
+                      "type": "string"
+                    },
+                    "request": {
+                      "type": "object",
+                      "properties": {
+                        "game": {
+                          "type": "string",
+                          "enum": [
+                            "pubg",
+                            "phasmophobia",
+                            "fortnite"
+                          ]
+                        },
+                        "agentIds": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-fA-F0-9]{32}$"
+                          }
+                        },
+                        "maxParallel": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10
+                        },
+                        "budgetMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "perStationMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "referenceStationId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^[a-fA-F0-9]{32}$"
+                        },
+                        "minFreeGiB": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 1,
+                          "maximum": 4096
+                        },
+                        "useObservedLoad": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "game",
+                        "agentIds",
+                        "maxParallel",
+                        "budgetMbps",
+                        "perStationMbps"
+                      ]
+                    },
+                    "plan": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "game": {
+                          "type": "string",
+                          "enum": [
+                            "pubg",
+                            "phasmophobia",
+                            "fortnite"
+                          ]
+                        },
+                        "waveCapacity": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10
+                        },
+                        "budgetMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "perStationMbps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 10000
+                        },
+                        "eligible": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "blocked": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "executionSupported": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "stations": {
+                          "type": "array",
+                          "maxItems": 100,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-fA-F0-9]{32}$"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "club": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "candidate",
+                                  "blocked"
+                                ]
+                              },
+                              "reasons": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "wave": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "productId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "buildVersion": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "buildComparison": {
+                                "type": "string",
+                                "enum": [
+                                  "unknown",
+                                  "matches-reference",
+                                  "differs-reference",
+                                  "identity-mismatch"
+                                ]
+                              },
+                              "installDrive": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "freeBytes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "storageState": {
+                                "type": "string",
+                                "enum": [
+                                  "not-requested",
+                                  "unknown",
+                                  "insufficient",
+                                  "meets-threshold"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "club",
+                              "state",
+                              "reasons"
+                            ]
+                          }
+                        },
+                        "referenceStationId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "referenceBuild": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "minFreeGiB": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "availableBudgetMbps": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "networkLoad": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "stationCount": {
+                                  "type": "integer"
+                                },
+                                "freshCount": {
+                                  "type": "integer"
+                                },
+                                "observedDownloadMbps": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "observedUploadMbps": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "stationCount",
+                                "freshCount"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "game",
+                        "waveCapacity",
+                        "budgetMbps",
+                        "perStationMbps",
+                        "eligible",
+                        "blocked",
+                        "executionSupported",
+                        "stations"
+                      ]
+                    },
+                    "active": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{32}$"
+                            },
+                            "wave": {
+                              "type": "integer"
+                            },
+                            "stationIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[a-f0-9]{32}$"
+                              }
+                            },
+                            "budgetMbps": {
+                              "type": "integer"
+                            },
+                            "until": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "actor": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "wave",
+                            "stationIds",
+                            "budgetMbps",
+                            "until",
+                            "actor"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "club",
+                    "created",
+                    "actor",
+                    "request",
+                    "plan"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт, изменившийся допуск или предел"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/game-updates/plans/{id}/release": {
+      "post": {
+        "summary": "Освободить логический резерв",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reservationId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "reservationId",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Резерв освобождён"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт, изменившийся допуск или предел"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/game-updates/plans/{id}": {
+      "delete": {
+        "summary": "Удалить незарезервированный план",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "План удалён"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт, изменившийся допуск или предел"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        }
+      }
     }
   },
   "components": {
