@@ -76,6 +76,28 @@ internal sealed class AdminAccounts {
             Save([..rows,account]);return account;
         }
     }
+    /// <summary>Готовит хеш пароля для временного приглашения, не добавляя аккаунт в хранилище.</summary>
+    internal Account? PrepareInvitation(Credentials? input){
+        var login=Normalize(input?.Login);var name=input?.Name?.Trim();
+        if(login==null||input==null||!ValidPassword(input.Password)||!ValidName(name))return null;
+        lock(gate){if(rows.Length>=100||rows.Any(x=>x.Login==login))return null;}
+        var salt=RandomNumberGenerator.GetBytes(32);
+        return new(Guid.NewGuid().ToString("N"),login,name!,Convert.ToHexString(salt),Convert.ToHexString(Hash(input.Password,salt)),null,true);
+    }
+    internal bool TelegramInUse(long id){lock(gate)return rows.Any(x=>x.TelegramId==id);}
+    /// <summary>Активирует новый аккаунт только после проверенного Telegram и сохранения допуска бота.
+    /// Callback вызывается под блокировкой аккаунтов; вызывающий уже владеет блокировкой записи бота.</summary>
+    internal Account? ActivateInvitation(Account draft,long telegramId,Action persistBotAccess){
+        if(!draft.Disabled||draft.TelegramId!=null||telegramId is <=0 or >4503599627370495)return null;
+        lock(gate){
+            if(rows.Length>=100||rows.Any(x=>x.Id==draft.Id||x.Login==draft.Login||x.TelegramId==telegramId))return null;
+            var account=draft with{TelegramId=telegramId,Disabled=false};
+            var next=rows.Append(account).ToArray();ValidateRows(next);
+            // If account storage fails after bot access was saved, the unused entry has no
+            // active account and cannot authorize commands or alerts.
+            persistBotAccess();Save(next);return account;
+        }
+    }
     /// <summary>Создаёт первый аккаунт только в пустом хранилище; для мастера первого запуска.</summary>
     internal Account? CreateFirst(Credentials? input){
         lock(gate){
