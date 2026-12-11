@@ -37,13 +37,9 @@ internal static class DiagnosticEndpoints
             var sources=new List<AdminAiModel.Source>();
             if(req.StationId==null){
                 if(req.GameKey!=null)return Results.BadRequest();
-                foreach(var name in new[]{"f5_admin_fleet_health","f5_admin_workers","f5_admin_diagnostics"}){
-                    var description=name switch{
-                        "f5_admin_fleet_health"=>"Состояние парка",
-                        "f5_admin_workers"=>"Фоновые задачи",
-                        _=>"Сводка сохранённых ошибок"
-                    };
-                    sources.Add(new(name,description,()=>AdminAiTools.Invoke(name,System.Text.Json.JsonSerializer.SerializeToElement(new{}),
+                foreach(var tool in AdminAiTools.Descriptors){
+                    var name=tool.Name;
+                    sources.Add(new(name,tool.Description,()=>AdminAiTools.Invoke(name,System.Text.Json.JsonSerializer.SerializeToElement(new{}),
                         ()=>AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow),
                         workerDiagnostics.Snapshot,()=>diagnosticStore.Read(null,null,200))!));
                 }
