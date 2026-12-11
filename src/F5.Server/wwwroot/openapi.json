@@ -18566,6 +18566,23 @@
               ]
             },
             "description": "Available admin API transitions at observation; not authorization for Telegram."
+          },
+          "redfishConfigured": {
+            "type": "boolean",
+            "description": "Explicit server-side Redfish target configured; not proof of support or reachability."
+          },
+          "redfishState": {
+            "type": "string",
+            "enum": [
+              "not-configured",
+              "unavailable",
+              "busy",
+              "unknown",
+              "on",
+              "off",
+              "powering-on",
+              "powering-off"
+            ]
           }
         },
         "required": [
