@@ -91,5 +91,14 @@ public static class LauncherWorkflow {
         attempts=0;reinstalls=0;
         result=Execute(()=>Task.FromResult(Result.Unavailable),_=>{attempts++;return Task.FromResult(Result.Uncertain);},()=>{reinstalls++;return Task.FromResult(Result.Updated);},_=>{}).GetAwaiter().GetResult();
         if(result!=Result.Uncertain||attempts!=1||reinstalls!=0)throw new Exception("Uncertain operation must stop");
+        attempts=0;reinstalls=0;
+        result=Execute(()=>Task.FromResult(Result.Current),_=>{attempts++;return Task.FromResult(Result.CleanNoChange);},()=>{reinstalls++;return Task.FromResult(Result.Updated);},_=>{}).GetAwaiter().GetResult();
+        if(result!=Result.Current||attempts!=0||reinstalls!=0)throw new Exception("No reinstall for confirmed current client");
+        var sha=new string('A',64);var id=Guid.NewGuid().ToString("N");
+        if(InstallerProtocol.Valid(new(id,"update-launcher-epic",sha,DateTimeOffset.UtcNow))||
+            !InstallerProtocol.Valid(new(id,"update-launcher-epic",sha,DateTimeOffset.UtcNow,sha,"1.2.3"))||
+            !MaintenanceJobs.Valid("update-launcher-gog",null)||MaintenanceJobs.Valid("update-launcher-unknown",null))
+            throw new Exception("Launcher protocol or command validation");
+
     }
 }
