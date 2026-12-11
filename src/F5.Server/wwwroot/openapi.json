@@ -18606,6 +18606,21 @@
               ]
             },
             "description": "Available admin API transitions at observation; not authorization for Telegram."
+          },
+          "ipmiConfigured": {
+            "type": "boolean",
+            "description": "Explicit server-side IPMI target configured; not proof of support or reachability."
+          },
+          "ipmiState": {
+            "type": "string",
+            "enum": [
+              "not-configured",
+              "unavailable",
+              "busy",
+              "unknown",
+              "on",
+              "off"
+            ]
           }
         },
         "required": [
