@@ -569,6 +569,18 @@ admin.MapPost("/game-updates/plans/{id}/start",(HttpContext ctx,string id,GameUp
     var started=gamePlans.Start(id,req,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
     return started==null?Results.Conflict(new{error="Требуются действующий резерв, эталон, порог диска, полный учёт нагрузки и повторный допуск."}):Results.Ok(started);
 });
+admin.MapPost("/game-updates/plans/{id}/scan",(HttpContext ctx,string id,GameUpdateReservations.ScanRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm||!Guid.TryParseExact(req.RunId,"N",out _)||!Guid.TryParseExact(req.StationId,"N",out _))return Results.BadRequest();
+    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
+    if(!(saved.Runs??[]).Any(r=>r.Id==req.RunId&&r.Closed==null&&r.StationIds.Contains(req.StationId)&&!r.Reviews.Any(v=>v.StationId==req.StationId)))
+        return Results.Conflict(new{error="Станция не ожидает сверки активной волны."});
+    var station=store.Views().FirstOrDefault(a=>a.Id==req.StationId);
+    if(station==null||!station.Online||!station.ServiceOnline||station.Club!=saved.Club||releases.Target(station.Id)?.State=="applying"||GameWindow(station.Id)==null)
+        return Results.Conflict(new{error="Требуются связь, действующее окно и отсутствие известной игровой активности."});
+    var job=store.QueueSoftwareScan(station.Id);
+    return job?.State=="queued"?Results.Ok(job):Results.Conflict(new{error="Станция занята или Service несовместим."});
+});
 admin.MapPost("/game-updates/plans/{id}/review",(HttpContext ctx,string id,GameUpdateReservations.ReviewRequest req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!GameUpdateReservations.ValidReview(req))return Results.BadRequest();
@@ -576,7 +588,8 @@ admin.MapPost("/game-updates/plans/{id}/review",(HttpContext ctx,string id,GameU
     if(!(saved.Runs??[]).Any(r=>r.Id==req.RunId&&r.Closed==null&&r.StationIds.Contains(req.StationId)))return Results.Conflict(new{error="Станция не входит в активную волну."});
     var station=store.Views().FirstOrDefault(a=>a.Id==req.StationId);
     var sample=station==null?null:software.ReadSample(req.StationId);
-    var result=gamePlans.Review(id,req,sample,station?.Club,GamePlanActor(ctx),DateTimeOffset.UtcNow);
+    var scan=sample?.ScanJobId is {} scanId?store.SoftwareScanJob(req.StationId,scanId):null;
+    var result=gamePlans.Review(id,req,sample,station?.Club,GamePlanActor(ctx),DateTimeOffset.UtcNow,scan);
     return result==null?Results.Conflict(new{error="Итог уже зафиксирован или нет свежего подтверждения эталонной сборки после старта."}):Results.Ok(result);
 });
 admin.MapPost("/game-updates/plans/{id}/release",(HttpContext ctx,string id,GameUpdateReservations.ReleaseRequest req)=>{
@@ -807,7 +820,11 @@ service.MapPost("/jobs/{jobId}/package", async Task<IResult> (HttpContext ctx,st
 service.MapGet("/jobs/{jobId}/scenario/{sha}", (HttpContext ctx,string id,string jobId,string sha) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var kind=store.ActiveInstall(id,jobId);if(kind==null)return Results.NotFound();if(!CentralAssets.HashValid(sha))return Results.BadRequest();var scenario=assets.Scenario(kind,sha);return scenario==null?Results.NotFound():Results.Ok(scenario);
 });
-service.MapPost("/software", (HttpContext ctx,string id,PcSoftware req)=>store.ServiceWrite(id,Bearer(ctx),()=>software.Write(id,req)?Results.NoContent():Results.BadRequest()));
+service.MapPost("/software", (HttpContext ctx,string id,PcSoftware req)=>store.ServiceWrite(id,Bearer(ctx),()=>{
+    if(req.ScanJobId!=null&&(!Guid.TryParseExact(req.ScanJobId,"N",out _)||store.SoftwareScanJob(id,req.ScanJobId)?.State!="delivered"))
+        return Results.BadRequest(new{error="Идентификатор отчёта не соответствует выданному заданию этой станции."});
+    return software.Write(id,req)?Results.NoContent():Results.BadRequest();
+}));
 service.MapPost("/network-traffic",(HttpContext ctx,string id,NetworkSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>!NetworkTrafficStore.Valid(sample)?Results.BadRequest():traffic.Append(id,ctx.Connection.RemoteIpAddress,sample)?Results.NoContent():Results.StatusCode(429)));
 service.MapPost("/peripheral-presence",(HttpContext ctx,string id,PeripheralPresenceSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>{
     return peripheralPresence.Append(id,sample,DateTimeOffset.UtcNow) switch{
