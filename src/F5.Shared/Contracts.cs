@@ -1,13 +1,13 @@
 namespace F5.Shared;
 public record Device(string Class, string Name, string Status);
-public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false, RgbWatch? Rgb = null, AiRuntime? Ai = null, bool PeripheralHealthReady=false);
+public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false, RgbWatch? Rgb = null, AiRuntime? Ai = null, bool PeripheralHealthReady=false,bool TargetGameUpdateReady=false);
 public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null, bool PinProtection = false, bool StationTools = false,UsageSample? Usage=null,AudioEndpointReport? AudioStatus=null);
 public record AdminPinSet(string[] AgentIds, string Pin);
 public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null);
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
 public record DiagnosticFinding(string Key,string State);
@@ -93,10 +93,14 @@ public static class LauncherReview {
     public static bool Valid(string kind)=>Url(kind)!=null;
 }
 
-public record GameRecoveryRequest(bool Confirm);
+public record GameRecoveryRequest(bool Confirm,string? Action=null);
 public record GameRecoveryGuide(string Name,string Url,string Steps);
 public static class GameRecovery {
+    public static string? UpdateGame(string? kind)=>kind switch{"game-update-pubg"=>"pubg","game-update-phasmophobia"=>"phasmophobia",_=>null};
+    public static string? UpdateAppId(string? kind)=>UpdateGame(kind) switch{"pubg"=>"578080","phasmophobia"=>"739630",_=>null};
     public static GameRecoveryGuide? Guide(string kind)=>kind switch {
+        "game-update-pubg"=>new("PUBG: BATTLEGROUNDS","https://help.steampowered.com/en/faqs/view/71AB-698D-57EB-178C","Откройте страницу именно PUBG: BATTLEGROUNDS в библиотеке Steam. Обновите игру штатной кнопкой; дождитесь окончания и проверьте запуск."),
+        "game-update-phasmophobia"=>new("Phasmophobia","https://help.steampowered.com/en/faqs/view/71AB-698D-57EB-178C","Откройте страницу именно Phasmophobia в библиотеке Steam. Обновите игру штатной кнопкой; дождитесь окончания и проверьте запуск."),
         "game-recovery-roblox"=>new("Roblox","https://en.help.roblox.com/hc/en-us/articles/203312870-General-Desktop-Roblox-Issues","Закройте Roblox штатно. Проверьте обновление клиента и запуск; переустановка только вручную после согласования."),
         "game-recovery-pubg"=>new("PUBG","https://support.pubg.com/hc/en-us/articles/18408669229465-How-to-verify-the-integrity-of-game-files","Закройте игру. Steam → Библиотека → Свойства PUBG → Установленные файлы → Проверить целостность. После завершения проверьте запуск."),
         "game-recovery-fortnite"=>new("Fortnite","https://www.epicgames.com/help/c-32735058/c-36403860/a17813569?lang=en-US","Закройте игру. Epic Games Launcher → Библиотека → Fortnite → Управление → Проверить. Дождитесь окончания и проверьте запуск."),
