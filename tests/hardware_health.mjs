@@ -58,6 +58,11 @@ try{
  checkResponse('post','/api/v1/admin/game-updates/plan',updatePlan);
  assert.equal(updatePlan.executionSupported,false);assert.equal(updatePlan.waveCapacity,2);assert.equal(updatePlan.eligible,0);assert.equal(updatePlan.blocked,1);
  assert(updatePlan.stations[0].reasons.includes('maintenance-window'));assert.equal(updatePlan.stations[0].wave??null,null);
+ const resourcePlan=await call(planPath,'POST',key,{...planRequest,minFreeGiB:50,useObservedLoad:true});
+ checkResponse('post','/api/v1/admin/game-updates/plan',resourcePlan);
+ assert.equal(resourcePlan.waveCapacity,0);assert.equal(resourcePlan.availableBudgetMbps??null,null);assert.equal(resourcePlan.stations[0].storageState,'unknown');
+ assert(resourcePlan.stations[0].reasons.includes('network-unknown'));assert(resourcePlan.stations[0].reasons.includes('storage-unknown'));
+ await call(planPath,'POST',key,{...planRequest,minFreeGiB:4097},400);
  const gameMaintenancePath='admin/agents/'+pc.id+'/game-maintenance';
  await call(gameMaintenancePath,'GET',pc.token,undefined,401);
  const gameMaintenance=await call(gameMaintenancePath);
