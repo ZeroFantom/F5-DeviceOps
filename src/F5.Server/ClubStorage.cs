@@ -502,6 +502,67 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         expected.Game==observed.Game&&expected.Build==observed.Build&&expected.RelativePath==observed.RelativePath&&
         expected.Files.Length>0&&expected.Bytes==observed.Bytes&&expected.Files.SequenceEqual(observed.Files);
 
+
+    internal sealed record BackupIntegrityCheck(DateTimeOffset At,string State,int Files,long Bytes);
+    internal sealed record BackupIntegrityStatus(string State,DateTimeOffset? BaselineAt,int? Files,long? Bytes,BackupIntegrityCheck[] History);
+    sealed record BackupIntegrityRecord(string Revision,BackupHashManifest Baseline,BackupIntegrityCheck[] History);
+    string IntegrityPath(string club,string game,string build){
+        var key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(BackupRelative(club,game,build))));
+        return Path.Combine(dataDir,"game-backup-integrity",key+".json");
+    }
+    const int MaxIntegrityRecordBytes=16*1024*1024;
+    static BackupIntegrityRecord? LoadIntegrity(string path){
+        if(!File.Exists(path))return null;
+        CheckNotLink(path);
+        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if(stream.Length<=0||stream.Length>MaxIntegrityRecordBytes)throw new InvalidDataException("Опись повреждена или превышает лимит.");
+        try{
+            var value=JsonSerializer.Deserialize<BackupIntegrityRecord>(stream);
+            if(value?.Baseline?.Files is not {Length:>0 and <=4096}||value.History==null||value.History.Length>20||
+                string.IsNullOrEmpty(value.Revision))throw new InvalidDataException("Опись повреждена.");
+            return value;
+        }catch(JsonException){throw new InvalidDataException("Опись повреждена.");}
+    }
+    static void SaveIntegrity(string path,BackupIntegrityRecord value,bool replace,CancellationToken ct){
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(value);
+        if(bytes.Length>MaxIntegrityRecordBytes)throw new InvalidDataException("Опись превышает лимит.");
+        var parent=Path.GetDirectoryName(path)!;Directory.CreateDirectory(parent);CheckNotLink(parent);
+        var temp=Path.Combine(parent,Guid.NewGuid().ToString("N")+".tmp");
+        try{
+            using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes);f.Flush(true);}
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp,path,replace);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    static BackupIntegrityStatus IntegrityStatus(BackupIntegrityRecord? value,string revision){
+        if(value==null)return new("no-baseline",null,null,null,[]);
+        var state=value.Revision!=revision?"configuration-changed":value.History.LastOrDefault()?.State??"baseline-recorded";
+        return new(state,value.Baseline.At,value.Baseline.Files.Length,value.Baseline.Bytes,value.History);
+    }
+    internal async Task<BackupIntegrityStatus> GameBackupIntegrity(string club,string game,string build,string action,CancellationToken ct){
+        if(!await configWrites.WaitAsync(0,ct))throw new InvalidDataException("Конфигурация NAS занята.");
+        try{
+            var revision=Revision(club)??throw new InvalidDataException("NAS не настроен.");
+            var path=IntegrityPath(club,game,build);
+            var saved=LoadIntegrity(path);
+            if(action=="status")return IntegrityStatus(saved,revision);
+            if(action!="capture"&&action!="verify")throw new InvalidDataException("Неизвестная операция.");
+            if(action=="capture"&&saved!=null)throw new InvalidDataException("Эталон уже существует; замена запрещена.");
+            if(action=="verify"&&(saved==null||saved.Revision!=revision))throw new InvalidDataException("Нет эталона для текущей конфигурации NAS.");
+            var observed=await HashGameBackup(club,game,build,ct);
+            ct.ThrowIfCancellationRequested();
+            if(action=="capture"){
+                saved=new(revision,observed,[]);
+                SaveIntegrity(path,saved,false,ct);
+            }else{
+                var check=new BackupIntegrityCheck(observed.At,BackupManifestMatches(saved!.Baseline,observed)?"matches-baseline":"mismatch",observed.Files.Length,observed.Bytes);
+                saved=saved with{History=saved.History.Append(check).TakeLast(20).ToArray()};
+                SaveIntegrity(path,saved,true,ct);
+            }
+            return IntegrityStatus(saved,revision);
+        }finally{configWrites.Release();}
+    }
+
     internal static void GameBackupSelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-game-backup-"+Guid.NewGuid().ToString("N"));
         try{
@@ -524,6 +585,18 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
                 baseline.Files[0].Sha256!=Convert.ToHexString(SHA256.HashData(new byte[]{1,2,3}))||
                 !BackupManifestMatches(baseline,HashBackupCore(cfg,"phasmophobia","123",default)))
                 throw new Exception("Backup SHA256 inventory");
+
+            var recordPath=Path.Combine(root,"integrity","baseline.json");
+            var record=new BackupIntegrityRecord("r1",baseline,[]);
+            SaveIntegrity(recordPath,record,false,default);
+            var loaded=LoadIntegrity(recordPath)??throw new Exception("Missing stored baseline");
+            if(!BackupManifestMatches(loaded.Baseline,baseline)||IntegrityStatus(loaded,"r1").State!="baseline-recorded"||
+                IntegrityStatus(loaded,"r2").State!="configuration-changed")throw new Exception("Baseline persistence or revision");
+            try{SaveIntegrity(recordPath,record,false,default);throw new Exception("Baseline replaced");}catch(IOException){}
+            var history=new BackupIntegrityCheck(DateTimeOffset.UtcNow,"mismatch",1,3);
+            SaveIntegrity(recordPath,loaded with{History=[history]},true,default);
+            var updated=LoadIntegrity(recordPath)!;
+            if(IntegrityStatus(updated,"r1").State!="mismatch"||!BackupManifestMatches(updated.Baseline,baseline))throw new Exception("History changed baseline");
             var fixture=Path.Combine(path,"part","fixture.bin");
             File.WriteAllBytes(fixture,[1,2,4]);
             if(BackupManifestMatches(baseline,HashBackupCore(cfg,"phasmophobia","123",default)))throw new Exception("Changed backup matched");
