@@ -19,6 +19,21 @@ const aiResponse=await req('/diagnostics/ai-context','GET',{Cookie:jar,Authoriza
 assert.match(aiResponse.headers.get('cache-control'),/no-store/);
 const aiContext=await aiResponse.json();
 checkResponse('get','/api/v1/admin/diagnostics/ai-context',aiContext);
+const aiHeaders={Cookie:jar,Authorization:'Bearer '+s.token};
+await req('/diagnostics/ai-tools','GET',{},401);
+await req('/diagnostics/ai-tools/f5_admin_workers','GET',{},401);
+await req('/diagnostics/ai-tools/f5_admin_workers?command=restart','GET',aiHeaders,400);
+await req('/diagnostics/ai-tools/restart','GET',aiHeaders,404);
+const tools=await (await req('/diagnostics/ai-tools','GET',aiHeaders,200)).json();
+checkResponse('get','/api/v1/admin/diagnostics/ai-tools',tools);
+assert.deepEqual(tools.map(t=>t.name),['f5_admin_fleet_health','f5_admin_workers','f5_admin_diagnostics']);
+for(const tool of tools){
+ const data=await (await req('/diagnostics/ai-tools/'+tool.name,'GET',aiHeaders,200)).json();
+ checkResponse('get','/api/v1/admin/diagnostics/ai-tools/{name}',data);
+ assert(!JSON.stringify(data).includes(key));
+ if(tool.name==='f5_admin_workers')assert.equal(data.total,data.running+data.registered+data.failed+data.stopped+data.unknown);
+ if(tool.name==='f5_admin_diagnostics'){assert(data.sampled<=200);assert.equal(data.sampled,data.errors+data.warnings+data.unknown);assert.equal(data.mayBeIncomplete,true);}
+}
 const ai=aiContext.stations;
 assert.equal(ai.total,ai.bothOnline+ai.agentOnly+ai.serviceOnly+ai.neitherOnline);
 assert.equal(ai.total,ai.healthGood+ai.healthAttention+ai.healthPoor+ai.healthUnknown);
