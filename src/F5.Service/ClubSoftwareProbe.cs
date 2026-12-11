@@ -22,9 +22,9 @@ internal static class ClubSoftwareProbe {
         }catch{complete=false;}
         bool? current=null,next=null;
         try{
-            using var search=new ManagementObjectSearcher(@"root\standardcimv2\embedded",
-                "SELECT CurrentEnabled, NextEnabled FROM UWF_Filter",
-                new EnumerationOptions{Timeout=TimeSpan.FromSeconds(5),ReturnImmediately=true});
+            using var search=new ManagementObjectSearcher(new ManagementScope(@"root\standardcimv2\embedded"),
+                new ObjectQuery("SELECT CurrentEnabled, NextEnabled FROM UWF_Filter"),
+                new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(5),ReturnImmediately=true});
             using var results=search.Get();
             foreach(ManagementObject filter in results){
                 using(filter){
