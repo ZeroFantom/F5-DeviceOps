@@ -52,6 +52,12 @@ internal sealed partial class GuestExperience {
             PauseGuestActions();animationEpoch++;chatAnimating=false;expanded=false;widget?.Hide();
         }
     }
+    bool desktopSessionAvailable=true;
+    internal void SetDesktopSessionAvailable(bool available){
+        desktopSessionAvailable=available;
+        // Both disconnect and reconnect are boundaries, not authorization. Never restore an old grant.
+        RevokeGuestAccess();
+    }
     internal bool HasGuestSession=>GuestSignedIn;
     internal void PauseGuestActions(){
         active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();
