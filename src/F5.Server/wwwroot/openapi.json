@@ -21252,6 +21252,38 @@
           },
           "rgbRecommendations": {
             "$ref": "#/components/schemas/RgbAdviceView"
+          },
+          "repairGuides": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "string"
+                },
+                "sourceUrl": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "steps",
+                "sourceUrl"
+              ]
+            }
+          },
+          "repairPreconditions": {
+            "type": "string"
+          },
+          "repairCompletion": {
+            "type": "string"
           }
         },
         "required": [
