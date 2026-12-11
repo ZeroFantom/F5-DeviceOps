@@ -16086,6 +16086,143 @@
         }
       }
     },
+    "/api/v1/admin/diagnostics/ai-settings": {
+      "get": {
+        "summary": "Настройки Admin AI",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Настройка локального Admin AI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "revision",
+                    "enabled",
+                    "configured",
+                    "canChange",
+                    "provider"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    },
+                    "provider": {
+                      "const": "local"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          }
+        }
+      },
+      "post": {
+        "summary": "Включение или выключение Admin AI старшим администратором",
+        "description": "Требуется личная сессия владельца. Настройка по умолчанию выключена. Не устанавливает ПО; отменяет текущий запрос при изменении ревизии.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "enabled",
+                  "confirm"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "confirm": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Настройка локального Admin AI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "revision",
+                    "enabled",
+                    "configured",
+                    "canChange",
+                    "provider"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    },
+                    "provider": {
+                      "const": "local"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения или неверные параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Требуется старший администратор"
+          },
+          "409": {
+            "description": "Изменена ревизия"
+          }
+        }
+      }
+    },
     "/api/v1/admin/diagnostics/ai-ask": {
       "post": {
         "summary": "Локальный диагностический ответ Admin AI",
@@ -16917,6 +17054,9 @@
           },
           "401": {
             "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Admin AI выключен или разрешение отозвано"
           },
           "404": {
             "description": "Станция не найдена"
