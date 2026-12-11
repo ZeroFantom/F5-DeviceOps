@@ -50,6 +50,13 @@ try{
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
  await call(s+'/hardware','POST',pc.serviceToken,sample,204);
  const softwarePath='admin/agents/'+pc.id+'/software';
+ const steamReq={agentIds:[pc.id],kind:'update-steam',confirmInstallation:true};
+ await call('admin/jobs/batch','POST',key,{...steamReq,confirmInstallation:false},400);
+ const [steamBlocked]=await call('admin/jobs/batch','POST',key,steamReq);
+ assert.equal(steamBlocked.status,'not-ready');assert.equal(steamBlocked.jobId??null,null);
+ const [steamLocalBlocked]=await call(s+'/local-job','POST',pc.serviceToken,{kind:'update-steam'});
+ assert.equal(steamLocalBlocked.status,'not-ready');
+
  const planPath='admin/game-updates/plan',planRequest={game:'pubg',agentIds:[pc.id],maxParallel:3,budgetMbps:200,perStationMbps:90};
  await call(planPath,'POST',pc.token,planRequest,401);
  await call(planPath,'POST',key,planRequest,410);
