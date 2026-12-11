@@ -141,7 +141,9 @@ internal static class GuestUiaIsolation
                 if (message.Kind == "guard")
                 {
                     deadline.Token.ThrowIfCancellationRequested();
-                    var permit = allowed();
+                    bool permit;
+                    try { permit = allowed(); }
+                    catch (Exception) { throw new UncertainException("UIA: проверка разрешения не завершилась; исполнитель остановлен. Повтора не было."); }
                     deadline.Token.ThrowIfCancellationRequested();
                     await LocalTransport.Write(input, new Permit(permit), deadline.Token).ConfigureAwait(false);
                     if (!permit) throw new UncertainException("UIA: разрешение отозвано; результат действия может быть неизвестен. Повтора не было.");
@@ -180,7 +182,7 @@ internal static class GuestUiaIsolation
     internal static int Worker(string ownerId, string ownerStarted, string budget, bool recorder = false, bool recovery = false)
     {
         if (!int.TryParse(ownerId, out var parentId) || !long.TryParse(ownerStarted, out var parentTicks) ||
-            !int.TryParse(budget, out var ms) || ms is <1 or >12000) return 2;
+            !int.TryParse(budget, out var ms) || ms is <1 or >12000 || (recorder && recovery)) return 2;
         try
         {
             using var parent = Process.GetProcessById(parentId);
@@ -202,6 +204,12 @@ internal static class GuestUiaIsolation
             }
             // Synthetic self-tests never touch UIA or any target. They still use the real process/IPC/watchdog.
             if (request.Operation == "test-hang") { Thread.Sleep(Timeout.Infinite); return 9; }
+            if (request.Operation == "test-hang-after-guard")
+            {
+                if (!Guard()) return 4;
+                Thread.Sleep(Timeout.Infinite);
+                return 9;
+            }
             if (request.Operation == "test-deny")
             {
                 if (!Guard()) return 4;
@@ -281,6 +289,16 @@ internal static class GuestUiaIsolation
         try { await Exchange(new("test-deny", 0, 0, ""), () => { calls++; return false; }, CancellationToken.None, TimeSpan.FromSeconds(8)); throw new InvalidOperationException("Worker executed without permission"); }
         catch (UncertainException) { }
         if (calls != 1) throw new InvalidOperationException("Unexpected permission retries");
+        // A provider can hang after permission was already granted. Never replay that call.
+        int granted = 0;
+        try { await Exchange(new("test-hang-after-guard", 0, 0, ""), () => { granted++; return true; }, CancellationToken.None, TimeSpan.FromSeconds(4)); throw new InvalidOperationException("Post-consent hang accepted"); }
+        catch (UncertainException) { }
+        if (granted != 1) throw new InvalidOperationException("Post-consent worker guard repeated or not exercised");
+        int brokenGuard = 0;
+        try { await Exchange(new("test-result", 0, 0, ""), () => { brokenGuard++; throw new ApplicationException("Synthetic guard failure"); }, CancellationToken.None, TimeSpan.FromSeconds(8)); throw new InvalidOperationException("Failed consent check accepted"); }
+        catch (UncertainException) { }
+        if (brokenGuard != 1) throw new InvalidOperationException("Failed consent check repeated or not exercised");
+        if (Worker("0","0","1000",recorder:true,recovery:true)!=2) throw new InvalidOperationException("Ambiguous worker mode accepted");
         using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         try { await Exchange(new("test-hang", 0, 0, ""), () => true, cancel.Token, TimeSpan.FromSeconds(8)); throw new InvalidOperationException("Cancelled worker accepted"); }
         catch (UncertainException) { }

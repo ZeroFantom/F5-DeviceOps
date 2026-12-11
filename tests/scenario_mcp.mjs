@@ -16,9 +16,16 @@ function send(value){child.stdin.write(JSON.stringify(value)+'\n');}
 async function rpc(method,params={}){const id=++seq;send({jsonrpc:'2.0',id,method,params});const response=await next();assert.equal(response.id,id);return response;}
 try{
  assert.equal((await rpc('tools/list')).error.code,-32002);
+ const duplicateInit=await rpc('initialize',{protocolVersion:''});
+ assert.equal(duplicateInit.error.code,-32602);
+ const ambiguousId=++seq;
+ child.stdin.write('{"jsonrpc":"2.0","id":'+ambiguousId+',"method":"initialize","params":{"protocolVersion":"2025-11-25","protocolVersion":"other"}}\n');
+ const ambiguous=await next();assert.equal(ambiguous.id,ambiguousId);assert.equal(ambiguous.error.code,-32602);
  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'ci',version:'1'}});
  assert.equal(init.result.protocolVersion,'2025-11-25');
  send({jsonrpc:'2.0',method:'notifications/initialized',params:42});
+ send({jsonrpc:'2.0',method:'notifications/initialized',params:{unexpected:true}});
+ child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized","params":{"_meta":{},"_meta":{}}}\n');
  assert.equal((await rpc('tools/list')).error.code,-32002);
  send({jsonrpc:'2.0',method:'notifications/initialized'});
  const tools=(await rpc('tools/list')).result.tools;

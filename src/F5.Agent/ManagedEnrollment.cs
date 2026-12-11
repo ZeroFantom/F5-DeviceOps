@@ -16,6 +16,7 @@ static class ManagedEnrollment {
         var settings=Path.Combine(folder,"settings.json");var expected=new Settings(uri.GetLeftPart(UriPartial.Authority),id!,token,pin);
         if(File.Exists(settings)){var current=JsonSerializer.Deserialize<Settings>(File.ReadAllText(settings));if(current!=expected)throw new InvalidDataException("У пользователя уже есть другое подключение. Требуется ручная проверка.");}
         else{var temp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");try{File.WriteAllText(temp,JsonSerializer.Serialize(expected));File.Move(temp,settings);}finally{File.Delete(temp);}}
-        File.Delete(path); // The designated user may delete, but not modify, this bootstrap file.
+        // Settings are already committed. A transient delete failure must not block heartbeat.
+        try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
     }
 }

@@ -1,34 +1,66 @@
-"""Chromium mock: no real Telegram token or real remote operation."""
+"""Native Telegram widget browser mock, without a real bot or network."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-import json,shutil,os
-root=Path(__file__).resolve().parents[1]/'src/F5.Server/wwwroot/telegram'
-club='1'*32
-agents=[dict(id=f'{i:032x}',name=f'PC-{i:02d}',online=i!=3,serviceOnline=i!=3,automationReady=i==1,version='0.9.2',jobs=[]) for i in range(1,7)]
-agents[3]['jobs']=[dict(kind='update-nvidia-driver',state='delivered',progress='Скачивание 64%')]
+import os, re, shutil, zlib
+root=Path(__file__).resolve().parents[1]
+source=(root/'src/F5.Server/TelegramWidgets.cs').read_text(encoding='utf-8')
+html=re.search(r'internal const string Html="""\n(.*?)\n""";',source,re.S).group(1)
+assert len(html.encode('utf-8'))<=32768 and len(zlib.compress(html.encode('utf-8'),9))<=4096
 with sync_playwright() as p:
- b=p.chromium.launch(headless=True,executable_path=shutil.which('chromium'),args=['--no-sandbox']);page=b.new_page(viewport={'width':390,'height':844},device_scale_factor=1)
- errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
- html=(root/'index.html').read_text().replace('<link rel="stylesheet" href="mini.css">','<style>'+ (root/'mini.css').read_text()+'</style>').replace('<script src="https://telegram.org/js/telegram-web-app.js"></script>','').replace('<script defer src="mini.js"></script>','')
- page.set_content(html)
- page.evaluate("""({agents,club})=>{window.Telegram={WebApp:{initData:'test',ready(){},expand(){},showConfirm(m,cb){cb(window.allowAction===true)}}};window.calls=[];window.mockTicket={id:'a'.repeat(32),category:'audio',status:'new'};window.mockAgents=agents;window.employee={role:'admin',permissions:['software','hardware','events','restart-pc','rgb-pc','device-test','agent-fullscreen']};window.fetch=async (path,options={})=>{if(!path.startsWith('/api/v1/telegram/'+club)||options.headers['X-Telegram-Init-Data']!=='test'||options.headers.Authorization)throw Error('wrong auth');if(path.endsWith('/fleet'))return new Response(JSON.stringify({club:'F5 / Premium',agents,employee:window.employee}));if(path.includes('/guest-tickets')){if(options.method==='POST'){const body=JSON.parse(options.body);window.mockTicket.status=body.status;window.mockTicket.assignee='Техник';return new Response(null,{status:204})}return new Response(JSON.stringify([{agentId:agents[0].id,name:agents[0].name,assignee:window.mockTicket.assignee,ticket:window.mockTicket}]))}if(path.endsWith('/jobs')){const data=JSON.parse(options.body);window.calls.push(data);return new Response(JSON.stringify(data.agentIds.map(id=>({id,status:'queued'}))))}if(path.endsWith('/software'))return new Response(JSON.stringify({sample:{components:[{key:'nvidia',state:'installed',version:'580.88'}],launchers:[{key:'steam',state:'installed',version:'123'}],games:[{name:'Counter-Strike 2',launcher:'Steam',drive:'D:'}]},assessments:[{key:'nvidia',state:'update',label:'Требуется обновление',available:'590.00'},{key:'steam',state:'review',label:'Актуальность не подтверждена'}]}));return new Response('[]')}}""",{'agents':agents,'club':club})
- page.add_script_tag(content=(root/'mini.js').read_text().replace("new URLSearchParams(location.search).get('club')",json.dumps(club)))
- page.locator('#fleet article').first.wait_for();
- assert page.locator('#guestTicketsPanel').is_hidden()
- page.evaluate("window.employee.permissions.push('guest-tickets');window.allowAction=true")
- page.locator('#refresh').click();page.locator('#guestTicketsRows article').first.wait_for()
- page.locator('#guestTicketsRows button',has_text='Принять').click();page.wait_for_function("document.querySelector('#guestTicketsRows').textContent.includes('Ответственный: Техник')")
- page.evaluate("window.employee.permissions=window.employee.permissions.filter(x=>x!=='guest-tickets');window.allowAction=false")
- page.locator('#refresh').click();page.wait_for_function("document.querySelector('#guestTicketsPanel').hidden")
- assert page.locator('#fleet article').count()==6;assert page.locator('#online').inner_text()=='5';assert page.locator('#ready').inner_text()=='1';
- page.evaluate("""()=>{for(let i=7;i<=32;i++)window.mockAgents.push({id:i.toString(16).padStart(32,'0'),name:'PC-'+String(i).padStart(2,'0'),online:i%2===0,serviceOnline:i%2===0,jobs:[]})}""")
- page.locator('#refresh').click();page.wait_for_function("document.querySelector('#count').textContent==='32'");assert page.locator('#fleet article').count()==12
- page.locator('#fleetPages').get_by_role('button',name='Далее').click();assert 'PC-13' in page.locator('#fleet article').first.inner_text()
- page.locator('#healthSort').select_option('name-desc');assert 'PC-32' in page.locator('#fleet article').first.inner_text()
- page.locator('#stationStatus').select_option('offline');page.locator('#selectFiltered').click();assert page.locator('#selected').inner_text()=='14 ПК'
- page.locator('#clear').click();page.locator('#stationStatus').select_option('');page.locator('#healthSort').select_option('default');page.locator('#selectFiltered').click();assert page.locator('#selected').inner_text()=='32 ПК'
- assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
- page.locator('#clear').click();page.evaluate("window.mockAgents.splice(6)");page.locator('#refresh').click();page.wait_for_function("document.querySelector('#count').textContent==='6'")
- page.locator('#range').fill('1-2,4');page.locator('#selectRange').click();assert page.locator('#selected').inner_text()=='3 ПК';page.locator('#action').select_option('restart-pc');page.locator('#run').click();page.wait_for_timeout(150);assert not page.evaluate("window.calls");page.evaluate('window.allowAction=true');page.locator('#run').click();page.locator('#result').get_by_text('PC-01: В очереди',exact=False).wait_for();assert page.evaluate('window.calls[0]')['agentIds']==[agents[i]['id'] for i in [0,1,3]] and page.evaluate('window.calls[0]')['confirmed'];assert page.evaluate('window.calls[0]')['kind']=='restart-pc';page.locator('#action').select_option('rgb-pc');assert page.locator('#colorRow').is_visible();page.locator('#run').click();page.wait_for_function("document.querySelector('#run').disabled===false");assert page.evaluate('window.calls.at(-1)')['color']=='#f54927';page.locator('#fleet button').first.click();page.locator('#detailBody').get_by_text('Counter-Strike 2').wait_for();assert 'D:' in page.locator('#detailBody').inner_text();assert 'Требуется обновление' in page.locator('#detailBody').inner_text();assert '590.00' in page.locator('#detailBody').inner_text();page.locator('#closeDetails').click();page.locator('#action').select_option('agent-fullscreen');page.locator('#run').click();page.wait_for_function("window.calls.at(-1)?.kind==='agent-fullscreen'");page.locator('#fleet article').first.get_by_role('button',name='Открыть агент').click();page.wait_for_function("window.calls.at(-1)?.agentIds.length===1");assert page.evaluate('window.calls.at(-1)')['agentIds']==[agents[0]['id']];page.evaluate("window.employee={role:'admin',permissions:['software','hardware']}");page.locator('#refresh').click();page.wait_for_function("document.querySelector('#action').options.length===0");assert page.locator('#run').is_disabled() and page.locator('[data-section=events]').is_hidden();assert page.locator('#fleet').get_by_role('button',name='Открыть агент').count()==0;page.evaluate('window.scrollTo(0,0)');
- if os.environ.get('F5_TELEGRAM_SCREENSHOT'):page.screenshot(path=os.environ['F5_TELEGRAM_SCREENSHOT'],full_page=True)
- assert not errors,errors;b.close();print('PASS: Mini App mobile UI, range, confirmed/cancelled restart, RGB, software and games; mocked Telegram/API only')
+    browser=p.chromium.launch(headless=True,executable_path=shutil.which('chromium'),args=['--no-sandbox'])
+    page=browser.new_page(viewport={'width':320,'height':600})
+    errors=[];network=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('request',lambda r:network.append(r.url))
+    mock="""<script>
+    window.calls=[];window.deny=false;window.offline=false;
+    window.TelegramWidget={ready(){},request(data){
+        window.calls.push(data);
+        if(window.offline)return Promise.reject(Error('TIMEOUT'));
+        if(window.deny)return Promise.resolve({result:JSON.stringify({error:'Нет доступа'})});
+        const page=Number(data.split(':')[1]);
+        const rows=Array.from({length:page===1?2:4},(_,i)=>({name:'PC-'+(page*4+i+1),agent:i!==2,service:true}));
+        return Promise.resolve({result:JSON.stringify({total:6,online:5,services:6,page,pages:2,rows,notices:window.noPolicy?null:{health:2,equipment:1,guest:0}})});
+    }};
+    </script>"""
+    page.set_content(mock+html)
+    page.wait_for_function("document.querySelector('#total').textContent==='6'")
+    assert page.locator('#rows .row').count()==4
+    assert page.locator('#online').inner_text()=='5'
+    assert page.locator('#services').inner_text()=='6'
+    assert page.locator('#health').inner_text()=='Вкл. для вас'
+    assert page.locator('#equipment').inner_text()=='Не назначены'
+    assert page.locator('#guest').inner_text()=='Выкл.'
+    assert 'PC-1' in page.locator('#rows').inner_text()
+    page.locator('#next').click()
+    page.wait_for_function("document.querySelector('#page').textContent==='2 / 2'")
+    assert page.locator('#rows .row').count()==2
+    assert 'PC-5' in page.locator('#rows').inner_text()
+    page.locator('#prev').click()
+    page.wait_for_function("document.querySelector('#page').textContent==='1 / 2'")
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+    if os.getenv('F5_TELEGRAM_SCREENSHOT'):
+        page.screenshot(path=os.environ['F5_TELEGRAM_SCREENSHOT'])
+    page.evaluate('window.noPolicy=true')
+    page.locator('#refresh').click()
+    page.wait_for_function("document.querySelector('#health').textContent==='—'")
+    assert page.locator('#equipment').inner_text()=='—'
+    page.evaluate('window.noPolicy=false')
+    page.locator('#refresh').click()
+    page.wait_for_function("document.querySelector('#health').textContent==='Вкл. для вас'")
+    page.evaluate('window.deny=true')
+    page.locator('#refresh').click()
+    page.wait_for_function("document.querySelector('#state').textContent==='Нет доступа'")
+    assert page.locator('#rows .row').count()==0
+    assert page.locator('#total').inner_text()=='—'
+    assert all(page.locator('#'+k).inner_text()=='—' for k in ('health','equipment','guest'))
+    page.evaluate('window.deny=false;window.offline=true')
+    page.locator('#refresh').click()
+    page.wait_for_function("document.querySelector('#state').textContent.includes('Нет ответа')")
+    assert page.locator('#rows .row').count()==0
+    assert all(page.locator('#'+k).inner_text()=='—' for k in ('health','equipment','guest'))
+    assert not errors,errors
+    assert not network,network
+    assert all(x.startswith('fleet:') for x in page.evaluate('window.calls'))
+    browser.close()
+print('PASS: native Telegram widget browser mock, pagination, denied access, timeout, no network')

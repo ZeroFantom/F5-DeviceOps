@@ -6,7 +6,7 @@ using F5.Shared;
 static class Operations {
     internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
     /// <summary>Выполняет только разрешённую операцию службы с сохранённым маркером задания.</summary>
-    internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware) {
+    internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,string? stationId=null) {
         if(!MaintenanceJobs.Privileged(j.Kind)||!MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("declined","Недопустимое или устаревшее задание.");
         if(File.Exists(Path.Combine(Root,"automation","studio.claim")))return new("declined","Выполняется запись сценария или требуется ручная проверка.");
         if(MaintenanceJobs.Restart(j.Kind))return await RestartOperation.Run(j,progress);
@@ -14,6 +14,7 @@ static class Operations {
         {
         JobResult result;
         try { if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
+            MaintenanceJobs.PreparationRecheck=>await RecheckPreparation(stationId,progress),
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
@@ -32,6 +33,12 @@ static class Operations {
             return result;
         },()=>DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(30)||j.Created>DateTimeOffset.UtcNow.AddMinutes(2)
             ? new JobResult("declined","Срок начала задания истёк.") : null);
+    }
+    static async Task<string> RecheckPreparation(string? id,Action<string> progress){
+        if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException("Invalid station");
+        progress("Повторная проверка SSH и BIOS (только чтение)");
+        var r=await StationPreparation.CaptureRecheck(Root,id!,CancellationToken.None);
+        return r.WakeOnLan=="manual-review"?"Снимок сохранён. MSI: модель подтверждена документацией, значения BIOS нужно сверить вручную; физическое пробуждение не проверено.":r.WakeOnLan=="manual-required"?"Снимок сохранён. Требуется настройка Wake on LAN при обслуживании.":r.WakeOnLan=="enabled"?"Снимок сохранён. Wake on LAN включён в BIOS.":"Снимок сохранён. BIOS не подтверждён; обязательных действий нет.";
     }
     static string Browser(int mode,bool privacy=false,string? jobId=null){
         using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);

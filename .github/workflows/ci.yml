@@ -187,8 +187,9 @@ jobs:
           node tests/visuals.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Visualization geometry failed' }
           node --check src/F5.Server/wwwroot/telegram-admin.js
-          node --check src/F5.Server/wwwroot/telegram/mini.js
           node tests/realtime_client.cjs
+      - name: Mandatory first-run gate on published server
+        run: node tests/initialization_gate.mjs out/server/F5.Server.exe
       - name: API smoke test
         shell: pwsh
         run: |
@@ -196,6 +197,8 @@ jobs:
           $env:F5_VENDOR_CATALOG = "false"
           $env:F5_ADMIN_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
           $env:F5_DATA_DIR = Join-Path $env:RUNNER_TEMP 'f5-smoke'
+          node tests/initialized_fixture.mjs $env:F5_DATA_DIR LAB
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic initialized test data failed' }
           $p = Start-Process -FilePath "$PWD/out/server/F5.Server.exe" -WorkingDirectory "$PWD/out/server" -ArgumentList '--urls','http://127.0.0.1:5275' -PassThru
           try {
             $ready = $false
@@ -237,6 +240,8 @@ jobs:
         run: node tests/club_features.mjs out/server/F5.Server.exe
       - name: Verify offline scenario MCP transport
         run: node tests/scenario_mcp.mjs out/server/F5.Server.exe
+      - name: Offline peripheral assessment MCP
+        run: node tests/peripheral_mcp.mjs out/server/F5.Server.exe
       - name: Synthetic fleet API load test (100 PCs)
         run: node tests/api_load.mjs out/server/F5.Server.exe
       - name: Real Windows client service and IPC smoke
@@ -246,6 +251,13 @@ jobs:
         shell: pwsh
         timeout-minutes: 20
         run: ./scripts/Test-WindowsUpdater.ps1
+      - name: Upload updater scenario coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F5-updater-coverage
+          path: ${{ runner.temp }}/f5-kit-*/updater/updater-coverage.json
+          if-no-files-found: warn
       - name: Ensure installer compiler is available
         shell: pwsh
         run: |
@@ -256,6 +268,29 @@ jobs:
       - name: Validate binaries and build three EXE installers
         shell: pwsh
         run: ./scripts/Package-Windows.ps1
+      - name: Verify signed Updater reference packaging with disposable key
+        shell: pwsh
+        run: |
+          $work=Join-Path $env:RUNNER_TEMP ('f5-reference-'+[guid]::NewGuid().ToString('N'))
+          $null=New-Item -ItemType Directory -Path $work
+          $rsa=[Security.Cryptography.RSA]::Create(3072)
+          try {
+            $key=Join-Path $work 'fixture-private.xml'
+            [IO.File]::WriteAllText($key,$rsa.ToXmlString($true))
+            $version=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+            ./scripts/New-UpdaterReference.ps1 -PrivateKeyFile $key -OutputDirectory $work -Version $version
+            $folder=Join-Path $work $version
+            $bytes=[IO.File]::ReadAllBytes((Join-Path $folder 'updater-reference.json'))
+            $sig=[IO.File]::ReadAllBytes((Join-Path $folder 'updater-reference.sig'))
+            $m=[Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+            if($m.version -ne $version -or $m.purpose -ne 'f5-updater-exe-reference' -or $m.sha256 -cne (Get-FileHash out/updater/F5.Updater.exe -Algorithm SHA256).Hash -or -not $rsa.VerifyData($bytes,$sig,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)){throw 'Reference fixture failed'}
+            $rejected=$false
+            try { ./scripts/New-UpdaterReference.ps1 -PrivateKeyFile $key -OutputDirectory $work -Version $version } catch { $rejected=$true }
+            if(-not $rejected){throw 'Existing reference was overwritten'}
+          } finally {
+            $rsa.Dispose()
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
       - name: Test installation and removal on clean Windows runner
         shell: pwsh
         run: ./scripts/Test-WindowsInstaller.ps1
@@ -310,6 +345,8 @@ jobs:
           npm run build
       - name: Verify React preview under strict CSP
         run: python tests/react_preview.py
+      - name: Verify isolated first-run wizard
+        run: python tests/initialization_ui.py
       - name: Verify independent web pages and responsive navigation
         env:
           F5_SCREENSHOT_DIR: ui-screenshots
@@ -322,13 +359,10 @@ jobs:
           if-no-files-found: ignore
       - name: Verify Telegram employee editing
         run: python tests/telegram_staff_ui.py
-      - name: Verify Telegram Mini App fleet, permission and process lifecycle
+      - name: Verify native Telegram widget fleet, pagination and denied access
         env:
-          F5_TELEGRAM_SCREENSHOT: telegram-mini.png
-          F5_PROCESS_SCREENSHOT: telegram-process.png
-        run: |
-          python tests/telegram_ui.py
-          python tests/telegram_process_ui.py
+          F5_TELEGRAM_SCREENSHOT: telegram-widget.png
+        run: python tests/telegram_ui.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

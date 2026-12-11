@@ -6,20 +6,27 @@ public record LocalAgentRequest(string Id,string Token,string Method,string Path
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
-public record LocalAgentReply(int Status,string? Body);
+public record LocalAgentReply(int Status,string? Body,string? ServerOrigin=null);
 /// <summary>Контракт локального IPC: little-endian длина и UTF-8 JSON, не более 2 МиБ на кадр.</summary>
 public static class LocalTransport {
     /// <summary>Имя локального канала Agent/Service версии 1.</summary>
     public const string PipeName="F5.DeviceOps.Agent.v1";
     const int MaxFrame=2*1024*1024;
+    /// <summary>Принимает смену адреса только при сохранённом TLS pin; не меняет доверие и токены.</summary>
+    public static Uri? RecoveredOrigin(string current,string? pin,string? proposed){
+        if(pin==null||!LocalTls.ValidPin(pin)||BootstrapPairing.Origin(current) is not {} old||
+            proposed is not {Length:>0 and <=512}||BootstrapPairing.Origin(proposed) is not {} next||next==old)return null;
+        return next;
+    }
     /// <summary>Проверяет структуру обычного запроса Agent без проверки подлинности токена сервером.</summary>
     /// <param name="r">Недоверенный запрос, в том числе null.</param>
     /// <returns>Истина только при соответствии формату и перечню маршрутов. Не подтверждает авторизацию.</returns>
     public static bool Valid(LocalAgentRequest? r)=>r!=null&&r.Path!=null&&Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&(r.Method switch {
-        "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work" or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "guest-scenario-library" or "guest-graph-library")&&r.Body==null,
+        "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work" or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
-        "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/join" or "game-rooms/attendance" or "ai-download/claim" or "ai-download/finish" or "admin-pin/verify" or "admin-pin/software" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)|| InvitationPath(r.Path)),
+        "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
         _=>false});
+    static bool ChatPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="game-rooms"&&parts[1]=="chat"&&Guid.TryParseExact(parts[2],"N",out _);}
     static bool InvitationPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="game-rooms"&&parts[1]=="invitations"&&Guid.TryParseExact(parts[2],"N",out _);}
     static bool ResultPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="jobs"&&Guid.TryParseExact(parts[1],"N",out _)&&parts[2]=="result";}
     /// <summary>Записывает ограниченный по размеру кадр с поддержкой отмены.</summary>
@@ -46,6 +53,19 @@ public static class LocalTransport {
         var id=Guid.NewGuid().ToString("N");var token=new string('A',64);
         var good=new LocalAgentRequest(id,token,"GET","software",null);
         if(!Valid(good)||Valid(null)||Valid(good with{Method="POST",Path=null!,Body="{}"})||Valid(good with{Path="../admin/agents"})||Valid(good with{Token=null!})||Valid(good with{Method="LOCAL"}))throw new InvalidOperationException("IPC request validation failed");
+        if(!Valid(good with{Method="POST",Path="gaming-profile/issue",Body="{}"})||!Valid(good with{Method="POST",Path="gaming-profile/redeem",Body="{}"})||Valid(good with{Path="gaming-profile/redeem"}))throw new InvalidOperationException("Gaming profile IPC request validation failed");
+        var pin=new string('B',64);
+        if(RecoveredOrigin("https://old.example/",pin,"https://new.example:5275/")?.Host!="new.example"||
+            RecoveredOrigin("https://old.example/",null,"https://new.example/")!=null||
+            RecoveredOrigin("https://old.example/",pin,"http://new.example/")!=null||
+            RecoveredOrigin("https://old.example/",pin,"https://new.example/path")!=null||
+            RecoveredOrigin("https://old.example/",pin,"https://old.example/")!=null)
+            throw new InvalidOperationException("IPC recovery origin validation failed");
+        using var originFrame=new MemoryStream();
+        var originReply=new LocalAgentReply(200,"{}","https://new.example/");
+        await Write(originFrame,originReply,CancellationToken.None);originFrame.Position=0;
+        if(await Read<LocalAgentReply>(originFrame,CancellationToken.None)!=originReply)
+            throw new InvalidOperationException("IPC recovery origin roundtrip failed");
         using var roundtrip=new MemoryStream();await Write(roundtrip,good,CancellationToken.None);roundtrip.Position=0;
         if(await Read<LocalAgentRequest>(roundtrip,CancellationToken.None)!=good)throw new InvalidOperationException("IPC roundtrip failed");
         static MemoryStream Frame(int length,byte[] payload){var header=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(header,length);var stream=new MemoryStream();stream.Write(header);stream.Write(payload);stream.Position=0;return stream;}

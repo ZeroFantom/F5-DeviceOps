@@ -2,6 +2,7 @@ import {checkResponse} from './openapi_response.mjs';
 // Isolated synthetic fleet. Never connects to real PCs or executes maintenance commands.
 // Usage: node tests/api_load.mjs out/server/F5.Server.exe
 import assert from 'node:assert/strict';
+import {initializedFixture} from './initialized_fixture.mjs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -18,6 +19,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const samples={};
 async function call(path,method='GET',auth=key,body,metric){const start=performance.now();const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+auth,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();assert(r.ok,`${method} ${path}: ${r.status}`);if(metric)(samples[metric]??=[]).push(performance.now()-start);return text?JSON.parse(text):null;}
 async function pool(items,n,work){let i=0;await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{while(i<items.length){const j=i++;await work(items[j],j);}}));}
+await initializedFixture(root,'LAB');
 const child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false',Logging__LogLevel__Default:'Warning'},stdio:['ignore','inherit','inherit']});
 let launchError;child.on('error',e=>launchError=e);
 try{

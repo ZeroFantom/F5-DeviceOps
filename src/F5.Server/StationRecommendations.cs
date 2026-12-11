@@ -17,6 +17,45 @@ internal static class StationRecommendations
     internal static Report Evaluate(AgentView station,HardwareView hardware,PcSoftware? software,
         SoftwareAssessment[] assessments,NetworkTrafficStore.Station network,DateTimeOffset now)
     {
+        var items=HardwareItems(station,hardware,now).ToList();
+        void Add(string code,string category,string severity,string evidence,string action,DateTimeOffset? at=null)=>
+            items.Add(new(code,category,severity,evidence,action,at));
+        bool Fresh(DateTimeOffset? at,TimeSpan limit)=>at is {} t&&t<=now.AddMinutes(1)&&now-t<=limit;
+        if(!network.Fresh||!Fresh(network.Latest?.At,TimeSpan.FromSeconds(45)))
+            Add("network-stale","network","info","Нет свежей сетевой телеметрии","Проверьте мониторинг Service и доступность сети.",network.Latest?.At);
+        else
+        {
+            var sample=network.Latest!.Sample;
+            if(sample.LocalIps.Length==0)Add("network-no-local-ip","network","warning","В отчёте нет локального IP","Проверьте сетевой адаптер, DHCP и VLAN; отсутствие адреса в отчёте не доказывает обрыв.",network.Latest.At);
+            if(sample.ApplicationState=="unavailable")Add("network-process-unknown","network","info","Нет статистики трафика по приложениям","Проверьте доступность ETW; общий трафик не позволяет определить причину задержек.",network.Latest.At);
+        }
+        if(software==null||!Fresh(software.At,TimeSpan.FromHours(1)))
+            Add("software-stale","software","info","Нет актуальной инвентаризации ПО","Запросите проверку версий; не устанавливайте пакеты по устаревшим данным.",software?.At);
+        else
+        {
+            foreach(var a in assessments.Where(a=>!a.Stale&&a.State is "update" or "newer" or "review").Take(15))
+            {
+                var action=a.State switch
+                {
+                    "update"=>"Сверьте совместимость, источник и эталон; запланируйте обновление на свободном ПК.",
+                    "newer"=>"Проверьте канал выпуска и утверждённый эталон. Автоматический откат не требуется.",
+                    _=>"Уточните версию и применимость каталога. Не считайте отсутствие сравнения уязвимостью."
+                };
+                Add("software-"+a.Key,"software",a.State=="update"?"warning":"info",
+                    a.Key+": "+(a.State=="update"?"версия ниже эталона":a.State=="newer"?"версия выше эталона":"сравнение не подтверждено"),action,software.At);
+            }
+        }
+        if(station.ServiceOnline&&!station.AdminPinConfigured)
+            Add("admin-pin-not-configured","security","warning","PIN администратора не настроен","Проверьте политику локального доступа и настройте PIN через доверенный административный канал.",station.ServiceLastSeen);
+        else if(station.ServiceOnline&&station.AdminPinConfigured&&!station.AdminPinReady)
+            Add("admin-pin-not-ready","security","warning","Готовность локальной проверки PIN не подтверждена","Проверьте синхронизацию политики и связь с сервером.",station.ServiceLastSeen);
+        if(station.ServiceOnline&&station.ServiceVersion is {} version&&version!=ReleaseVersion.Current)
+            Add("service-version-differs","software","info","Версия Service отличается от версии сервера","Сверьте совместимость и назначение подписанного релиза; не обновляйте автоматически.",station.ServiceLastSeen);
+        return new(station.Id,now,items.OrderBy(x=>x.Severity=="error"?0:x.Severity=="warning"?1:2).ThenBy(x=>x.Category,StringComparer.Ordinal).ThenBy(x=>x.Code,StringComparer.Ordinal).Take(64).ToArray());
+    }
+
+    // The fleet and station reports share these rules; no software/network requests in fleet maintenance.
+    internal static Recommendation[] HardwareItems(AgentView station,HardwareView hardware,DateTimeOffset now){
         var items=new List<Recommendation>();
         void Add(string code,string category,string severity,string evidence,string action,DateTimeOffset? at=null)=>
             items.Add(new(code,category,severity,evidence,action,at));
@@ -51,43 +90,14 @@ internal static class StationRecommendations
             }
             if(hardware.Health?.Score==null)Add("health-incomplete","hardware","info","Недостаточное покрытие индекса здоровья","Проверьте отсутствующие датчики и результаты диагностических заданий.",reading!.At);
         }
+        foreach(var signal in hardware.Maintenance?.Signals??[])
+            Add(signal.Code,"hardware",signal.Severity,signal.Evidence,signal.Action,signal.At);
         if(station.Online&&hardware.PeripheralBaseline?.State=="changed")
             Add("peripheral-baseline-changed","hardware","warning","Периферия отличается от сохранённого эталона","Сверьте фактические модели и согласованные замены; не считайте отличие кражей.",hardware.PeripheralBaseline.InventoryAt);
         if(station.ServiceOnline&&hardware.ComponentBaseline?.State=="changed")
             Add("component-baseline-changed","hardware","warning","Компоненты отличаются от эталона","Проверьте инвентаризацию и согласованные изменения оборудования.",hardware.ComponentBaseline.ReadingAt);
-        if(!network.Fresh||!Fresh(network.Latest?.At,TimeSpan.FromSeconds(45)))
-            Add("network-stale","network","info","Нет свежей сетевой телеметрии","Проверьте мониторинг Service и доступность сети.",network.Latest?.At);
-        else
-        {
-            var sample=network.Latest!.Sample;
-            if(sample.LocalIps.Length==0)Add("network-no-local-ip","network","warning","В отчёте нет локального IP","Проверьте сетевой адаптер, DHCP и VLAN; отсутствие адреса в отчёте не доказывает обрыв.",network.Latest.At);
-            if(sample.ApplicationState=="unavailable")Add("network-process-unknown","network","info","Нет статистики трафика по приложениям","Проверьте доступность ETW; общий трафик не позволяет определить причину задержек.",network.Latest.At);
-        }
-        if(software==null||!Fresh(software.At,TimeSpan.FromHours(1)))
-            Add("software-stale","software","info","Нет актуальной инвентаризации ПО","Запросите проверку версий; не устанавливайте пакеты по устаревшим данным.",software?.At);
-        else
-        {
-            foreach(var a in assessments.Where(a=>!a.Stale&&a.State is "update" or "newer" or "review").Take(15))
-            {
-                var action=a.State switch
-                {
-                    "update"=>"Сверьте совместимость, источник и эталон; запланируйте обновление на свободном ПК.",
-                    "newer"=>"Проверьте канал выпуска и утверждённый эталон. Автоматический откат не требуется.",
-                    _=>"Уточните версию и применимость каталога. Не считайте отсутствие сравнения уязвимостью."
-                };
-                Add("software-"+a.Key,"software",a.State=="update"?"warning":"info",
-                    a.Key+": "+(a.State=="update"?"версия ниже эталона":a.State=="newer"?"версия выше эталона":"сравнение не подтверждено"),action,software.At);
-            }
-        }
-        if(station.ServiceOnline&&!station.AdminPinConfigured)
-            Add("admin-pin-not-configured","security","warning","PIN администратора не настроен","Проверьте политику локального доступа и настройте PIN через доверенный административный канал.",station.ServiceLastSeen);
-        else if(station.ServiceOnline&&station.AdminPinConfigured&&!station.AdminPinReady)
-            Add("admin-pin-not-ready","security","warning","Готовность локальной проверки PIN не подтверждена","Проверьте синхронизацию политики и связь с сервером.",station.ServiceLastSeen);
-        if(station.ServiceOnline&&station.ServiceVersion is {} version&&version!=ReleaseVersion.Current)
-            Add("service-version-differs","software","info","Версия Service отличается от версии сервера","Сверьте совместимость и назначение подписанного релиза; не обновляйте автоматически.",station.ServiceLastSeen);
-        return new(station.Id,now,items.OrderBy(x=>x.Severity=="error"?0:x.Severity=="warning"?1:2).ThenBy(x=>x.Category,StringComparer.Ordinal).ThenBy(x=>x.Code,StringComparer.Ordinal).Take(64).ToArray());
+        return items.ToArray();
     }
-
     /// <summary>Проверяет свежесть, безопасность рекомендаций, отказ от ложных выводов и порядок критичности.</summary>
     internal static void SelfTest()
     {

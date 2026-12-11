@@ -15,7 +15,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
     // Обработка вопроса и маршрутизация разрешённых намерений.
-    async Task Ask(){if(!enabled||!expanded||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;
+    async Task Ask(){if(!LanAvailable||!expanded||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;
         if(GuestTimer.Parse(q) is {} timerCommand){question.Text="";history.Text+="\n\nВы: "+q;try{history.Text+="\n\nF5 · "+guestTimer.Handle(timerCommand);}catch{history.Text+="\n\nF5 · Не удалось открыть виджет таймера.";}if(history.Text.Length>8000)history.Text=history.Text[^8000..];return;}
         if(manualPaused||working||preparing||unloading||pendingAction!=null)return;
         question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}

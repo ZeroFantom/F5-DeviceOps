@@ -35,7 +35,7 @@ internal sealed partial class LocalWindow {
     async Task Scan(){var task=scanWork??=Inventory.Read();try{snapshot=await task;}catch(Exception e){snapshot=new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Ошибка инвентаризации: "+e.GetType().Name,InventoryAt:DateTimeOffset.UtcNow);}finally{scanWork=null;lastScan=DateTimeOffset.UtcNow;}inventory.Text=snapshot.InventoryError??$"Устройств: {snapshot.Devices.Length} · проверено {lastScan.ToLocalTime():HH:mm:ss}";deviceList.SetItems(snapshot.Devices.Select(x=>new InspectorItem(x.Name,x.Class,x.Status,$"{x.Name} · {x.Class} · {x.Status}")));journal.Add(snapshot.InventoryError==null?"inventory-completed":"inventory-failed");}
     async Task OpenTests(){if(localBusy)return;testResumeUntil=default;testing=true;foreach(var c in checks)c.SelectedIndex=0;localBusy=true;localStage="Открываем тесты";try{var errors=0;for(int i=0;i<DeviceTests.Urls.Length;i++){try{Open(DeviceTests.Urls[i]);}catch{errors++;}localPercent=(i+1)*25;RefreshActivity();await Task.Yield();}detail.Text=errors==0?"Отметьте результаты четырёх тестов":"Не все страницы открылись. Повторите вручную.";journal.Add(errors==0?"device-tests-opened":"device-tests-error",active?.Id);}finally{localBusy=false;localStage=null;localPercent=null;RefreshActivity();}}
     async Task FinishTests(){if(!testing||checks.Any(x=>x.SelectedIndex==0))throw new InvalidOperationException("Отметьте все четыре результата.");var result=string.Join("; ",DeviceTests.Names.Select((n,i)=>n+": "+checks[i].SelectedItem));detail.Text=result;WriteLog(result);journal.Add(checks.Any(x=>x.SelectedIndex==2)?"device-tests-defect":"device-tests-passed",active?.Id);testing=false;testResumeUntil=default;if(active?.Kind=="device-test"){pending=new("completed",result);await Tick();}RefreshActivity();}
-    void RefreshActivity(){var job=serviceJob;guest.MaintenanceActivity(!exiting&&(localBusy||testing||work!=null||active!=null||job!=null||pending!=null));var value=localPercent??(testing?checks.Count(x=>x.SelectedIndex>0)*25:(int?)null);if(value==null&&job!=null){var match=System.Text.RegularExpressions.Regex.Match(job.Progress??"",@"(\d{1,3})\s*%");if(match.Success&&int.TryParse(match.Groups[1].Value,out var n))value=Math.Clamp(n,0,99);}stage.Text=localStage??(testing?"Проверка устройств":pending!=null?"Отправка результата":work!=null?"Обслуживание":job?.Progress??(job!=null?job.Kind:"Готов к работе"));progress.IsVisible=IsVisible&&(localBusy||testing||work!=null||job!=null||pending!=null);progress.IsIndeterminate=value==null&&progress.IsVisible;progress.Value=value??0;decline.IsEnabled=active?.Kind=="device-test";submit.IsEnabled=testing;}
+    void RefreshActivity(){var job=serviceJob;guest.MaintenanceActivity(!exiting&&(localBusy||testing||work!=null||active!=null||job!=null||pending!=null));var value=localPercent??(testing?checks.Count(x=>x.SelectedIndex>0)*25:(int?)null);if(value==null&&job!=null){var match=System.Text.RegularExpressions.Regex.Match(job.Progress??"",@"(\d{1,3})\s*%");if(match.Success&&int.TryParse(match.Groups[1].Value,out var n))value=Math.Clamp(n,0,99);}stage.Text=localStage??(testing?"Проверка устройств":pending!=null?"Отправка результата":work!=null?"Обслуживание":job?.Progress??(job!=null?job.Kind:"Готов к работе"));progress.IsVisible=IsVisible&&(localBusy||testing||work!=null||job!=null||pending!=null);progress.IsIndeterminate=value==null&&progress.IsVisible;progress.Value=value??0;decline.IsEnabled=active?.Kind=="device-test";submit.IsEnabled=testing;RefreshOverview();}
     // Bulk model data is not JSON IPC: only this fixed endpoint uses the registered station HTTPS origin.
 
     async Task<JobResult> RemoteOpenRgb(Job job,int epoch){
@@ -45,13 +45,21 @@ internal sealed partial class LocalWindow {
     }
 
     async Task DesktopWork(){
+        if(exiting)return;
         if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;return;}
-        if(active!=null||serviceJob!=null||localBusy||guest.ActionRunning||!DesktopShell.Idle())return;
-        using var response=await Send(HttpMethod.Get,"desktop/work");if((int)response.StatusCode==204||!response.IsSuccessStatusCode)return;
-        var job=await response.Content.ReadFromJsonAsync<DesktopTask>();if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow)return;
-        if(!DesktopShell.Idle())return;
+        if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle()){desktopJobPending=false;return;}
+        using var response=await Send(HttpMethod.Get,"desktop/work");
+        if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
+        var job=await response.Content.ReadFromJsonAsync<DesktopTask>(cancellationToken:lifetime.Token);
+        if(exiting)return;
+        if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow){desktopJobPending=false;return;}
+        desktopJobPending=true;
+        // Preempt only on a real delivered job. The server repeats delivered jobs until result or expiry.
+        if(guest.ActionRunning){guest.PauseGuestActions();return;}
+        if(!DesktopShell.Idle()){desktopJobPending=false;return;}
         if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
         try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture()),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
+        desktopJobPending=false;
         journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
     }
     bool TryPauseForUpdate(){

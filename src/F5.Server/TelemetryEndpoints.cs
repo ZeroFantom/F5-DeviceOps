@@ -9,6 +9,30 @@ internal static class TelemetryEndpoints
         NetworkTrafficStore traffic,RouterTrafficLimits trafficLimits,EventStore events)
     {
         admin.MapGet("/analytics",(string? id,int? days)=>{var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();return Results.Ok(analytics.Read(id==null?all:all.Where(a=>a.Id==id).ToArray(),days??7,DateTimeOffset.UtcNow));});
+        admin.MapGet("/analytics/hourly",(string name,bool game,string? id,int? hours)=>{
+            if(!UsageCatalog.ValidName(name)||hours is <1 or >168)return Results.BadRequest();
+            var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
+            return Results.Ok(analytics.ReadHourly(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game,hours??24,DateTimeOffset.UtcNow));
+        });
+        admin.MapGet("/analytics/sessions",(string name,bool game,string? id,int? days,int? page)=>{
+            if(!UsageCatalog.ValidName(name)||days is <1 or >90||page is <0 or >99)return Results.BadRequest();
+            var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
+            return Results.Ok(analytics.ReadSessions(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game,days??7,page??0,DateTimeOffset.UtcNow));
+        });
+        admin.MapGet("/analytics/frames",(string name,string? id,int? hours)=>{
+            if(!UsageCatalog.ValidName(name)||hours is <1 or >168)return Results.BadRequest();
+            var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
+            return Results.Ok(analytics.ReadFrames(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,hours??24,DateTimeOffset.UtcNow));
+        });
+        admin.MapGet("/analytics/performance",(string name,int? hours)=>{
+            if(!UsageCatalog.ValidName(name)||hours is <1 or >168)return Results.BadRequest();
+            return Results.Ok(analytics.ComparePerformance(store.Views(),name,hours??24,DateTimeOffset.UtcNow));
+        });
+        admin.MapGet("/analytics/heatmap",(string? name,bool? game,string? id,int? days,int? offset)=>{
+            if(name!=null&&!UsageCatalog.ValidName(name)||days is <1 or >30||offset is < -720 or >840||offset.HasValue&&offset.Value%60!=0)return Results.BadRequest();
+            var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
+            return Results.Ok(analytics.ReadHeatmap(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game??true,days??7,offset??0,DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/network-traffic",()=>Results.Ok(store.Views().Select(a=>traffic.Read(a,false))));
         admin.MapGet("/network-traffic/{id}",(string id)=>store.Views().FirstOrDefault(a=>a.Id==id) is {} a?Results.Ok(traffic.Read(a,true)):Results.NotFound());
         admin.MapGet("/network-traffic/{id}/limit",async Task<IResult>(string id,HttpContext ctx)=>store.Views().Any(a=>a.Id==id)?Results.Ok(await trafficLimits.Read(id,ctx.RequestAborted)):Results.NotFound());
@@ -16,13 +40,37 @@ internal static class TelemetryEndpoints
     }
 
     /// <summary>Регистрирует чтение оборудования и ПО, а также сохранение подтверждённых эталонов.</summary>
+    sealed record PreparationRecheckRequest(bool Confirm);
     internal static void MapInventory(RouteGroupBuilder admin,Store store,SoftwareStore software,
         VendorCatalog vendorCatalog,HardwareStore hardware)
     {
         admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
         admin.MapGet("/software/baselines", ()=>software.Baselines());
         admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
+        admin.MapGet("/hardware/configuration",(string? status,string? query,int? page,int? size)=>{
+            if(!ConfigurationProfiles.FilterValid(status,query)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();
+            return Results.Ok(hardware.ReadConfigurationProfiles(store.Views(),status,query,page??0,size??25,DateTimeOffset.UtcNow));
+        });
+        admin.MapGet("/hardware/catalog",(string? category,string? query,string? manufacturer,bool? freshOnly,int? page,int? size)=>{
+            if(!FleetInventory.FilterValid(category,query,manufacturer)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();
+            return Results.Ok(hardware.ReadCatalog(store.Views(),category,query,manufacturer,freshOnly??false,page??0,size??25,DateTimeOffset.UtcNow));
+        });
+        admin.MapGet("/incidents",(string? id,int? days,int? limit,int? offset,int? eventId,string? origin)=>{
+            if(eventId!=null&&eventId is not (41 or 1074 or 6008 or 1001)||origin!=null&&origin is not ("unknown" or "telegram" or "admin-api" or "local-service")||offset<0)return Results.BadRequest();
+            var stations=store.Views();
+            if(id!=null&&!stations.Any(a=>a.Id==id))return Results.NotFound();
+            return Results.Ok(hardware.ReadFleetRestarts(id==null?stations:stations.Where(a=>a.Id==id).ToArray(),days??7,limit??50,offset??0,eventId,origin,DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
+        admin.MapPost("/agents/{id}/hardware/preparation-recheck",(string id,PreparationRecheckRequest req,HttpContext ctx)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            if(!req.Confirm)return Results.BadRequest(new{error="Подтвердите проверку выбранного ПК."});
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
+            var latest=hardware.ReadRecommendationInput(a,DateTimeOffset.UtcNow).Latest;
+            if(!a.ServiceOnline||latest?.Sample.PreparationSupported!=true||DateTimeOffset.UtcNow-latest.At>TimeSpan.FromMinutes(3))
+                return Results.Conflict(new{error="Нужна новая совместимая служба и свежая телеметрия."});
+            return Results.Ok(store.Batch(new BatchJob([id],MaintenanceJobs.PreparationRecheck),"admin-api"));
+        });
         admin.MapPost("/agents/{id}/hardware/component-baseline", (string id,ComponentCaptureRequest req)=>{
             if(!req.Confirm)return Results.BadRequest(new {error="Требуется подтверждение сохранения эталона"});
             if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();

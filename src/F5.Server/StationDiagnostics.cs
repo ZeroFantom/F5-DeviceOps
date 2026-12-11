@@ -10,6 +10,16 @@ internal sealed class StationDiagnostics(Database database)
 
     private static readonly Dictionary<string, Rule> Rules = new(StringComparer.Ordinal)
     {
+        ["heartbeat-registration-rejected"] = new("error", "Сервер отклонил запрос heartbeat (401/403). Проверьте регистрацию, роль и локальный IPC; не сбрасывайте токены автоматически."),
+        ["heartbeat-station-not-found"] = new("warning", "Маршрут heartbeat вернул 404. Проверьте наличие станции и совместимость версий."),
+        ["heartbeat-server-unavailable"] = new("warning", "Heartbeat получил HTTP 5xx. Проверьте центральный журнал, сервер и обратный прокси."),
+        ["heartbeat-timeout"] = new("warning", "Истекло ожидание heartbeat. Проверьте сеть и локальную службу; результат ранее отправленной операции может быть неизвестен."),
+        ["heartbeat-ipc-access-denied"] = new("error", "Windows отказала в доступе к локальному IPC. Проверьте ACL и установку Service; не повышайте права Agent."),
+        ["heartbeat-invalid-response"] = new("warning", "Ответ heartbeat повреждён или несовместим. Проверьте версии компонентов."),
+        ["heartbeat-ipc-failed"] = new("warning", "Локальный канал Agent/Service прерван. Проверьте службу и её связь с сервером."),
+        ["heartbeat-transport-failed"] = new("warning", "HTTP-транспорт не получил ответ. Проверьте DNS, маршрутизацию, HTTPS и сертификат."),
+        ["heartbeat-request-failed"] = new("warning", "Запрос heartbeat не завершился. Проверьте журнал компонента."),
+        ["server-address-recovered"] = new("warning", "Историческое событие: адрес ранее доверенного сервера восстановлен. Проверьте актуальные heartbeat обеих ролей."),
         ["disconnected"] = new("warning", "Проверьте сеть, HTTPS и доступность сервера. Не повторяйте незавершённое задание."),
         ["job-failed"] = new("error", "Откройте результат задания; проверьте состояние операции перед повтором."),
         ["job-declined"] = new("warning", "Проверьте ограничения задания и подтверждение администратора."),
@@ -127,6 +137,10 @@ internal sealed class StationDiagnostics(Database database)
                 !view.Read(pc,null,"warning",200).Select(x=>x.Code).ToHashSet().SetEquals(new[]{"ipc-timeout","realtime-unavailable"}) ||
                 view.Read(null,"updater",null,1).Single().StationId != other)
                 throw new InvalidOperationException("Station diagnostic projection failed.");
+            if(!new EventStore(db).Append(pc,"service",new([new(Guid.NewGuid().ToString("N"),now,"heartbeat-registration-rejected"),new(Guid.NewGuid().ToString("N"),now,"server-address-recovered")]))||
+                !view.Read(pc,"service","error",200).Any(x=>x.Code=="heartbeat-registration-rejected")||
+                !view.Read(pc,"service","warning",200).Any(x=>x.Code=="server-address-recovered"))
+                throw new InvalidOperationException("Connection diagnostic projection failed.");
             try { view.Read(null,"server",null,1); throw new InvalidOperationException("Invalid filter accepted."); }
             catch (InvalidDataException) { }
             using(var c = db.Open()) Database.Execute(c,null,"DELETE FROM agents WHERE id=$id",("$id",other));

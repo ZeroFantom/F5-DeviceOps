@@ -47,21 +47,41 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'active':False,'saved':False}
             fixtures = {
                 'admin/agents':[station],
+                'admin/station-compatibility':[{'id':pcid,'name':station['name'],'serviceOnline':True,'protection':'unknown','guestSession':'unknown','observation':None}],
+                'admin/station-compatibility/'+pcid+'/policy':{'policy':{'revision':0,'mode':'unknown'},'maintenance':None,'sessionState':'unknown'},
+                'admin/guest-accounts/stations/'+pcid+'/session':{'profile':None,'clubSession':'unknown'},
+                'admin/club-map':{'revision':1,'seats':[{'stationId':pcid,'x':1,'y':1}],'zones':[{'name':'Основной зал','x':0,'y':0,'width':6,'height':4}]},
+                'admin/club-map/live':{'evaluatedAt':now,'stations':[{'id':pcid,'name':'LAB-01','agentOnline':True,'serviceOnline':True,'healthScore':85,'healthCoverage':67,'equipment':'match','measuredAt':now,'cpuTemperature':70,'gpuTemperature':65,'cpuLoad':40,'gpuLoad':60,'fps':None,'game':None,'fpsAt':None}]},
                 'admin/station-groups':{'revision':0,'groups':[]},
                 'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
+                'admin/diagnostics/maintenance':{'evaluatedAt':now,'stations':1,'urgent':1,'attention':0,'insufficient':0,'noSignals':0,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'urgent','agentOnline':True,'serviceOnline':True,'measuredAt':now,'score':39,'coverage':67,'errors':1,'warnings':0,'infos':0,'issues':[{'code':'health-disk','category':'hardware','severity':'error','evidence':'Fixture disk failure','action':'Check disk','observedAt':now}]}]},
+                'admin/hardware/configuration':{'evaluatedAt':now,'stations':1,'different':0,'matches':0,'insufficient':1,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'insufficient','measuredAt':now,'cohortPeers':0,'fields':[{'key':'power','label':'План электропитания','state':'no-consensus','current':'Balanced','reference':None,'knownPeers':0,'support':0,'eligiblePeers':0}]}]},
+                'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/guest-support/'+pcid:{'enabled':False,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
+                'admin/guest-support/'+pcid+'/ai-profile':{'state':{'profile':{'key':'standard','model':'fixture','context':4096,'input':2048,'output':512},'automatic':True,'autoDownload':False},'recommendation':{'profile':None,'reason':'Нет свежих данных','samples':0},'runtime':None,'history':[]},
+                'admin/agents/'+pcid+'/ssh-candidate':{'state':'not-observed','ip':None,'machine':None,'fingerprint':None,'at':None,'probeState':None,'lastProbe':None,'autoPending':False,'probeOrigin':None},
+                'admin/agents/'+pcid+'/power-control':{'wolConfigured':False,'wolReady':False,'atxConfigured':False,'atxState':'not-configured','windowsOnline':True,'history':[]},
+                'admin/agents/'+pcid+'/audio-status':{'enabled':True,'state':'observed','at':now,'output':{'muted':True,'volume':40},'microphone':{'muted':False,'volume':70}},
+                'admin/agents/'+pcid+'/peripheral-presence':{'at':now,'state':'observed','devices':[{'instance':'a'*64,'kind':'mouse','name':'PnP fixture mouse','errorCode':0}],'changes':[]},
+                'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}],'wear':[{'control':'left','count':12000000,'source':'Fixture counter','at':now,'generation':0}],'maintenance':[{'at':now,'action':'reading','control':'left','previousCount':None,'count':12000000,'source':'Fixture counter','note':None,'generation':0}]}],
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
                 'admin/website-rules':{'revision':0,'categories':[]},
-                'admin/website-rules/status':[],
+                'admin/website-rules/status':[{'id':pcid,'name':'LAB-01','state':'conflict','revision':0,'reportedRevision':0,'serviceOnline':True,'reason':'external-policy','browser':'chrome','checkedAt':now,'receivedAt':now,'categoryCount':1,'domainCount':1,'domains':['example.org']}],
                 'admin/network-traffic':[traffic],
                 'admin/network-traffic/'+pcid:traffic,
                 'admin/network-traffic/'+pcid+'/limit':{'available':False,'state':'unavailable','mbps':None,'target':None,'detail':'Fixture'},
                 'admin/analytics':{'days':7,'from':now,'to':now,'stations':1,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},
+                'admin/analytics/heatmap':{'from':now,'to':now,'stations':1,'utcOffsetMinutes':0,'cells':[{'weekday':3,'hour':15,'runningSeconds':3600,'activeSeconds':1800,'observedStarts':2,'observedHours':1}]},
+                'admin/diagnostics/stations':[{'id':'diag-station','stationId':pcid,'component':'service','at':now,'receivedAt':now,'severity':'error','code':'heartbeat-registration-rejected','jobId':None,'recommendation':'Проверьте регистрацию.'}],
+                'admin/diagnostics/errors':{'entries':[{'id':'diag-server','at':now,'severity':'warning','code':'NAS_NETWORK_FAILED','component':'server','context':'storage-network','errorId':None,'status':None,'recommendation':'Проверьте NAS.'}],'droppedSinceStart':0,'retentionDays':7,'maxEntries':5000},
+                'admin/diagnostics/workers':[{'name':'telegram-health','state':'running','changedAt':now,'failureCount':0,'lastFailureAt':None,'lastCode':None,'recommendation':None}],
                 'admin/bootstrap':{'ready':False,'automaticReady':False,'origin':None,'defaults':None,'suggestions':{'agentUser':'USER'},'sshSetup':{'client':'missing','identity':'missing','hostTrust':'missing','reason':'openssh-client-missing'},'pending':[]},
                 'admin/deployment/remote':{'ready':False,'version':'1.1.0','sshReady':False,'sshTrusted':[]},
                 'admin/storage/defaults':{'root':nasroot,'user':'fixture','serverPasswordAvailable':True},
                 'admin/storage/discovery':{'address':'192.168.9.252','candidates':[]},
-                'admin/storage/files':{'path':'','entries':[],'truncated':False},
+                'admin/storage/trash':{'entries':[{'id':'c'*32,'path':'deleted.txt','directory':False,'bytes':12,'deletedAt':now}],'truncated':False,'skipped':0},
+                'admin/storage/files':{'path':'','entries':[{'name':'example.txt','directory':False,'bytes':12,'modified':now}],'truncated':False},
                 'admin/assets':{'packages':0,'bytes':0,'quota':1073741824,'ttlHours':24,'scenarios':0,'nasWrites':0,'nasRestores':0,'nasFailures':0},
                 'admin/scenarios':[],
                 'admin/guest-scenarios':catalog,
@@ -73,6 +93,12 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/releases':{'versions':[],'targets':[]},
                 'admin/operations':[{'id':'op','kind':'fixture','status':'completed','stage':'Готово','updated':now,'percent':100}],
                 'admin/guest-tickets':[],
+                'admin/guest-accounts':[{'id':'1'*32,'nick':'TestGuest','created':now,'lastLogin':now,'session':{'id':'2'*32,'stationId':pcid,'station':'LAB-01','started':now,'expires':now,'stationOnline':True}},{'id':'3'*32,'nick':'OfflineGuest','session':None}],
+                'admin/game-rooms/presets':[],
+                'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
+                'admin/peripheral-incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'pnp-repeated-error','device':'Fixture mouse','errorCode':10,'jobId':None}},{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'operator-issue','device':None,'errorCode':None,'jobId':'c'*32,'findings':[{'key':'audio-right','state':'attention'}]}}],'total':2,'limit':50,'offset':0,'from':now},
+                'admin/incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':1,'at':now,'provider':'User32','eventId':1074,'process':'shutdown.exe','jobId':'b'*32},'origin':'telegram','actor':'fixture','jobState':'completed','sessionObservation':{'provider':'smartshell','externalStationId':'42','externalSessionId':'12','firstSeen':now,'lastSeen':now,'relation':'prior'}}},{'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':2,'at':now,'provider':'Microsoft-Windows-Kernel-Power','eventId':41,'bugCheckCode':278}}}],'total':2,'limit':50,'offset':0,'from':now},
+                'admin/integrations/smartshell':{'state':'read-ok','at':now,'stations':[{'externalId':'42','displayName':'VIP-01'}],'sessionMonitor':{'mappingState':'configured','state':'read-ok','at':now,'stations':[{'stationId':pcid,'externalStationId':'42','externalSessionId':'12','state':'occupied'}]}},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
                 'admin/telegram':[],
                 'admin/accounts':[],
@@ -97,15 +123,58 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path == 'admin/guest-accounts/end-session' and method == 'POST':
+                    assert route.request.post_data_json=={'profileId':'1'*32,'sessionId':'2'*32,'confirmed':True}
+                    fixtures['admin/guest-accounts'][0]['session']=None
+                    return route.fulfill(status=204)
+                if path == 'admin/game-rooms/presets' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload['name']=='LAN preset' and payload['game']=='cs2' and 'hostId' not in payload,payload
+                    preset={**payload,'id':'f'*32,'updated':now}
+                    fixtures['admin/game-rooms/presets']=[preset]
+                    return route.fulfill(json=preset)
+                if path == 'admin/game-rooms/match-action' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'hostId':pcid,'instance':'e'*32,'action':'restart','map':None,'value':None,'password':'fixture','confirmed':True},payload
+                    return route.fulfill(json={'state':'sent','action':'restart','detail':'Тестовый ответ'})
+                if path == 'admin/game-rooms/prepare' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload['hostId']==pcid and payload['targetIds']==['b'*32] and payload['game']=='cs2' and payload['autoStart'] is True,payload
+                    assert payload['preset']['cs2']['mode']=='competitive'
+                    assert payload['teams']==[{'stationId':pcid,'team':'a'},{'stationId':'b'*32,'team':'b'}],payload
+                    plan={**payload,'id':'d'*32,'expires':now}
+                    fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
+                    return route.fulfill(json=plan)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
                     assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
+                if path == 'admin/guest-support/config' and method == 'POST':
+                    assert route.request.post_data_json == {'agentIds':[pcid],'enabled':True,'confirmed':True}
+                    fixtures['admin/guest-support/'+pcid]['enabled']=True
+                    return route.fulfill(status=204)
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
                     assert route.request.post_data_json == {'confirm':True}
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
+                if path == 'admin/telegram/bot-fixture/diagnose' and method == 'POST':
+                    return route.fulfill(json={'at':now,'steps':[{'key':'getMe','state':'ok','detail':'Токен действителен'},{'key':'webhook','state':'error','detail':'Активен webhook'}]})
+                if path == 'admin/storage/preview' and method == 'GET':
+                    return route.fulfill(json={'kind':'text','content':'<script>plain text</script>','bytes':27})
+                if path == 'admin/storage/trash-action' and method == 'POST':
+                    assert route.request.post_data_json=={'id':'c'*32,'action':'restore','confirmed':True}
+                    fixtures['admin/storage/trash']['entries']=[]
+                    return route.fulfill(status=204)
+                if path == 'admin/storage/file-action' and method == 'POST':
+                    payload=route.request.post_data_json
+                    if payload['action']=='rename':
+                        assert payload=={'path':'example.txt','action':'rename','destination':'renamed.txt','expectedModified':now,'directory':False,'confirmed':True},payload
+                        fixtures['admin/storage/files']['entries'][0]['name']='renamed.txt'
+                    else:
+                        assert payload=={'path':'renamed.txt','action':'delete','destination':None,'expectedModified':now,'directory':False,'confirmed':True},payload
+                        fixtures['admin/storage/files']['entries']=[]
+                    return route.fulfill(status=204)
                 if path == 'admin/storage/default' and method == 'POST':
                     state['saved'] = True
                     return route.fulfill(status=204)
@@ -140,14 +209,24 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
-            assert page.locator('nav a').count() == 17
+            assert page.locator('nav a').evaluate_all("nodes=>nodes.map(n=>n.getAttribute('href'))") == [
+                '#stations','#hardware','#incidents','#clubmap','#network','#webrules','#traffic','#analytics','#deployment','#storage',
+                '#assets','#studio','#releases','#operations','#gamerooms','#guests','#tickets','#integrations','#events','#telegram','#staff','#api'
+            ], 'Sidebar routes differ from the expected navigation contract'
+            page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            page.get_by_role('heading',name='Аппаратное управление питанием').wait_for()
+            page.get_by_text('WoL: Не настроен · ATX: Не настроен · Windows: На связи',exact=True).wait_for()
+            assert page.get_by_role('button',name='ATX · аппаратный Reset',exact=True).is_disabled()
+            page.get_by_role('button',name='Закрыть',exact=True).click()
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('missing')
             page.get_by_text('Нет компьютеров по текущему фильтру.').wait_for()
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('')
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
-            page.get_by_role('checkbox',name=re.compile('LAB-01')).check()
+            page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
+            assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
+            assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1
@@ -158,23 +237,124 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
+            page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            page.get_by_role('heading',name='История измерений').wait_for()
+            page.get_by_role('heading',name='Температуры · °C').wait_for()
+            page.get_by_role('button',name='Функции и AI',exact=True).click()
+            ai_switch=page.get_by_role('switch',name='AI-чат и виджет',exact=True)
+            ai_switch.wait_for()
+            assert ai_switch.get_attribute('aria-checked')=='false'
+            ai_switch.click()
+            page.get_by_role('switch',name='AI-чат и виджет',checked=True).wait_for()
+            page.get_by_role('button',name='История команд',exact=True).click()
+            page.get_by_text('История команд пока пуста.').wait_for()
+            page.get_by_role('button',name='Закрыть',exact=True).click()
+            fixtures['admin/agents']=[station]+[{**station,'id':f'{n:032x}','name':f'LAB-{n:02d}','online':False,'serviceOnline':True} for n in range(2,14)]
+            page.get_by_role('button',name='Обновить',exact=True).first.click()
+            pager=page.get_by_role('group',name='Страницы парка ПК')
+            pager.get_by_text('1–12 из 13',exact=True).wait_for()
+            page.get_by_role('button',name=re.compile('^Только Service')).click()
+            page.get_by_text('Показано 12 из 13',exact=False).wait_for()
+            assert page.locator('.fleet-tile[data-connection="service"]').count()==12
+            page.get_by_role('button',name=re.compile('^Все станции')).click()
+            pager.get_by_text('1–12 из 13',exact=True).wait_for()
+            pager.get_by_role('button',name='Следующая страница').click()
+            page.get_by_role('button',name=re.compile('^LAB-13')).wait_for()
+            fixtures['admin/agents']=[station]
             page.screenshot(path=str(root/'react-preview.png'),full_page=True)
             page.get_by_role('link',name='Центр операций').click()
             page.get_by_text('Завершено',exact=True).last.wait_for()
             page.get_by_role('link',name='Журнал событий').click()
             page.get_by_text('Fixture event',exact=True).wait_for()
+            page.get_by_role('heading',name='Централизованная диагностика').wait_for()
+            page.get_by_text('error / heartbeat-registration-rejected',exact=True).wait_for()
+            page.get_by_text('server / NAS_NETWORK_FAILED',exact=True).wait_for()
+            page.get_by_text('telegram-health',exact=True).wait_for()
             page.get_by_role('link',name='Хранилище').click()
             page.get_by_text('Найден локальный IP: 192.168.9.252. TCP 445 доступен.').wait_for()
             page.get_by_role('button',name='Использовать серверный пароль').click()
             page.get_by_role('heading',name='Файлы NAS').wait_for()
+            page.get_by_role('button',name='Переименовать example.txt',exact=True).click()
+            page.get_by_label('Новое имя',exact=True).fill('renamed.txt')
+            page.get_by_role('button',name='Переименовать',exact=True).click()
+            page.get_by_role('button',name='Удалить renamed.txt',exact=True).wait_for()
+            page.get_by_role('button',name='Корзина',exact=True).click()
+            page.get_by_role('button',name='Восстановить deleted.txt',exact=True).click()
+            page.get_by_text('Корзина пуста.',exact=True).wait_for()
+            page.get_by_role('button',name='Предпросмотр renamed.txt',exact=True).click()
+            page.get_by_text('<script>plain text</script>',exact=True).wait_for()
+            assert page.locator('.nas-preview script').count()==0
+            page.get_by_role('button',name='Закрыть предпросмотр').click()
+            page.get_by_role('checkbox',name='Выбрать renamed.txt',exact=True).check()
+            page.get_by_role('button',name='В корзину · 1',exact=True).click()
+            page.get_by_role('button',name='Выполнить для выбранных',exact=True).click()
+            page.get_by_text('Обработано: 1 из 1.',exact=False).wait_for()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
+            page.get_by_role('link',name='Инциденты',exact=True).click()
+            page.get_by_text('shutdown.exe',exact=False).wait_for()
+            page.get_by_text('BugCheck: 0x00000116',exact=True).wait_for()
+            page.get_by_text('Код PnP: 10',exact=True).wait_for()
+            page.get_by_text('Правый аудиоканал · Требуется проверка',exact=True).wait_for()
+            page.get_by_text('SmartShell · 12',exact=True).wait_for()
+            page.get_by_text('fixture',exact=True).wait_for()
+            page.get_by_role('link',name='Интеграции',exact=True).click()
+            page.get_by_role('button',name='Проверить подключение').click()
+            page.get_by_text('VIP-01',exact=True).first.wait_for()
+            page.get_by_text('Активная сессия · 12',exact=True).wait_for()
+            page.get_by_role('link',name='Мониторинг',exact=True).click()
+            page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
+            page.get_by_role('button',name='Открыть паспорт',exact=True).click()
+            page.get_by_text('ЛКМ · поколение 1',exact=True).wait_for()
+            page.get_by_text('60.0% от указанного номинала',exact=False).wait_for()
+            page.get_by_text('История обслуживания (1)',exact=True).wait_for()
+            page.get_by_text('Мышь · PnP fixture mouse',exact=True).wait_for()
+            page.get_by_text('Mute включён · 40%',exact=True).wait_for()
             # Visit all authenticated routes without requiring real hardware.
-            for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Правила сайтов',exact=True).click()
+            page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()
+            matcher=page.get_by_role('combobox',name='Компьютер',exact=True)
+            matcher.select_option(value=pcid)
+            assert matcher.input_value()==pcid
+            page.get_by_label('Домен или URL',exact=True).fill('https://www.example.org/page')
+            page.get_by_text('Совпадение: example.org. Применение ещё не подтверждено.',exact=True).wait_for()
+            page.get_by_label('Домен или URL',exact=True).fill('notexample.org')
+            page.get_by_text('Нет совпадения с назначенными правилами F5.',exact=True).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Игровые комнаты',exact=True).click()
+            page.get_by_role('combobox',name='Хост комнаты',exact=True).select_option(value=pcid)
+            page.get_by_role('checkbox',name='Запустить CS2 автоматически на свободном рабочем столе',exact=True).check()
+            page.get_by_role('checkbox',name=re.compile('LAB-02')).check()
+            page.get_by_label('Название пресета',exact=True).fill('LAN preset')
+            page.get_by_role('button',name='Сохранить текущие настройки',exact=True).click()
+            page.get_by_text('LAN preset',exact=True).wait_for()
+            page.get_by_role('checkbox',name='Назначить команды',exact=True).check()
+            page.get_by_role('button',name='Разделить поровну',exact=True).click()
+            assert page.get_by_role('combobox',name='Команда LAB-01',exact=True).input_value()=='a'
+            assert page.get_by_role('combobox',name='Команда LAB-02',exact=True).input_value()=='b'
+            page.get_by_role('button',name='Отправить задание хосту',exact=True).click()
+            page.get_by_text('Ожидает свободный рабочий стол',exact=True).wait_for()
+            fixtures['admin/game-rooms/control']['rooms']=[{'hostId':pcid,'hostName':'LAB-01','game':'cs2','name':'Матч F5','expires':now,'members':[]}]
+            fixtures['admin/game-rooms/control']['matchControls']=[{'hostId':pcid,'instance':'e'*32,'busy':False}]
+            page.get_by_role('button',name='Обновить',exact=True).click()
+            page.get_by_text('Управление матчем CS2',exact=True).click()
+            page.get_by_role('combobox',name='Действие матча',exact=True).select_option('restart')
+            page.get_by_label('Пароль RCON',exact=True).fill('fixture')
+            page.get_by_role('button',name='Выполнить в матче',exact=True).click()
+            page.get_by_text('Ответ RCON получен: Тестовый ответ',exact=True).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Профили гостей',exact=True).click()
+            page.get_by_label('Поиск гостя',exact=True).fill('TestGuest')
+            page.get_by_role('button',name='Завершить сеанс TestGuest',exact=True).click()
+            page.get_by_text('Без активного сеанса',exact=True).wait_for()
+            for link in ['Мониторинг','Карта клуба','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
                 page.wait_for_timeout(350)
                 assert not errors, errors
+            fixtures['admin/telegram']=[{'id':'bot-fixture','club':'Fixture','username':'fixture_bot','employees':[],'connection':{'at':now,'state':'online'},'delivery':{'at':now,'state':'error','detail':'Ошибка отправки ответа'}}]
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Telegram',exact=True).click()
+            page.get_by_role('button',name='Проверить API',exact=True).click()
+            page.get_by_text('Активен webhook',exact=True).wait_for()
+            page.get_by_text('Ошибка отправки ответа',exact=True).wait_for()
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Развёртывание',exact=True).click()
             page.get_by_role('button',name=re.compile('Первое подключение')).click()
             page.get_by_role('heading',name='Первое подключение через Updater').wait_for()
@@ -206,14 +386,44 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Граф',exact=True).click()
             page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
             assert entry.input_value()==values[1]
+            page.get_by_text('Замечаний:',exact=False).wait_for()
+            page.get_by_role('button',name=re.compile('^Быстрый сценарий')).click()
+            page.get_by_text('Основные связи заполнены',exact=True).wait_for()
+            assert page.locator('.studio-graph-node').count()==3
+            page.get_by_role('button',name='Соединить: Успех',exact=True).click()
+            page.get_by_role('button',name='Завершение 3',exact=True).click()
+            page.get_by_text('Замечаний:',exact=False).wait_for()
+            page.get_by_role('button',name='Соединить: Успех',exact=True).click()
+            page.get_by_role('button',name='Завершение 2',exact=True).click()
+            page.get_by_text('Основные связи заполнены',exact=True).wait_for()
             page.screenshot(path=str(root/'react-studio.png'),full_page=True)
 
             page.set_viewport_size({'width':390,'height':844})
-            page.get_by_role('button',name='Разделы').click()
+            menu=page.get_by_role('button',name='Разделы')
+            menu.click()
+            assert menu.get_attribute('aria-expanded')=='true'
+            page.get_by_role('link',name='Рабочие станции',exact=True).focus()
+            page.keyboard.press('Escape')
+            assert menu.get_attribute('aria-expanded')=='false'
+            assert menu.evaluate('el=>document.activeElement===el')
+            assert page.locator('#react-nav').is_hidden()
+            menu.click()
             page.get_by_role('link',name='Рабочие станции',exact=True).click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
-            assert page.locator('nav').is_hidden()
+            assert page.locator('#react-nav').is_hidden()
+            assert page.locator('#main-content').evaluate('el=>document.activeElement===el')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+            page.emulate_media(reduced_motion='reduce')
+            menu.hover()
+            assert menu.evaluate("el=>getComputedStyle(el).translate==='none' && getComputedStyle(el).transitionDuration==='0s'")
+            assert page.locator('.page-content').evaluate("el=>getComputedStyle(el).animationName==='none'")
+            page.set_viewport_size({'width':320,'height':700})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+            menu.click()
+            assert page.locator('#react-nav').is_visible()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+            page.keyboard.press('Escape')
+            assert menu.evaluate('el=>document.activeElement===el')
             page.get_by_role('button',name='Выйти').click()
             page.get_by_role('heading',name='Вход в F5 DeviceOps').wait_for()
             assert not state['active']
@@ -223,4 +433,4 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         server.shutdown()
         server.server_close()
-print('PASS: React RC5 hashed assets, CSP, session, SignalR, 17 routes, batch request, NAS discovery, mobile and logout')
+print('PASS: React RC7 hashed assets, CSP, session, SignalR, 19 routes, incident and SmartShell fixtures, batch request, NAS discovery, responsive keyboard navigation, reduced motion and logout')

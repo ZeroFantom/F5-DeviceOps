@@ -30,12 +30,12 @@ internal static class FirstRun {
         }catch{return null;}
     }
     static bool Secret(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
-    static HttpClient Client(IPAddress address,string? pin){
+    static HttpClient Client(Uri origin,IPAddress address,string? pin){
         var handler=new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,ConnectCallback=async(ctx,cancel)=>{
             var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
             try{await socket.ConnectAsync(address,ctx.DnsEndPoint.Port,cancel);return new NetworkStream(socket,true);}catch{socket.Dispose();throw;}
         }};
-        if(pin!=null)handler.SslOptions.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.Verify(copy,errors,pin);};
+        if(pin!=null)handler.SslOptions.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.VerifyForOrigin(copy,errors,pin,origin);};
         // The F5 pin is scoped to this fixed local server; normal TLS applies otherwise.
         return new HttpClient(handler){Timeout=Timeout.InfiniteTimeSpan};
     }
@@ -57,7 +57,7 @@ internal static class FirstRun {
         using var ct=new CancellationTokenSource(TimeSpan.FromMinutes(20));
         var ips=(await Dns.GetHostAddressesAsync(origin.DnsSafeHost,ct.Token)).Where(a=>a.AddressFamily==AddressFamily.InterNetwork&&SshManagement.OnLink(a.ToString())).Distinct().ToArray();
         if(ips.Length!=1){Console.Error.WriteLine("Локальный адрес сервера не определён однозначно. Проверьте сеть и DNS.");return 4;}
-        using var http=Client(ips[0],bundle.TlsPin);
+        using var http=Client(origin,ips[0],bundle.TlsPin);
         // Retry the same request, never create a second station or replace an existing token.
         var request=new BootstrapAutoRequest(bundle.Ticket,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),Environment.MachineName,ReleaseVersion.Current,user);
         BootstrapAutoGrant? grant=null;
@@ -73,6 +73,9 @@ internal static class FirstRun {
         }
         if(grant==null||BootstrapPairing.Origin(grant.Server)!=origin||grant.Machine!=request.Machine||grant.AgentUser!=user||!Guid.TryParseExact(grant.Id,"N",out _)||!Secret(grant.ServiceToken)||!Secret(grant.AgentToken)||grant.AgentToken==grant.ServiceToken)return 5;
         var releaseKey=grant.ReleasePublicKey==null?null:ReleaseTrust.PublicKey(grant.ReleasePublicKey);
+        var ssh=grant.Ssh==null?null:SshManagement.Validate(grant.Ssh);
+        if(ssh!=null&&string.Equals(ssh.AdminUser,user,StringComparison.OrdinalIgnoreCase)){Console.Error.WriteLine("Администратор SSH должен отличаться от пользователя агента.");return 5;}
+        Console.WriteLine(ssh==null?"Политика SSH не передана: канал не будет автоматически подготовлен. Проверьте конфигурацию клуба.":"Получен публичный ключ SSH клуба. Существующий OpenSSH не перезаписывается.");
         var root=ProtectedStage();
         try{
             var archive=Path.Combine(root,"kit.zip");var extracted=Path.Combine(root,"kit");bool downloaded=false;
@@ -94,12 +97,25 @@ internal static class FirstRun {
             }
             if(!downloaded)return 6;
             Package.Extract(archive,extracted,ReleaseVersion.Current,true);
-            var file=Path.Combine(root,"enrollment.json");
-            File.WriteAllText(file,JsonSerializer.Serialize(new{schema=1,role="service",machine=grant.Machine,server=grant.Server,id=grant.Id,token=grant.ServiceToken,allowInsecureLab=false,agentUser=grant.AgentUser,agentToken=grant.AgentToken,releasePublicKey=releaseKey,tlsPin=bundle.TlsPin},Json));
-            var agent=Path.Combine(extracted,"agent","F5.Agent.exe");var start=new ProcessStartInfo(agent){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(agent)!};start.ArgumentList.Add("--managed-install");start.ArgumentList.Add(file);
+            var installGrant=new ManagedInstallGrant(grant.Machine,grant.Server,grant.Id,grant.ServiceToken,
+                grant.AgentUser,grant.AgentToken,releaseKey,bundle.TlsPin,ssh);
+            if(!ManagedInstallChannel.Valid(installGrant,Environment.MachineName))throw new InvalidDataException("Invalid installation grant");
+            var agent=Path.Combine(extracted,"agent","F5.Agent.exe");
+            var start=new ProcessStartInfo(agent){UseShellExecute=false,RedirectStandardInput=true,WorkingDirectory=Path.GetDirectoryName(agent)!};
+            start.ArgumentList.Add("--managed-install-stdin");
             Console.WriteLine("Регистрация готова. Установка и запуск агента...");
-            using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");await p.WaitForExitAsync();
+            using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");
+            using(var sendTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(30))){
+                try{await ManagedInstallChannel.WriteAsync(p.StandardInput.BaseStream,installGrant,sendTimeout.Token);}
+                finally{p.StandardInput.Close();}
+            }
+            await p.WaitForExitAsync();
             Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":"Установка не подтверждена. Код "+p.ExitCode);
+            var preparation=StationPreparation.Read(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),grant.Id);
+            if(StationPreparation.ManualGuidance(preparation) is {} guidance)Console.WriteLine("После установки: "+guidance);
+            if(preparation?.WindowsWakeAction=="configured-pending")Console.WriteLine("Magic Packet настроен в драйвере без перезапуска адаптера. Проверьте применение в окно обслуживания.");
+            else if(preparation?.WindowsWakeAction=="uncertain")Console.WriteLine("Результат настройки Magic Packet не подтверждён. Автоматический повтор не выполняется.");
+            if(preparation?.SshPolicy=="failed")Console.Error.WriteLine("Подготовка OpenSSH не подтверждена. Проверьте отчёт станции в веб-панели.");
             return p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}
     }

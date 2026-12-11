@@ -12,7 +12,12 @@ internal static class GuestSteamLan {
     internal static string[]? HostArgs(GuestGamePreset preset,int port){
         if(!GuestGamePresets.Valid("cs2",preset)||!GuestLanGames.Valid("cs2",port))return null;
         var c=preset.Cs2!;var mode=GuestGamePresets.Cs2Mode(c);
-        return ["-applaunch","730","-console","-port",port.ToString(System.Globalization.CultureInfo.InvariantCulture),"+game_type",mode[0],"+game_mode",mode[1],"+sv_lan","1","+map",c.Maps[0]];
+        var args=new List<string>{"-applaunch","730","-console","-port",port.ToString(System.Globalization.CultureInfo.InvariantCulture),"+game_type",mode[0],"+game_mode",mode[1],"+sv_lan","1","+map",c.Maps[0]};
+        // Best effort startup commands. Game mode configuration may override values on map load.
+        foreach(var command in GuestGamePresets.Cs2Settings(c)){
+            var parts=command.Split(' ',2);args.Add("+"+parts[0]);if(parts.Length==2)args.Add(parts[1]);
+        }
+        return args.ToArray();
     }
     internal static GuestActionResult Join(GuestLanJoin? join,Func<bool> allowed)=>Launch(JoinArgs(join),allowed);
     internal static GuestActionResult Host(GuestGamePreset preset,int port,Func<bool> allowed)=>Launch(HostArgs(preset,port),allowed);
@@ -38,6 +43,8 @@ internal static class GuestSteamLan {
     internal static void SelfTest(){
         var args=JoinArgs(new("cs2","192.168.1.20",27015));
         if(args==null||!args.SequenceEqual(new[]{"-applaunch","730","+connect","192.168.1.20:27015"})||JoinArgs(new("cs2","192.168.1.20;quit",27015))!=null||JoinArgs(new("minecraft","192.168.1.20",25565))!=null||JoinArgs(new("cs2","8.8.8.8",27015))!=null||HostArgs(GuestGamePresets.Default("minecraft"),27015)!=null||HostArgs(GuestGamePresets.Default("cs2"),27015)==null)throw new InvalidOperationException("Steam LAN launch contract failed");
+        var host=HostArgs(GuestGamePresets.Default("cs2"),27015)!;
+        if(Array.IndexOf(host,"+mp_maxrounds")<=Array.IndexOf(host,"+map")||!host.Contains("+mp_startmoney")||!host.Contains("+bot_quota")||!host.Contains("+mp_free_armor"))throw new InvalidOperationException("CS2 startup settings missing");
         Console.WriteLine("PASS: fixed Steam app 730 launch arguments, private endpoints and validated host preset");
     }
 }

@@ -1,0 +1,71 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace F5.Shared;
+
+/// <summary>Полномочия установки, передаваемые только в унаследованный канал stdin.</summary>
+public sealed record ManagedInstallGrant(string Machine,string Server,string Id,string ServiceToken,
+    string AgentUser,string AgentToken,string? ReleasePublicKey,string? TlsPin,SshProfile? Ssh=null);
+
+public static class ManagedInstallChannel {
+    const int MaxBytes=8192;
+    static bool Token(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
+
+    /// <summary>Проверяет назначение, разные токены ролей и допустимый сетевой адрес.</summary>
+    public static bool Valid(ManagedInstallGrant? grant,string machine)=>grant!=null&&
+        string.Equals(grant.Machine,machine,StringComparison.OrdinalIgnoreCase)&&
+        !string.IsNullOrWhiteSpace(machine)&&BootstrapPairing.Origin(grant.Server)!=null&&
+        Guid.TryParseExact(grant.Id,"N",out _)&&Token(grant.ServiceToken)&&Token(grant.AgentToken)&&
+        !string.Equals(grant.ServiceToken,grant.AgentToken,StringComparison.OrdinalIgnoreCase)&&
+        grant.AgentUser is {Length:>0 and <=20}&&
+        System.Text.RegularExpressions.Regex.IsMatch(grant.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z")&&
+        LocalTls.ValidPin(grant.TlsPin)&&
+        (grant.ReleasePublicKey==null||grant.ReleasePublicKey.Length<=4096)&&ValidSsh(grant.Ssh);
+    static bool ValidSsh(SshProfile? ssh){try{if(ssh!=null)_=SshManagement.Validate(ssh);return true;}catch{return false;}}
+
+    /// <summary>Отправляет один ограниченный по размеру кадр, не создавая регистрационный файл.</summary>
+    public static async Task WriteAsync(Stream output,ManagedInstallGrant grant,CancellationToken ct){
+        if(!Valid(grant,grant.Machine))throw new InvalidDataException("Invalid managed installation grant");
+        var data=JsonSerializer.SerializeToUtf8Bytes(grant);
+        try{
+            if(data.Length>MaxBytes)throw new InvalidDataException("Managed installation grant too large");
+            var header=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(header,data.Length);
+            await output.WriteAsync(header,ct);await output.WriteAsync(data,ct);await output.FlushAsync(ct);
+        }finally{CryptographicOperations.ZeroMemory(data);}
+    }
+
+    /// <summary>Читает ровно один кадр и проверяет его до запуска установки.</summary>
+    public static async Task<ManagedInstallGrant> ReadAsync(Stream input,string machine,CancellationToken ct){
+        var header=new byte[4];await input.ReadExactlyAsync(header,ct);
+        var length=BinaryPrimitives.ReadInt32LittleEndian(header);
+        if(length<=0||length>MaxBytes)throw new InvalidDataException("Invalid managed installation frame");
+        var data=new byte[length];
+        try{
+            await input.ReadExactlyAsync(data,ct);
+            var grant=JsonSerializer.Deserialize<ManagedInstallGrant>(data);
+            if(!Valid(grant,machine))throw new InvalidDataException("Invalid managed installation grant");
+            return grant!;
+        }finally{CryptographicOperations.ZeroMemory(data);}
+    }
+
+    public static async Task SelfTestAsync(){
+        var grant=new ManagedInstallGrant("PC-01","https://f5.test:5275/",Guid.NewGuid().ToString("N"),
+            new string('A',64),"USER",new string('B',64),null,new string('C',64));
+        if(!Valid(grant,"pc-01")||Valid(grant,"PC-02")||Valid(grant with{AgentToken=grant.ServiceToken.ToLowerInvariant()},"PC-01")||
+            Valid(grant with{Server="http://f5.test/"},"PC-01")||Valid(grant with{TlsPin="bad"},"PC-01"))
+            throw new InvalidOperationException("Managed grant validation failed");
+        using var frame=new MemoryStream();await WriteAsync(frame,grant,CancellationToken.None);frame.Position=0;
+        if(await ReadAsync(frame,"PC-01",CancellationToken.None)!=grant)throw new InvalidOperationException("Managed grant roundtrip failed");
+        frame.Position=0;
+        try{await ReadAsync(frame,"PC-02",CancellationToken.None);throw new InvalidOperationException("Wrong machine accepted");}catch(InvalidDataException){}
+        foreach(var length in new[]{0,-1,MaxBytes+1}){
+            var header=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(header,length);
+            using var invalid=new MemoryStream(header);
+            try{await ReadAsync(invalid,"PC-01",CancellationToken.None);throw new InvalidOperationException("Bad grant frame accepted");}catch(InvalidDataException){}
+        }
+        using var truncated=new MemoryStream(frame.ToArray()[..^1]);
+        try{await ReadAsync(truncated,"PC-01",CancellationToken.None);throw new InvalidOperationException("Truncated grant accepted");}catch(EndOfStreamException){}
+        Console.WriteLine("PASS: fileless managed installation, role separation, machine binding and bounded frame");
+    }
+}

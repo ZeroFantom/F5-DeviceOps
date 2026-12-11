@@ -5,13 +5,16 @@ using Microsoft.Extensions.Logging.Abstractions;
 /// Не повторяет операции и не пишет в базу синхронно.</remarks>
 internal sealed class DependencyDiagnostics(ILogger logger, Action<string,string,string> persist, Func<long>? clock=null)
 {
-    internal enum Failure { Analytics, NasVerify, NasStream, GeoLookup, Realtime, DatabaseMaintenance }
+    internal enum Failure { Analytics, NasVerify, NasStream, NasNetwork, NasAccess, NasConflict, GeoLookup, Realtime, DatabaseMaintenance }
     private sealed record Rule(string Code,string Context);
     private static Rule RuleFor(Failure failure)=>failure switch
     {
         Failure.Analytics=>new("ANALYTICS_WRITE_FAILED","usage-analytics"),
         Failure.NasVerify=>new("NAS_VERIFY_FAILED","model-cache-verify"),
         Failure.NasStream=>new("NAS_STREAM_FAILED","model-cache-transfer"),
+        Failure.NasNetwork=>new("NAS_NETWORK_FAILED","storage-network"),
+        Failure.NasAccess=>new("NAS_ACCESS_REJECTED","storage-access"),
+        Failure.NasConflict=>new("NAS_SESSION_CONFLICT","storage-session"),
         Failure.GeoLookup=>new("GEO_LOOKUP_FAILED","network-geolocation"),
         Failure.Realtime=>new("REALTIME_DISPATCH_FAILED","signalr-dispatch"),
         Failure.DatabaseMaintenance=>new("DATABASE_MAINTENANCE_FAILED","database-maintenance"),

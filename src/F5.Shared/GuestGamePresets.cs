@@ -3,7 +3,23 @@ public sealed record Cs2Preset(string Mode,string[] Maps,int Rounds,int Money,in
 public sealed record MinecraftPreset(string World,string Mode,string WorldType,string Difficulty,bool Cheats);
 public sealed record DotaPreset(string Lobby,string Mode,bool FillBots,string BotDifficulty);
 public sealed record GuestGamePreset(Cs2Preset? Cs2=null,MinecraftPreset? Minecraft=null,DotaPreset? Dota=null);
+public sealed record GuestQuickPreset(string Game,string Key,string Title,string Description,GuestGamePreset Preset);
 public static class GuestGamePresets {
+    public static GuestQuickPreset[] Quick(string game)=>game switch{
+        "cs2"=>[
+            new(game,"competitive","Обычный матч","Mirage и Dust II · 24 раунда",Default(game)),
+            new(game,"wingman","Два на два","Wingman · 16 раундов",new(new("wingman",["de_inferno"],16,800,0,0,true,false))),
+            new(game,"casual","С друзьями","Обычный режим · 16 раундов",new(new("casual",["de_dust2","de_mirage"],16,800,2,0,true,true)))],
+        "minecraft"=>[
+            new(game,"survival","Выживание","Обычный мир · без команд",Default(game)),
+            new(game,"creative","Строительство","Плоский мир · творческий режим",new(Minecraft:new("Мой мир","creative","flat","peaceful",false))),
+            new(game,"hard","Испытание","Сложное выживание · без команд",new(Minecraft:new("Мой мир","survival","normal","hard",false)))],
+        "dota2"=>[
+            new(game,"all_pick","Обычный матч","All Pick · без ботов",Default(game)),
+            new(game,"turbo","Быстрый матч","Turbo · без ботов",new(Dota:new("Матч F5","turbo",false,"medium"))),
+            new(game,"bots","Тренировка","All Pick · средние боты",new(Dota:new("Матч F5","all_pick",true,"medium")))],
+        _=>[]};
+
     public static string[] Maps()=>["de_mirage","de_dust2","de_inferno","de_nuke","de_ancient","de_anubis","de_overpass","de_vertigo"];
     public static string[] CsModes()=>["competitive","casual","deathmatch","wingman"];
     public static string[] WorldTypes()=>["normal","flat","large_biomes","amplified"];
@@ -46,6 +62,13 @@ public static class GuestGamePresets {
         var c=Default("cs2");var m=Default("minecraft");
         if(!Valid("cs2",c)||!Valid("minecraft",m)||Valid("minecraft",c)||Valid("cs2",c with{Cs2=c.Cs2! with{Maps=["de_mirage;quit"]}})||!Guide("cs2",c).Contains("bot_kick")||!Guide("minecraft",m).Contains("survival"))throw new InvalidOperationException("Guest game preset contract failed");
         var d=Default("dota2");if(!Valid("dota2",d)||Valid("cs2",d)||Valid("dota2",d with{Dota=d.Dota! with{Mode="arbitrary"}})||Valid("dota2",d with{Cs2=c.Cs2})||!Guide("dota2",d).Contains("Local Host"))throw new InvalidOperationException("Dota lobby preset contract failed");
-        Console.WriteLine("PASS: typed game presets including Dota and bounded command guide");
+        foreach(var game in new[]{"cs2","minecraft","dota2"}){
+            var quick=Quick(game);
+            if(quick.Length!=3||quick.Select(x=>x.Key).Distinct().Count()!=quick.Length||
+                quick.Any(x=>x.Game!=game||!Valid(game,x.Preset)||string.IsNullOrWhiteSpace(x.Title)))
+                throw new InvalidOperationException("Quick game preset contract failed");
+        }
+        if(Quick("unknown").Length!=0)throw new InvalidOperationException("Unknown quick preset game");
+        Console.WriteLine("PASS: typed game presets including Dota, nine quick templates and bounded command guide");
     }
 }

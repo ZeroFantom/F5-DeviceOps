@@ -6,7 +6,7 @@ namespace F5.Shared;
 // It is not a user-entered pairing code and is never placed in a URL.
 public record BootstrapBundle(string Server,string Ticket,DateTimeOffset ExpiresAt,string Version,string? TlsPin=null);
 public record BootstrapAutoRequest(string Ticket,string Nonce,string Machine,string Version,string AgentUser);
-public record BootstrapAutoGrant(string Server,string Machine,string Id,string ServiceToken,string AgentToken,string AgentUser,string? ReleasePublicKey);
+public record BootstrapAutoGrant(string Server,string Machine,string Id,string ServiceToken,string AgentToken,string AgentUser,string? ReleasePublicKey,SshProfile? Ssh=null);
 public record BootstrapHello(string Id,string Machine,string Version);
 public record BootstrapGrant(string Server,string Machine,string Id,string ServiceToken,string AgentToken,string AgentUser,string ReleasePublicKey,SshProfile Ssh);
 public record BootstrapEnvelope(string Nonce,string Ciphertext,string Tag);
@@ -17,6 +17,13 @@ public static class BootstrapPairing {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public const int Port=5276;
     public const string Query="F5-DEVICEOPS-DISCOVER-1";
+    /// <summary>Запрос адреса сервера, независимый от готовности первичного развёртывания.</summary>
+    public const string RecoveryQuery="F5-DEVICEOPS-RECOVER-DISCOVER-1";
+    static readonly byte[] BootstrapQueryBytes=Encoding.ASCII.GetBytes(Query);
+    static readonly byte[] RecoveryQueryBytes=Encoding.ASCII.GetBytes(RecoveryQuery);
+    /// <summary>Проверяет только тип UDP-запроса; ответ не является авторизацией или подтверждением подлинности сервера.</summary>
+    public static bool CanAdvertise(ReadOnlySpan<byte> packet,bool bootstrapReady)=>
+        packet.SequenceEqual(RecoveryQueryBytes)||(bootstrapReady&&packet.SequenceEqual(BootstrapQueryBytes));
     public static bool CodeValid(string? s)=>s is {Length:32}&&s.All(Uri.IsHexDigit);
     public static bool IdValid(string? s)=>s is {Length:64}&&s.All(Uri.IsHexDigit);
     public static string NewCode()=>Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
@@ -38,6 +45,12 @@ public static class BootstrapPairing {
         finally{CryptographicOperations.ZeroMemory(key);CryptographicOperations.ZeroMemory(plain);}
     }
     public static void SelfTest(){
+        if(!CanAdvertise(Encoding.ASCII.GetBytes(RecoveryQuery),false)||
+            CanAdvertise(Encoding.ASCII.GetBytes(Query),false)||
+            !CanAdvertise(Encoding.ASCII.GetBytes(Query),true)||
+            CanAdvertise(Encoding.ASCII.GetBytes(RecoveryQuery+"x"),true)||
+            CanAdvertise(Array.Empty<byte>(),true))
+            throw new InvalidOperationException("Recovery discovery contract failed");
         var code=NewCode();var g=new BootstrapGrant("https://f5.example:5275/","PC01","test","service","agent","gamer","release",new("admin","public"));
         var e=Seal(code,g);if(Open(code,e)!=g)throw new Exception("Pairing roundtrip failed");
         bool reject=false;try{Open(NewCode(),e);}catch(CryptographicException){reject=true;}if(!reject)throw new Exception("Wrong pairing secret accepted");

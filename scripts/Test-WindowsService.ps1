@@ -31,7 +31,7 @@ function Read-Full([IO.Stream]$stream,[byte[]]$buffer,[Threading.CancellationTok
     }
 }
 function PipeCall([string]$id,[string]$token,[string]$method,[string]$path,$body=$null) {
-    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'F5.DeviceOps.Agent.v1', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'F5.DeviceOps.Agent.v1', ([IO.Pipes.PipeAccessRights]::ReadWrite -bor [IO.Pipes.PipeAccessRights]::Synchronize), [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Identification, [IO.HandleInheritability]::None)
     $cts = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(15))
     try {
         $pipe.Connect(3000)
@@ -51,6 +51,8 @@ function PipeCall([string]$id,[string]$token,[string]$method,[string]$path,$body
     } finally { $cts.Dispose(); $pipe.Dispose() }
 }
 try {
+    & node (Join-Path $root 'tests/initialized_fixture.mjs') $env:F5_DATA_DIR CI
+    Require ($LASTEXITCODE -eq 0) 'Synthetic initialized test data failed'
     $server = Start-Process -FilePath (Join-Path $root 'out/server/F5.Server.exe') -WorkingDirectory (Join-Path $root 'out/server') -ArgumentList '--urls',$url -PassThru -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server-error.log')
     $ready = $false
     for ($i=0; $i -lt 30; $i++) {
@@ -62,6 +64,14 @@ try {
     $a=Admin 'agents' 'POST' @{name='CI-LOCAL';club='CI'}
     $b=Admin 'agents' 'POST' @{name='CI-OTHER';club='CI'}
     $null=New-Item -ItemType Directory -Path $serviceRoot; $ownedRoot=$true
+    # Mirror Setup.Protect(Root): only SYSTEM and Administrators may access service data.
+    $serviceAcl=[Security.AccessControl.DirectorySecurity]::new()
+    $serviceAcl.SetAccessRuleProtection($true,$false)
+    $serviceAcl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){
+        $serviceAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+    }
+    Set-Acl -LiteralPath $serviceRoot -AclObject $serviceAcl
     # No real registration or credentials: both test PCs and tokens are created on this loopback server.
     @{Server=$url;Id=$a.id;Token=$a.serviceToken;AllowInsecureLab=$true;IncludeProcessNames=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $serviceRoot 'settings.json') -Encoding utf8
     $bin=Join-Path $root 'out/service/F5.Service.exe'
@@ -90,6 +100,90 @@ try {
     Require ((PipeCall $a.id $a.token 'GET' 'software').Status -eq 200) 'IPC failed after a truncated frame'
     Require ((PipeCall $a.id $a.token 'WAIT' 'wake' '0').Status -eq 200) 'Local wake channel failed'
     Require (-not (Get-Service 'F5DeviceOpsServer' -ErrorAction SilentlyContinue)) 'Unexpected server service'
+    # Disposable non-admin interactive token, exact production IPC rights.
+    $name='F5CI'+[guid]::NewGuid().ToString('N').Substring(0,10)
+    $pw=ConvertTo-SecureString ('F5!'+[guid]::NewGuid().ToString('N')+'a9') -AsPlainText -Force
+    $user=$null; $child=$null; $fixture=Join-Path $env:ProgramData ('F5-IPC-Test-'+[guid]::NewGuid().ToString('N'))
+    try {
+        $user=New-LocalUser -Name $name -Password $pw -Description 'Disposable F5 IPC smoke test'
+        $users=Get-LocalGroup -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'))
+        if (-not (Get-LocalGroupMember -Group $users.Name | Where-Object SID -eq $user.SID)) { Add-LocalGroupMember -Group $users.Name -Member $user }
+        $null=New-Item -ItemType Directory -Path $fixture
+        $acl=[Security.AccessControl.DirectorySecurity]::new(); $acl.SetAccessRuleProtection($true,$false)
+        foreach($sid in @([Security.Principal.SecurityIdentifier]::new('S-1-5-18'),[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'),$user.SID)){
+            $rights=if($sid -eq $user.SID){[Security.AccessControl.FileSystemRights]::ReadAndExecute}else{[Security.AccessControl.FileSystemRights]::FullControl}
+            $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,$rights,'ContainerInherit,ObjectInherit','None','Allow');$acl.AddAccessRule($rule)
+        }
+        Set-Acl -LiteralPath $fixture -AclObject $acl
+        @{Id=$a.id;Token=$a.token}|ConvertTo-Json -Compress|Set-Content -LiteralPath (Join-Path $fixture 'fixture.json') -Encoding UTF8
+        $childScript=Join-Path $fixture 'agent-smoke.ps1'
+        @(
+            '$ErrorActionPreference = "Stop"'
+            'Set-StrictMode -Version Latest'
+            ('function Require {'+(Get-Command Require).ScriptBlock.ToString()+'}')
+            ('function Read-Full {'+(Get-Command Read-Full).ScriptBlock.ToString()+'}')
+            ('function PipeCall {'+(Get-Command PipeCall).ScriptBlock.ToString()+'}')
+            @'
+try {
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    Require (-not ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))) 'Test is not a standard user'
+    Require ($identity.Groups.Value -contains 'S-1-5-4') 'Not an interactive Windows token'
+    # Test the service fixture with actual non-admin permissions; never print or modify the token.
+    $protectedSettings=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service\settings.json'
+    foreach($access in @([IO.FileAccess]::Read,[IO.FileAccess]::Write)){
+        $denied=$false
+        try {
+            $handle=[IO.File]::Open($protectedSettings,[IO.FileMode]::Open,$access,[IO.FileShare]::ReadWrite)
+            $handle.Dispose()
+        } catch {
+            $cause=$_.Exception
+            while($cause -and $cause -isnot [UnauthorizedAccessException]){$cause=$cause.InnerException}
+            if($null -eq $cause){throw}
+            $denied=$true
+        }
+        Require $denied 'Standard user can access service registration'
+    }
+    $f=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
+    $body='{"snapshot":null,"pinProtection":true,"stationTools":true}'
+    for($i=0;$i -lt 30;$i++){
+        $reply=PipeCall $f.Id $f.Token 'POST' 'heartbeat' $body
+        Require ($reply.Status -eq 200) 'Standard-user agent heartbeat failed'
+        $job=($reply.Body|ConvertFrom-Json).job
+        if($null -ne $job){
+            Require ($job.kind -eq 'inventory') 'Unexpected test job'
+            Require ((PipeCall $f.Id $f.Token 'POST' ("jobs/"+$job.id+"/result") '{"state":"completed","summary":"synthetic IPC test"}').Status -eq 200) 'Standard-user result failed'
+            exit 0
+        }
+        Start-Sleep -Seconds 1
+    }
+    exit 2
+} catch { exit 3 }
+'@
+        ) | Set-Content -LiteralPath $childScript -Encoding UTF8
+        Start-Service seclogon -ErrorAction Stop
+        $credential=[pscredential]::new("$env:COMPUTERNAME\$name",$pw)
+        $child=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $fixture -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $childScript + '"') -PassThru
+        $agentOnline=$false
+        for($i=0;$i -lt 25;$i++){
+            $pc=@(Admin 'agents' | Where-Object id -eq $a.id)[0]
+            if($pc.online -and $pc.serviceOnline){$agentOnline=$true;break}
+            if($child.HasExited){throw "Standard-user IPC process exited $($child.ExitCode)"}
+            Start-Sleep -Seconds 1
+        }
+        Require $agentOnline 'Standard-user heartbeat did not set agent online'
+        $job=@(Admin 'jobs/batch' 'POST' @{agentIds=@($a.id);kind='inventory'})[0]
+        Require ($job.status -eq 'queued') 'Inventory job was not queued'
+        Require ($child.WaitForExit(35000)) 'Standard-user IPC process did not finish'
+        Require ($child.ExitCode -eq 0) "Standard-user IPC test failed: $($child.ExitCode)"
+        $pc=@(Admin 'agents' | Where-Object id -eq $a.id)[0]
+        Require (@($pc.jobs | Where-Object { $_.id -eq $job.jobId -and $_.state -eq 'completed' }).Count -eq 1) 'Agent job result not persisted'
+        Write-Host 'PASS: non-admin service registration read/write denied, interactive IPC, agent online transition, command delivery and acknowledgement'
+    } finally {
+        if($child -and -not $child.HasExited){Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue}
+        if($child){$child.Dispose()}
+        if($user){Remove-LocalUser -Name $name -ErrorAction SilentlyContinue}
+        if(Test-Path $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
+    }
     # Restart the server with the same isolated database and credentials, without restarting the client service.
     $before=[DateTimeOffset]::Parse((@(Admin 'agents' | Where-Object id -eq $a.id)[0]).serviceLastSeen.ToString())
     Stop-Process -Id $server.Id -ErrorAction Stop

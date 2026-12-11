@@ -16,6 +16,7 @@ internal sealed class GuestLanAttendance {
         if(now-entry.Issued>TimeSpan.FromMinutes(5))return false;
         entries[(entry.Host,entry.Target)]=entry with{Reported=true};return true;
     }
+    internal void RemoveTarget(string target){foreach(var key in entries.Keys.Where(k=>k.Target==target).ToArray())entries.Remove(key);}
     internal void RemoveHost(string host){foreach(var key in entries.Keys.Where(k=>k.Host==host).ToArray())entries.Remove(key);}
     internal void Prune(DateTimeOffset now,Func<string,string,bool> ready){
         foreach(var e in entries.Values.Where(e=>!ready(e.Host,e.Target)||!e.Reported&&now-e.Issued>TimeSpan.FromMinutes(5)).ToArray())entries.Remove((e.Host,e.Target));

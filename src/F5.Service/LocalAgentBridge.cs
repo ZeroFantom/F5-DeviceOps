@@ -34,7 +34,10 @@ internal static class LocalAgentBridge {
             if(request.Id!=id||!LocalTransport.Valid(request)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
             if(request.Method=="WAIT"){var version=await wake.Wait(long.Parse(request.Body!),ct);await LocalTransport.Write(pipe,new LocalAgentReply(200,version.ToString(System.Globalization.CultureInfo.InvariantCulture)),ct);continue;}
             using var msg=new HttpRequestMessage(new HttpMethod(request.Method),$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/agent/{id}/{request.Path}");msg.Headers.Authorization=new("Bearer",request.Token);if(request.Body!=null)msg.Content=new StringContent(request.Body,Encoding.UTF8,"application/json");
-            using var response=await http.SendAsync(msg,ct);var body=await response.Content.ReadAsStringAsync(ct);await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body),ct);
+            using var response=await http.SendAsync(msg,ct);var body=await response.Content.ReadAsStringAsync(ct);
+            // Only a successful authenticated agent heartbeat advertises this session's address.
+            var confirmed=request.Method=="POST"&&request.Path=="heartbeat"&&response.IsSuccessStatusCode?server.AbsoluteUri:null;
+            await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed),ct);
         }catch(OperationCanceledException) when(stop.IsCancellationRequested){break;}catch(Exception e){Warn(e switch{OperationCanceledException=>"IPC_TIMEOUT",InvalidDataException=>"IPC_INVALID_FRAME",EndOfStreamException=>"IPC_TRUNCATED_FRAME",HttpRequestException=>"IPC_UPSTREAM_FAILED",IOException=>"IPC_IO_FAILED",_=>"IPC_UNEXPECTED_FAILURE"});try{await Task.Delay(500,stop);}catch(OperationCanceledException){break;}}}}
         await Task.WhenAll(Listen(),Listen(),Listen(),Listen());
     }

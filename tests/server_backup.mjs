@@ -1,5 +1,6 @@
 // Real server data exclusion and offline backup test. No production data.
 import assert from 'node:assert/strict';
+import {initializedFixture,staffFixture} from './initialized_fixture.mjs';
 import {mkdtemp,rm,readdir,readFile,stat,mkdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -19,18 +20,24 @@ async function start(data){
  for(let i=0;i<80;i++){if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok')return;}catch{}await sleep(250);}throw Error('startup timeout');
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const done=once(p,'exit');p.kill();await done;}
-async function backup(data=root){const p=spawn(exe,['--backup-data'],{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+async function offline(data,...args){const p=spawn(exe,args,{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+const backup=(data=root)=>offline(data,'--backup-data');
+const verify=data=>offline(data,'--verify-backup');
+const due=(data=root,hours='24')=>offline(data,'--backup-if-due',hours);
 async function request(path,method='GET',body,token=key,status=200){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
 const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
 const uuid=()=>randomUUID().replaceAll('-','');
 try{
+ await initializedFixture(root,'BACKUP-LAB');
  await start(root);await call('server-club','POST',{name:'BACKUP-LAB',confirm:true});const pc=await call('agents','POST',{name:'Backup PC',club:'BACKUP-LAB'});
- const creds={login:'backup-'+uuid().slice(0,8),password:'Fixture-'+uuid(),name:'Backup operator'};
- const account=await call('accounts','POST',creds);
+ const creds={login:staffFixture.login,password:staffFixture.password};
+ const account=(await call('accounts')).find(x=>x.id===staffFixture.id);assert(account);
  const group={id:uuid(),name:'Backup VIP',club:'BACKUP-LAB',agentIds:[pc.id],tariffZone:'vip'};
  const groups=await call('station-groups');
  const groupState=await call('station-groups','POST',{revision:groups.revision,groups:[group],confirm:true});
  await call('guest-support/config','POST',{agentIds:[pc.id],enabled:true,confirmed:true},204);
+ const guestCredentials={nick:'BackupGuest',password:'Fixture-'+uuid()};
+ const guest=await request('agent/'+pc.id+'/guest-account/register','POST',guestCredentials,pc.token);
  const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token);
  await call('guest-ideas/'+idea.id,'POST',{state:'planned',confirmed:true},204);
  const draft=await call('guest-scenario-drafts','POST',{key:uuid(),revision:0,dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'}]});
@@ -38,17 +45,41 @@ try{
  const originalAccountFile=await readFile(join(root,'admin-accounts.json'));
  assert(!originalAccountFile.includes(creds.password),'plaintext password persisted');
  assert.notEqual(await backup(),0,'live backup was allowed');
+ assert.notEqual(await due(),0,'scheduled live backup was allowed');
  await stop();assert.equal(await backup(),0);
  const folder=join(root,'.backups');const dirs=await readdir(folder);assert.equal(dirs.length,1);
  const snapshot=join(folder,dirs[0]);assert((await stat(join(snapshot,'.backup-complete.json'))).isFile());assert((await stat(join(snapshot,'deviceops.sqlite3'))).size>0);
  assert(!(await readdir(snapshot)).includes('.server-instance.lock'));
- for(const name of ['admin-accounts.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
+ for(const name of ['server-initialization.json','admin-accounts.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
    assert.deepEqual(await readFile(join(snapshot,name)),await readFile(join(root,name)),name+' copied');
  }
+ assert.equal(await verify(snapshot),0,'fresh snapshot failed verification');
+ const manifest=JSON.parse(await readFile(join(snapshot,'.backup-complete.json'),'utf8'));
+ assert(manifest.files.some(x=>x.Path==='deviceops.sqlite3'&&x.Sha256.length===64));
+ const checkedFile=join(snapshot,'admin-accounts.json'),original=await readFile(checkedFile);
+ await writeFile(checkedFile,Buffer.concat([original,Buffer.from(' ')]));
+ assert.notEqual(await verify(snapshot),0,'modified file accepted');
+ await rm(checkedFile);assert.notEqual(await verify(snapshot),0,'missing file accepted');
+ await writeFile(checkedFile,original);
+ const extra=join(snapshot,'unexpected.fixture');await writeFile(extra,'unexpected');
+ assert.notEqual(await verify(snapshot),0,'extra file accepted');await rm(extra);
+ assert.equal(await verify(snapshot),0,'restored fixture failed verification');
+ assert.equal(await due(),0,'fresh verified copy did not suppress backup');
+ assert.equal((await readdir(folder)).length,1,'duplicate scheduled backup created');
+ assert.notEqual(await due(root,'0'),0,'invalid schedule interval accepted');
+ await writeFile(checkedFile,Buffer.concat([original,Buffer.from(' ')]));
+ assert.equal(await due(),0,'damaged snapshot prevented fresh backup');
+ assert.equal((await readdir(folder)).length,2,'damaged snapshot was not replaced by a new copy');
+ assert.deepEqual(await readFile(checkedFile),Buffer.concat([original,Buffer.from(' ')]),'scheduled backup deleted or changed old copy');
+ await writeFile(checkedFile,original);
  await start(snapshot);assert.equal((await call('server-club')).name,'BACKUP-LAB');assert.equal((await call('agents'))[0].id,pc.id);
  const login=await request('auth/session','POST',creds);
  assert.equal(login.accountId,account.id);
  assert.deepEqual(await call('station-groups'),groupState);
+ const restoredGuest=(await call('guest-accounts')).find(g=>g.id===guest.profile.id);
+ assert.equal(restoredGuest.nick,guestCredentials.nick);assert.equal(restoredGuest.session,null);
+ const guestLogin=await request('agent/'+pc.id+'/guest-account/login','POST',guestCredentials,pc.token);
+ assert.equal(guestLogin.profile.id,guest.profile.id);
  assert.equal((await call('guest-ideas')).find(x=>x.id===idea.id).state,'planned');
  assert.deepEqual((await call('guest-scenario-drafts')).find(x=>x.key===draft.key),draft);
  assert.deepEqual((await call('guest-scenario-graph-drafts')).find(x=>x.key===graph.key),graph);

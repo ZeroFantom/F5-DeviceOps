@@ -237,6 +237,17 @@ try {
     Assert ($r[0].status -eq 'old-service') 'Old service accepted restart'
     Call "$servicePath/heartbeat" 'POST' $restartPc.serviceToken @{version='0.7.6'} | Out-Null
     $r = @(Call '/api/v1/admin/jobs/batch' 'POST' $Key $restartBatch)
+    Assert ($r[0].status -eq 'old-service') 'Unattended normal restart accepted by old service'
+    $urgent=$restartBatch.Clone();$urgent.urgentRestart=$true
+    try { Call '/api/v1/admin/jobs/batch' 'POST' $Key $urgent;throw 'Urgent without reason accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
+    $urgent.restartReason='CI simulated emergency'
+    $u=@(Call '/api/v1/admin/jobs/batch' 'POST' $Key $urgent)
+    Assert ($u[0].status -eq 'queued') 'Explicit emergency blocked by old service'
+    $up=Call "$servicePath/heartbeat" 'POST' $restartPc.serviceToken @{version='0.7.6'}
+    Assert ($up.job.id -eq $u[0].jobId -and $up.job.restartConsent -eq 'urgent' -and $up.job.restartReason -eq $urgent.restartReason) 'Urgent job attribution mismatch'
+    Call "$servicePath/jobs/$($up.job.id)/result" 'POST' $restartPc.serviceToken @{state='completed';summary='Mock only: urgent restart'} | Out-Null
+    Call "$servicePath/heartbeat" 'POST' $restartPc.serviceToken @{version='0.7.6';restartConsentReady=$true} | Out-Null
+    $r = @(Call '/api/v1/admin/jobs/batch' 'POST' $Key $restartBatch)
     Assert ($r[0].status -eq 'queued') 'Restart not queued'
     $r2 = @(Call '/api/v1/admin/jobs/batch' 'POST' $Key $restartBatch)
     Assert ($r2[0].status -eq 'busy') 'Duplicate active restart accepted'
@@ -244,11 +255,29 @@ try {
     Assert ($null -eq $agentPoll.job) 'Restart leaked to tray agent'
     $oldPoll = Call "$servicePath/heartbeat" 'POST' $restartPc.serviceToken @{version='0.7.5'}
     Assert ($null -eq $oldPoll.job) 'Restart delivered to old service'
-    $poll = Call "$servicePath/heartbeat" 'POST' $restartPc.serviceToken @{version='0.7.6'}
-    Assert ($poll.job.kind -eq 'restart-pc' -and $poll.job.id -eq $r[0].jobId) 'Restart delivery mismatch'
+    $view = Call '/api/v1/admin/agents' | Where-Object id -eq $restartPc.id
+    Assert ($view.jobs[-1].state -eq 'declined') 'Consent capability lost but request not declined'
+    Call "$servicePath/heartbeat" 'POST' $restartPc.serviceToken @{version='0.7.6';restartConsentReady=$true} | Out-Null
+    $r = @(Call '/api/v1/admin/jobs/batch' 'POST' $Key $restartBatch)
+    Assert ($r[0].status -eq 'queued') 'Restart requeue after capability recovery failed'
+    $poll = Call "$servicePath/heartbeat" 'POST' $restartPc.serviceToken @{version='0.7.6';restartConsentReady=$true}
+    Assert ($poll.job.kind -eq 'restart-pc' -and $poll.job.id -eq $r[0].jobId -and $poll.job.restartConsent -eq 'ask') 'Restart delivery mismatch'
     Call "$servicePath/jobs/$($poll.job.id)/result" 'POST' $restartPc.serviceToken @{state='completed';summary='Mock only: new boot'} | Out-Null
     $view = Call '/api/v1/admin/agents' | Where-Object id -eq $restartPc.id
     Assert ($view.jobs[-1].state -eq 'completed') 'Restart result not saved'
+    $at=[DateTimeOffset]::UtcNow.ToString('o')
+    $e=@{recordId=123;at=$at;provider='User32';eventId=1074;process='shutdown.exe';jobId=$poll.job.id}
+    $k=@{recordId=124;at=$at;provider='Microsoft-Windows-Kernel-Power';eventId=41;bugCheckCode=278}
+    $batch=@{at=$at;events=@($e,$k)}
+    try { Call "$servicePath/restart-evidence" 'POST' $restartPc.token $batch;throw 'Agent token accepted restart evidence' } catch { if ([int]$_.Exception.Response.StatusCode -ne 401) { throw } }
+    Call "$servicePath/restart-evidence" 'POST' $restartPc.serviceToken $batch | Out-Null
+    Call "$servicePath/restart-evidence" 'POST' $restartPc.serviceToken $batch | Out-Null
+    $report=Call "/api/v1/admin/incidents?id=$($restartPc.id)"
+    Assert ($report.total -eq 2) 'Restart evidence duplicated or lost'
+    $match=$report.rows | Where-Object {$_.detail.evidence.eventId -eq 1074}
+    Assert ($match.detail.origin -eq 'admin-api' -and $match.detail.restartConsent -eq 'ask' -and $match.detail.jobState -eq 'completed') 'Restart evidence attribution missing'
+    $bug=$report.rows | Where-Object {$_.detail.evidence.eventId -eq 41}
+    Assert ($bug.detail.evidence.bugCheckCode -eq 278) 'BugCheck code lost'
 } finally { Call "/api/v1/admin/agents/$($restartPc.id)" 'DELETE' | Out-Null }
 
 # 0.7.8: component sources are distinct, service-authenticated, bounded and deduplicated.

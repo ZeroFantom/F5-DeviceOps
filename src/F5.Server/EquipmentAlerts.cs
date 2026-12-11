@@ -17,7 +17,10 @@ internal static class EquipmentAlerts {
                 result.AddRange(Database.Decode<EquipmentHistoryState>(reader.GetString(1)).Events.Where(e=>e.At>=now.AddHours(-24)&&e.At<=now.AddMinutes(-1)&&e.Kind is ("changed" or "restored")).Select(e=>new EquipmentAlertItem(name,e)));
             }
         }
-        t.Commit();return result.OrderBy(e=>e.Event.At).ThenBy(e=>e.Station,StringComparer.OrdinalIgnoreCase).ToArray();
+        t.Commit();
+        // Reuse explicitly enabled equipment digest, recipients, club scope and persisted cursor.
+        result.AddRange(PeripheralFaults.Collect(db,stations,now.AddHours(-24),now.AddMinutes(-1)).Select(x=>new EquipmentAlertItem(x.StationName,new(x.Evidence.At,x.Evidence.Kind=="operator-issue"?"peripheral:test":"peripheral:pnp","changed",[]))));
+        return result.OrderBy(e=>e.Event.At).ThenBy(e=>e.Station,StringComparer.OrdinalIgnoreCase).ToArray();
     }
     internal static EquipmentAlertItem[] Reserve(Database db,string clubId,long botId,long recipient,EquipmentAlertPolicy policy,EquipmentAlertItem[] items,DateTimeOffset now){
         if(!Valid(policy)||!policy.Enabled||policy.Since is not {} since||!policy.Recipients!.Contains(recipient))return [];
@@ -33,8 +36,8 @@ internal static class EquipmentAlerts {
         cursors[recipient]=new(until,now);Database.Put(c,t,"settings",key,Database.Json(new EquipmentAlertDelivery(botId,since,cursors)));t.Commit();return pending;
     }
     internal static string Message(string club,EquipmentAlertItem[] items){
-        static string Scope(string s)=>s switch{"peripheral"=>"Периферия","components:cpu"=>"CPU","components:gpu"=>"GPU","components:ram"=>"RAM","components:board"=>"Плата","components:disk"=>"Диски",_=>"Комплектующие"};
-        return "F5 · "+HealthAlerts.Clean(club)+"\nИзменения комплектации: "+items.Length+"\n"+string.Join("\n",items.Take(12).Select(x=>HealthAlerts.Clean(x.Station)+" · "+Scope(x.Event.Scope)+" · "+(x.Event.Kind=="changed"?"отклонение":"восстановлено")+" · "+x.Event.At.ToString("yyyy-MM-dd HH:mm")+" UTC"))+(items.Length>12?"\nЕщё событий: "+(items.Length-12):"")+"\nПодробности: F5 Control → Оборудование. Это наблюдение, не доказательство физической замены.";
+        static string Scope(string s)=>s switch{"peripheral"=>"Периферия","peripheral:pnp"=>"Повторный код ошибки PnP","peripheral:test"=>"Замечания оператора при тесте","components:cpu"=>"CPU","components:gpu"=>"GPU","components:ram"=>"RAM","components:board"=>"Плата","components:disk"=>"Диски",_=>"Комплектующие"};
+        return "F5 · "+HealthAlerts.Clean(club)+"\nИзменения оборудования и диагностика: "+items.Length+"\n"+string.Join("\n",items.Take(12).Select(x=>HealthAlerts.Clean(x.Station)+" · "+Scope(x.Event.Scope)+" · "+(x.Event.Kind=="changed"?"отклонение":"восстановлено")+" · "+x.Event.At.ToString("yyyy-MM-dd HH:mm")+" UTC"))+(items.Length>12?"\nЕщё событий: "+(items.Length-12):"")+"\nПодробности: F5 Control → Оборудование. Это наблюдение или оценка оператора, не доказательство физической замены или поломки.";
     }
     internal static void PersistenceTest(){
         var dir=Path.Combine(Path.GetTempPath(),"f5-equipment-alert-test-"+Guid.NewGuid().ToString("N"));

@@ -1,6 +1,7 @@
 import {checkResponse} from './openapi_response.mjs';
 // Real isolated HTTP/SQLite integration: no real router, PC, browser policy or external network.
 import assert from 'node:assert/strict';
+import {initializedFixture} from './initialized_fixture.mjs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -15,7 +16,7 @@ const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener
 const base='http://127.0.0.1:'+port, sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let child;
 async function start(){
-    child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false',F5_NETWORK_GEO:'false',F5_ROUTEROS_URL:'',F5_ROUTEROS_USER:'',F5_ROUTEROS_PASSWORD:'',F5_SCENARIO_AI_MODEL:'',Logging__LogLevel__Default:'Warning'},stdio:'inherit'});
+    child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false',F5_NETWORK_GEO:'false',F5_POWER_TARGETS:'',F5_ROUTEROS_URL:'',F5_ROUTEROS_USER:'',F5_ROUTEROS_PASSWORD:'',F5_SCENARIO_AI_MODEL:'',Logging__LogLevel__Default:'Warning'},stdio:'inherit'});
     let failure;child.on('error',e=>failure=e);
     for(let i=0;i<80;i++){if(failure)throw failure;if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok')return;}catch{}await sleep(250);}
     throw Error('server start timeout');
@@ -29,16 +30,132 @@ async function call(path,method='GET',auth=key,body,expected=200){
     return value;
 }
 try{
+    await initializedFixture(root,'LAB');
     await start();
     await call('admin/server-club','POST',key,{name:'LAB',confirm:true});
     const a=await call('admin/agents','POST',key,{name:'LAB-01',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'LAB-02',club:'LAB'});
     const agent=(pc,body,token=pc.token,code=200)=>call('agent/'+pc.id+'/heartbeat','POST',token,body,code);
     const service=(pc,body={version:'1.0.0'},token=pc.serviceToken,code=200)=>call('service/'+pc.id+'/heartbeat','POST',token,body,code);
+    const compat=()=>call('admin/station-compatibility');
+    await call('admin/station-compatibility','GET',a.token,undefined,401);
+    await call('admin/station-compatibility','GET',a.serviceToken,undefined,401);
+    assert((await compat()).every(x=>x.protection==='unknown'&&x.guestSession==='unknown'&&x.observation==null));
+    const compatibility={observedAt:new Date().toISOString(),serviceScanComplete:true,products:[{product:'langame',running:true}],uwfCurrent:true,uwfNext:false};
+    await service(a,{version:'1.0.0',compatibility},a.token,401);
+    await service(a,{version:'1.0.0',compatibility});
+    let observed=(await compat()).find(x=>x.id===a.id);
+    assert.equal(observed.protection,'uwf-enabled');assert.equal(observed.guestSession,'unknown');assert.deepEqual(observed.observation.products,compatibility.products);
+    await service(a,{version:'1.0.0',compatibility:{...compatibility,observedAt:new Date(Date.now()-10000).toISOString(),uwfCurrent:false}});
+    assert.equal((await compat()).find(x=>x.id===a.id).protection,'uwf-enabled');
+    await service(b,{version:'1.0.0',compatibility:{...compatibility,products:[{product:'unknown',running:true}]}});
+    assert.equal((await compat()).find(x=>x.id===b.id).observation,null);
+    console.log('PASS: authenticated compatibility observation, isolation, unknown and out-of-order evidence');
+    const policyPath='admin/station-compatibility/'+a.id;
+    await call(policyPath+'/policy','GET',a.token,undefined,401);
+    assert.deepEqual((await call(policyPath+'/policy')).policy,{revision:0,mode:'unknown'});
+    await call(policyPath+'/maintenance','POST',key,{revision:0,minutes:15,confirm:true},409);
+    await call(policyPath+'/policy','POST',key,{revision:0,mode:'frozen',confirm:false},400);
+    assert.deepEqual(await call(policyPath+'/policy','POST',key,{revision:0,mode:'frozen',confirm:true}),{revision:1,mode:'frozen'});
+    await call(policyPath+'/policy','POST',key,{revision:0,mode:'ordinary',confirm:true},409);
+    const maintenance=await call(policyPath+'/maintenance','POST',key,{revision:1,minutes:15,confirm:true});
+    const declared=await call(policyPath+'/policy');
+    assert.equal(declared.maintenance.id,maintenance.id);assert.equal(declared.sessionState,'unknown');
+    await call('admin/station-compatibility/'+b.id+'/maintenance/'+maintenance.id,'DELETE',key,undefined,404);
+    await call(policyPath+'/maintenance/'+maintenance.id,'DELETE',key,undefined,204);
+    assert.equal((await call(policyPath+'/policy')).maintenance,null);
+    await call(policyPath+'/maintenance','POST',key,{revision:1,minutes:15,confirm:true});
+
     assert.deepEqual(await call('admin/operations'),[]);
     await call('admin/operations','GET',a.token,undefined,401);
     await call('admin/operations?status=invalid','GET',key,undefined,400);
     await call('admin/operations/'+uuid(),'GET',key,undefined,404);
     await agent(a,{});
+    const powerPath='admin/agents/'+a.id+'/power-control';
+    const power=await call(powerPath);checkResponse('get','/api/v1/admin/agents/{id}/power-control',power);
+    assert.equal(power.wolConfigured,false);assert.equal(power.atxState,'not-configured');
+    const powerRequest={requestId:uuid(),action:'atx-off-hard',reason:'Isolated test',confirmed:true};
+    await call(powerPath,'POST',a.token,powerRequest,401);
+    await call(powerPath,'POST',key,{...powerRequest,confirmed:false},400);
+    await call(powerPath,'POST',key,powerRequest,409);
+    assert.deepEqual((await call(powerPath)).history,[]);
+    assert.deepEqual(power.amtActions,[]);assert.equal(power.amtState,'not-configured');
+    assert.equal(power.dashConfigured,false);assert.equal(power.dashState,'not-configured');
+    assert.deepEqual(power.dashActions,[]);
+    assert.equal(power.redfishConfigured,false);assert.equal(power.redfishState,'not-configured');
+    assert.deepEqual(power.redfishActions,[]);
+    assert.equal(power.ipmiConfigured,false);assert.equal(power.ipmiState,'not-configured');
+    assert.deepEqual(power.ipmiActions,[]);
+    for(const action of ['ipmi-on','ipmi-off','ipmi-reset']){
+        const ipmiRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
+        await call(powerPath,'POST',a.token,ipmiRequest,401);
+        await call(powerPath,'POST',key,{...ipmiRequest,confirmed:false},400);
+        await call(powerPath,'POST',key,ipmiRequest,409);
+    }
+    await call(powerPath,'POST',key,{requestId:uuid(),action:'ipmi-raw',reason:'Isolated test',confirmed:true},400);
+    assert.deepEqual((await call(powerPath)).history,[]);
+    for(const action of ['redfish-on','redfish-off','redfish-reset']){
+        const redfishRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
+        await call(powerPath,'POST',a.token,redfishRequest,401);
+        await call(powerPath,'POST',key,{...redfishRequest,confirmed:false},400);
+        await call(powerPath,'POST',key,redfishRequest,409);
+    }
+    assert.deepEqual((await call(powerPath)).history,[]);
+    for(const action of ['dash-on','dash-off','dash-reset']){
+        const dashRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
+        await call(powerPath,'POST',a.token,dashRequest,401);
+        await call(powerPath,'POST',key,{...dashRequest,confirmed:false},400);
+        await call(powerPath,'POST',key,dashRequest,409);
+    }
+    assert.deepEqual((await call(powerPath)).history,[]);
+    for(const action of ['amt-on','amt-off','amt-reset']){
+        const amtRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
+        await call(powerPath,'POST',a.token,amtRequest,401);
+        await call(powerPath,'POST',key,{...amtRequest,confirmed:false},400);
+        await call(powerPath,'POST',key,amtRequest,409);
+    }
+    assert.deepEqual((await call(powerPath)).history,[]);
+    // Preparation recheck is an explicit single-station administrator operation.
+    {
+        const pc=await call('admin/agents','POST',key,{name:'LAB-PREP',club:'LAB'});
+        const candidatePath='admin/agents/'+pc.id+'/ssh-candidate';
+        await call(candidatePath,'GET',pc.token,undefined,401);
+        const candidate=await call(candidatePath);checkResponse('get','/api/v1/admin/agents/{id}/ssh-candidate',candidate);assert.equal(candidate.state,'not-observed');assert.equal(candidate.autoPending,false);assert.equal(candidate.probeOrigin,null);
+        await call(candidatePath+'/check','POST',pc.token,{confirm:true},401);
+        await call(candidatePath+'/check','POST',key,{confirm:false},400);
+        await call(candidatePath+'/check','POST',key,{confirm:true},409);
+        const path='admin/agents/'+pc.id+'/hardware/preparation-recheck';
+        await call(path,'POST',pc.token,{confirm:true},401);
+        await call(path,'POST',key,{confirm:false},400);
+        await call(path,'POST',key,{confirm:true},409);
+        await call('admin/jobs/batch','POST',key,{agentIds:[pc.id],kind:'preparation-recheck'},400);
+        await service(pc,{version:'1.1.0'});
+        const prep={schema:1,stationId:pc.id,at:new Date().toISOString(),sshPolicy:'configured',sshService:'running',board:'Test board',bios:'1',firmwareProfile:'unknown',wakeOnLan:'unknown'};
+        const sample={gpus:[],disks:[],volumes:[],warnings:[],preparationSupported:true,preparation:prep};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...prep,stationId:a.id}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...prep,wakeOnLan:'manual-required'}},400);
+        const msi={...prep,board:'Micro-Star International Co., Ltd. B450 TOMAHAWK (MS-7C02)',bios:'1.0',firmwareProfile:'msi-b450-tomahawk',wakeOnLan:'manual-review'};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...msi,wakeOnLan:'enabled'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...msi,board:'MSI B450 TOMAHAWK MAX (MS-7C02)'}},400);
+        const modern={...msi,board:'MSI MAG B760 TOMAHAWK WIFI DDR4 (MS-7D96)',firmwareProfile:'msi-mag-b760-tomahawk-wifi-ddr4',windowsWakeAdapters:[{name:'Ethernet',description:'Test NIC',magicPacket:'disabled',wakePattern:'unsupported'}]};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,firmwareProfile:'msi-mag-b760-tomahawk-wifi'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAdapters:[{...modern.windowsWakeAdapters[0],magicPacket:'ready'}]}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAction:'configured-pending'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparationRecheck:{...modern,windowsWakeAction:'uncertain'}},400);
+        const clubBoard={...modern,board:'MSI PRO Z690-A DDR4 (MS-7D25)',firmwareProfile:'msi-pro-z690-a-ddr4',windowsWakeAction:'skipped'};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...clubBoard,board:'MSI PRO Z690-A WIFI DDR4 (MS-7D25)'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...clubBoard,board:'MSI PRO Z690-P WIFI DDR4',firmwareProfile:'msi-pro-z690-p-wifi'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...clubBoard,board:'MSI PRO Z790-P WIFI (MS-7E06)',firmwareProfile:'msi-z790-gaming-plus-wifi'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:clubBoard},204);
+        const hardware=await call('admin/agents/'+pc.id+'/hardware');
+        assert.equal(hardware.latest.sample.preparation.stationId,pc.id);
+        assert.equal(hardware.latest.sample.preparation.wakeOnLan,'manual-review');
+        assert.equal(hardware.latest.sample.preparation.windowsWakeAdapters[0].magicPacket,'disabled');
+        const queued=await call(path,'POST',key,{confirm:true});checkResponse('post','/api/v1/admin/agents/{id}/hardware/preparation-recheck',queued);
+        assert.equal(queued[0].status,'queued');assert.equal((await call(path,'POST',key,{confirm:true}))[0].status,'busy');
+        const delivered=await service(pc,{version:'1.1.0'});assert.equal(delivered.job.id,queued[0].jobId);assert.equal(delivered.job.kind,'preparation-recheck');
+        await call('service/'+pc.id+'/jobs/'+delivered.job.id+'/result','POST',pc.serviceToken,{state:'completed',summary:'Synthetic read-only check'});
+        await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);
+    }
     const notice={agentIds:[a.id],kind:'toast',text:'Первое',confirmed:true};
     await call('admin/guest-support/notice','POST',key,notice);
     await call('admin/guest-support/notice','POST',key,{...notice,text:'Последнее'});
@@ -50,6 +167,99 @@ try{
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
     const guestPath=pc=>'agent/'+pc.id+'/';
+    await call(guestPath(a)+'gaming-profile/issue','POST',a.token,{confirmed:true},403);
+    const guestCredentials={nick:'TestPlayer',password:'fixture-password'};
+    await call(guestPath(a)+'game-rooms/lobby','GET',a.token,undefined,403);
+    await call(guestPath(a)+'guest-ideas','POST',a.token,{text:'Before login',confirmed:true},403);
+    await call(guestPath(a)+'guest-account/register','POST',b.token,guestCredentials,401);
+    const guestProfile=await call(guestPath(a)+'guest-account/register','POST',a.token,guestCredentials);
+    assert.equal(guestProfile.profile.nick,'TestPlayer');
+    assert.equal((await call('admin/game-rooms/control')).stations.find(s=>s.id===a.id).guest.id,guestProfile.profile.id);
+    // PIN verification remains independent of the guest profile. Existing PIN tests cover the admin path.
+    {
+    const localTest=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'device-test-local'});
+    assert.equal(localTest[0].status,'old-agent');
+    const audioPath='admin/agents/'+a.id+'/audio-status';
+    const audioReport={at:new Date().toISOString(),output:{muted:true,volume:40},microphone:{muted:false,volume:70}};
+    await agent(a,{audioStatus:audioReport});assert.equal((await call(audioPath)).state,'disabled');
+    await call(audioPath,'POST',a.token,{enabled:true,confirmed:true},401);
+    await call(audioPath,'POST',key,{enabled:true,confirmed:false},400);
+    await call(audioPath,'POST',key,{enabled:true,confirmed:true},204);
+    assert.equal((await agent(a,{})).audioStatusEnabled,true);
+    await agent(a,{audioStatus:audioReport});const audioView=await call(audioPath);checkResponse('get','/api/v1/admin/agents/{id}/audio-status',audioView);
+    assert.equal(audioView.output.muted,true);assert.equal(audioView.microphone.muted,false);
+    await call(audioPath,'POST',key,{enabled:false,confirmed:true},204);assert.equal((await call(audioPath)).output,null);
+    const pnp={instance:'a'.repeat(64),kind:'mouse',name:'Test PnP mouse',errorCode:0};
+    const pnpPath='service/'+a.id+'/peripheral-presence',pnpView='admin/agents/'+a.id+'/peripheral-presence';
+    const sample={at:new Date().toISOString(),devices:[pnp]};
+    await call(pnpPath,'POST',a.token,sample,401);
+    await call(pnpPath,'POST',a.serviceToken,{...sample,devices:[pnp,pnp]},400);
+    await call(pnpPath,'POST',a.serviceToken,sample,204);
+    await call(pnpPath,'POST',a.serviceToken,sample,204);
+    assert.equal((await call(pnpView)).changes.length,0);
+    await call(pnpPath,'POST',a.serviceToken,{at:new Date(Date.parse(sample.at)+1).toISOString(),devices:[{...pnp,instance:'b'.repeat(64)}]},204);
+    const presence=await call(pnpView);checkResponse('get','/api/v1/admin/agents/{id}/peripheral-presence',presence);
+    assert.deepEqual(presence.changes.map(x=>x.kind),['no-longer-observed','newly-observed']);
+    await call(pnpPath,'POST',a.serviceToken,sample,409);
+    const physical={tag:'F5-M-001',kind:'mouse',model:'Test mouse',revision:0,stationId:a.id,nominalPerSwitch:20000000,nominalSource:'Manufacturer specification',confirmed:true};
+    await call('admin/peripheral-assets/assign','POST',a.token,physical,401);
+    await call('admin/peripheral-assets/assign','POST',key,{...physical,confirmed:false},400);
+    const registered=await call('admin/peripheral-assets/assign','POST',key,physical);
+    checkResponse('post','/api/v1/admin/peripheral-assets/assign',registered);
+    assert.equal(registered.revision,1);
+    await call('admin/peripheral-assets/assign','POST',key,physical,409);
+    const moved=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:1,stationId:b.id});
+    assert.equal(moved.history.length,2);
+    const returned=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:2});
+    assert.equal(returned.history.length,3);assert.equal(returned.history[2].fromStation,b.id);
+    assert.equal((await call('admin/peripheral-assets?stationId='+a.id))[0].tag,physical.tag);
+    assert.deepEqual(await call('admin/peripheral-assets?stationId='+b.id),[]);
+    assert.equal((await call('admin/peripheral-assets?tag='+physical.tag))[0].revision,3);
+    const bound={...physical,revision:3,instance:'b'.repeat(64),observedAt:presence.at};
+    await call('admin/peripheral-assets/assign','POST',key,{...bound,instance:'c'.repeat(64)},409);
+    const linked=await call('admin/peripheral-assets/assign','POST',key,bound);
+    assert.equal(linked.instance,bound.instance);
+    await call('admin/peripheral-assets/assign','POST',key,{...bound,tag:'F5-M-002',revision:0},409);
+    const transfer=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:4,stationId:b.id});
+    assert.equal(transfer.instance,null);
+    assert.equal(transfer.history.length,4);
+    const maintenance={tag:physical.tag,revision:5,action:'reading',control:'left',count:12000000,source:'Test hardware counter',confirmed:true};
+    await call('admin/peripheral-assets/maintenance','POST',a.token,maintenance,401);
+    const wear=await call('admin/peripheral-assets/maintenance','POST',key,maintenance);
+    checkResponse('post','/api/v1/admin/peripheral-assets/maintenance',wear);
+    assert.equal(wear.wear[0].count,12000000);
+    await call('admin/peripheral-assets/maintenance','POST',key,{...maintenance,revision:6,count:1},409);
+    const back=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:6});
+    assert.equal(back.wear[0].count,12000000);
+    const reset=await call('admin/peripheral-assets/maintenance','POST',key,{tag:physical.tag,revision:7,action:'switch-replaced',control:'left',note:'Test replacement',confirmed:true});
+    assert.equal(reset.wear[0].count,null);assert.equal(reset.wear[0].generation,1);assert.equal(reset.maintenance.at(-1).previousCount,12000000);
+    const latest=await call('admin/peripheral-assets/maintenance','POST',key,{...maintenance,revision:8,count:25});
+    assert.equal(latest.wear[0].count,25);
+
+    }
+    const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};
+    const issue=guestPath(a)+'gaming-profile/issue',redeem=guestPath(b)+'gaming-profile/redeem';
+    await call(issue,'POST',a.serviceToken,{profile:gaming,confirmed:true},401);
+    await call(issue,'POST',a.token,{profile:gaming,confirmed:false},400);
+    await call(issue,'POST',a.token,{profile:{...gaming,dpi:0},confirmed:true},400);
+    const firstCode=await call(issue,'POST',a.token,{profile:gaming,confirmed:true});
+    checkResponse('post','/api/v1/agent/{id}/gaming-profile/issue',firstCode);
+    const newCode=await call(issue,'POST',a.token,{profile:gaming,confirmed:true});
+    assert.match(newCode.code,/^[A-F0-9]{4}(-[A-F0-9]{4}){5}$/);
+    await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},401);
+    await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id]},204);
+    await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403);
+    const transferGuest=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'TransferFixture',password:'transfer-fixture-password'});
+    try {
+      await call(redeem,'POST',b.token,{code:firstCode.code,confirmed:true},404);
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:false},400);
+      await call(guestPath(a)+'gaming-profile/redeem','POST',a.token,{code:newCode.code,confirmed:true},404);
+      const received=await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true});
+      checkResponse('post','/api/v1/agent/{id}/gaming-profile/redeem',received);
+      assert.deepEqual(received,gaming);
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},404);
+    } finally {await call(guestPath(b)+'guest-account/logout','POST',b.token,{token:transferGuest.token},204);await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id],enabled:false},204);}
+
     await call('admin/guest-scenario-catalog','GET',a.token,undefined,401);
     const catalog=await call('admin/guest-scenario-catalog');
     assert.equal(catalog.maxSteps,4);
@@ -122,6 +332,87 @@ try{
     await call('admin/game-rooms','GET',a.token,undefined,401);
     await call(guestPath(b)+'game-rooms','GET',b.token,undefined,401);
     assert.deepEqual(await call(guestPath(a)+'game-rooms','GET',a.token),[]);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,401);
+    await call(guestPath(a)+'game-rooms/lobby','GET',b.token,undefined,401);
+    await call(guestPath(a)+'guest-account/register','POST',a.token,{...guestCredentials,nick:'testplayer'},409);
+    await call(guestPath(a)+'guest-account/login','POST',a.token,{...guestCredentials,password:'wrong'},401);
+    await call(guestPath(a)+'guest-account/renew','POST',a.token,{token:guestProfile.token});
+    await call(guestPath(a)+'guest-account/logout','POST',a.token,{token:guestProfile.token},204);
+    assert.ok(!(await call('admin/game-rooms/control')).stations.some(s=>s.id===a.id));
+    await call(guestPath(a)+'game-rooms/lobby','GET',a.token,undefined,403);
+    await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id]},204);
+    const moved=await call(guestPath(b)+'guest-account/login','POST',b.token,guestCredentials);
+    assert.equal(moved.profile.id,guestProfile.profile.id);
+    const signedIn=await call(guestPath(a)+'guest-account/login','POST',a.token,guestCredentials);
+    assert.equal(signedIn.profile.id,guestProfile.profile.id);
+    await call(guestPath(b)+'guest-account/renew','POST',b.token,{token:moved.token},401);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403);
+    await call(guestPath(b)+'guest-friends','GET',b.token,undefined,403);
+    const friend=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'FriendPlayer',password:'fixture-friend-password'});
+    await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'TestPlayer'},400);
+    await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'friendplayer'},204);
+    await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'FriendPlayer'},409);
+    assert.equal((await call(guestPath(a)+'guest-friends','GET',a.token))[0].state,'outgoing');
+    assert.equal((await call(guestPath(b)+'guest-friends','GET',b.token))[0].state,'incoming');
+    await call(guestPath(a)+'guest-friends/decision','POST',a.token,{profileId:friend.profile.id,action:'accept'},409);
+    await call(guestPath(b)+'guest-friends/decision','POST',b.token,{profileId:guestProfile.profile.id,action:'accept'},204);
+    assert.equal((await call(guestPath(a)+'guest-friends','GET',a.token))[0].state,'friend');
+    await call(guestPath(b)+'guest-account/logout','POST',b.token,{token:friend.token},204);
+    assert.equal((await call(guestPath(a)+'guest-friends','GET',a.token))[0].online,false);
+    await call(guestPath(a)+'game-rooms/invite-friend','POST',a.token,{profileId:friend.profile.id,confirmed:true},404);
+    await call(guestPath(a)+'guest-friends/decision','POST',a.token,{profileId:friend.profile.id,action:'remove'},204);
+    assert.deepEqual(await call(guestPath(a)+'guest-friends','GET',a.token),[]);
+    await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id],enabled:false},204);
+    await call('admin/guest-accounts','GET',a.token,undefined,401);
+    const listed=(await call('admin/guest-accounts')).find(g=>g.id===guestProfile.profile.id);
+    assert.equal(listed.session.stationId,a.id);assert.equal(listed.nick,guestCredentials.nick);
+    assert(!JSON.stringify(listed).includes(signedIn.token));assert(!JSON.stringify(listed).includes(guestCredentials.password));
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:listed.id,sessionId:uuid(),confirmed:true},409);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:listed.id,sessionId:listed.session.id,confirmed:false},400);
+    const lobby=await call(guestPath(a)+'game-rooms/lobby','GET',a.token);
+    assert.equal(lobby.selfId,a.id);assert.deepEqual(lobby.rooms,[]);assert.deepEqual(lobby.invitations,[]);
+    assert.ok(lobby.peers.every(p=>p.id!==a.id&&p.id!==b.id&&Object.keys(p).every(k=>['id','station'].includes(k))));
+    await call(guestPath(a)+'game-rooms/invite-peers','POST',b.token,{targetIds:[b.id],confirmed:true},401);
+    await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[],confirmed:true},400);
+    await call(guestPath(a)+'game-rooms/invite-peers','POST',a.token,{targetIds:[b.id],confirmed:true},404);
+    assert.deepEqual(lobby.chatRooms,[]);assert.deepEqual(lobby.outgoing,[]);
+    const match={hostId:a.id,instance:uuid(),action:'restart',password:'fixture',confirmed:true};
+    await call('admin/game-rooms/match-action','POST',a.token,match,401);
+    await call('admin/game-rooms/match-action','POST',key,{...match,action:'quit'},400);
+    await call('admin/game-rooms/match-action','POST',key,{...match,action:'map',map:'de_mirage;quit'},400);
+    await call('admin/game-rooms/match-action','POST',key,match,409);
+    const prepare={hostId:a.id,game:'cs2',name:'Test LAN',port:27015,durationMinutes:60,preset:{cs2:{mode:'competitive',maps:['de_mirage'],rounds:24,money:800,armor:0,bots:0,restart:true,rotate:false}},targetIds:[],confirmed:true};
+    await call('admin/game-rooms/prepare','POST',a.token,prepare,401);
+    await call('admin/game-rooms/prepare','POST',key,{...prepare,targetIds:[a.id]},400);
+    const presetSave={name:'Test preset',game:prepare.game,preset:prepare.preset,port:27015,durationMinutes:60,confirmed:true};
+    await call('admin/game-rooms/presets','POST',a.token,presetSave,401);
+    const savedPreset=await call('admin/game-rooms/presets','POST',key,presetSave);
+    assert.equal((await call('admin/game-rooms/presets')).find(p=>p.id===savedPreset.id).name,'Test preset');
+    await call('admin/game-rooms/presets','POST',key,presetSave,409);
+    await call('admin/game-rooms/presets/delete','POST',key,{id:savedPreset.id,confirmed:true},204);
+    await call('admin/game-rooms/prepare','POST',key,{...prepare,teams:[{stationId:b.id,team:'a'}]},400);
+    const plan=await call('admin/game-rooms/prepare','POST',key,{...prepare,autoStart:true,teams:[{stationId:a.id,team:'a'}]});
+    assert.equal(plan.teams[0].stationId,a.id);
+    assert.equal(plan.hostId,a.id);
+    assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation.id,plan.id);
+    assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).state,'pending');
+    await call('admin/game-rooms/prepare','POST',key,prepare,409);
+    await call(guestPath(a)+'game-rooms/launch','POST',b.token,{planId:plan.id,action:'claim'},401);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'claim'},204);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'claim'},409);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'steam-requested'},204);
+    assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).launchState,'steam-requested');
+    // Loopback API fixture cannot impersonate a private LAN game endpoint.
+    await call(guestPath(a)+'game-rooms/open','POST',a.token,{game:'cs2',port:27015,localAddresses:['192.168.10.11'],confirmed:true,name:prepare.name,preset:prepare.preset,durationMinutes:60,planId:plan.id,verifyServer:true},400);
+    await call(guestPath(a)+'game-rooms/launch','POST',a.token,{planId:plan.id,action:'probe-timeout'},204);
+    assert.equal((await call('admin/game-rooms/control')).preparations.find(p=>p.plan.id===plan.id).launchState,'probe-timeout');
+    await call('admin/game-rooms/control-action','POST',key,{hostId:a.id,action:'cancel',planId:plan.id,confirmed:true},204);
+    assert.equal((await call(guestPath(a)+'game-rooms/lobby','GET',a.token)).preparation,null);
+    const chatPath=guestPath(a)+'game-rooms/chat/'+b.id;
+    await call(chatPath,'GET',b.token,undefined,401);
+    await call(chatPath,'GET',a.token,undefined,404);
+    await call(chatPath,'POST',a.token,{text:'hello'},404);
+    await call(chatPath,'POST',a.token,{text:'x'.repeat(301)},400);
     await call(guestPath(a)+'game-rooms/open','POST',a.token,{game:'dota2',port:27015,localAddresses:['192.168.10.11'],confirmed:true},400);
     await call(guestPath(a)+'game-rooms/join','POST',a.token,{hostId:b.id,confirmed:true},404);
     await call(guestPath(a)+'game-rooms/attendance','POST',a.token,{receipt:uuid(),joined:true,confirmed:true},404);
@@ -139,8 +430,17 @@ try{
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'new',status:'accepted',confirmed:true},409);
     assert.equal((await call('agent/'+a.id+'/guest-ticket','GET',a.token)).status,'accepted');
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].assignee,'Администратор веб-панели');
-    await call('telegram/'+uuid()+'/guest-tickets','GET',a.token,undefined,401);
-    await call('telegram/'+uuid()+'/guest-tickets/'+ticket.id+'/status','POST',a.token,{expected:'accepted',status:'closed',confirmed:true},401);
+    // Mini App is retired: neither station nor administrator credentials may reach these routes.
+    const retiredTelegram='telegram/'+uuid();
+    for(const credential of [a.token,key]){
+        await call(retiredTelegram+'/guest-tickets','GET',credential,undefined,404);
+        await call(retiredTelegram+'/guest-tickets/'+ticket.id+'/status','POST',credential,{expected:'accepted',status:'closed',confirmed:true},404);
+        await call(retiredTelegram+'/fleet','GET',credential,undefined,404);
+        await call(retiredTelegram+'/jobs','POST',credential,{},404);
+        await call(retiredTelegram+'/account/register','POST',credential,{},404);
+        await call(retiredTelegram+'/account/link','POST',credential,{},404);
+    }
+    assert.equal((await call('agent/'+a.id+'/guest-ticket','GET',a.token)).status,'accepted');
     await call('admin/guest-support/ui-automation','POST',a.token,uiPolicy,401);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,confirmed:false},400);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,204);
@@ -182,6 +482,9 @@ try{
     assert.equal((await agent(a,{})).guest.windowExploration,false);
     await call('admin/guest-support/ui-automation','POST',key,{...uiPolicy,enabled:false},204);
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:listed.id,sessionId:listed.session.id,confirmed:true},204);
+    await call(guestPath(a)+'game-rooms/lobby','GET',a.token,undefined,403);
+    assert.equal((await call('admin/guest-accounts')).find(g=>g.id===listed.id).session,null);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,enabled:false},204);
     const g=await call('admin/station-groups'), group={id:uuid(),name:'Room A',club:'LAB',agentIds:[a.id,b.id],tariffZone:'vip'};
     await call('admin/station-groups','POST',key,{confirm:false,revision:g.revision,groups:[group]},400);
@@ -232,6 +535,8 @@ try{
     assert.equal(report.traffic[0].downloadBytes,2500000);assert.equal(report.traffic[0].uploadBytes,1250000);assert.equal(report.traffic[0].measuredSeconds,20);
     assert.equal((await call('admin/analytics?id='+b.id)).games.length,0);
     await stop();await start();
+    assert.deepEqual((await call(policyPath+'/policy')).policy,{revision:1,mode:'frozen'});
+    assert.equal((await call(policyPath+'/policy')).maintenance,null);
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].ticket.id,ticket.id);
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].assignee,'Администратор веб-панели');
     await call('admin/guest-tickets/'+ticket.id+'/status','POST',key,{expected:'accepted',status:'closed',confirmed:true},204);
@@ -255,5 +560,65 @@ try{
     assert.deepEqual((await call('admin/website-rules')).categories[0].agentIds,[]);
     assert.equal((await call('admin/analytics')).games.length,0);
     await call('admin/analytics?id='+a.id,'GET',key,undefined,404);
+    // Shared club PIN is independent of station selection and applies to subsequent enrollments.
+    const pinState=await call('admin/club-admin-pin');
+    assert.equal(pinState.configured,false);
+    await call('admin/club-admin-pin','POST',b.token,{pin:'654321',confirm:true},401);
+    await call('admin/club-admin-pin','POST',key,{pin:'654321',confirm:false},400);
+    await call('admin/club-admin-pin','POST',key,{pin:'654321',confirm:true},204);
+    const pinConfig=await call('admin/club-admin-pin');
+    assert.equal(pinConfig.configured,true);assert(pinConfig.revision);
+    assert.deepEqual(Object.keys(pinConfig).sort(),['configured','revision','updated']);
+    await call('admin/agents/admin-pin','POST',key,{agentIds:[b.id],pin:'999999'},409);
+    const newPc=await call('admin/agents','POST',key,{name:'LAB-03',club:'LAB'});
+    const pinPath=pc=>'agent/'+pc.id+'/admin-pin/verify';
+    // The local PIN grant and guest profile are independent. Remote inventory must
+    // be deliverable even while the station has a signed-in guest and no PIN grant.
+    await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
+    const overlayGuest=await call('agent/'+newPc.id+'/guest-account/register','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
+    const stationGuestPath='admin/guest-accounts/stations/'+newPc.id+'/session';
+    await call(stationGuestPath,'GET',newPc.token,undefined,401);
+    await call('admin/guest-accounts/stations/'+uuid()+'/session','GET',key,undefined,404);
+    const original=await call(stationGuestPath);
+    assert.equal(original.clubSession,'unknown');
+    assert.equal(original.profile.profileId,overlayGuest.profile.id);
+    assert(!JSON.stringify(original).includes(overlayGuest.token));
+
+    await agent(newPc,{pinProtection:true}); // inventory requires a recent Agent heartbeat
+    await call('admin/agents/'+newPc.id+'/jobs/inventory','POST',key);
+    const guestPoll=await agent(newPc,{pinProtection:true});
+    assert.equal(guestPoll.job.kind,'inventory');
+    await call('agent/'+newPc.id+'/jobs/'+guestPoll.job.id+'/result','POST',newPc.token,{state:'completed',summary:'Fixture inventory'});
+    const oldGrant=await call(pinPath(b),'POST',b.token,{pin:'654321'});
+    const newGrant=await call(pinPath(newPc),'POST',newPc.token,{pin:'654321'});
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:oldGrant.session},403);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session});
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
+    await call('agent/'+newPc.id+'/admin-pin/logout','POST',newPc.token,{session:newGrant.session},204);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
+    const newOverlayGrant=await call(pinPath(newPc),'POST',newPc.token,{pin:'654321'});
+    await call('admin/club-admin-pin','POST',key,{pin:'765432',confirm:true},204);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newOverlayGrant.session},403);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
+    const stillCurrent=await call(stationGuestPath);
+    assert.equal(stillCurrent.profile.sessionId,original.profile.sessionId);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},204);
+    assert.equal((await call(stationGuestPath)).profile,null);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token},401);
+    const nextGuest=await call('agent/'+newPc.id+'/guest-account/login','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
+    const replacement=await call(stationGuestPath);
+    assert.notEqual(replacement.profile.sessionId,original.profile.sessionId);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},409);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token});
+    console.log('PASS: independent guest profile, exact station turnover and stale session protection');
+
+    await call('agent/'+b.id+'/admin-pin/software','POST',b.token,{session:oldGrant.session},403);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);
+    await call(pinPath(b),'POST',b.token,{pin:'654321'},403);
+    await stop();await start();
+    assert.equal((await call('admin/club-admin-pin')).configured,true);
+    await call(pinPath(newPc),'POST',newPc.token,{pin:'765432'});
+    console.log('PASS: shared club PIN, authorization, future stations, rotation and restart');
     console.log('PASS: real API groups, optimistic revisions, website policy isolation, traffic validation, analytics, authorization and SQLite restart');
 }finally{await stop();await rm(root,{recursive:true,force:true});}

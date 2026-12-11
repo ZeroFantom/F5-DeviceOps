@@ -1,6 +1,8 @@
 # Engineering/CI only. Operators receive the graphical EXE installers.
-param([switch]$VerifyOnly)
+param([switch]$VerifyOnly,[string]$ReleasePrivateKeyFile,[string]$UpdaterReferenceOutputDirectory)
 $ErrorActionPreference = 'Stop'
+if([bool]$ReleasePrivateKeyFile -ne [bool]$UpdaterReferenceOutputDirectory){throw 'Provide both signing key path and reference output directory, or neither'}
+if($VerifyOnly -and $ReleasePrivateKeyFile){throw 'VerifyOnly never signs'}
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
 $version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
@@ -32,9 +34,10 @@ foreach ($part in $parts) {
         if ($actual -ne $version) { throw "Wrong version $part/$dll : $actual != $version" }
     }
 }
-foreach ($file in @('index.html','favicon.ico','f5-theme.css','style.css','openapi.json','staff/index.html','telegram/index.html','telegram/mini.css','telegram/mini.js')) {
+foreach ($file in @('index.html','favicon.ico','f5-theme.css','style.css','openapi.json','staff/index.html')) {
     if (-not (Test-Path (Join-Path $out "server/wwwroot/$file") -PathType Leaf)) { throw "Missing web asset: $file" }
 }
+if (Test-Path (Join-Path $out 'server/wwwroot/telegram')) { throw 'Retired Telegram Mini App directory shipped' }
 if (-not (Test-Path (Join-Path $out 'server/wwwroot/react/index.html') -PathType Leaf)) { throw 'Missing React entry point' }
 foreach ($old in @('app.js','telegram-admin.js','guest-support.js','guest-scenarios.js','scenario-studio.js','scenario-graph.js','scenario-studio.css','visuals.js','realtime.js')) { if (Test-Path (Join-Path $out "server/wwwroot/$old")) { throw "Retired admin asset shipped: $old" } }
 $reactAssets = Join-Path $out 'server/wwwroot/react/assets'
@@ -78,4 +81,7 @@ foreach ($path in @($exe,$bootstrap,$server)) {
     if ((Get-Item -LiteralPath $path).Length -le 0) { throw "Empty installer: $path" }
 }
 @($exe,$bootstrap,$server) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+if($ReleasePrivateKeyFile){
+    & (Join-Path $PSScriptRoot 'New-UpdaterReference.ps1') -PrivateKeyFile $ReleasePrivateKeyFile -OutputDirectory $UpdaterReferenceOutputDirectory -Version $version
+}
 Write-Host "Release artifacts ready in $dist (unsigned EXE, verify provenance)."

@@ -8,7 +8,7 @@ using F5.Shared;
 static class RestartOperation {
     [DllImport("kernel32.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] static extern bool GetFirmwareType(out uint type);
     internal static bool FirmwareReady(){try{return OperatingSystem.IsWindows()&&GetFirmwareType(out var type)&&type==2;}catch{return false;}}
-    sealed record Attempt(DateTimeOffset Boot,DateTimeOffset Started,JobResult? Result=null,string? Kind=null);
+    sealed record Attempt(DateTimeOffset Boot,DateTimeOffset Started,JobResult? Result=null,string? Kind=null,string? Consent=null);
     static DateTimeOffset BootTime(){
         using var search=new ManagementObjectSearcher("SELECT LastBootUpTime FROM Win32_OperatingSystem");
         using var rows=search.Get();
@@ -33,21 +33,21 @@ static class RestartOperation {
             throw new InvalidDataException("Invalid restart marker");
         return a;
     }
-    static async Task<int> RequestWindows(bool firmware){
+    static async Task<int> RequestWindows(bool firmware,string jobId){
         // No /f; /t 0 avoids implicit forced application termination with positive timeout.
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"shutdown.exe")){UseShellExecute=false,CreateNoWindow=true};
-        foreach(var arg in new[]{"/r","/t","0","/d","p:4:1","/c","F5 DeviceOps: подтверждённое обслуживание"})si.ArgumentList.Add(arg);
+        foreach(var arg in new[]{"/r","/t","0","/d","p:4:1","/c","F5 DeviceOps job:"+jobId})si.ArgumentList.Add(arg);
         if(firmware)si.ArgumentList.Add("/fw");
         using var p=Process.Start(si)??throw new IOException("Не запущена системная перезагрузка.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await p.WaitForExitAsync(timeout.Token);return p.ExitCode;
     }
     internal static Task<JobResult> Run(Job job,Action<string> progress)=>
-        RunCore(job,Path.Combine(Operations.Root,"journal"),progress,BootTime,()=>DateTimeOffset.UtcNow,FirmwareReady,RequestWindows,()=>Task.Delay(TimeSpan.FromSeconds(10)));
+        RunCore(job,Path.Combine(Operations.Root,"journal"),progress,BootTime,()=>DateTimeOffset.UtcNow,FirmwareReady,firmware=>RequestWindows(firmware,job.Id),()=>Task.Delay(TimeSpan.FromSeconds(10)),()=>RestartGuestConsent.Ask(job.RestartConsent,job.Kind));
 
     /// <summary>Сначала захватывает ID и сохраняет маркер, затем один раз вызывает системную операцию.</summary>
     static async Task<JobResult> RunCore(Job job,string dir,Action<string> progress,Func<DateTimeOffset> boot,
-        Func<DateTimeOffset> now,Func<bool> firmwareReady,Func<bool,Task<int>> request,Func<Task> wait){
+        Func<DateTimeOffset> now,Func<bool> firmwareReady,Func<bool,Task<int>> request,Func<Task> wait,Func<Task<string>>? consent=null){
         if(!Guid.TryParseExact(job.Id,"N",out _)||!MaintenanceJobs.Restart(job.Kind))return new("declined","Недопустимый запрос перезагрузки.");
         try{
             Directory.CreateDirectory(dir);var path=Path.Combine(dir,job.Id+".restart.json");
@@ -55,7 +55,7 @@ static class RestartOperation {
             using var gate=new FileStream(path+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
             Attempt a;
             JobResult Finish(string state,string text){
-                var result=new JobResult(state,text);
+                var result=new JobResult(state,text+(a.Consent==null?"":" · "+RestartGuestConsent.Label(a.Consent)));
                 SaveResult(path,a with{Result=result});return result;
             }
             if(File.Exists(path)){
@@ -68,6 +68,13 @@ static class RestartOperation {
                 a=new(boot(),now(),Kind:job.Kind);
                 if(a.Boot==default||a.Boot>a.Started.AddMinutes(2))throw new InvalidDataException("Invalid boot timestamp");
                 WriteNew(path,a);
+                if(job.RestartConsent!=null){
+                    if(job.RestartConsent is not ("ask" or "urgent")||consent==null)return Finish("declined","Неизвестная политика согласования перезагрузки.");
+                    progress(job.RestartConsent=="urgent"?"Срочная перезагрузка: предупреждение гостя":"Ожидание согласия на гостевом ПК (до 30 секунд)");
+                    var decision=await consent();a=a with{Consent=decision};SaveResult(path,a);
+                    if(!RestartGuestConsent.Allows(job.RestartConsent,decision))return Finish("declined","Перезагрузка не выполнена.");
+                    if(now()-job.Created>TimeSpan.FromMinutes(2))return Finish("declined","Срок подтверждения перезагрузки истёк.");
+                }
                 progress(firmware?"Запрос перезагрузки в настройки UEFI":"Запрос штатной перезагрузки Windows");
                 var exit=await request(firmware);
                 if(exit!=0)return Finish("failed","Windows отклонила перезагрузку: код "+exit);
@@ -104,6 +111,10 @@ static class RestartOperation {
             if((await RunTest(expired,Unexpected)).State!="declined"||calls!=1)throw new InvalidOperationException("Expired restart accepted");
             var fw=job with{Id=Guid.NewGuid().ToString("N"),Created=clock,Kind="restart-firmware"};
             if((await RunTest(fw,Unexpected,false)).State!="declined"||calls!=1)throw new InvalidOperationException("Unsupported firmware accepted");
+            var refused=job with{Id=Guid.NewGuid().ToString("N"),Created=clock,RestartConsent="ask"};
+            var refusedResult=await RunCore(refused,dir,_=>{},()=>boot,()=>clock,()=>true,Unexpected,()=>Task.CompletedTask,()=>Task.FromResult("refused"));
+            if(refusedResult.State!="declined"||calls!=1||(await RunTest(refused,Unexpected)).State!="declined")throw new Exception("Guest refusal replayed");
+            RestartGuestConsent.SelfTest();
             var sameBoot=job with{Id=Guid.NewGuid().ToString("N"),Created=clock};
             if((await RunTest(sameBoot,Unexpected)).State!="failed"||(await RunTest(sameBoot,Unexpected)).State!="failed"||calls!=2)throw new InvalidOperationException("Same boot retry");
         }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}

@@ -1,0 +1,29 @@
+/* First-run layout. Reuse F5 theme tokens; no external resources or inline styles. */
+.setup-shell{max-width:1120px;padding:36px clamp(16px,4vw,48px) 48px;min-height:100dvh}
+.setup-header{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:32px}
+.setup-local{color:var(--muted);font-size:12px}
+.setup-entry{max-width:520px;margin:9vh auto 0;padding:clamp(20px,4vw,36px)}
+.setup-entry h1,.setup-main h1{font-size:clamp(23px,3vw,32px);margin:12px 0}
+.setup-layout{display:grid;grid-template-columns:minmax(210px,260px) minmax(0,1fr);gap:20px;align-items:start}
+.setup-steps{display:grid;gap:6px;padding:14px;min-width:0}
+.setup-steps>.eyebrow{padding:8px}
+.setup-steps button{justify-content:flex-start;text-align:left;background:transparent;border-color:transparent;min-height:45px;padding:8px 10px;color:var(--muted)}
+.setup-steps button[aria-current=step]{background:var(--raised);border-color:var(--accent);color:var(--fg)}
+.setup-number{display:grid;place-items:center;flex:none;width:25px;height:25px;border:1px solid var(--line);border-radius:50%;font-size:12px}
+.setup-steps button[aria-current=step] .setup-number{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.setup-main{min-width:0;min-height:400px;padding:clamp(18px,3vw,30px);animation:setup-enter 160ms ease-out}
+.setup-fields{margin:18px 0}
+.setup-fields fieldset{display:grid;gap:14px;padding:0;border:0;margin:0;min-inline-size:0}
+.setup-fields label:not(.setup-confirm){display:grid;gap:6px;color:var(--muted)}
+.setup-fields input:not([type=checkbox]){width:100%}
+.setup-fields button{justify-self:start}
+.setup-confirm{display:flex;align-items:flex-start;gap:10px;color:var(--fg);margin:4px 0}
+.setup-confirm input{margin-top:3px}
+.setup-fingerprint,.setup-proof{padding:12px;background:var(--inset);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.setup-proof pre{user-select:all;color:var(--fg)}
+.setup-checks{list-style:none;padding:0;display:grid;gap:6px}
+.setup-checks li{padding:8px 12px;border-radius:8px;background:var(--inset)}
+.setup-actions{display:flex;flex-wrap:wrap;gap:9px;border-top:1px solid var(--line);padding-top:18px;margin-top:24px}
+@keyframes setup-enter{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(max-width:720px){.setup-header{align-items:flex-start;flex-wrap:wrap;margin-bottom:18px}.setup-layout{grid-template-columns:1fr;gap:12px}.setup-steps{display:flex;overflow-x:auto;max-width:100%;gap:6px}.setup-steps>.eyebrow{display:none}.setup-steps button{flex:none}.setup-entry{margin:24px auto}.setup-main{min-height:0}}
+@media(prefers-reduced-motion:reduce){.setup-main{animation:none}}

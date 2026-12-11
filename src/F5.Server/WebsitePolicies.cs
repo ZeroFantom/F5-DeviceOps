@@ -28,8 +28,51 @@ sealed class WebsitePolicies(Database db){
         var state=new WebsiteState(old.Revision+1,req.Categories);Database.Put(c,t,"settings",Key,Database.Json(state));t.Commit();return state;
     }
     internal WebsitePolicy ForStation(string id){using var c=db.Open();var s=Load(c,null);return new(s.Revision,s.Categories.Where(g=>g.Enabled&&g.AgentIds.Contains(id)).SelectMany(g=>g.Domains).Distinct().Order(StringComparer.Ordinal).ToArray());}
-    internal void Report(string id,WebsitePolicyReport? report){if(report==null||report.Revision<0||report.State is not ("applied" or "conflict" or "failed"))return;lock(gate)reports[id]=(DateTimeOffset.UtcNow,report);}
-    internal object Status(AgentView[] agents){using var c=db.Open();var s=Load(c,null);lock(gate)return agents.Select(a=>{var has=reports.TryGetValue(a.Id,out var v);return new{id=a.Id,name=a.Name,state=has&&DateTimeOffset.UtcNow-v.At<TimeSpan.FromSeconds(45)&&v.Report.Revision==s.Revision?v.Report.State:"pending",revision=s.Revision};}).ToArray();}
+    static WebsitePolicyReport Clean(WebsitePolicyReport report,DateTimeOffset now)=>report with{
+        Reason=report.Reason is "verified" or "invalid-policy" or "unsupported" or "ownership-invalid" or "external-policy" or "access-denied" or "rollback-unverified" or "ownership-write" or "registry-write" or "unexpected"?report.Reason:null,
+        Browser=report.Browser is "chrome" or "edge"?report.Browser:null,
+        CheckedAt=report.CheckedAt is {} checkedAt&&checkedAt<=now.AddMinutes(2)?checkedAt:null
+    };
+    static string PendingReason(bool serviceOnline,long desired,DateTimeOffset now,DateTimeOffset? received,WebsitePolicyReport? report){
+        if(!serviceOnline)return "service-offline";
+        if(received==null||report==null)return "no-report";
+        if(now-received.Value>=TimeSpan.FromSeconds(45))return "report-stale";
+        if(report.Revision!=desired)return "revision-mismatch";
+        // Older services report without the optional timestamp. Preserve compatibility, but never invent it.
+        if(report.CheckedAt is {} checkedAt&&now-checkedAt>=TimeSpan.FromMinutes(3))return "check-stale";
+        return "";
+    }
+    internal void Report(string id,WebsitePolicyReport? report){
+        if(report==null||report.Revision<0||report.State is not ("applied" or "conflict" or "failed"))return;
+        var now=DateTimeOffset.UtcNow;lock(gate)reports[id]=(now,Clean(report,now));
+    }
+    internal object Status(AgentView[] agents){
+        using var c=db.Open();var s=Load(c,null);var now=DateTimeOffset.UtcNow;
+        lock(gate)return agents.Select(a=>{
+            var has=reports.TryGetValue(a.Id,out var v);
+            var report=has?v.Report:null;DateTimeOffset? received=has?v.At:null;
+            var pending=PendingReason(a.ServiceOnline,s.Revision,now,received,report);
+            var categories=s.Categories.Where(g=>g.Enabled&&g.AgentIds.Contains(a.Id)).ToArray();
+            var domains=categories.SelectMany(g=>g.Domains).Distinct().Order(StringComparer.Ordinal).ToArray();
+            return new{id=a.Id,name=a.Name,state=pending.Length==0?report!.State:"pending",revision=s.Revision,
+                reportedRevision=report?.Revision,receivedAt=received,checkedAt=report?.CheckedAt,serviceOnline=a.ServiceOnline,
+                reason=pending.Length>0?pending:report?.Reason,browser=pending.Length==0?report?.Browser:null,
+                categoryCount=categories.Length,domainCount=domains.Length,domains};
+        }).ToArray();
+    }
     internal void Remove(string id){lock(gate)reports.Remove(id);}
-    internal static void SelfTest(){var ids=new HashSet<string>{"a","b"};var d=Default();if(!Valid(d.Categories,ids)||Valid([d.Categories[0] with{Domains=["https://example.com"]}],ids)||Valid([d.Categories[0] with{AgentIds=["x"]}],ids)||WebsiteDomains.Valid("*")||!WebsiteDomains.Valid("example.com"))throw new InvalidOperationException("Website policies");}
+    internal static void SelfTest(){var ids=new HashSet<string>{"a","b"};var d=Default();if(!WebsiteDomains.Covers("example.com","example.com")||!WebsiteDomains.Covers("example.com","a.b.example.com")||WebsiteDomains.Covers("example.com","notexample.com")||WebsiteDomains.Covers("example.com","example.com.other.net")||WebsiteDomains.BrowserFilter("example.com")!="example.com"||!Valid(d.Categories,ids)||Valid([d.Categories[0] with{Domains=["https://example.com"]}],ids)||Valid([d.Categories[0] with{AgentIds=["x"]}],ids)||WebsiteDomains.Valid("*")||!WebsiteDomains.Valid("example.com"))throw new InvalidOperationException("Website policies");
+        var now=DateTimeOffset.UtcNow;var report=new WebsitePolicyReport(3,"applied","verified",CheckedAt:now);
+        if(PendingReason(false,3,now,now,report)!="service-offline"||
+            PendingReason(true,3,now,null,null)!="no-report"||
+            PendingReason(true,3,now,now.AddSeconds(-46),report)!="report-stale"||
+            PendingReason(true,4,now,now,report)!="revision-mismatch"||
+            PendingReason(true,3,now,now,report with{CheckedAt=now.AddMinutes(-4)})!="check-stale"||
+            PendingReason(true,3,now,now,report)!=""||
+            PendingReason(true,3,now,now,new(3,"applied"))!=""||
+            Clean(report with{Reason="raw registry value",Browser="unknown"},now).Reason!=null||
+            Clean(report with{Reason="raw registry value",Browser="unknown"},now).Browser!=null)
+            throw new InvalidOperationException("Website policy diagnostics");
+        Console.WriteLine("PASS: website policy reporting, freshness, revisions and bounded diagnostic codes");
+    }
 }

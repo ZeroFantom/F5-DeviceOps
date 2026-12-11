@@ -15,6 +15,7 @@ namespace F5.AgentInternal.Setup;
 internal static class Program {
     [STAThread] internal static int RunMode(string[] args){
         if(args.Length==2&&args[0]=="--managed-install")return SetupForm.ManagedInstall(args[1]).GetAwaiter().GetResult();
+        if(args is ["--managed-install-stdin"])return SetupForm.ManagedInstallFromStdin().GetAwaiter().GetResult();
         if(args.Length!=0)return 2;
         return EntryPoint.RunWindow(()=>new SetupForm());
     }
@@ -41,7 +42,6 @@ sealed partial class SetupForm : F5Dialog {
         var subtitle=Ui.Text(Environment.MachineName+"  /  "+(Admin?"Администратор":"Обычный пользователь"),14);panel.Children.Add(subtitle);
         Grid.SetRow(commands,1);panel.Children.Add(commands);Grid.SetRow(output,2);panel.Children.Add(output);Grid.SetRow(progress,3);panel.Children.Add(progress);Body=panel;
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
-        Add("Установить компоненты ПК",Install);
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
         Add("Проверить переход со старой версии",MigrationCheck);
@@ -64,7 +64,7 @@ sealed partial class SetupForm : F5Dialog {
         Add("Удалить компоненты F5 с ПК",Remove);
         Add("Очистить настройки агента текущего пользователя",RemoveUser);
         Add("Открыть с правами администратора",()=>{if(!Admin)Process.Start(new ProcessStartInfo(Self,"--setup"){UseShellExecute=true,Verb="runas"});return Task.CompletedTask;});
-        Say("Для установки: регистрация ПК на сервере → установка с правами администратора из комплекта → агент в обычном сеансе. Для установки используйте только доверенный локальный комплект.");
+        Say("Первичное подключение выполняется через доверенный Updater клуба или удалённое развёртывание в веб-панели F5. Это окно предназначено для обслуживания и диагностики установленных компонентов.");
     }
     void Add(string name,Func<Task> run){var b=Ui.Button(name);b.Click+=async(_,_)=>{if(busy)return;busy=true;commands.IsEnabled=false;progress.IsIndeterminate=true;progress.IsVisible=true;try{await run();}catch(Exception e){Say("Ошибка: "+e.Message);}finally{commands.IsEnabled=true;busy=false;progress.IsVisible=false;}};Group(Category(name)).Children.Add(b);}
     void Say(string s){output.Text+=s+Environment.NewLine+Environment.NewLine;output.CaretIndex=output.Text.Length;}
@@ -79,13 +79,21 @@ sealed partial class SetupForm : F5Dialog {
     Task<string?> Pick(string filter)=>Ui.Pick(this,filter);
     sealed record Enrollment(int Schema,string Role,string Machine,string Server,string Id,string Token,bool AllowInsecureLab,string? AgentUser=null,string? AgentToken=null,string? ReleasePublicKey=null,SshProfile? Ssh=null,string? TlsPin=null);
     static Enrollment ReadEnrollment(string p){if(new FileInfo(p).Length>8192)throw new InvalidDataException("Файл регистрации слишком большой");var c=JsonSerializer.Deserialize<Enrollment>(File.ReadAllText(p),Json)??throw new InvalidDataException("Некорректный файл");if(c.Schema!=1||c.Role!="service"||!string.Equals(c.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(c.Id,"N",out _)||c.Token is not {Length:64}||!c.Token.All(Uri.IsHexDigit)||!Uri.TryCreate(c.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||(u.Scheme!="https"&&!(u.IsLoopback&&c.AllowInsecureLab))||u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Неверный ПК, роль, токен или адрес сервера");return c;}
-    async Task Install(){RequireAdmin();var file=await Pick("Регистрация службы (*.json)|*.json");if(file==null)return;var c=ReadEnrollment(file);if(c.AllowInsecureLab&&!await Confirm("HTTP localhost разрешён только в изолированной лаборатории. Продолжить?"))return;
-        if(!await Confirm("Установить F5 на "+Environment.MachineName+" из доверенного комплекта? Служба будет работать с системными правами. Стороннее ПО не изменяется."))return;
-        var ok=await InstallCore(c,Say);Say(ok?"Связь подтверждена. В обычном сеансе запустите агент и импортируйте его отдельный JSON.":"Служба создана, но актуальная связь не подтверждена. Проверьте диагностику, TLS и токен. Файлы сохранены.");
-    }
     // Only the administrator of the target may invoke the headless installation.
     // The enrollment is machine-bound and read from a protected temporary directory.
     public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c,null)?0:20;}catch{return 1;}}
+    /// <summary>Получает полномочия от повышенного Updater через унаследованный stdin, без временного файла.</summary>
+    internal static async Task<int> ManagedInstallFromStdin(){
+        try{
+            RequireAdmin();
+            using var input=Console.OpenStandardInput();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var grant=await ManagedInstallChannel.ReadAsync(input,Environment.MachineName,timeout.Token);
+            var c=new Enrollment(1,"service",grant.Machine,grant.Server,grant.Id,grant.ServiceToken,false,
+                grant.AgentUser,grant.AgentToken,grant.ReleasePublicKey,Ssh:grant.Ssh,TlsPin:grant.TlsPin);
+            return await InstallCore(c,null)?0:20;
+        }catch{return 1;}
+    }
     static async Task<bool> InstallCore(Enrollment c,Action<string>? report){
         RequireAdmin();if(!LocalTls.ValidPin(c.TlsPin)||c.TlsPin!=null&&!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Invalid server TLS pin");SecurityIdentifier? agentSid=null;if(c.AgentUser!=null||c.AgentToken!=null){if(c.AllowInsecureLab||c.AgentUser==null||c.AgentToken is not {Length:64}||!c.AgentToken.All(Uri.IsHexDigit)||c.AgentToken==c.Token)throw new InvalidDataException("Некорректная отдельная регистрация агента");agentSid=ResolveAgentUser(c.AgentUser);}
         string? releaseKey=null;if(c.ReleasePublicKey!=null){if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Updater требует доверенного HTTPS.");releaseKey=ReleaseTrust.PublicKey(c.ReleasePublicKey);var source=Path.Combine(Kit,"updater");if(!File.Exists(Path.Combine(source,"F5.Updater.exe"))||AssemblyName.GetAssemblyName(Path.Combine(source,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new InvalidDataException("Неполный комплект Updater");CheckTree(source);}
@@ -94,7 +102,19 @@ sealed partial class SetupForm : F5Dialog {
         foreach(var part in new[]{"service","agent"}){var dir=Path.Combine(Kit,part);if(!File.Exists(Path.Combine(dir,"F5."+part+".exe"))||AssemblyName.GetAssemblyName(Path.Combine(dir,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new InvalidDataException("Неполный комплект или несовпадение версий: "+part);CheckTree(dir);}
         Directory.CreateDirectory(Root);Protect(Root);Directory.CreateDirectory(Agent);Protect(Agent,true);
         await Task.Run(()=>{CopyTree(Path.Combine(Kit,"service"),Path.Combine(Root,"bin"));CopyTree(Path.Combine(Kit,"agent"),Agent);foreach(var part in new[]{"packages","journal","automation"})Directory.CreateDirectory(Path.Combine(Root,part));File.WriteAllText(Path.Combine(Root,"settings.json"),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false,c.TlsPin}));});
-        var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await ConfigureServiceRecovery();await Run("sc.exe","start",ServiceName);if(agentSid!=null)ProvisionAgent(c,agentSid);if(releaseKey!=null)await ProvisionInitialUpdater(releaseKey);if(sshProfile!=null){report?.Invoke("Настройка OpenSSH");await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);}report?.Invoke("Служба зарегистрирована. Ожидание связи…");
+        var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await ConfigureServiceRecovery();await Run("sc.exe","start",ServiceName);if(agentSid!=null){ProvisionAgent(c,agentSid);TryStartManagedAgent();}if(releaseKey!=null)await ProvisionInitialUpdater(releaseKey);string sshPolicy="not-requested";
+        try{if(sshProfile!=null){sshPolicy="failed";report?.Invoke("Настройка OpenSSH");await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);sshPolicy="configured";}}
+        finally{
+            try{
+                report?.Invoke("Одноразовая подготовка SSH, Windows Wake-on-LAN и проверка BIOS");
+                var readiness=await StationPreparation.CaptureInitial(Root,c.Id,sshPolicy,CancellationToken.None);
+                if(StationPreparation.ManualGuidance(readiness) is {} guidance)report?.Invoke(guidance);
+                if(readiness?.WindowsWakeAction=="configured-pending")report?.Invoke("Magic Packet настроен в драйвере. Перезапуск адаптера не выполнялся; требуется проверка при обслуживании.");
+                else if(readiness?.WindowsWakeAction=="uncertain")report?.Invoke("Результат настройки Magic Packet не подтверждён; повторная автоматическая запись запрещена.");
+                if(readiness==null)report?.Invoke("Не удалось сохранить отчёт подготовки.");
+            }catch(Exception){report?.Invoke("Отчёт подготовки недоступен; BIOS не изменён.");}
+        }
+        report?.Invoke("Служба зарегистрирована. Ожидание связи…");
         for(int i=0;i<30;i++){await Task.Delay(2000);if(Healthy()){if(agentSid!=null)TryStartManagedAgent();return true;}}return false;
     }
     static async Task ProvisionInitialUpdater(string key){
@@ -133,7 +153,26 @@ sealed partial class SetupForm : F5Dialog {
     }
     async Task PublishRelease(bool managed){if(managed)RequireAdmin();else NormalOnly();if(!File.Exists(SigningKey))throw new IOException("Сначала создайте ключ выпуска");var releases=managed?Path.Combine(ManagedServerSettings.Root,"data","releases"):Path.Combine(Local,"server","releases");if(!Directory.Exists(releases))throw new IOException("Сначала запустите локальный сервер");var version=ReleaseVersion.Current;var dest=Path.Combine(releases,version);if(Directory.Exists(dest))throw new IOException("Релиз этой версии уже опубликован; нужен новый номер версии");if(!await Confirm("Подписать комплект "+version+" и разместить в каталоге локального сервера? Используйте только проверенную сборку."))return;
         await Task.Run(()=>{var stage=Path.Combine(releases,".stage-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);try{var archive=Path.Combine(stage,"bundle.zip");using(var z=System.IO.Compression.ZipFile.Open(archive,System.IO.Compression.ZipArchiveMode.Create)){void AddDirectory(string source,string prefix){NoLink(source);foreach(var f in Directory.EnumerateFiles(source)){NoLink(f);System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z,f,prefix+"/"+Path.GetFileName(f));}foreach(var d in Directory.EnumerateDirectories(source))AddDirectory(d,prefix+"/"+Path.GetFileName(d));}foreach(var part in new[]{"agent","service"}){var dir=Path.Combine(Kit,part);if(!File.Exists(Path.Combine(dir,"F5."+part+".exe"))||AssemblyName.GetAssemblyName(Path.Combine(dir,"F5.Shared.dll")).Version?.ToString(3)!=version)throw new IOException("Неполная сборка: "+part);AddDirectory(dir,part);}}
-            var size=new FileInfo(archive).Length;if(size>1073741824)throw new IOException("Архив превышает лимит");string hash;using(var f=File.OpenRead(archive))hash=Convert.ToHexString(SHA256.HashData(f));var manifest=JsonSerializer.SerializeToUtf8Bytes(new{schema=1,version,architecture="win-x64",size,sha256=hash,components=new[]{"agent","service"}});using var rsa=RSA.Create();rsa.FromXmlString(File.ReadAllText(SigningKey));if(rsa.KeySize<3072)throw new IOException("Некорректный ключ");File.WriteAllBytes(Path.Combine(stage,"manifest.json"),manifest);File.WriteAllBytes(Path.Combine(stage,"manifest.sig"),rsa.SignData(manifest,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1));Directory.Move(stage,dest);
+            var size=new FileInfo(archive).Length;if(size>1073741824)throw new IOException("Архив превышает лимит");string hash;using(var f=File.OpenRead(archive))hash=Convert.ToHexString(SHA256.HashData(f));var manifest=JsonSerializer.SerializeToUtf8Bytes(new{schema=1,version,architecture="win-x64",size,sha256=hash,components=new[]{"agent","service"}});using var rsa=RSA.Create();rsa.FromXmlString(File.ReadAllText(SigningKey));if(rsa.KeySize<3072||rsa.KeySize>4096)throw new IOException("Некорректный ключ");File.WriteAllBytes(Path.Combine(stage,"manifest.json"),manifest);File.WriteAllBytes(Path.Combine(stage,"manifest.sig"),rsa.SignData(manifest,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1));
+            // Publish the separate reference from the same trusted installer kit.
+            var updater=Path.Combine(Kit,"updater");NoLink(updater);
+            var updaterExe=Path.Combine(updater,"F5.Updater.exe");var updaterDll=Path.Combine(updater,"F5.Updater.dll");
+            NoLink(updaterExe);NoLink(updaterDll);
+            var metadata=AssemblyName.GetAssemblyName(updaterDll);
+            if(metadata.Name!="F5.Updater"||metadata.Version?.ToString(3)!=version)throw new IOException("Версия Updater не соответствует выпуску");
+            string updaterHash;using(var input=new FileStream(updaterExe,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                if(input.Length is <64 or >268435456)throw new IOException("Некорректный размер Updater");
+                using var pe=new BinaryReader(input,System.Text.Encoding.UTF8,true);
+                if(pe.ReadUInt16()!=0x5a4d)throw new IOException("Некорректный PE Updater");
+                input.Position=0x3c;var offset=pe.ReadInt32();
+                if(offset<64||offset>input.Length-6)throw new IOException("Некорректный заголовок Updater");
+                input.Position=offset;if(pe.ReadUInt32()!=0x4550||pe.ReadUInt16()!=0x8664)throw new IOException("Требуется Updater x64");
+                input.Position=0;updaterHash=Convert.ToHexString(SHA256.HashData(input));
+            }
+            var reference=JsonSerializer.SerializeToUtf8Bytes(new{schema=1,purpose="f5-updater-exe-reference",version,architecture="win-x64",sha256=updaterHash});
+            File.WriteAllBytes(Path.Combine(stage,"updater-reference.json"),reference);
+            File.WriteAllBytes(Path.Combine(stage,"updater-reference.sig"),rsa.SignData(reference,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1));
+            Directory.Move(stage,dest);
         }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}});Say("Релиз опубликован в локальном каталоге. Назначьте его выбранным ПК через сайт.");
     }
     async Task EnableUpdater(){RequireAdmin();CheckNoMigration();if(!Healthy())throw new IOException("Сначала подтвердите связь текущей службы");var dir=Path.Combine(Root,"updater");var source=Path.Combine(Kit,"updater");if(!File.Exists(Path.Combine(source,"F5.Updater.exe"))||AssemblyName.GetAssemblyName(Path.Combine(source,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new IOException("Неполный комплект Updater");CheckTree(source);NoLink(Root);var existing=Directory.Exists(dir);if(existing){CheckTree(dir);if(File.Exists(Path.Combine(dir,"transaction.json")))throw new IOException("Завершите прежнюю транзакцию");if(Directory.Exists(Path.Combine(dir,"bin")))throw new IOException("Нативный Updater уже установлен");if(!await Confirm("Заменить прежний Updater на C# с сохранением доверенного ключа?"))return;await Run("schtasks.exe","/Change","/TN","F5DeviceOpsUpdater","/Disable");}else{var file=await Pick("Открытый ключ RSA (*.xml)|*.xml");if(file==null)return;var raw=File.ReadAllText(file);using var rsa=RSA.Create();rsa.FromXmlString(raw);if(rsa.KeySize<3072||System.Xml.Linq.XDocument.Parse(raw).Root?.Elements().Any(x=>x.Name.LocalName is not ("Modulus" or "Exponent"))!=false)throw new InvalidDataException("Требуется открытый RSA XML ≥ 3072 бит");var fingerprint=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));if(!await Confirm("Сверьте отпечаток ключа с доверенным источником:\n"+fingerprint+"\nРазрешить подписанные обновления?"))return;Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,"release-public.xml"),raw);File.WriteAllText(Path.Combine(dir,"version.txt"),ReleaseVersion.Current);}

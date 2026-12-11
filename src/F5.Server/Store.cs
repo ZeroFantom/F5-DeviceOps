@@ -1,29 +1,189 @@
 using System.Security.Cryptography;
 using F5.Shared;
 
-record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, PinVerifier? AdminPin = null, bool PinProtection = false, bool StationTools = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false);
+record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, PinVerifier? AdminPin = null, bool PinProtection = false, bool StationTools = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool RestartConsentReady=false);
 /// <summary>Хранилище зарегистрированных станций, их состояния, разрешений и очередей заданий.</summary>
 /// <remarks>Сериализует изменения под локальной блокировкой; сохраняет записи через Database.
 /// Не отвечает за HTTP-маршрутизацию, запуск фоновых задач или транспорт.</remarks>
 sealed class Store {
-    readonly object gate = new(); readonly Database database; readonly List<AgentRecord> records;
+    readonly object gate = new(); readonly Database database; readonly List<AgentRecord> records; readonly StationRecoveryLedger? recovery;
     readonly Dictionary<string,PinGrant> pinGrants=new(StringComparer.Ordinal);
+    const string ClubPinKey="club-admin-pin:v1";
+    sealed record ClubPinPolicy(string Club,PinVerifier Verifier,string Revision,DateTimeOffset Updated);
+    ClubPinPolicy? clubPin;
+    readonly Dictionary<string,(DateTimeOffset Start,int Count)> clubPinAttempts=new(StringComparer.Ordinal);
+    (DateTimeOffset Start,int Count) allPinAttempts;
+    bool PinConfigured(AgentRecord a)=>clubPin==null?a.AdminPin!=null:clubPin.Club==a.Club;
+    internal object ClubPinState(){lock(gate)return new{configured=clubPin!=null,revision=clubPin?.Revision,updated=clubPin?.Updated};}
+    internal bool ClubPinConfigured{get{lock(gate)return clubPin!=null;}}
+    internal string? InitializationPinRevision(string club){lock(gate)return clubPin?.Club==club?clubPin.Revision:null;}
+    ClubPinPolicy? ReadClubPin(){
+        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",ClubPinKey));
+        if(cmd.ExecuteScalar() is not string json)return null;
+        var p=Database.Decode<ClubPinPolicy>(json);
+        if(string.IsNullOrWhiteSpace(p.Club)||p.Club.Length>80||p.Verifier==null||
+            p.Verifier.Salt is not {Length:32}||!p.Verifier.Salt.All(Uri.IsHexDigit)||
+            p.Verifier.Hash is not {Length:64}||!p.Verifier.Hash.All(Uri.IsHexDigit)||
+            !Guid.TryParseExact(p.Revision,"N",out _)||p.Updated==default)
+            throw new InvalidDataException("Invalid club PIN policy");
+        return p;
+    }
+    /// <summary>Заменяет общеклубный PIN атомарно, удаляя индивидуальные верификаторы и старые разрешения.</summary>
+    internal void SetClubPin(string pin){
+        var verifier=AdminPins.Create(pin);
+        lock(gate){
+            var club=RequireClub();
+            var next=new ClubPinPolicy(club,verifier,Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow);
+            var updates=records.Select(a=>a with{AdminPin=null,Snapshot=a.Snapshot is {} s?s with{MaintenanceAllowed=false}:null}).ToArray();
+            // Fence stale database copies even when no stations exist or their identities did not change.
+            var generation=BeginRecovery();
+            using(var c=database.Open())using(var t=c.BeginTransaction()){
+                Database.Put(c,t,"settings",ClubPinKey,Database.Json(next));
+                foreach(var a in updates)Database.Put(c,t,"agents",a.Id,Database.Json(a));
+                if(generation!=null)PutIdentityGeneration(c,t,generation);
+                t.Commit();
+            }
+            records.Clear();records.AddRange(updates);clubPin=next;
+            pinGrants.Clear();clubPinAttempts.Clear();allPinAttempts=default;
+            FinishRecovery(records,generation);Changed?.Invoke();
+        }
+    }
+    internal static void ClubPinSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-club-pin-"+Guid.NewGuid().ToString("N"));
+        string? ledgerValue=null;var ledger=new StationRecoveryLedger(()=>ledgerValue,s=>ledgerValue=s);
+        try{
+            var store=new Store(new Database(root),ledger);store.ConfigureClub("TEST");
+            var first=store.CreateBatch([new("PC-01","PC-01","TEST")])[0];
+            if(!store.SetPins([first.Id],"111111"))throw new Exception("Legacy fixture PIN failed");
+            store.SetClubPin("222222");
+            var second=store.CreateBatch([new("PC-02","PC-02","TEST")])[0];
+            static int Status(IResult r)=>(r as IStatusCodeHttpResult)?.StatusCode??0;
+            static string Session(IResult r)=>(r as IValueHttpResult)?.Value is AdminPinGrant g?g.Session:throw new Exception("Missing PIN grant");
+            if(!store.PinStatus(first.Id,null).Configured||!store.PinStatus(second.Id,null).Configured||
+                store.SetPins([first.Id],"111111")||Status(store.VerifyPin(first.Id,"111111"))!=403)
+                throw new Exception("Shared PIN migration or new-station policy failed");
+            var s1=Session(store.VerifyPin(first.Id,"222222"));var s2=Session(store.VerifyPin(second.Id,"222222"));
+            if(!store.PinStatus(first.Id,s1).SessionValid||!store.PinStatus(second.Id,s2).SessionValid||store.PinStatus(second.Id,s1).SessionValid)
+                throw new Exception("PIN grant station binding failed");
+            store.RevokePin(second.Id,s1);
+            if(!store.PinStatus(second.Id,s2).SessionValid)throw new Exception("Cross-station PIN logout");
+            store.RevokePin(first.Id,s1);
+            if(store.PinStatus(first.Id,s1).SessionValid)throw new Exception("PIN logout did not revoke session");
+            var replacement=Session(store.VerifyPin(first.Id,"222222"));
+            store.RevokePin(first.Id,s1);
+            if(!store.PinStatus(first.Id,replacement).SessionValid)throw new Exception("Late PIN logout revoked replacement");
+            store.SetClubPin("333333");
+            if(store.PinStatus(first.Id,replacement).SessionValid||store.PinStatus(second.Id,s2).SessionValid||Status(store.VerifyPin(first.Id,"222222"))!=403)
+                throw new Exception("PIN rotation did not revoke grants");
+            var reopened=new Store(new Database(root),ledger);
+            if(!reopened.ClubPinConfigured||!reopened.PinStatus(second.Id,null).Configured||reopened.PinStatus(second.Id,s2).SessionValid)
+                throw new Exception("Shared PIN persistence failed");
+            for(int i=0;i<5;i++)if(Status(reopened.VerifyPin(first.Id,"999999"))!=403)throw new Exception("PIN station budget");
+            if(Status(reopened.VerifyPin(first.Id,"333333"))!=429)throw new Exception("PIN station limit not enforced");
+            _=Session(reopened.VerifyPin(second.Id,"333333"));
+            if(ledger.Read()!.Stations.Any(a=>a.AdminPin!=null))throw new Exception("Legacy PIN leaked into recovery ledger");
+            var recovered=new Store(new Database(Path.Combine(root,"recovered")),ledger);
+            if(recovered.PinStatus(first.Id,null).Configured||Status(recovered.VerifyPin(first.Id,"111111"))!=403)
+                throw new Exception("Lost database resurrected obsolete PIN");
+            Console.WriteLine("PASS: shared club PIN migration, future stations, rotation, persistence, limits and recovery");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
+    }
+    static (DateTimeOffset Start,int Count) AttemptWindow((DateTimeOffset Start,int Count) value,DateTimeOffset now)=>
+        now-value.Start>=TimeSpan.FromMinutes(5)?(now,0):value;
+    bool AllowClubPinAttempt(string id,DateTimeOffset now){
+        allPinAttempts=AttemptWindow(allPinAttempts,now);
+        var station=AttemptWindow(clubPinAttempts.GetValueOrDefault(id),now);
+        if(station.Count>=5||allPinAttempts.Count>=30)return false;
+        clubPinAttempts[id]=(station.Start,station.Count+1);
+        allPinAttempts=(allPinAttempts.Start,allPinAttempts.Count+1);
+        return true;
+    }
     /// <summary>Сигнал об изменении состояния; подписчик не должен блокировать хранилище.</summary>
     public Action? Changed {get;set;}
     /// <summary>Сигнал нового задания: ID станции и признак привилегированной роли Service.</summary>
     public Action<string,bool>? Queued {get;set;}
-    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&a.GameRecoveryReady==b.GameRecoveryReady&&a.Ai==b.Ai&&a.Rgb?.At==b.Rgb?.At&&(a.Rgb?.Processes??[]).SequenceEqual(b.Rgb?.Processes??[])&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
+    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&a.GameRecoveryReady==b.GameRecoveryReady&&a.PeripheralHealthReady==b.PeripheralHealthReady&&a.Ai==b.Ai&&a.Rgb?.At==b.Rgb?.At&&(a.Rgb?.Processes??[]).SequenceEqual(b.Rgb?.Processes??[])&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
     public string OnlineSignature(){lock(gate){var now=DateTimeOffset.UtcNow;return string.Join(";",records.Select(a=>a.Id+":"+(a.LastSeen is {} t&&now-t<TimeSpan.FromSeconds(45)?"1":"0")+(ServiceOnline(a)?"1":"0")));}}
     /// <summary>Загружает зарегистрированные станции из SQLite до обслуживания запросов.</summary>
     /// <param name="database">Инициализированное хранилище сервера.</param>
-    public Store(Database database) { this.database=database; using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM agents ORDER BY rowid");using var r=cmd.ExecuteReader();records=[];while(r.Read())records.Add(Database.Decode<AgentRecord>(r.GetString(0))); }
+    public Store(Database database,StationRecoveryLedger? recovery=null) {
+        this.database=database;this.recovery=recovery;records=[];
+        using(var c=database.Open())using(var cmd=Database.Command(c,null,"SELECT payload FROM agents ORDER BY rowid"))using(var r=cmd.ExecuteReader())
+            while(r.Read())records.Add(Database.Decode<AgentRecord>(r.GetString(0)));
+        clubPin=ReadClubPin();
+        if(recovery==null)return;
+        var saved=recovery.Read();
+        var generation=ReadIdentityGeneration();
+        var equal=saved!=null&&SameIdentities(saved.Stations,records);
+        if(saved==null){
+            identityGeneration=generation??Guid.NewGuid().ToString("N");
+            WriteInitialGeneration(identityGeneration);
+        }else if(database.FreshSchema&&records.Count==0&&ClubState().Name==null){
+            if(saved.Pending)throw new InvalidDataException("Recovery ledger has an interrupted identity change; restore the original database.");
+            // Restore only into a genuinely fresh schema. Legacy imported rows are never silently trusted.
+            identityGeneration=saved.Generation??Guid.NewGuid().ToString("N");
+            var restored=saved.Stations.Select(a=>a.Restore()).ToArray();
+            using(var c=database.Open())using(var t=c.BeginTransaction()){
+                foreach(var a in restored)Database.Put(c,t,"agents",a.Id,Database.Json(a));
+                if(restored.Length>0)Database.Put(c,t,"settings",ClubSetting,Database.Json(new ServerClubSetting(restored[0].Club)));
+                PutIdentityGeneration(c,t,identityGeneration);t.Commit();
+            }
+            records.AddRange(restored);
+        }else if(saved.Generation==null){
+            // One-time upgrade from RC7 ledger v1: only an identical identity set can be adopted.
+            if(!equal)throw new InvalidDataException("Legacy station recovery ledger differs from SQLite; restore the matching database.");
+            identityGeneration=generation??Guid.NewGuid().ToString("N");
+            WriteInitialGeneration(identityGeneration);
+        }else{
+            // The generation is written in the SAME transaction as each identity change.
+            // A pending marker allows only the exact old generation with matching identities,
+            // or the exact new generation committed by that transaction.
+            var committedPending=saved.Pending&&saved.NextGeneration!=null&&generation==saved.NextGeneration;
+            if(!committedPending&&(generation!=saved.Generation||!equal))
+                throw new InvalidDataException("Station identity generation mismatch; refusing stale or revoked registrations.");
+            identityGeneration=generation!;
+        }
+        recovery.Complete(records,identityGeneration);
+    }
+    const string IdentityGenerationKey="station-identity-generation:v1";
+    string identityGeneration="";
+    static bool SameIdentities(StationIdentity[] saved,IEnumerable<AgentRecord> current)=>
+        saved.OrderBy(a=>a.Id,StringComparer.Ordinal).SequenceEqual(current.Select(StationIdentity.From).OrderBy(a=>a.Id,StringComparer.Ordinal));
+    string? ReadIdentityGeneration(){
+        using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",IdentityGenerationKey));
+        if(cmd.ExecuteScalar() is not string json)return null;
+        var value=Database.Decode<string>(json);
+        return Guid.TryParseExact(value,"N",out _)?value:throw new InvalidDataException("Invalid SQLite identity generation");
+    }
+    static void PutIdentityGeneration(Microsoft.Data.Sqlite.SqliteConnection c,Microsoft.Data.Sqlite.SqliteTransaction t,string value)=>
+        Database.Put(c,t,"settings",IdentityGenerationKey,Database.Json(value));
+    void WriteInitialGeneration(string value){using var c=database.Open();using var t=c.BeginTransaction();PutIdentityGeneration(c,t,value);t.Commit();}
+    string? BeginRecovery(){
+        if(recovery==null)return null;
+        var next=Guid.NewGuid().ToString("N");recovery.Begin(records,identityGeneration,next);return next;
+    }
+    // If finalizing the ledger fails, the transaction generation allows safe startup reconciliation.
+    void FinishRecovery(IEnumerable<AgentRecord> next,string? generation){
+        if(recovery==null||generation==null)return;
+        identityGeneration=generation;
+        try{recovery.Complete(next,generation);}catch(Exception e){Console.Error.WriteLine("Station identity ledger pending: "+e.GetType().Name);}
+    }
     void Save(AgentRecord a){SaveMany([a]);var i=records.FindIndex(x=>x.Id==a.Id);if(i>=0)records[i]=a;}
     static AgentRecord Copy(AgentRecord a)=>a with{Jobs=new List<Job>(a.Jobs)};
     AgentRecord ExpiredCopy(AgentRecord a){if(!a.Jobs.Any(j=>j.State is "queued" or "delivered"))return a;var copy=Copy(a);if(Expire(copy)){Save(copy);return copy;}return a;}
-    void SaveMany(IEnumerable<AgentRecord> changed){using var c=database.Open();using var t=c.BeginTransaction();foreach(var a in changed)Database.Put(c,t,"agents",a.Id,Database.Json(a));t.Commit();}
+    void SaveMany(IEnumerable<AgentRecord> changed){
+        var updates=changed.ToArray();
+        var identityChange=recovery!=null&&updates.Any(a=>records.Find(x=>x.Id==a.Id) is not {} old||StationIdentity.From(old)!=StationIdentity.From(a));
+        var generation=identityChange?BeginRecovery():null;
+        using(var c=database.Open())using(var t=c.BeginTransaction()){
+            foreach(var a in updates)Database.Put(c,t,"agents",a.Id,Database.Json(a));
+            if(generation!=null)PutIdentityGeneration(c,t,generation);t.Commit();
+        }
+        if(identityChange)FinishRecovery(records.Where(a=>!updates.Any(x=>x.Id==a.Id)).Concat(updates),generation);
+    }
     /// <summary>Возвращает снимок списка станций с актуализацией истёкших заданий.</summary>
     /// <returns>Представления станций без хешей токенов регистрации.</returns>
-    public AgentView[] Views() { lock(gate) { for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]); return records.Select(a=>new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45), ServiceOnline(a), a.ServiceLastSeen, a.ServiceVersion, ServiceOnline(a)&&a.AutomationReady,ServiceOnline(a)&&a.FirmwareRestartReady,ServiceOnline(a)&&a.FixesReady,ServiceOnline(a)&&a.ApexNetworkReady,ServiceOnline(a)&&a.ZapretStageReady,ServiceOnline(a)&&a.WarpFallbackReady,a.AdminPin!=null,a.LastSeen is {} pinSeen&&DateTimeOffset.UtcNow-pinSeen<TimeSpan.FromSeconds(45)&&a.PinProtection,a.LastSeen is {} toolSeen&&DateTimeOffset.UtcNow-toolSeen<TimeSpan.FromSeconds(45)&&a.StationTools,ServiceOnline(a)&&a.WindowsHealthReady,ServiceOnline(a)&&a.WindowsServicingReady,ServiceOnline(a)&&a.StorageHealthReady,BootHealthReady:ServiceOnline(a)&&a.BootHealthReady,GameNetworkReady:ServiceOnline(a)&&a.GameNetworkReady,BrowserRollbackReady:ServiceOnline(a)&&a.BrowserRollbackReady)).ToArray(); } }
+    public AgentView[] Views() { lock(gate) { for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]); return records.Select(a=>new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45), ServiceOnline(a), a.ServiceLastSeen, a.ServiceVersion, ServiceOnline(a)&&a.AutomationReady,ServiceOnline(a)&&a.FirmwareRestartReady,ServiceOnline(a)&&a.FixesReady,ServiceOnline(a)&&a.ApexNetworkReady,ServiceOnline(a)&&a.ZapretStageReady,ServiceOnline(a)&&a.WarpFallbackReady,PinConfigured(a),a.LastSeen is {} pinSeen&&DateTimeOffset.UtcNow-pinSeen<TimeSpan.FromSeconds(45)&&a.PinProtection,a.LastSeen is {} toolSeen&&DateTimeOffset.UtcNow-toolSeen<TimeSpan.FromSeconds(45)&&a.StationTools,ServiceOnline(a)&&a.WindowsHealthReady,ServiceOnline(a)&&a.WindowsServicingReady,ServiceOnline(a)&&a.StorageHealthReady,BootHealthReady:ServiceOnline(a)&&a.BootHealthReady,GameNetworkReady:ServiceOnline(a)&&a.GameNetworkReady,BrowserRollbackReady:ServiceOnline(a)&&a.BrowserRollbackReady)).ToArray(); } }
     const string ClubSetting="server-club:v1";
     internal record ClubIdentity(string? Name,string[] ExistingClubs,bool Conflict);
     internal ClubIdentity ClubState(){lock(gate){
@@ -53,7 +213,7 @@ sealed class Store {
         foreach(var r in rows){var id=Guid.NewGuid().ToString("N");var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));created.Add(new(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken)));results.Add(new(r.Machine,r.Name,r.Club,id,token,serviceToken));}
         SaveMany(created);records.AddRange(created);return results.ToArray();
     } }
-    public string? ReissueInitialAgentToken(string id){lock(gate){var i=records.FindIndex(a=>a.Id==id&&a.LastSeen==null&&a.Snapshot==null);if(i<0)return null;var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var old=records[i];records[i]=old with{TokenHash=Secrets.Hash(token)};try{Save(records[i]);}catch{records[i]=old;throw;}return token;}}
+    public string? ReissueInitialAgentToken(string id){lock(gate){var i=records.FindIndex(a=>a.Id==id&&a.LastSeen==null&&a.Snapshot==null);if(i<0)return null;var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var old=records[i];Save(old with{TokenHash=Secrets.Hash(token)});return token;}}
     // Updater and deployment checks do not materialize the full fleet or copy its histories.
     public bool PcBusy(string id){lock(gate){var a=records.Find(x=>x.Id==id);return a==null||ExpiredCopy(a).Jobs.Any(j=>j.State is "queued" or "delivered");}}
     public bool PcServiceOnline(string id,string? version=null){lock(gate){var a=records.Find(x=>x.Id==id);return a!=null&&ServiceOnline(a)&&(version==null||a.ServiceVersion==version);}}
@@ -77,17 +237,24 @@ sealed class Store {
     public bool SetPins(string[] ids,string pin){
         var unique=ids.Distinct(StringComparer.Ordinal).ToArray();
         // Independent random salts, even when administrators select a shared PIN for several PCs.
-        lock(gate){if(unique.Any(id=>!records.Any(a=>a.Id==id)))return false;}
+        lock(gate){if(clubPin!=null||unique.Any(id=>!records.Any(a=>a.Id==id)))return false;}
         var verifiers=unique.ToDictionary(id=>id,_=>AdminPins.Create(pin),StringComparer.Ordinal);
-        lock(gate){if(unique.Any(id=>!records.Any(a=>a.Id==id)))return false;var updates=unique.Select(id=>records.First(a=>a.Id==id) with{AdminPin=verifiers[id],Snapshot=records.First(a=>a.Id==id).Snapshot is {} s?s with{MaintenanceAllowed=false}:null}).ToArray();SaveMany(updates);foreach(var a in updates){records[records.FindIndex(x=>x.Id==a.Id)]=a;pinGrants.Remove(a.Id);}Changed?.Invoke();return true;}
+        lock(gate){if(clubPin!=null||unique.Any(id=>!records.Any(a=>a.Id==id)))return false;var updates=unique.Select(id=>records.First(a=>a.Id==id) with{AdminPin=verifiers[id],Snapshot=records.First(a=>a.Id==id).Snapshot is {} s?s with{MaintenanceAllowed=false}:null}).ToArray();SaveMany(updates);foreach(var a in updates){records[records.FindIndex(x=>x.Id==a.Id)]=a;pinGrants.Remove(a.Id);}Changed?.Invoke();return true;}
     }
     /// <summary>Проверяет PIN с ограничением попыток и выдаёт краткоживущий локальный сеанс.</summary>
     /// <param name="id">ID станции, токен Agent проверен вызывающим маршрутом.</param>
     /// <param name="pin">Введённый PIN, не включать в журнал.</param>
     /// <returns>200 с сеансом, 403 при отказе или 429 при временной блокировке.</returns>
     public IResult VerifyPin(string id,string? pin){lock(gate){
-        var a=records.Find(x=>x.Id==id);if(a?.AdminPin is not {} v)return Results.StatusCode(403);
-        var now=DateTimeOffset.UtcNow;if(v.BlockedUntil is {} until&&until>now)return Results.StatusCode(429);
+        var a=records.Find(x=>x.Id==id);if(a==null||!PinConfigured(a))return Results.StatusCode(403);
+        var now=DateTimeOffset.UtcNow;
+        if(clubPin is {} policy){
+            if(!AllowClubPinAttempt(id,now))return Results.StatusCode(429);
+            if(!AdminPins.Valid(pin)||!AdminPins.Verify(pin!,policy.Verifier))return Results.StatusCode(403);
+            var session=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var expiry=now.AddMinutes(5);
+            pinGrants[id]=new(AdminPins.Hash(session),expiry);return Results.Ok(new AdminPinGrant(session,expiry));
+        }
+        if(a.AdminPin is not {} v)return Results.StatusCode(403);if(v.BlockedUntil is {} until&&until>now)return Results.StatusCode(429);
         if(!AdminPins.Valid(pin)||!AdminPins.Verify(pin!,v)){
             var count=v.BlockedUntil!=null?1:v.Failures+1;Save(a with{AdminPin=v with{Failures=count,BlockedUntil=count>=5?now.AddMinutes(5):null}});return Results.StatusCode(count>=5?429:403);
         }
@@ -98,7 +265,17 @@ sealed class Store {
     /// <param name="id">ID станции.</param>
     /// <param name="token">Необязательный секрет локального сеанса.</param>
     /// <returns>Признаки настройки PIN и действующего разрешения.</returns>
-    public AdminPinStatus PinStatus(string id,string? token){lock(gate){var configured=records.Any(a=>a.Id==id&&a.AdminPin!=null);if(!configured||!AdminPins.ValidSession(token)||!pinGrants.TryGetValue(id,out var grant))return new(configured,false);if(grant.ExpiresAt<=DateTimeOffset.UtcNow){pinGrants.Remove(id);return new(configured,false);}return new(true,CryptographicOperations.FixedTimeEquals(Convert.FromHexString(grant.Hash),Convert.FromHexString(AdminPins.Hash(token!))));}}
+    /// <summary>Отзывает только предъявленный сеанс; запоздалый выход не затрагивает новый PIN-сеанс.</summary>
+    internal void RevokePin(string id,string? token){
+        lock(gate){
+            if(!PinStatus(id,token).SessionValid)return;
+            pinGrants.Remove(id);
+            if(records.Find(a=>a.Id==id) is {} station&&station.Snapshot is {MaintenanceAllowed:true} snapshot)
+                Save(station with{Snapshot=snapshot with{MaintenanceAllowed=false}});
+            Changed?.Invoke();
+        }
+    }
+    public AdminPinStatus PinStatus(string id,string? token){lock(gate){var configured=records.Any(a=>a.Id==id&&PinConfigured(a));if(!configured||!AdminPins.ValidSession(token)||!pinGrants.TryGetValue(id,out var grant))return new(configured,false);if(grant.ExpiresAt<=DateTimeOffset.UtcNow){pinGrants.Remove(id);return new(configured,false);}return new(true,CryptographicOperations.FixedTimeEquals(Convert.FromHexString(grant.Hash),Convert.FromHexString(AdminPins.Hash(token!))));}}
     public string? ClubOf(string id){lock(gate)return records.Find(x=>x.Id==id)?.Club;}
     public string? ActiveInstall(string id,string jobId){lock(gate){var a=records.Find(x=>x.Id==id);return a?.Jobs.FirstOrDefault(j=>j.Id==jobId&&j.State=="delivered"&&CentralAssets.KindValid(j.Kind))?.Kind;}}
     internal Snapshot? RgbSnapshot(string id){lock(gate){var a=records.Find(x=>x.Id==id);return a?.LastSeen is {} t&&DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45)?a.Snapshot:null;}}
@@ -115,8 +292,8 @@ sealed class Store {
     /// <param name="action">Доверенный обработчик записи.</param>
     /// <returns>Результат обработчика или HTTP 401.</returns>
     public IResult ServiceWrite(string id,string token,Func<IResult> action){lock(gate){return Auth(id,token,true)?action():Results.Unauthorized();}}
-    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiPerformance.Key(id)));t.Commit();}records.RemoveAll(a=>a.Id==id);pinGrants.Remove(id);removed?.Invoke();return true; } }
-    public object[] Batch(BatchJob req) { lock(gate) { return req.AgentIds.Distinct().Select(id => {
+    public bool Remove(string id,Action? removed=null) { lock(gate) { if(!records.Any(a=>a.Id==id))return false; var generation=BeginRecovery(); using(var c=database.Open())using(var t=c.BeginTransaction()){Database.Execute(c,t,"DELETE FROM agents WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_latest WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM hardware_points WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM software WHERE id=$id",("$id",id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","peripheral-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id","component-baseline:"+id));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AutomaticPassport.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",PeripheralConfirmation.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",EquipmentRuntime.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",MaintenanceTrends.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",RestartEvidencePolicy.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",SmartShellSessionHistory.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",PeripheralPresenceStore.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AudioStatusStore.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",PowerControl.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",StationSshTrust.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiTuning.Key(id)));Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",AiPerformance.Key(id)));if(generation!=null)PutIdentityGeneration(c,t,generation);t.Commit();}records.RemoveAll(a=>a.Id==id);FinishRecovery(records,generation);pinGrants.Remove(id);clubPinAttempts.Remove(id);removed?.Invoke();return true; } }
+    public object[] Batch(BatchJob req,string? origin=null,string? actor=null) { lock(gate) { return req.AgentIds.Distinct().Select(id => {
         var a=records.Find(x=>x.Id==id);
         object Status(string status)=>new {id,status,jobId=(string?)null};
         if(a==null)return Status("not-found");
@@ -128,7 +305,7 @@ sealed class Store {
             if(a.LastSeen is not {} t || DateTimeOffset.UtcNow-t>=TimeSpan.FromSeconds(45))return Status("offline");
             if(req.Kind.StartsWith("rgb-")) { if(a.Snapshot?.AgentVersion!="0.3.0"&&!DeviceTests.Supports(a.Snapshot?.AgentVersion))return Status("old-agent"); if(!a.Snapshot.MaintenanceAllowed)return Status("not-ready"); }
         }
-        var j=Queue(id,req.Kind,req.Color); return (object)new {id,status=j?.State??"not-found",jobId=j?.State=="queued"?j.Id:null};
+        var j=Queue(id,req.Kind,req.Color,origin,actor,req.UrgentRestart,req.RestartReason); return (object)new {id,status=j?.State??"not-found",jobId=j?.State=="queued"?j.Id:null};
     }).ToArray(); } }
     /// <summary>Проверяет последний успешный фикс браузера перед постановкой его отката.</summary>
     /// <param name="id">ID станции.</param>
@@ -141,7 +318,7 @@ sealed class Store {
     /// <param name="kind">Проверенный вид задания; внешняя авторизация и валидация выполняются до вызова.</param>
     /// <param name="color">Дополнительный параметр поддерживаемой операции, в том числе цвет или ID резервной копии.</param>
     /// <returns>Новое задание, отказ с пустым ID либо null для неизвестной станции.</returns>
-    public Job? Queue(string id,string kind,string? color=null) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return null; a=ExpiredCopy(a); if(a.Jobs.Any(j=>j.State is "queued" or "delivered"))return new("",kind,DateTimeOffset.UtcNow,"busy"); if(kind==OpenRgbCommand.Kind){if(a.LastSeen is not {} rgbTime||DateTimeOffset.UtcNow-rgbTime>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(a.AdminPin==null||!a.PinProtection||a.Snapshot?.MaintenanceAllowed!=true||!OpenRgbCommand.Ready(a.Snapshot.Rgb,color,DateTimeOffset.UtcNow))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(MaintenanceJobs.SignalRgb(kind)){if(a.LastSeen is not {} rgbSeen||DateTimeOffset.UtcNow-rgbSeen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(a.AdminPin==null||!a.PinProtection||a.Snapshot?.MaintenanceAllowed!=true||!SignalReady(a.Snapshot))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(GameRecovery.Guide(kind)!=null){if(a.LastSeen is not {} seenRecovery||DateTimeOffset.UtcNow-seenRecovery>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(a.Snapshot?.GameRecoveryReady!=true||a.AdminPin==null||!a.PinProtection)return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(LauncherReview.Valid(kind)){if(a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!LauncherReview.SupportsKind(kind,a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(kind=="agent-fullscreen") { if(a.LastSeen is not {} fullSeen || DateTimeOffset.UtcNow-fullSeen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!MaintenanceJobs.SupportsFullscreen(a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent"); } if(kind=="device-test") { if(a.LastSeen is not {} seen || DateTimeOffset.UtcNow-seen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline"); if(!DeviceTests.Supports(a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent"); } var j=new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:color); a=Copy(a);a.Jobs.Add(j); if(a.Jobs.Count>100)a.Jobs.RemoveAt(0);Save(a);Changed?.Invoke();Queued?.Invoke(id,MaintenanceJobs.Privileged(kind));return j; } }
+    public Job? Queue(string id,string kind,string? color=null,string? origin=null,string? actor=null,bool urgentRestart=false,string? restartReason=null) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return null; a=ExpiredCopy(a); var consent=MaintenanceJobs.Restart(kind)&&origin is ("admin-api" or "telegram")?(urgentRestart?"urgent":"ask"):null; if(consent=="ask"&&!a.RestartConsentReady)return new("",kind,DateTimeOffset.UtcNow,"old-service"); if(urgentRestart&&(consent!="urgent"||origin!="admin-api"||string.IsNullOrWhiteSpace(restartReason)||restartReason.Length>200||restartReason.Any(char.IsControl)))return new("",kind,DateTimeOffset.UtcNow,"not-ready"); if(a.Jobs.Any(j=>j.State is "queued" or "delivered"))return new("",kind,DateTimeOffset.UtcNow,"busy"); if(kind==OpenRgbCommand.Kind){if(a.LastSeen is not {} rgbTime||DateTimeOffset.UtcNow-rgbTime>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!PinConfigured(a)||!a.PinProtection||a.Snapshot?.MaintenanceAllowed!=true||!OpenRgbCommand.Ready(a.Snapshot.Rgb,color,DateTimeOffset.UtcNow))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(MaintenanceJobs.SignalRgb(kind)){if(a.LastSeen is not {} rgbSeen||DateTimeOffset.UtcNow-rgbSeen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!PinConfigured(a)||!a.PinProtection||a.Snapshot?.MaintenanceAllowed!=true||!SignalReady(a.Snapshot))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(GameRecovery.Guide(kind)!=null){if(a.LastSeen is not {} seenRecovery||DateTimeOffset.UtcNow-seenRecovery>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(a.Snapshot?.GameRecoveryReady!=true||!PinConfigured(a)||!a.PinProtection)return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(LauncherReview.Valid(kind)){if(a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!LauncherReview.SupportsKind(kind,a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(kind=="agent-fullscreen") { if(a.LastSeen is not {} fullSeen || DateTimeOffset.UtcNow-fullSeen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!MaintenanceJobs.SupportsFullscreen(a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent"); } if(kind=="device-test-local"){if(a.LastSeen is not {} seenLocal||DateTimeOffset.UtcNow-seenLocal>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(a.Snapshot?.PeripheralHealthReady!=true||!PinConfigured(a)||!a.PinProtection)return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(kind=="device-test") { if(a.LastSeen is not {} seen || DateTimeOffset.UtcNow-seen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline"); if(!DeviceTests.Supports(a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent"); } var j=new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:color,Origin:MaintenanceJobs.Restart(kind)?origin:null,Actor:MaintenanceJobs.Restart(kind)?actor:null,RestartConsent:consent,RestartReason:urgentRestart?restartReason:null); a=Copy(a);a.Jobs.Add(j); if(a.Jobs.Count>100)a.Jobs.RemoveAt(0);Save(a);Changed?.Invoke();Queued?.Invoke(id,MaintenanceJobs.Privileged(kind));return j; } }
     static bool Expire(AgentRecord a) { var changed=false; var now=DateTimeOffset.UtcNow; for(int i=0;i<a.Jobs.Count;i++){var j=a.Jobs[i]; if(MaintenanceJobs.Restart(j.Kind)&&j.State=="delivered"&&now-j.Created>TimeSpan.FromHours(24))a.Jobs[i]=j with {State="expired",Progress=null,Result="Нет подтверждения перезагрузки за 24 часа.",Updated=now}; else if((j.State=="queued" || (j.State=="delivered" && !MaintenanceJobs.Privileged(j.Kind))) && now-j.Created>TimeSpan.FromMinutes((MaintenanceJobs.Servicing(j.Kind)||j.Kind==MaintenanceJobs.BrowserRollback||j.Kind is "restart-pc" or "restart-firmware" or "agent-fullscreen" or OpenRgbCommand.Kind)?2:j.State=="delivered"?120:30)) a.Jobs[i]=j with { State="expired", Updated=now };if(!ReferenceEquals(j,a.Jobs[i]))changed=true;} return changed; }
     /// <summary>Обновляет состояние станции и выдаёт подходящее задание её роли.</summary>
     /// <param name="id">ID предварительно авторизованной станции.</param>
@@ -154,14 +331,14 @@ sealed class Store {
     /// <param name="stationTools">Поддержка локальных инструментов станции.</param>
     /// <returns>Доставляемое задание либо null. Доставка не означает успешное исполнение.</returns>
     public Job? Poll(string id,Snapshot? s,bool service,ServiceHeartbeat? heartbeat=null,bool pause=false,string? adminSession=null,bool pinProtection=false,bool stationTools=false) { lock(gate) { var i=records.FindIndex(a=>a.Id==id); if(i<0)return null; var a=records[i]; a=Copy(ExpiredCopy(a));
-        if(!service&&a.AdminPin!=null&&!PinStatus(id,adminSession).SessionValid){if(s!=null)s=s with{MaintenanceAllowed=false};else if(a.Snapshot?.MaintenanceAllowed==true)s=a.Snapshot with{MaintenanceAllowed=false};}
+        if(!service&&PinConfigured(a)&&!PinStatus(id,adminSession).SessionValid){if(s!=null)s=s with{MaintenanceAllowed=false};else if(a.Snapshot?.MaintenanceAllowed==true)s=a.Snapshot with{MaintenanceAllowed=false};}
         if((!service&&(a.PinProtection!=pinProtection||a.StationTools!=stationTools))||(s!=null && !SameSnapshot(a.Snapshot,s)) || (service && (a.ServiceVersion!=(heartbeat?.Version??"0.3.0")||a.AutomationReady!=(heartbeat?.AutomationReady??false)||a.FirmwareRestartReady!=(heartbeat?.FirmwareRestartReady??false)||a.FixesReady!=(heartbeat?.FixesReady??false)||a.ApexNetworkReady!=(heartbeat?.ApexNetworkReady??false)||a.ZapretStageReady!=(heartbeat?.ZapretStageReady??false)||a.WarpFallbackReady!=(heartbeat?.WarpFallbackReady??false)||a.WindowsHealthReady!=(heartbeat?.WindowsHealthReady??false)||a.WindowsServicingReady!=(heartbeat?.WindowsServicingReady??false)||a.StorageHealthReady!=(heartbeat?.StorageHealthReady??false)||a.BootHealthReady!=(heartbeat?.BootHealthReady??false)||a.GameNetworkReady!=(heartbeat?.GameNetworkReady??false)||a.BrowserRollbackReady!=(heartbeat?.BrowserRollbackReady??false))))Changed?.Invoke();
-        a=service?a with { ServiceLastSeen=DateTimeOffset.UtcNow, ServiceVersion=heartbeat?.Version??"0.3.0", AutomationReady=heartbeat?.AutomationReady??false,FirmwareRestartReady=heartbeat?.FirmwareRestartReady??false, FixesReady=heartbeat?.FixesReady??false, ApexNetworkReady=heartbeat?.ApexNetworkReady??false,ZapretStageReady=heartbeat?.ZapretStageReady??false,WarpFallbackReady=heartbeat?.WarpFallbackReady??false,WindowsHealthReady=heartbeat?.WindowsHealthReady??false,WindowsServicingReady=heartbeat?.WindowsServicingReady??false,StorageHealthReady=heartbeat?.StorageHealthReady??false,BootHealthReady=heartbeat?.BootHealthReady??false,GameNetworkReady=heartbeat?.GameNetworkReady??false,BrowserRollbackReady=heartbeat?.BrowserRollbackReady??false }:a with { LastSeen=DateTimeOffset.UtcNow,Snapshot=s??a.Snapshot,PinProtection=pinProtection,StationTools=stationTools }; if(pause){Save(a);return null;} var n=a.Jobs.FindIndex(j=>j.State=="delivered" && MaintenanceJobs.Privileged(j.Kind)==service); if(service&&n>=0&&heartbeat?.JobId==a.Jobs[n].Id&&heartbeat.Progress!=null&&a.Jobs[n].Progress!=heartbeat.Progress){a.Jobs[n]=a.Jobs[n] with { Progress=heartbeat.Progress };Changed?.Invoke();} Job? job=n>=0?a.Jobs[n]:null; if(job!=null&&service&&job.Kind==MaintenanceJobs.BrowserRollback&&heartbeat?.BrowserRollbackReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.GameNetwork(job.Kind)&&heartbeat?.GameNetworkReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.BootHealth(job.Kind)&&heartbeat?.BootHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.StorageHealth(job.Kind)&&heartbeat?.StorageHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Servicing(job.Kind)&&heartbeat?.WindowsServicingReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.WindowsHealth(job.Kind)&&heartbeat?.WindowsHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.PackageStage(job.Kind)&&heartbeat?.ZapretStageReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Fix(job.Kind)&&heartbeat?.FixesReady!=true){Save(a);return null;} if(job!=null&&service&&job.Kind=="update-steam"&&!MaintenanceJobs.SupportsSteamUpdate(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Restart(job.Kind)&&!MaintenanceJobs.SupportsRestart(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.Kind=="update-software-scan"&&!MaintenanceJobs.SupportsSoftwareRefresh(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.Kind.StartsWith("update-")&&!ReleaseVersion.ServiceCompatible(heartbeat?.Version)){Save(a);return null;} n=a.Jobs.FindIndex(j=>j.State=="queued" && MaintenanceJobs.Privileged(j.Kind)==service); if(job!=null&&job.Kind==OpenRgbCommand.Kind&&(!OpenRgbCommand.Ready(a.Snapshot?.Rgb,job.Color,DateTimeOffset.UtcNow)||a.Snapshot?.MaintenanceAllowed!=true||!PinStatus(id,adminSession).SessionValid)){Save(a);return null;} if(job!=null&&MaintenanceJobs.SignalRgb(job.Kind)&&(!SignalReady(a.Snapshot)||a.Snapshot?.MaintenanceAllowed!=true||!PinStatus(id,adminSession).SessionValid)){Save(a);return null;} if(job!=null&&GameRecovery.Guide(job.Kind)!=null&&((s??a.Snapshot)?.GameRecoveryReady!=true||!PinStatus(id,adminSession).SessionValid)){Save(a);return null;} if(job!=null&&LauncherReview.Valid(job.Kind)&&!LauncherReview.SupportsKind(job.Kind,(s??a.Snapshot)?.AgentVersion)){Save(a);return null;} if(job!=null&&job.Kind=="agent-fullscreen"&&!MaintenanceJobs.SupportsFullscreen((s??a.Snapshot)?.AgentVersion)){Save(a);return null;} if(job==null && n>=0 && (a.Jobs[n].Kind!="agent-fullscreen"||MaintenanceJobs.SupportsFullscreen((s??a.Snapshot)?.AgentVersion)) && (a.Jobs[n].Kind!=OpenRgbCommand.Kind||(OpenRgbCommand.Ready(a.Snapshot?.Rgb,a.Jobs[n].Color,DateTimeOffset.UtcNow)&&a.Snapshot?.MaintenanceAllowed==true&&PinStatus(id,adminSession).SessionValid)) && (!MaintenanceJobs.SignalRgb(a.Jobs[n].Kind)||(SignalReady(a.Snapshot)&&a.Snapshot?.MaintenanceAllowed==true&&PinStatus(id,adminSession).SessionValid)) && (GameRecovery.Guide(a.Jobs[n].Kind)==null||((s??a.Snapshot)?.GameRecoveryReady==true&&PinStatus(id,adminSession).SessionValid)) && (!LauncherReview.Valid(a.Jobs[n].Kind)||LauncherReview.SupportsKind(a.Jobs[n].Kind,(s??a.Snapshot)?.AgentVersion)) && (!service||!a.Jobs[n].Kind.StartsWith("update-")||ReleaseVersion.ServiceCompatible(heartbeat?.Version)) && (a.Jobs[n].Kind!="update-software-scan"||MaintenanceJobs.SupportsSoftwareRefresh(heartbeat?.Version)) && (!MaintenanceJobs.Fix(a.Jobs[n].Kind)||heartbeat?.FixesReady==true) && (a.Jobs[n].Kind!=MaintenanceJobs.BrowserRollback||heartbeat?.BrowserRollbackReady==true) && (!MaintenanceJobs.GameNetwork(a.Jobs[n].Kind)||heartbeat?.GameNetworkReady==true) && (!MaintenanceJobs.BootHealth(a.Jobs[n].Kind)||heartbeat?.BootHealthReady==true) && (!MaintenanceJobs.StorageHealth(a.Jobs[n].Kind)||heartbeat?.StorageHealthReady==true) && (!MaintenanceJobs.Servicing(a.Jobs[n].Kind)||heartbeat?.WindowsServicingReady==true) && (!MaintenanceJobs.WindowsHealth(a.Jobs[n].Kind)||heartbeat?.WindowsHealthReady==true) && (!MaintenanceJobs.ZapretNetworkFix(a.Jobs[n].Kind)||heartbeat?.ApexNetworkReady==true) && (!MaintenanceJobs.WarpFix(a.Jobs[n].Kind)||heartbeat?.WarpFallbackReady==true) && (!MaintenanceJobs.PackageStage(a.Jobs[n].Kind)||heartbeat?.ZapretStageReady==true) && (a.Jobs[n].Kind!="update-steam"||MaintenanceJobs.SupportsSteamUpdate(heartbeat?.Version)) && (!MaintenanceJobs.Restart(a.Jobs[n].Kind)||MaintenanceJobs.SupportsRestart(heartbeat?.Version)) && (a.Jobs[n].Kind!="restart-firmware"||heartbeat?.FirmwareRestartReady==true)) { job=a.Jobs[n] with { State="delivered",Updated=DateTimeOffset.UtcNow }; a.Jobs[n]=job;Changed?.Invoke(); } Save(a); return job; } }
+        a=service?a with { ServiceLastSeen=DateTimeOffset.UtcNow, ServiceVersion=heartbeat?.Version??"0.3.0", AutomationReady=heartbeat?.AutomationReady??false,FirmwareRestartReady=heartbeat?.FirmwareRestartReady??false, FixesReady=heartbeat?.FixesReady??false, ApexNetworkReady=heartbeat?.ApexNetworkReady??false,ZapretStageReady=heartbeat?.ZapretStageReady??false,WarpFallbackReady=heartbeat?.WarpFallbackReady??false,WindowsHealthReady=heartbeat?.WindowsHealthReady??false,WindowsServicingReady=heartbeat?.WindowsServicingReady??false,StorageHealthReady=heartbeat?.StorageHealthReady??false,BootHealthReady=heartbeat?.BootHealthReady??false,GameNetworkReady=heartbeat?.GameNetworkReady??false,BrowserRollbackReady=heartbeat?.BrowserRollbackReady??false,RestartConsentReady=heartbeat?.RestartConsentReady??false }:a with { LastSeen=DateTimeOffset.UtcNow,Snapshot=s??a.Snapshot,PinProtection=pinProtection,StationTools=stationTools }; if(pause){Save(a);return null;} var n=a.Jobs.FindIndex(j=>j.State=="delivered" && MaintenanceJobs.Privileged(j.Kind)==service); if(service&&n>=0&&heartbeat?.JobId==a.Jobs[n].Id&&heartbeat.Progress!=null&&a.Jobs[n].Progress!=heartbeat.Progress){a.Jobs[n]=a.Jobs[n] with { Progress=heartbeat.Progress };Changed?.Invoke();} Job? job=n>=0?a.Jobs[n]:null; if(job!=null&&service&&job.Kind==MaintenanceJobs.BrowserRollback&&heartbeat?.BrowserRollbackReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.GameNetwork(job.Kind)&&heartbeat?.GameNetworkReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.BootHealth(job.Kind)&&heartbeat?.BootHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.StorageHealth(job.Kind)&&heartbeat?.StorageHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Servicing(job.Kind)&&heartbeat?.WindowsServicingReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.WindowsHealth(job.Kind)&&heartbeat?.WindowsHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.PackageStage(job.Kind)&&heartbeat?.ZapretStageReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Fix(job.Kind)&&heartbeat?.FixesReady!=true){Save(a);return null;} if(job!=null&&service&&job.Kind=="update-steam"&&!MaintenanceJobs.SupportsSteamUpdate(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.RestartConsent=="ask"&&heartbeat?.RestartConsentReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Restart(job.Kind)&&!MaintenanceJobs.SupportsRestart(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.Kind=="update-software-scan"&&!MaintenanceJobs.SupportsSoftwareRefresh(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.Kind.StartsWith("update-")&&!ReleaseVersion.ServiceCompatible(heartbeat?.Version)){Save(a);return null;} n=a.Jobs.FindIndex(j=>j.State=="queued" && MaintenanceJobs.Privileged(j.Kind)==service); if(job==null&&n>=0&&a.Jobs[n].RestartConsent=="ask"&&heartbeat?.RestartConsentReady!=true){a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Служба не поддерживает диалог согласования. Обновите службу или отдельно подтвердите срочную перезагрузку.",Updated=DateTimeOffset.UtcNow};Save(a);Changed?.Invoke();return null;} if(job!=null&&job.Kind=="device-test-local"&&((s??a.Snapshot)?.PeripheralHealthReady!=true||!PinStatus(id,adminSession).SessionValid)){Save(a);return null;} if(job!=null&&job.Kind==OpenRgbCommand.Kind&&(!OpenRgbCommand.Ready(a.Snapshot?.Rgb,job.Color,DateTimeOffset.UtcNow)||a.Snapshot?.MaintenanceAllowed!=true||!PinStatus(id,adminSession).SessionValid)){Save(a);return null;} if(job!=null&&MaintenanceJobs.SignalRgb(job.Kind)&&(!SignalReady(a.Snapshot)||a.Snapshot?.MaintenanceAllowed!=true||!PinStatus(id,adminSession).SessionValid)){Save(a);return null;} if(job!=null&&GameRecovery.Guide(job.Kind)!=null&&((s??a.Snapshot)?.GameRecoveryReady!=true||!PinStatus(id,adminSession).SessionValid)){Save(a);return null;} if(job!=null&&LauncherReview.Valid(job.Kind)&&!LauncherReview.SupportsKind(job.Kind,(s??a.Snapshot)?.AgentVersion)){Save(a);return null;} if(job!=null&&job.Kind=="agent-fullscreen"&&!MaintenanceJobs.SupportsFullscreen((s??a.Snapshot)?.AgentVersion)){Save(a);return null;} if(job==null && n>=0 && (a.Jobs[n].Kind!="device-test-local"||((s??a.Snapshot)?.PeripheralHealthReady==true&&PinStatus(id,adminSession).SessionValid)) && (a.Jobs[n].Kind!="agent-fullscreen"||MaintenanceJobs.SupportsFullscreen((s??a.Snapshot)?.AgentVersion)) && (a.Jobs[n].Kind!=OpenRgbCommand.Kind||(OpenRgbCommand.Ready(a.Snapshot?.Rgb,a.Jobs[n].Color,DateTimeOffset.UtcNow)&&a.Snapshot?.MaintenanceAllowed==true&&PinStatus(id,adminSession).SessionValid)) && (!MaintenanceJobs.SignalRgb(a.Jobs[n].Kind)||(SignalReady(a.Snapshot)&&a.Snapshot?.MaintenanceAllowed==true&&PinStatus(id,adminSession).SessionValid)) && (GameRecovery.Guide(a.Jobs[n].Kind)==null||((s??a.Snapshot)?.GameRecoveryReady==true&&PinStatus(id,adminSession).SessionValid)) && (!LauncherReview.Valid(a.Jobs[n].Kind)||LauncherReview.SupportsKind(a.Jobs[n].Kind,(s??a.Snapshot)?.AgentVersion)) && (!service||!a.Jobs[n].Kind.StartsWith("update-")||ReleaseVersion.ServiceCompatible(heartbeat?.Version)) && (a.Jobs[n].Kind!="update-software-scan"||MaintenanceJobs.SupportsSoftwareRefresh(heartbeat?.Version)) && (!MaintenanceJobs.Fix(a.Jobs[n].Kind)||heartbeat?.FixesReady==true) && (a.Jobs[n].Kind!=MaintenanceJobs.BrowserRollback||heartbeat?.BrowserRollbackReady==true) && (!MaintenanceJobs.GameNetwork(a.Jobs[n].Kind)||heartbeat?.GameNetworkReady==true) && (!MaintenanceJobs.BootHealth(a.Jobs[n].Kind)||heartbeat?.BootHealthReady==true) && (!MaintenanceJobs.StorageHealth(a.Jobs[n].Kind)||heartbeat?.StorageHealthReady==true) && (!MaintenanceJobs.Servicing(a.Jobs[n].Kind)||heartbeat?.WindowsServicingReady==true) && (!MaintenanceJobs.WindowsHealth(a.Jobs[n].Kind)||heartbeat?.WindowsHealthReady==true) && (!MaintenanceJobs.ZapretNetworkFix(a.Jobs[n].Kind)||heartbeat?.ApexNetworkReady==true) && (!MaintenanceJobs.WarpFix(a.Jobs[n].Kind)||heartbeat?.WarpFallbackReady==true) && (!MaintenanceJobs.PackageStage(a.Jobs[n].Kind)||heartbeat?.ZapretStageReady==true) && (a.Jobs[n].Kind!="update-steam"||MaintenanceJobs.SupportsSteamUpdate(heartbeat?.Version)) && (!MaintenanceJobs.Restart(a.Jobs[n].Kind)||MaintenanceJobs.SupportsRestart(heartbeat?.Version)) && (a.Jobs[n].Kind!="restart-firmware"||heartbeat?.FirmwareRestartReady==true)) { job=a.Jobs[n] with { State="delivered",Updated=DateTimeOffset.UtcNow }; a.Jobs[n]=job;Changed?.Invoke(); } Save(a); return job; } }
     /// <summary>Сохраняет терминальный результат доставленного задания соответствующей роли.</summary>
     /// <param name="id">ID авторизованной станции.</param>
     /// <param name="jobId">ID задания.</param>
     /// <param name="r">Проверенный результат и допустимые диагностические признаки.</param>
     /// <param name="service">Признак роли Service.</param>
     /// <returns>Истина при сохранении или совпадении уже принятого результата; ложь при конфликте, неверной роли или состоянии.</returns>
-    public bool Complete(string id,string jobId,JobResult r,bool service) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return false; a=ExpiredCopy(a); var i=a.Jobs.FindIndex(j=>j.Id==jobId); if(i<0 || MaintenanceJobs.Privileged(a.Jobs[i].Kind)!=service||!DiagnosticFindings.Valid(a.Jobs[i].Kind,r.Findings)||r.Findings!=null&&!service||r.State!="completed"&&r.Findings?.Any(f=>f.State!="unknown")==true)return false; if(a.Jobs[i].State==r.State && a.Jobs[i].Result==r.Summary&&(a.Jobs[i].Findings??[]).SequenceEqual(r.Findings??[]))return true; if(a.Jobs[i].State!="delivered")return false; a=Copy(a);a.Jobs[i]=a.Jobs[i] with { State=r.State,Result=r.Summary,Findings=r.Findings,Progress=null,Updated=DateTimeOffset.UtcNow };Save(a);Changed?.Invoke();return true; } }
+    public bool Complete(string id,string jobId,JobResult r,bool service) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return false; a=ExpiredCopy(a); var i=a.Jobs.FindIndex(j=>j.Id==jobId); if(i<0 || MaintenanceJobs.Privileged(a.Jobs[i].Kind)!=service||!DiagnosticFindings.Valid(a.Jobs[i].Kind,r.Findings)||r.Findings!=null&&!service&&a.Jobs[i].Kind!="device-test-local"||r.Findings!=null&&a.Jobs[i].Kind=="device-test-local"&&(r.State!="completed"||r.Summary!=DiagnosticFindings.PeripheralIssue&&r.Summary!=DiagnosticFindings.PeripheralNoIssue||r.Summary==DiagnosticFindings.PeripheralNoIssue&&r.Findings.Any(f=>f.State=="attention"))||r.State!="completed"&&r.Findings?.Any(f=>f.State!="unknown")==true)return false; if(a.Jobs[i].State==r.State && a.Jobs[i].Result==r.Summary&&(a.Jobs[i].Findings??[]).SequenceEqual(r.Findings??[]))return true; if(a.Jobs[i].State!="delivered")return false; a=Copy(a);a.Jobs[i]=a.Jobs[i] with { State=r.State,Result=r.Summary,Findings=r.Findings,Progress=null,Updated=DateTimeOffset.UtcNow };Save(a);Changed?.Invoke();return true; } }
 }

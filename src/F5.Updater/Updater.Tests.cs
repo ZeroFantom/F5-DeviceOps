@@ -14,6 +14,7 @@ using F5.Shared;
 // Локальные самотесты восстановления и целостности; не запускают реальную службу.
 sealed partial class Updater {
     internal static void RecoverySelfTest(){
+        SessionEvidenceSelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-updater-recovery-"+Guid.NewGuid().ToString("N"));
         const string previous="1.0.0",target="1.1.0";
         var parts=new[]{("service",Path.Combine(root,"live-service")),("agent",Path.Combine(root,"live-agent"))};
@@ -45,12 +46,86 @@ sealed partial class Updater {
                 !Directory.Exists(Path.Combine(intactBackup,"service")))throw new Exception("Corrupt original permitted live replacement");
             File.WriteAllText(corrupt,"original");RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
             RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
+            // A pause marker can be removed between a local rollback and its server
+            // heartbeat confirmation. The original executable fingerprint must stay valid.
+            var agentPath=intactParts[1].Item2;
+            var pause=Path.Combine(agentPath,UpdatePause.FileName);
+            File.WriteAllText(pause,"synthetic pause");
+            var legacy=Fingerprint(agentPath,"agent",true);
+            RequireFingerprint(agentPath,"agent",[legacy]);
+            if(Fingerprint(agentPath,"agent")!=originals[1])throw new Exception("Transient pause changed component fingerprint");
+            File.Delete(pause);
+            RequireFingerprint(agentPath,"agent",originals);
+            var nested=Path.Combine(agentPath,"nested");Directory.CreateDirectory(nested);
+            File.WriteAllText(Path.Combine(nested,UpdatePause.FileName),"nested file");
+            rejected=false;try{RequireFingerprint(agentPath,"agent",originals);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Nested pause-named file escaped verification");
+            Directory.Delete(nested,true);
             var tx=Path.Combine(root,"transaction.json");Save(tx,new Transaction(target,previous,true,originals));
+            var repairId=Guid.NewGuid().ToString("N");
+            ValidateTransaction(new Transaction(previous,previous,Originals:originals,RepairId:repairId));
+            rejected=false;try{ValidateTransaction(new Transaction(previous,previous,Originals:originals));}catch(IOException){rejected=true;}
+            if(!rejected)throw new Exception("Unapproved same-version transaction accepted");
             var persisted=Package.Read<Transaction>(tx);ValidateTransaction(persisted);
             if(!persisted.Restored||persisted.Originals==null||!persisted.Originals.SequenceEqual(originals))throw new Exception("Recovery phase or integrity metadata lost");
             Atomic(tx,JsonSerializer.Serialize(new{version=target,previous},Package.Json));if(Package.Read<Transaction>(tx).Restored)throw new Exception("Legacy transaction incorrectly restored");
+            // The staged replacement must match its fingerprint before commit.
+            var expected=intactParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            RequireReplacement(intactParts,previous,expected,Verify);
+            File.WriteAllText(Path.Combine(intactParts[0].Item2,"payload.bin"),"changed after swap");
+            rejected=false;try{RequireReplacement(intactParts,previous,expected,Verify);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Changed replacement accepted");
+            File.WriteAllText(Path.Combine(intactParts[0].Item2,"payload.bin"),"original");
+            // Incomplete or absent Agent may be repaired, but rollback must preserve
+            // the exact original state and never remove an unrecognized replacement.
+            var missingRoot=Path.Combine(root,"missing-agent");Directory.CreateDirectory(missingRoot);
+            var missingParts=new[]{("service",Path.Combine(missingRoot,"service")),("agent",Path.Combine(missingRoot,"agent"))};
+            var missingBackup=Path.Combine(missingRoot,"backup");Directory.CreateDirectory(missingBackup);
+            Fixture(missingParts[0].Item2,previous);
+            var missingOriginals=missingParts.Select(p=>RepairOriginal(p.Item2,p.Item1)).ToArray();
+            Directory.CreateDirectory(missingParts[1].Item2);
+            var empty=RepairOriginal(missingParts[1].Item2,"agent");
+            if(empty.Absent||empty.Files!=0)throw new Exception("Empty and absent originals conflated");
+            Directory.Delete(missingParts[1].Item2);
+            Fixture(missingParts[1].Item2,previous);
+            var replacement=missingParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            var missingTx=new Transaction(previous,previous,Originals:missingOriginals,RepairId:repairId,Replacements:replacement);
+            ValidateTransaction(missingTx);
+            Directory.Move(missingParts[0].Item2,Path.Combine(missingBackup,"service"));Fixture(missingParts[0].Item2,previous);
+            File.WriteAllText(Path.Combine(missingParts[1].Item2,"unknown.bin"),"unrecognized");
+            rejected=false;try{RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);}catch(InvalidDataException){rejected=true;}
+            if(!rejected||!Directory.Exists(Path.Combine(missingBackup,"service")))throw new Exception("Unexpected replacement permitted rollback");
+            File.Delete(Path.Combine(missingParts[1].Item2,"unknown.bin"));
+            RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);
+            RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);
+            if(!PathAbsent(missingParts[1].Item2))throw new Exception("Absent original not restored");
+            DeleteTree(missingBackup);Directory.CreateDirectory(missingBackup);
+            Directory.CreateDirectory(missingParts[1].Item2);
+            var emptyOriginals=missingParts.Select(p=>RepairOriginal(p.Item2,p.Item1)).ToArray();
+            Directory.Move(missingParts[1].Item2,Path.Combine(missingBackup,"agent"));Fixture(missingParts[1].Item2,previous);
+            RestoreComponents(missingParts,missingBackup,previous,Verify,emptyOriginals,replacement);
+            if(RepairOriginal(missingParts[1].Item2,"agent")!=empty)throw new Exception("Empty original not restored");
+            var serviceMissingRoot=Path.Combine(root,"missing-service");Directory.CreateDirectory(serviceMissingRoot);
+            var serviceMissingParts=new[]{("service",Path.Combine(serviceMissingRoot,"service")),("agent",Path.Combine(serviceMissingRoot,"agent"))};
+            var serviceMissingBackup=Path.Combine(serviceMissingRoot,"backup");Directory.CreateDirectory(serviceMissingBackup);
+            Fixture(serviceMissingParts[1].Item2,previous);
+            var serviceMissingOriginals=serviceMissingParts.Select(p=>RepairOriginal(p.Item2,p.Item1)).ToArray();
+            Fixture(serviceMissingParts[0].Item2,previous);
+            var serviceReplacement=serviceMissingParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            var serviceTx=new Transaction(previous,previous,Originals:serviceMissingOriginals,RepairId:repairId,Replacements:serviceReplacement,OriginalServiceRunning:false);
+            ValidateTransaction(serviceTx);
+            rejected=false;try{ValidateTransaction(serviceTx with{OriginalServiceRunning=null});}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Missing service allowed without original SCM state");
+            RestoreComponents(serviceMissingParts,serviceMissingBackup,previous,Verify,serviceMissingOriginals,serviceReplacement,true);
+            RestoreComponents(serviceMissingParts,serviceMissingBackup,previous,Verify,serviceMissingOriginals,serviceReplacement,true);
+            if(!PathAbsent(serviceMissingParts[0].Item2)||!Directory.Exists(Path.Combine(serviceMissingBackup,"replacement-service")))
+                throw new Exception("Absent service rollback or quarantine failed");
             var marker=Path.Combine(root,"health.json");var now=DateTimeOffset.UtcNow;
             Save(marker,new{version=previous,utc=now});if(!HealthMarker(previous,now,marker)||HealthMarker(target,now,marker))throw new Exception("Health marker version");
+            Save(marker,new{version=previous,utc=now.AddSeconds(-1)});
+            if(HealthMarker(previous,now,marker,now))throw new Exception("Pre-start heartbeat accepted");
+            Save(marker,new{version=previous,utc=now});
+            if(!HealthMarker(previous,now,marker,now))throw new Exception("Fresh heartbeat rejected");
             Save(marker,new{version=previous,utc=now.AddMinutes(2)});if(HealthMarker(previous,now,marker))throw new Exception("Future health marker accepted");
             Save(marker,new{version=previous});if(HealthMarker(previous,now,marker))throw new Exception("Incomplete health marker accepted");
             File.WriteAllText(marker,new string('x',8193));if(HealthMarker(previous,now,marker))throw new Exception("Oversized health marker accepted");
