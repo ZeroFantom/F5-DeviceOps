@@ -20778,23 +20778,68 @@
                 "minItems": 3,
                 "maxItems": 3,
                 "items": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/InstalledComponent"
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "enum": [
+                        "ea-app",
+                        "ubisoft",
+                        "gog"
+                      ]
                     },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "key": {
-                          "type": "string",
-                          "enum": [
-                            "ea-app",
-                            "ubisoft",
-                            "gog"
-                          ]
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "installed",
+                        "not-detected",
+                        "unknown"
+                      ]
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
                         }
-                      }
+                      ]
+                    },
+                    "available": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "activity": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "evidence": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
+                  },
+                  "required": [
+                    "key",
+                    "state"
                   ]
                 }
               },
