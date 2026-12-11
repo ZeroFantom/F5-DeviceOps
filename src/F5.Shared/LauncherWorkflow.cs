@@ -67,7 +67,7 @@ public static class LauncherWorkflow {
             var manifest=Path.Combine(Path.GetDirectoryName(profile.ClientPath)!,"package","steam_client_win32.installed");
             RequireOrdinaryFile(manifest);
             if(new FileInfo(manifest).Length>1024*1024)return null;
-            var m=System.Text.RegularExpressions.Regex.Match(File.ReadAllText(manifest),"\\\"version\\\"\\\\s+\\\"([0-9]{10})\\\"",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var m=System.Text.RegularExpressions.Regex.Match(File.ReadAllText(manifest),"\"version\"\\s+\"([0-9]{10})\"",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             return m.Success?m.Groups[1].Value:null;
         }
         // TLauncher wrapper metadata is not a verified Java-client version.
