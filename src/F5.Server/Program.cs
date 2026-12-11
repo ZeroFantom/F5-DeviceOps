@@ -17,7 +17,7 @@ if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);ret
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
 if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
-if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
+if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
 if(args is ["--configure-guest-scenario-trust"]){Environment.ExitCode=ServerScenarioTrust.Run();return;}
 if(args is ["--backup-data"] or ["--backup-data","--interactive"]){try{Console.WriteLine("Резервная копия: "+ServerDataSafety.Backup(ServerDataSafety.DataDirectory()));}catch(Exception e){Console.Error.WriteLine("Резервная копия не создана: "+e.Message);Environment.ExitCode=1;}if(args.Length==2&&!Console.IsInputRedirected){Console.WriteLine("Нажмите Enter, чтобы закрыть окно.");Console.ReadLine();}return;}
@@ -77,6 +77,7 @@ var initializationSessions=new InitializationSession(initialization);
 builder.Services.AddSingleton(initializationGate);
 var initializationOwner=new InitializationOwner(database,accounts,initialization);
 var initializationTelegram=new InitializationTelegram(initialization,initializationOwner,accounts,database:database);
+var staffInvitations=new StaffInvitations(initialization,accounts);
 // Owner authority requires a personal cookie plus matching session marker, never the recovery key.
 bool CanManageStaff(HttpContext ctx)=>initialization.CanManageStaff(adminSessions.Find(ctx,Bearer(ctx))?.AccountId);
 var signals = new RealtimeSignals(store,key!,adminSessions);
@@ -271,6 +272,34 @@ workerDiagnostics.Register(app.Lifetime,"initialization-console",async ct=>{
     await Task.Delay(Timeout.Infinite,ct);
 });
 TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events,releases,live,traffic,trafficLimits,guestTickets,guestLanRooms,initialization,CanManageStaff);
+// Invitations use only a current personal owner session, not a server key or local station PIN.
+string? StaffActor(HttpContext ctx)=>adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
+bool StaffOwner(HttpContext ctx)=>initialization.IsOwner(StaffActor(ctx));
+admin.MapGet("/accounts/invitations",(HttpContext ctx)=>{
+    if(!StaffOwner(ctx))return Results.StatusCode(403);
+    return Results.Ok(staffInvitations.List(StaffActor(ctx),telegram.StaffBotId())??[]);
+});
+admin.MapPost("/accounts/invitations",async Task<IResult>(HttpContext ctx,StaffInvitations.Request req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!StaffOwner(ctx))return Results.StatusCode(403);
+    if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
+    var result=await telegram.BeginStaffInvitation(staffInvitations,()=>StaffActor(ctx),req,ctx.RequestAborted);
+    if(result==null)return Results.Conflict(new{error="Проверьте логин, имя, пароль, Telegram ID или @username, активного бота и существующие приглашения."});
+    return Results.Ok(result);
+});
+admin.MapPost("/accounts/invitations/{id}/confirm",async Task<IResult>(HttpContext ctx,string id,StaffInvitationConfirmation req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!StaffOwner(ctx))return Results.StatusCode(403);
+    if(!req.Confirm)return Results.BadRequest();
+    var account=await telegram.ConfirmStaffInvitation(staffInvitations,()=>StaffActor(ctx),id,req.UserId,ctx.RequestAborted);
+    if(account==null)return Results.Conflict(new{error="Подтверждённое приглашение отсутствует или истекло."});
+    return Results.Ok(new{account.Id,account.Login,account.Name,account.TelegramId,role="admin"});
+});
+admin.MapDelete("/accounts/invitations/{id}",(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!StaffOwner(ctx))return Results.StatusCode(403);
+    return staffInvitations.Cancel(StaffActor(ctx),id)?Results.NoContent():Results.NotFound();
+});
 admin.MapPost("/accounts/{id}/unlink-telegram",async Task<IResult>(HttpContext ctx,string id)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!CanManageStaff(ctx)||initialization.RequiresManagedStaff)return Results.StatusCode(403);
@@ -280,7 +309,7 @@ RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store,
 RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
 RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
@@ -596,3 +625,5 @@ record EnrollmentRow(string Machine,string Name,string Club="");
 record EnrollmentCreated(string Machine,string Name,string Club,string Id,string Token,string ServiceToken);
 
 record ClubPinChange(string Pin,bool Confirm);
+
+record StaffInvitationConfirmation(long UserId,bool Confirm);
