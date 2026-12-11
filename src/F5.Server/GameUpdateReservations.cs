@@ -106,6 +106,28 @@ internal sealed class GameUpdateReservations(Database db){
             store=new GameUpdateReservations(new Database(root));
             if(store.Find(a.Id,now)?.Active?.Id!=claim.Id||store.Claim(b.Id,1,plan,"fixture",now)!=null||store.Delete(a.Id,now)||store.Release(a.Id,"wrong",now)||!store.Release(a.Id,claim.Id,now))throw new Exception("Reservation isolation/persistence");
             if(store.Claim(b.Id,1,plan,"fixture",now)==null||store.Find(b.Id,now.AddMinutes(5))?.Active!=null||!store.Delete(b.Id,now.AddMinutes(5)))throw new Exception("Reservation expiry");
+            now=now.AddMinutes(6);plan=plan with{At=now};
+            var refId=Guid.NewGuid().ToString("N");var nextId=Guid.NewGuid().ToString("N");
+            var strict=req with{AgentIds=[id,refId,nextId],ReferenceStationId=refId,MinFreeGiB=50,UseObservedLoad=true};
+            var nextRow=row with{Id=nextId,Name="PC-02",Wave=2};
+            var reference=row with{Id=refId,State="blocked",Wave=null,BuildVersion="124"};
+            var strictPlan=plan with{ReferenceStationId=refId,ReferenceBuild="124",Eligible=2,Blocked=1,Stations=[row with{StorageState="meets-threshold"},nextRow with{StorageState="meets-threshold"},reference]};
+            var strictSaved=store.Save(strict,strictPlan,"fixture",now)??throw new Exception("Save strict plan");
+            if(store.Claim(strictSaved.Id,2,strictPlan,"fixture",now)!=null)throw new Exception("Skipped wave accepted");
+            var reservation=store.Claim(strictSaved.Id,1,strictPlan,"fixture",now)?.Active??throw new Exception("Reserve strict wave");
+            var started=store.Start(strictSaved.Id,new(reservation.Id,true),strictPlan,"fixture",now)??throw new Exception("Start strict wave");
+            var run=started.Runs!.Single();
+            store=new GameUpdateReservations(new Database(root));
+            var later=now.AddMinutes(6);var freshPlan=strictPlan with{At=later};
+            if(store.Claim(a.Id,1,plan with{At=later},"fixture",later)!=null||store.Delete(strictSaved.Id,later)||store.Find(strictSaved.Id,later)?.Runs?.Single().Closed!=null)throw new Exception("Active wave lost");
+            var reqReview=new ReviewRequest(run.Id,id,"matches-reference","Launcher stopped; tested launch",true);
+            var fresh=new PcSoftware(later,[],[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","124")],[]);
+            if(store.Review(strictSaved.Id,reqReview,fresh with{At=now},"LAB","fixture",later)!=null||
+               store.Review(strictSaved.Id,reqReview,fresh with{Games=[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","123")]},"LAB","fixture",later)!=null||
+               store.Review(strictSaved.Id,reqReview,fresh,"OTHER","fixture",later)!=null)throw new Exception("Invalid readback accepted");
+            var reviewed=store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later);
+            if(reviewed?.Runs?.Single().Closed==null||store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later)!=null||
+               store.Claim(strictSaved.Id,2,freshPlan,"fixture",later)==null)throw new Exception("Wave completion or advancement failed");
             Console.WriteLine("PASS: persisted game plans, changed build rejection, club reservation isolation and expiry");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
     }
