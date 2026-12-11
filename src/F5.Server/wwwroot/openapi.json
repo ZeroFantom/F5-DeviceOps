@@ -5520,6 +5520,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -5937,6 +5946,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -6290,6 +6308,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -9097,6 +9124,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9187,6 +9223,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -9289,6 +9334,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -9454,6 +9508,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9489,6 +9552,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -9559,6 +9631,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -9660,6 +9741,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -9771,6 +9861,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9836,6 +9935,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9896,6 +10004,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -9969,6 +10086,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -10004,6 +10130,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -10501,6 +10636,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -12219,6 +12363,56 @@
                       "enum": [
                         "unknown"
                       ]
+                    },
+                    "releaseEvidence": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Read-only comparison of current online reported versions with the current completed assignment; not proof of persistent image or executable integrity.",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "no-completed-target",
+                            "incomplete",
+                            "reported-match",
+                            "version-mismatch"
+                          ]
+                        },
+                        "expected": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "agent": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "service": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "completedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "expected",
+                        "agent",
+                        "service",
+                        "completedAt"
+                      ]
                     }
                   }
                 }
@@ -12519,6 +12713,41 @@
                         "type": "string",
                         "enum": [
                           "unknown"
+                        ]
+                      },
+                      "stationState": {
+                        "type": "string",
+                        "enum": [
+                          "unknown",
+                          "not-configured",
+                          "unavailable",
+                          "foreign-marker",
+                          "baseline-created",
+                          "same-marker",
+                          "changed-marker"
+                        ]
+                      },
+                      "firstMarkerAnomaly": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "changed-marker",
+                              "foreign-marker"
+                            ]
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "at"
                         ]
                       },
                       "observation": {
@@ -13850,6 +14079,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13886,6 +14124,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13921,6 +14168,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -13988,6 +14244,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -14064,6 +14329,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -14133,6 +14407,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -14209,6 +14492,15 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -14257,6 +14549,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -14593,6 +14894,15 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -15128,6 +15438,2177 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/v1/admin/diagnostics/maintenance": {
+      "get": {
+        "summary": "Центр профилактического обслуживания клуба",
+        "description": "Только чтение. Рекомендации оборудования и связи с приоритетами, отсортированные по критичности; недостаточные данные не означают исправность. Счётчики по всем зарегистрированным станциям.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "urgent",
+                "attention",
+                "insufficient",
+                "no-signals"
+              ]
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                25,
+                50,
+                100
+              ],
+              "default": 25
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница обслуживания",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetMaintenancePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные фильтры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Ошибка получения измерений"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/hardware/configuration": {
+      "get": {
+        "summary": "Автоматическое сравнение конфигураций однотипных ПК",
+        "description": "Только чтение. Сравнение с большинством других свежих станций; неизвестные значения не считаются совпадением. Никаких изменений Windows.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "different",
+                "match",
+                "insufficient"
+              ]
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                25,
+                50,
+                100
+              ],
+              "default": 25
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница профилей",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные фильтры"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/club-map": {
+      "get": {
+        "summary": "Сохранённая физическая планировка клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMapLayout"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Сохранить планировку с проверкой ревизии",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMapLayout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
+          },
+          "409": {
+            "description": "Конфликт клуба или устаревшая ревизия",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClubMapUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/club-map/live": {
+      "get": {
+        "summary": "Актуальные слои карты клуба",
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMapLive"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация администратора"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/guest-tickets/{id}/detail": {
+      "get": {
+        "summary": "Карточка обращения, история и текущая диагностика станции",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Карточка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный ID"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Обращение не найдено"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-tickets/{id}/assignment": {
+      "post": {
+        "summary": "Переназначить принятое обращение действующему администратору",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportAssignRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "400": {
+            "description": "Неверные данные или сотрудник недоступен"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Обращение не найдено"
+          },
+          "409": {
+            "description": "Статус изменился"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/incidents": {
+      "get": {
+        "summary": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
+        "description": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7,
+              "default": 7
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "eventId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                41,
+                1074,
+                6008,
+                1001
+              ]
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "unknown",
+                "telegram",
+                "admin-api",
+                "local-service"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отчёт",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetRestartReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный фильтр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/integrations/smartshell": {
+      "get": {
+        "summary": "Проверка SmartShell: список станций",
+        "description": "Проверка SmartShell: список станций",
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отчёт",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmartShellProbe"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный фильтр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/restart-evidence": {
+      "post": {
+        "summary": "Доставка свидетельств перезагрузки Windows",
+        "description": "Только служба станции; идемпотентное сохранение в SQLite, окно семь дней.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartEvidenceBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "События сохранены или уже известны"
+          },
+          "400": {
+            "description": "Некорректный пакет"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция отсутствует"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/gaming-profile/issue": {
+      "post": {
+        "summary": "Создать одноразовый код игрового профиля",
+        "description": "Только разрешённая гостевая станция того же клуба. Профиль хранится в памяти до пяти минут; применение не выполняется.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "profile": {
+                    "$ref": "#/components/schemas/GuestGamingProfile"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "profile",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешный перенос",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestGamingCode"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/gaming-profile/redeem": {
+      "post": {
+        "summary": "Получить игровой профиль по одноразовому коду",
+        "description": "Только разрешённая гостевая станция того же клуба. Профиль хранится в памяти до пяти минут; применение не выполняется.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 24,
+                    "maxLength": 29,
+                    "writeOnly": true
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "code",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешный перенос",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestGamingProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/peripheral-assets": {
+      "get": {
+        "summary": "Физические паспорта по станции или точному инвентарному ID",
+        "description": "Назначение подтверждается администратором и не доказывает физическое подключение.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stationId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Паспорта периферии",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PeripheralAsset"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/peripheral-assets/assign": {
+      "post": {
+        "summary": "Подтвердить назначение или снятие назначения физического устройства",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Явный инвентарный ID, optimistic revision, история перемещений. Никаких счётчиков ввода.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeripheralAssetAssignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Паспорта периферии",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralAsset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "429": {
+            "description": "Лимит реестра"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/peripheral-presence": {
+      "post": {
+        "summary": "Снимок присутствующих PnP-устройств",
+        "description": "Только Service. Станционные хеши идентификаторов Windows, не ввод, не звук и не физические серийные номера.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeripheralPresenceSample"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "События сохранены или уже известны"
+          },
+          "400": {
+            "description": "Некорректный пакет"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция отсутствует"
+          },
+          "409": {
+            "description": "Устаревший или конфликтующий снимок"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/peripheral-presence": {
+      "get": {
+        "summary": "Последнее наблюдение периферии и изменения",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние наблюдения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralPresenceView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Unknown station"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "description": "Не является подтверждением физического подключения; устаревшие сведения помечаются."
+      }
+    },
+    "/api/v1/admin/agents/{id}/audio-status": {
+      "get": {
+        "summary": "Состояние программного Mute и громкости",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Текущее состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatusView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Unknown station"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "description": "Последний отчёт, история, состояние здоровья, сравнение эталонов и изменения оборудования. Null означает отсутствие измерения, а не исправность."
+      },
+      "post": {
+        "summary": "Включить или отключить мониторинг состояния аудио",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Эталон сохранён"
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "По умолчанию выключено. При выключении последний снимок удаляется."
+      }
+    },
+    "/api/v1/admin/peripheral-assets/maintenance": {
+      "post": {
+        "summary": "Внести подтверждённое ручное показание или обслуживание физического устройства",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Только административный ввод абсолютного счётчика конкретного свитча. Не собирает события ввода. Снижение или изменение источника отклоняется; замена свитча начинает новое поколение с неизвестным счётчиком.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeripheralMaintenanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Паспорта периферии",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralAsset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "429": {
+            "description": "Лимит реестра"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/peripheral-incidents": {
+      "get": {
+        "summary": "Свидетельства неисправностей периферии",
+        "description": "Повторный код PnP и оценка локального теста. Не аппаратный диагноз.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7,
+              "default": 7
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отчёт",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralFaultReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный фильтр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/power-control": {
+      "get": {
+        "summary": "Состояние аппаратного управления питанием",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Unknown station"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "description": "Только заранее настроенная станция. ATX state — индикатор контроллера, WoL не подтверждает включение."
+      },
+      "post": {
+        "summary": "Подтверждённая однократная операция аппаратного питания",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerOperation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Один ПК, причина, явное подтверждение и ID запроса. Аварийный ATX не зависит от ОС и может прервать гостевую сессию. Сервер не повторяет операцию автоматически."
+      }
+    },
+    "/api/v1/admin/agents/{id}/hardware/preparation-recheck": {
+      "post": {
+        "summary": "Запросить read-only перепроверку SSH и BIOS выбранной станции",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат постановки в очередь",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BatchJobStatus"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Совместимая служба или свежая телеметрия недоступны."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Только для совместимой онлайн-службы со свежей телеметрией. Сохраняет отдельный снимок; не изменяет первый отчёт, SSH или BIOS."
+      }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate": {
+      "get": {
+        "summary": "Кандидат SSH-ключа станции",
+        "description": "Привязка публичного ключа из аутентифицированного локального HTTPS-отчёта; не разрешение на развёртывание.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-observed",
+                        "candidate",
+                        "conflict"
+                      ]
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "machine": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "probeState": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "checking",
+                        "verified",
+                        "read-only",
+                        "windows-server",
+                        "trust-review",
+                        "unsupported",
+                        "denied",
+                        null
+                      ]
+                    },
+                    "lastProbe": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "autoPending": {
+                      "type": "boolean",
+                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
+                    },
+                    "conflictObservation": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
+                      "properties": {
+                        "ip": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "ip",
+                        "machine",
+                        "fingerprint",
+                        "at"
+                      ]
+                    },
+                    "probeOrigin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "initial",
+                        "manual",
+                        null
+                      ]
+                    },
+                    "recoveryAttempt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "recoveryOutcome": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "ip",
+                    "machine",
+                    "fingerprint",
+                    "at",
+                    "probeState",
+                    "lastProbe",
+                    "autoPending",
+                    "probeOrigin"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate/check": {
+      "post": {
+        "summary": "Проверить вход по кандидату SSH",
+        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-observed",
+                        "candidate",
+                        "conflict"
+                      ]
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "machine": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "probeState": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "checking",
+                        "verified",
+                        "read-only",
+                        "windows-server",
+                        "trust-review",
+                        "unsupported",
+                        "denied",
+                        null
+                      ]
+                    },
+                    "lastProbe": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "autoPending": {
+                      "type": "boolean",
+                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
+                    },
+                    "conflictObservation": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
+                      "properties": {
+                        "ip": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "ip",
+                        "machine",
+                        "fingerprint",
+                        "at"
+                      ]
+                    },
+                    "probeOrigin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "initial",
+                        "manual",
+                        null
+                      ]
+                    },
+                    "recoveryAttempt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "recoveryOutcome": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "ip",
+                    "machine",
+                    "fingerprint",
+                    "at",
+                    "probeState",
+                    "lastProbe",
+                    "autoPending",
+                    "probeOrigin"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate/recover": {
+      "post": {
+        "summary": "Подтверждённое восстановление конфликтующей SSH-привязки",
+        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "previousFingerprint": {
+                    "type": "string"
+                  },
+                  "newFingerprint": {
+                    "type": "string"
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "confirm",
+                  "previousFingerprint",
+                  "newFingerprint",
+                  "observedAt"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-observed",
+                        "candidate",
+                        "conflict"
+                      ]
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "machine": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "probeState": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "checking",
+                        "verified",
+                        "read-only",
+                        "windows-server",
+                        "trust-review",
+                        "unsupported",
+                        "denied",
+                        null
+                      ]
+                    },
+                    "lastProbe": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "autoPending": {
+                      "type": "boolean",
+                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
+                    },
+                    "conflictObservation": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
+                      "properties": {
+                        "ip": {
+                          "type": "string"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "ip",
+                        "machine",
+                        "fingerprint",
+                        "at"
+                      ]
+                    },
+                    "probeOrigin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "initial",
+                        "manual",
+                        null
+                      ]
+                    },
+                    "recoveryAttempt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "recoveryOutcome": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "ip",
+                    "machine",
+                    "fingerprint",
+                    "at",
+                    "probeState",
+                    "lastProbe",
+                    "autoPending",
+                    "probeOrigin"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate/diagnose": {
+      "post": {
+        "summary": "Диагностика зарегистрированной станции через SSH (только чтение)",
+        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm",
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "checkedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "stopped",
+                        "missing",
+                        "other"
+                      ]
+                    },
+                    "agentFiles": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "missing",
+                        "unsafe"
+                      ]
+                    },
+                    "serviceFiles": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "missing",
+                        "unsafe"
+                      ]
+                    },
+                    "agentSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
+                      "description": "Observed executable SHA-256 or read status; not a verified release match."
+                    },
+                    "serviceSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
+                      "description": "Observed executable SHA-256 or read status; not a verified release match."
+                    },
+                    "updaterSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
+                      "description": "Observed executable SHA-256 or read status; not a verified release match."
+                    },
+                    "agentReferenceVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Version of authenticated archive used for comparison, or null."
+                    },
+                    "serviceReferenceVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Version of authenticated archive used for comparison, or null."
+                    },
+                    "agentIntegrity": {
+                      "type": "string",
+                      "enum": [
+                        "match",
+                        "mismatch",
+                        "unknown",
+                        "missing",
+                        "unsafe",
+                        "unavailable"
+                      ],
+                      "description": "Executable hash comparison only, not a maintenance authorization."
+                    },
+                    "serviceIntegrity": {
+                      "type": "string",
+                      "enum": [
+                        "match",
+                        "mismatch",
+                        "unknown",
+                        "missing",
+                        "unsafe",
+                        "unavailable"
+                      ],
+                      "description": "Executable hash comparison only, not a maintenance authorization."
+                    },
+                    "updaterIntegrity": {
+                      "type": "string",
+                      "enum": [
+                        "match",
+                        "mismatch",
+                        "unknown",
+                        "missing",
+                        "unsafe",
+                        "unavailable"
+                      ],
+                      "description": "Executable hash comparison only, not a maintenance authorization."
+                    },
+                    "updaterReferenceVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Updater signed reference version or observed assembly version; null if unavailable."
+                    },
+                    "updaterObservedVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Updater signed reference version or observed assembly version; null if unavailable."
+                    },
+                    "interactiveLogons": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "not-observed",
+                        "unknown"
+                      ],
+                      "description": "Conservative CIM interactive logon observation; not an idle or maintenance authorization."
+                    }
+                  },
+                  "required": [
+                    "checkedAt",
+                    "service",
+                    "agentFiles",
+                    "serviceFiles",
+                    "agentSha256",
+                    "serviceSha256",
+                    "updaterSha256",
+                    "agentReferenceVersion",
+                    "serviceReferenceVersion",
+                    "agentIntegrity",
+                    "serviceIntegrity",
+                    "updaterIntegrity",
+                    "updaterReferenceVersion",
+                    "updaterObservedVersion",
+                    "interactiveLogons"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/releases/repair/{id}": {
+      "post": {
+        "summary": "Явное назначение восстановления текущей версии",
+        "responses": {
+          "200": {
+            "description": "Назначение записано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseTarget"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректная версия, список станций или неизвестная станция"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRepairRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Явное назначение на 30 минут, зарегистрированная станция, последняя известная версия Service, согласованная версия Agent, нет активных заданий; offline допускается только при allowOffline. Исполняется существующим Updater с протоколом 2."
       }
     },
     "/api/v1/admin/diagnostics/ai-tools": {
@@ -17317,2159 +19798,6 @@
             "description": "Ошибка получения измерений"
           }
         }
-      }
-    },
-    "/api/v1/admin/diagnostics/maintenance": {
-      "get": {
-        "summary": "Центр профилактического обслуживания клуба",
-        "description": "Только чтение. Рекомендации оборудования и связи с приоритетами, отсортированные по критичности; недостаточные данные не означают исправность. Счётчики по всем зарегистрированным станциям.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "urgent",
-                "attention",
-                "insufficient",
-                "no-signals"
-              ]
-            }
-          },
-          {
-            "name": "query",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 128
-            }
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 10000,
-              "default": 0
-            }
-          },
-          {
-            "name": "size",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "enum": [
-                25,
-                50,
-                100
-              ],
-              "default": 25
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Страница обслуживания",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FleetMaintenancePage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Неверные фильтры"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "500": {
-            "description": "Ошибка получения измерений"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/hardware/configuration": {
-      "get": {
-        "summary": "Автоматическое сравнение конфигураций однотипных ПК",
-        "description": "Только чтение. Сравнение с большинством других свежих станций; неизвестные значения не считаются совпадением. Никаких изменений Windows.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "different",
-                "match",
-                "insufficient"
-              ]
-            }
-          },
-          {
-            "name": "query",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "maxLength": 128
-            }
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 10000,
-              "default": 0
-            }
-          },
-          {
-            "name": "size",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "enum": [
-                25,
-                50,
-                100
-              ],
-              "default": 25
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Страница профилей",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConfigurationPage"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Неверные фильтры"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/club-map": {
-      "get": {
-        "summary": "Сохранённая физическая планировка клуба",
-        "responses": {
-          "200": {
-            "description": "Успешно",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClubMapLayout"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Требуется авторизация администратора"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "post": {
-        "summary": "Сохранить планировку с проверкой ревизии",
-        "responses": {
-          "200": {
-            "description": "Успешно",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClubMapLayout"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Неверные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Требуется авторизация администратора"
-          },
-          "409": {
-            "description": "Конфликт клуба или устаревшая ревизия",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ClubMapUpdate"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/club-map/live": {
-      "get": {
-        "summary": "Актуальные слои карты клуба",
-        "responses": {
-          "200": {
-            "description": "Успешно",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClubMapLive"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Требуется авторизация администратора"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/guest-tickets/{id}/detail": {
-      "get": {
-        "summary": "Карточка обращения, история и текущая диагностика станции",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Карточка",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SupportDetail"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный ID"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "Обращение не найдено"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/guest-tickets/{id}/assignment": {
-      "post": {
-        "summary": "Переназначить принятое обращение действующему администратору",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SupportAssignRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Сохранено"
-          },
-          "400": {
-            "description": "Неверные данные или сотрудник недоступен"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "Обращение не найдено"
-          },
-          "409": {
-            "description": "Статус изменился"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/incidents": {
-      "get": {
-        "summary": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
-        "description": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "days",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 7,
-              "default": 7
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0
-            }
-          },
-          {
-            "name": "eventId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "enum": [
-                41,
-                1074,
-                6008,
-                1001
-              ]
-            }
-          },
-          {
-            "name": "origin",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "unknown",
-                "telegram",
-                "admin-api",
-                "local-service"
-              ]
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Отчёт",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FleetRestartReport"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный фильтр"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "404": {
-            "description": "Станция не найдена"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/integrations/smartshell": {
-      "get": {
-        "summary": "Проверка SmartShell: список станций",
-        "description": "Проверка SmartShell: список станций",
-        "parameters": [],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Отчёт",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmartShellProbe"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный фильтр"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "404": {
-            "description": "Станция не найдена"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/service/{id}/restart-evidence": {
-      "post": {
-        "summary": "Доставка свидетельств перезагрузки Windows",
-        "description": "Только служба станции; идемпотентное сохранение в SQLite, окно семь дней.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RestartEvidenceBatch"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "События сохранены или уже известны"
-          },
-          "400": {
-            "description": "Некорректный пакет"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "404": {
-            "description": "Станция отсутствует"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/agent/{id}/gaming-profile/issue": {
-      "post": {
-        "summary": "Создать одноразовый код игрового профиля",
-        "description": "Только разрешённая гостевая станция того же клуба. Профиль хранится в памяти до пяти минут; применение не выполняется.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "profile": {
-                    "$ref": "#/components/schemas/GuestGamingProfile"
-                  },
-                  "confirmed": {
-                    "type": "boolean",
-                    "const": true
-                  }
-                },
-                "required": [
-                  "profile",
-                  "confirmed"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Успешный перенос",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GuestGamingCode"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
-          },
-          "401": {
-            "description": "Требуемая авторизация не подтверждена."
-          },
-          "403": {
-            "description": "Операция запрещена действующей политикой или правами."
-          },
-          "404": {
-            "description": "Объект не найден в допустимой области."
-          },
-          "429": {
-            "description": "Достигнут лимит запросов или ёмкости."
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
-          }
-        }
-      }
-    },
-    "/api/v1/agent/{id}/gaming-profile/redeem": {
-      "post": {
-        "summary": "Получить игровой профиль по одноразовому коду",
-        "description": "Только разрешённая гостевая станция того же клуба. Профиль хранится в памяти до пяти минут; применение не выполняется.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "code": {
-                    "type": "string",
-                    "minLength": 24,
-                    "maxLength": 29,
-                    "writeOnly": true
-                  },
-                  "confirmed": {
-                    "type": "boolean",
-                    "const": true
-                  }
-                },
-                "required": [
-                  "code",
-                  "confirmed"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Успешный перенос",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GuestGamingProfile"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
-          },
-          "401": {
-            "description": "Требуемая авторизация не подтверждена."
-          },
-          "403": {
-            "description": "Операция запрещена действующей политикой или правами."
-          },
-          "404": {
-            "description": "Объект не найден в допустимой области."
-          },
-          "429": {
-            "description": "Достигнут лимит запросов или ёмкости."
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/peripheral-assets": {
-      "get": {
-        "summary": "Физические паспорта по станции или точному инвентарному ID",
-        "description": "Назначение подтверждается администратором и не доказывает физическое подключение.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "stationId",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "tag",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Паспорта периферии",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PeripheralAsset"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Снимок изменился или недоступен"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/peripheral-assets/assign": {
-      "post": {
-        "summary": "Подтвердить назначение или снятие назначения физического устройства",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Явный инвентарный ID, optimistic revision, история перемещений. Никаких счётчиков ввода.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PeripheralAssetAssignment"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Паспорта периферии",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PeripheralAsset"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Снимок изменился или недоступен"
-          },
-          "429": {
-            "description": "Лимит реестра"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/service/{id}/peripheral-presence": {
-      "post": {
-        "summary": "Снимок присутствующих PnP-устройств",
-        "description": "Только Service. Станционные хеши идентификаторов Windows, не ввод, не звук и не физические серийные номера.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PeripheralPresenceSample"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "События сохранены или уже известны"
-          },
-          "400": {
-            "description": "Некорректный пакет"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "404": {
-            "description": "Станция отсутствует"
-          },
-          "409": {
-            "description": "Устаревший или конфликтующий снимок"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/agents/{id}/peripheral-presence": {
-      "get": {
-        "summary": "Последнее наблюдение периферии и изменения",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Состояние наблюдения",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PeripheralPresenceView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "404": {
-            "description": "Unknown station"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "description": "Не является подтверждением физического подключения; устаревшие сведения помечаются."
-      }
-    },
-    "/api/v1/admin/agents/{id}/audio-status": {
-      "get": {
-        "summary": "Состояние программного Mute и громкости",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Текущее состояние",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AudioStatusView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "404": {
-            "description": "Unknown station"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "description": "Последний отчёт, история, состояние здоровья, сравнение эталонов и изменения оборудования. Null означает отсутствие измерения, а не исправность."
-      },
-      "post": {
-        "summary": "Включить или отключить мониторинг состояния аудио",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "confirmed": {
-                    "type": "boolean",
-                    "const": true
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "confirmed"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Эталон сохранён"
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Снимок изменился или недоступен"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "По умолчанию выключено. При выключении последний снимок удаляется."
-      }
-    },
-    "/api/v1/admin/peripheral-assets/maintenance": {
-      "post": {
-        "summary": "Внести подтверждённое ручное показание или обслуживание физического устройства",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Только административный ввод абсолютного счётчика конкретного свитча. Не собирает события ввода. Снижение или изменение источника отклоняется; замена свитча начинает новое поколение с неизвестным счётчиком.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PeripheralMaintenanceRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Паспорта периферии",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PeripheralAsset"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Снимок изменился или недоступен"
-          },
-          "429": {
-            "description": "Лимит реестра"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/peripheral-incidents": {
-      "get": {
-        "summary": "Свидетельства неисправностей периферии",
-        "description": "Повторный код PnP и оценка локального теста. Не аппаратный диагноз.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "days",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 7,
-              "default": 7
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 200,
-              "default": 50
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Отчёт",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PeripheralFaultReport"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный фильтр"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "404": {
-            "description": "Станция не найдена"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/agents/{id}/power-control": {
-      "get": {
-        "summary": "Состояние аппаратного управления питанием",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PowerView"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "404": {
-            "description": "Unknown station"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "description": "Только заранее настроенная станция. ATX state — индикатор контроллера, WoL не подтверждает включение."
-      },
-      "post": {
-        "summary": "Подтверждённая однократная операция аппаратного питания",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PowerRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PowerOperation"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Снимок изменился или недоступен"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Один ПК, причина, явное подтверждение и ID запроса. Аварийный ATX не зависит от ОС и может прервать гостевую сессию. Сервер не повторяет операцию автоматически."
-      }
-    },
-    "/api/v1/admin/agents/{id}/hardware/preparation-recheck": {
-      "post": {
-        "summary": "Запросить read-only перепроверку SSH и BIOS выбранной станции",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "confirm": {
-                    "type": "boolean",
-                    "const": true
-                  }
-                },
-                "required": [
-                  "confirm"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Результат постановки в очередь",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/BatchJobStatus"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Совместимая служба или свежая телеметрия недоступны."
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Только для совместимой онлайн-службы со свежей телеметрией. Сохраняет отдельный снимок; не изменяет первый отчёт, SSH или BIOS."
-      }
-    },
-    "/api/v1/admin/agents/{id}/ssh-candidate": {
-      "get": {
-        "summary": "Кандидат SSH-ключа станции",
-        "description": "Привязка публичного ключа из аутентифицированного локального HTTPS-отчёта; не разрешение на развёртывание.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Состояние",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "not-observed",
-                        "candidate",
-                        "conflict"
-                      ]
-                    },
-                    "ip": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "machine": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "fingerprint": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "at": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "probeState": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "checking",
-                        "verified",
-                        "read-only",
-                        "windows-server",
-                        "trust-review",
-                        "unsupported",
-                        "denied",
-                        null
-                      ]
-                    },
-                    "lastProbe": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "autoPending": {
-                      "type": "boolean",
-                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
-                    },
-                    "conflictObservation": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
-                      "properties": {
-                        "ip": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "fingerprint": {
-                          "type": "string"
-                        },
-                        "at": {
-                          "type": "string",
-                          "format": "date-time"
-                        }
-                      },
-                      "required": [
-                        "ip",
-                        "machine",
-                        "fingerprint",
-                        "at"
-                      ]
-                    },
-                    "probeOrigin": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "initial",
-                        "manual",
-                        null
-                      ]
-                    },
-                    "recoveryAttempt": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "recoveryOutcome": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "state",
-                    "ip",
-                    "machine",
-                    "fingerprint",
-                    "at",
-                    "probeState",
-                    "lastProbe",
-                    "autoPending",
-                    "probeOrigin"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/agents/{id}/ssh-candidate/check": {
-      "post": {
-        "summary": "Проверить вход по кандидату SSH",
-        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "confirm": {
-                    "type": "boolean",
-                    "const": true
-                  }
-                },
-                "required": [
-                  "confirm"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Состояние",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "not-observed",
-                        "candidate",
-                        "conflict"
-                      ]
-                    },
-                    "ip": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "machine": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "fingerprint": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "at": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "probeState": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "checking",
-                        "verified",
-                        "read-only",
-                        "windows-server",
-                        "trust-review",
-                        "unsupported",
-                        "denied",
-                        null
-                      ]
-                    },
-                    "lastProbe": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "autoPending": {
-                      "type": "boolean",
-                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
-                    },
-                    "conflictObservation": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
-                      "properties": {
-                        "ip": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "fingerprint": {
-                          "type": "string"
-                        },
-                        "at": {
-                          "type": "string",
-                          "format": "date-time"
-                        }
-                      },
-                      "required": [
-                        "ip",
-                        "machine",
-                        "fingerprint",
-                        "at"
-                      ]
-                    },
-                    "probeOrigin": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "initial",
-                        "manual",
-                        null
-                      ]
-                    },
-                    "recoveryAttempt": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "recoveryOutcome": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "state",
-                    "ip",
-                    "machine",
-                    "fingerprint",
-                    "at",
-                    "probeState",
-                    "lastProbe",
-                    "autoPending",
-                    "probeOrigin"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/agents/{id}/ssh-candidate/recover": {
-      "post": {
-        "summary": "Подтверждённое восстановление конфликтующей SSH-привязки",
-        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "confirm": {
-                    "type": "boolean",
-                    "const": true
-                  },
-                  "previousFingerprint": {
-                    "type": "string"
-                  },
-                  "newFingerprint": {
-                    "type": "string"
-                  },
-                  "observedAt": {
-                    "type": "string",
-                    "format": "date-time"
-                  }
-                },
-                "required": [
-                  "confirm",
-                  "previousFingerprint",
-                  "newFingerprint",
-                  "observedAt"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Состояние",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "not-observed",
-                        "candidate",
-                        "conflict"
-                      ]
-                    },
-                    "ip": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "machine": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "fingerprint": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "at": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "probeState": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "checking",
-                        "verified",
-                        "read-only",
-                        "windows-server",
-                        "trust-review",
-                        "unsupported",
-                        "denied",
-                        null
-                      ]
-                    },
-                    "lastProbe": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "autoPending": {
-                      "type": "boolean",
-                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
-                    },
-                    "conflictObservation": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
-                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
-                      "properties": {
-                        "ip": {
-                          "type": "string"
-                        },
-                        "machine": {
-                          "type": "string"
-                        },
-                        "fingerprint": {
-                          "type": "string"
-                        },
-                        "at": {
-                          "type": "string",
-                          "format": "date-time"
-                        }
-                      },
-                      "required": [
-                        "ip",
-                        "machine",
-                        "fingerprint",
-                        "at"
-                      ]
-                    },
-                    "probeOrigin": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "initial",
-                        "manual",
-                        null
-                      ]
-                    },
-                    "recoveryAttempt": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "format": "date-time"
-                    },
-                    "recoveryOutcome": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "state",
-                    "ip",
-                    "machine",
-                    "fingerprint",
-                    "at",
-                    "probeState",
-                    "lastProbe",
-                    "autoPending",
-                    "probeOrigin"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/agents/{id}/ssh-candidate/diagnose": {
-      "post": {
-        "summary": "Диагностика зарегистрированной станции через SSH (только чтение)",
-        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{32}$"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "confirm": {
-                    "type": "boolean",
-                    "const": true
-                  },
-                  "fingerprint": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "confirm",
-                  "fingerprint"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Состояние",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "checkedAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "service": {
-                      "type": "string",
-                      "enum": [
-                        "running",
-                        "stopped",
-                        "missing",
-                        "other"
-                      ]
-                    },
-                    "agentFiles": {
-                      "type": "string",
-                      "enum": [
-                        "present",
-                        "missing",
-                        "unsafe"
-                      ]
-                    },
-                    "serviceFiles": {
-                      "type": "string",
-                      "enum": [
-                        "present",
-                        "missing",
-                        "unsafe"
-                      ]
-                    },
-                    "agentSha256": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
-                      "description": "Observed executable SHA-256 or read status; not a verified release match."
-                    },
-                    "serviceSha256": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
-                      "description": "Observed executable SHA-256 or read status; not a verified release match."
-                    },
-                    "updaterSha256": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
-                      "description": "Observed executable SHA-256 or read status; not a verified release match."
-                    },
-                    "agentReferenceVersion": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Version of authenticated archive used for comparison, or null."
-                    },
-                    "serviceReferenceVersion": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Version of authenticated archive used for comparison, or null."
-                    },
-                    "agentIntegrity": {
-                      "type": "string",
-                      "enum": [
-                        "match",
-                        "mismatch",
-                        "unknown",
-                        "missing",
-                        "unsafe",
-                        "unavailable"
-                      ],
-                      "description": "Executable hash comparison only, not a maintenance authorization."
-                    },
-                    "serviceIntegrity": {
-                      "type": "string",
-                      "enum": [
-                        "match",
-                        "mismatch",
-                        "unknown",
-                        "missing",
-                        "unsafe",
-                        "unavailable"
-                      ],
-                      "description": "Executable hash comparison only, not a maintenance authorization."
-                    },
-                    "updaterIntegrity": {
-                      "type": "string",
-                      "enum": [
-                        "match",
-                        "mismatch",
-                        "unknown",
-                        "missing",
-                        "unsafe",
-                        "unavailable"
-                      ],
-                      "description": "Executable hash comparison only, not a maintenance authorization."
-                    },
-                    "updaterReferenceVersion": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Updater signed reference version or observed assembly version; null if unavailable."
-                    },
-                    "updaterObservedVersion": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "description": "Updater signed reference version or observed assembly version; null if unavailable."
-                    },
-                    "interactiveLogons": {
-                      "type": "string",
-                      "enum": [
-                        "present",
-                        "not-observed",
-                        "unknown"
-                      ],
-                      "description": "Conservative CIM interactive logon observation; not an idle or maintenance authorization."
-                    }
-                  },
-                  "required": [
-                    "checkedAt",
-                    "service",
-                    "agentFiles",
-                    "serviceFiles",
-                    "agentSha256",
-                    "serviceSha256",
-                    "updaterSha256",
-                    "agentReferenceVersion",
-                    "serviceReferenceVersion",
-                    "agentIntegrity",
-                    "serviceIntegrity",
-                    "updaterIntegrity",
-                    "updaterReferenceVersion",
-                    "updaterObservedVersion",
-                    "interactiveLogons"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "ПК не найден"
-          },
-          "409": {
-            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
-    "/api/v1/admin/releases/repair/{id}": {
-      "post": {
-        "summary": "Явное назначение восстановления текущей версии",
-        "responses": {
-          "200": {
-            "description": "Назначение записано",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReleaseTarget"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректная версия, список станций или неизвестная станция"
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "409": {
-            "description": "Conflict"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{32}$"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReleaseRepairRequest"
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Явное назначение на 30 минут, зарегистрированная станция, последняя известная версия Service, согласованная версия Agent, нет активных заданий; offline допускается только при allowOffline. Исполняется существующим Updater с протоколом 2."
       }
     },
     "/api/v1/admin/agents/{id}/game-maintenance": {
@@ -25799,6 +26127,33 @@
           "uwfNext": {
             "type": "boolean",
             "nullable": true
+          },
+          "stationState": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "marker-present",
+                  "not-configured",
+                  "unavailable",
+                  "foreign-marker"
+                ]
+              },
+              "marker": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[a-f0-9]{32}$"
+              }
+            },
+            "required": [
+              "state"
+            ]
           }
         }
       },
@@ -29876,6 +30231,7 @@
             "enum": [
               "unknown",
               "lenovo-thinkcentre-wol",
+              "dell-optiplex-wol",
               "msi-b450-tomahawk",
               "msi-b450m-bazooka-v2",
               "msi-mpg-x570-gaming-pro-carbon-wifi",
