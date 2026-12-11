@@ -25,6 +25,7 @@ internal static class EntryPoint {
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])
             return GuestAiBenchmark.Run(auditContext,auditOutput,Console.Out).GetAwaiter().GetResult();
         if(args is ["--guest-profile-self-test"]){
+                WindowsSessionBoundary.SelfTest();
             try{
                 if(GuestExperience.ActivityVisible(false,true,false,false,false,false)||!GuestExperience.ActivityVisible(false,true,true,false,false,false)||!GuestExperience.ActivityVisible(false,false,false,false,false,true)||GuestExperience.ActivityVisible(true,true,true,true,true,true)||GuestExperience.ActivityVisible(false,false,true,false,false,false))throw new InvalidOperationException("Activity notice lifecycle failed");
                 GuestSteamLan.SelfTest();GuestScenarioClient.SelfTest();Setup.GuestScenarioTrust.SelfTest();GuestScenarioRecorder.SelfTest();F5.Shared.GuestPresetExchange.SelfTest();return GuestProfile.SelfTest();
