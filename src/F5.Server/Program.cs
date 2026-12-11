@@ -282,6 +282,7 @@ admin.MapGet("/accounts/invitations",(HttpContext ctx)=>{
 admin.MapPost("/accounts/invitations",async Task<IResult>(HttpContext ctx,StaffInvitations.Request req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!StaffOwner(ctx))return Results.StatusCode(403);
+    if(telegram.StaffBotId()==0)return Results.Conflict(new{error="Сначала подключите Telegram-бота клуба."});
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
     var result=await telegram.BeginStaffInvitation(staffInvitations,()=>StaffActor(ctx),req,ctx.RequestAborted);
     if(result==null)return Results.Conflict(new{error="Проверьте логин, имя, пароль, Telegram ID или @username, активного бота и существующие приглашения."});
