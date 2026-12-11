@@ -142,7 +142,8 @@ internal static class GuestUiaIsolation
                 {
                     deadline.Token.ThrowIfCancellationRequested();
                     bool permit;
-                    try { permit = allowed(); }
+                    try { permit = await Task.Run(allowed, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (deadline.IsCancellationRequested) { throw; }
                     catch (Exception) { throw new UncertainException("UIA: проверка разрешения не завершилась; исполнитель остановлен. Повтора не было."); }
                     deadline.Token.ThrowIfCancellationRequested();
                     await LocalTransport.Write(input, new Permit(permit), deadline.Token).ConfigureAwait(false);
@@ -302,6 +303,30 @@ internal static class GuestUiaIsolation
         using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         try { await Exchange(new("test-hang", 0, 0, ""), () => true, cancel.Token, TimeSpan.FromSeconds(8)); throw new InvalidOperationException("Cancelled worker accepted"); }
         catch (UncertainException) { }
+        // Even a blocked parent-side permission callback must not hold the exchange open.
+        using var releaseGuard = new ManualResetEventSlim(false);
+        var guardEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guardFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockedWatch = Stopwatch.StartNew();
+        try
+        {
+            await Exchange(new("test-result", 0, 0, ""), () =>
+            {
+                guardEntered.TrySetResult(true);
+                try { releaseGuard.Wait(); return true; }
+                finally { guardFinished.TrySetResult(true); }
+            }, CancellationToken.None, TimeSpan.FromSeconds(4));
+            throw new InvalidOperationException("Blocked permission callback accepted");
+        }
+        catch (UncertainException) { }
+        finally
+        {
+            releaseGuard.Set();
+            if (guardEntered.Task.IsCompleted)
+                await guardFinished.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        if (!guardEntered.Task.IsCompleted || blockedWatch.Elapsed > TimeSpan.FromSeconds(8))
+            throw new InvalidOperationException("Parent permission deadline failed");
         var recovered = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8));
         if (recovered.Result?.Ok != true) throw new InvalidOperationException("UIA worker recovery failed");
     }
