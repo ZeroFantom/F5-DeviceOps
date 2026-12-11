@@ -58,6 +58,15 @@ try{
  checkResponse('post','/api/v1/admin/game-updates/plan',updatePlan);
  assert.equal(updatePlan.executionSupported,false);assert.equal(updatePlan.waveCapacity,2);assert.equal(updatePlan.eligible,0);assert.equal(updatePlan.blocked,1);
  assert(updatePlan.stations[0].reasons.includes('maintenance-window'));assert.equal(updatePlan.stations[0].wave??null,null);
+ const savedPlanPath='admin/game-updates/plans';
+ await call(savedPlanPath,'GET',pc.token,undefined,401);
+ const savedBefore=await call(savedPlanPath);
+ checkResponse('get','/api/v1/admin/game-updates/plans',savedBefore);
+ await call(savedPlanPath,'POST',pc.token,{request:planRequest,confirm:true},401);
+ await call(savedPlanPath,'POST',key,{request:planRequest,confirm:false},400);
+ await call(savedPlanPath,'POST',key,{request:planRequest,confirm:true},409);
+ await call(savedPlanPath+'/'+'0'.repeat(32)+'/reserve','POST',key,{wave:1,confirm:true},404);
+ assert.deepEqual(await call(savedPlanPath),savedBefore);
  const resourcePlan=await call(planPath,'POST',key,{...planRequest,minFreeGiB:50,useObservedLoad:true});
  checkResponse('post','/api/v1/admin/game-updates/plan',resourcePlan);
  assert.equal(resourcePlan.waveCapacity,0);assert.equal(resourcePlan.availableBudgetMbps??null,null);assert.equal(resourcePlan.stations[0].storageState,'unknown');
