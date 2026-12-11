@@ -70,7 +70,7 @@ internal sealed partial class LocalWindow : Window {
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1060;Height=740;MinWidth=790;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
-        Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(Send,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
+        Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
         guest.OpenAdministrator=Reveal;
         var root=new Grid{RowDefinitions=new RowDefinitions("52,*,54")};shell=new Border{Background=Canvas,CornerRadius=new CornerRadius(18),BorderBrush=Line,BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Margin=new Thickness(10,0,10,0),Background=Brushes.Transparent};
