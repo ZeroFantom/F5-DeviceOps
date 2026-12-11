@@ -537,13 +537,13 @@ admin.MapPost("/agents/{id}/signal-rgb",(string id,SignalRgbRequest req)=>{
 admin.MapMethods("/game-updates/{**path}",["GET","POST","DELETE"],()=>Results.Json(new{error="Обновление игр выполняет внешняя система управления клубом."},statusCode:410));
 admin.MapGet("/agents/{id}/launcher-maintenance/{launcher}",(string id,string launcher)=>{
     if(!store.Exists(id))return Results.NotFound();
-    if(launcher!="epic")return Results.BadRequest(new{error="Пока доступен только ручной пилот Epic."});
+    if(LauncherWorkflow.Find(launcher)==null)return Results.BadRequest(new{error="Неизвестный лаунчер."});
     return Results.Ok(new{entry=launcherMaintenance.Read(id,launcher)});
 });
 admin.MapPost("/agents/{id}/launcher-maintenance/{launcher}/{action}",(HttpContext ctx,string id,string launcher,string action,LauncherMaintenance.Request req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!store.Exists(id))return Results.NotFound();
-    if(launcher!="epic"||action is not ("start" or "finish" or "cancel")||!req.Confirm)return Results.BadRequest(new{error="Подтвердите допустимое действие."});
+    if(LauncherWorkflow.Find(launcher)==null||action is not ("start" or "finish" or "cancel")||!req.Confirm)return Results.BadRequest(new{error="Подтвердите допустимое действие."});
     if(action=="start"&&(GameWindow(id)==null||store.PcBusy(id)||store.GameReviewPending(id)||releases.Target(id)?.State=="applying"))
         return Results.Conflict(new{error="Требуется свободная станция, окно обслуживания и отсутствие конфликтующих задач."});
     try{
