@@ -46,7 +46,7 @@ internal sealed partial class LocalWindow {
 
     async Task DesktopWork(){
         if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;return;}
-        if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle())return;
+        if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle()){desktopJobPending=false;return;}
         using var response=await Send(HttpMethod.Get,"desktop/work");
         if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
         var job=await response.Content.ReadFromJsonAsync<DesktopTask>();
