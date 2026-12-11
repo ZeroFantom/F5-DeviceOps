@@ -52,6 +52,18 @@ try{
     const guestPath=pc=>'agent/'+pc.id+'/';
     const localTest=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'device-test-local'});
     assert.equal(localTest[0].status,'old-agent');
+    const pnp={instance:'a'.repeat(64),kind:'mouse',name:'Test PnP mouse',errorCode:0};
+    const pnpPath='service/'+a.id+'/peripheral-presence',pnpView='admin/agents/'+a.id+'/peripheral-presence';
+    const sample={at:new Date().toISOString(),devices:[pnp]};
+    await call(pnpPath,'POST',a.token,sample,401);
+    await call(pnpPath,'POST',a.serviceToken,{...sample,devices:[pnp,pnp]},400);
+    await call(pnpPath,'POST',a.serviceToken,sample,204);
+    await call(pnpPath,'POST',a.serviceToken,sample,204);
+    assert.equal((await call(pnpView)).changes.length,0);
+    await call(pnpPath,'POST',a.serviceToken,{at:new Date(Date.parse(sample.at)+1).toISOString(),devices:[{...pnp,instance:'b'.repeat(64)}]},204);
+    const presence=await call(pnpView);checkResponse('get','/api/v1/admin/agents/{id}/peripheral-presence',presence);
+    assert.deepEqual(presence.changes.map(x=>x.kind),['no-longer-observed','newly-observed']);
+    await call(pnpPath,'POST',a.serviceToken,sample,409);
     const physical={tag:'F5-M-001',kind:'mouse',model:'Test mouse',revision:0,stationId:a.id,nominalPerSwitch:20000000,nominalSource:'Manufacturer specification',confirmed:true};
     await call('admin/peripheral-assets/assign','POST',a.token,physical,401);
     await call('admin/peripheral-assets/assign','POST',key,{...physical,confirmed:false},400);

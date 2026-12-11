@@ -12296,6 +12296,101 @@
           }
         }
       }
+    },
+    "/api/v1/service/{id}/peripheral-presence": {
+      "post": {
+        "summary": "Снимок присутствующих PnP-устройств",
+        "description": "Только Service. Станционные хеши идентификаторов Windows, не ввод, не звук и не физические серийные номера.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeripheralPresenceSample"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "События сохранены или уже известны"
+          },
+          "400": {
+            "description": "Некорректный пакет"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция отсутствует"
+          },
+          "409": {
+            "description": "Устаревший или конфликтующий снимок"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/peripheral-presence": {
+      "get": {
+        "summary": "Последнее наблюдение периферии и изменения",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние наблюдения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralPresenceView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Unknown station"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "description": "Не является подтверждением физического подключения; устаревшие сведения помечаются."
+      }
     }
   },
   "components": {
@@ -17251,6 +17346,116 @@
           "model",
           "revision",
           "confirmed"
+        ]
+      },
+      "PeripheralObservation": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mouse",
+              "keyboard",
+              "audio-endpoint"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "errorCode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "instance",
+          "kind",
+          "name"
+        ]
+      },
+      "PeripheralPresenceSample": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "devices": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "$ref": "#/components/schemas/PeripheralObservation"
+            }
+          }
+        },
+        "required": [
+          "at",
+          "devices"
+        ]
+      },
+      "PeripheralPresenceView": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "observed",
+              "stale"
+            ]
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeripheralObservation"
+            }
+          },
+          "changes": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "device": {
+                  "$ref": "#/components/schemas/PeripheralObservation"
+                }
+              },
+              "required": [
+                "at",
+                "kind",
+                "device"
+              ]
+            }
+          }
+        },
+        "required": [
+          "state",
+          "devices",
+          "changes"
         ]
       }
     }

@@ -22,6 +22,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await using var realtime=new JobSignal(cfg.Server,cfg.Id,cfg.Token,true,()=>{Wake();localWake.Pulse();},relay:true,tlsPin:cfg.TlsPin,diagnostic:code=>{log.LogWarning("Optional realtime channel: {Code}",code);journal.Add(code);});
         // Independent monitoring loop; slow WMI does not block the heartbeat or maintenance.
 
+        var peripheralMonitoring=PeripheralInventory.Run(cfg.Id,()=>Volatile.Read(ref connected),Post,log,stoppingToken);
         var restartMonitoring=RestartEventCollector.Run(cfg.Id,Path.Combine(Operations.Root,"journal"),Post,log,stoppingToken);
         var monitoring=ServiceBackgroundTasks.MonitorHardware(hardwareCollector,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
         var network=new NetworkMonitor();
@@ -71,6 +72,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await localBridge;
         await monitoring;
         await restartMonitoring;
+        await peripheralMonitoring;
         await networkMonitoring;
         await trace;
         await softwareMonitoring;
