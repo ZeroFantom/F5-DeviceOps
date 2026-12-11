@@ -400,6 +400,69 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         var tmp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");
         try{await using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,true)){await Copy(local,f,size,(_,_)=>{},ct);await f.FlushAsync(ct);}File.Move(tmp,p,false);return true;}finally{try{File.Delete(tmp);}catch{}}
     },ct);
+    internal sealed record GameBackupView(string Game,string AppId,string Build,string RelativePath,string State,int Files,int Directories,long Bytes,DateTimeOffset At,bool Complete);
+    internal static string? GameBackupApp(string? game)=>game switch{"pubg"=>"578080","phasmophobia"=>"739630",_=>null};
+    static string BackupRelative(string club,string game,string build){
+        var app=GameBackupApp(game);
+        if(app==null||!GameManifestIdentity.SteamNumber(build))throw new InvalidDataException("Требуется поддерживаемая игра Steam и точная локальная сборка.");
+        var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ClubName(club).ToUpperInvariant())))[..16];
+        return "F5-DeviceOps/clubs/"+slug+"/game-backups/steam/"+app+"/"+build;
+    }
+    static GameBackupView InspectBackupCore(Saved cfg,string game,string build,bool prepare,CancellationToken ct){
+        var relative=BackupRelative(cfg.Club,game,build);var app=GameBackupApp(game)!;
+        GameBackupView Result(string state,int files=0,int dirs=0,long bytes=0,bool complete=true)=>new(game,app,build,relative,state,files,dirs,bytes,DateTimeOffset.UtcNow,complete);
+        var parts=Parts(relative);
+        var path=Resolve(cfg,string.Join('/',parts[..3]));
+        foreach(var part in parts[3..]){
+            ct.ThrowIfCancellationRequested();CheckNotLink(path);var child=Path.Combine(path,part);
+            try{CheckNotLink(child);}
+            catch(FileNotFoundException){if(!prepare)return Result("missing");Directory.CreateDirectory(child);CheckNotLink(child);}
+            catch(DirectoryNotFoundException){if(!prepare)return Result("missing");Directory.CreateDirectory(child);CheckNotLink(child);}
+            if((File.GetAttributes(child)&FileAttributes.Directory)==0)throw new InvalidDataException("Ожидается каталог резервной копии.");
+            path=child;
+        }
+        // A bounded metadata walk only: no content reads, hashes, copying, execution or inference of completeness.
+        int files=0,dirs=0,visited=0;long bytes=0;bool complete=true;
+        var pending=new Stack<(string Path,int Depth)>();pending.Push((path,0));
+        while(pending.Count>0&&complete){
+            ct.ThrowIfCancellationRequested();var current=pending.Pop();CheckNotLink(current.Path);
+            foreach(var entry in new DirectoryInfo(current.Path).EnumerateFileSystemInfos()){
+                ct.ThrowIfCancellationRequested();
+                if(++visited>4096){complete=false;break;}
+                if((entry.Attributes&FileAttributes.ReparsePoint)!=0){complete=false;break;}
+                if(entry is DirectoryInfo){
+                    dirs++;
+                    if(current.Depth>=8){complete=false;break;}
+                    pending.Push((entry.FullName,current.Depth+1));
+                }else if(entry is FileInfo f){
+                    files++;var length=f.Length;if(length<0||long.MaxValue-bytes<length){complete=false;break;}bytes+=length;
+                }else{complete=false;break;}
+            }
+        }
+        return Result(!complete?"inspection-incomplete":files==0?"empty":"present-unverified",files,dirs,bytes,complete);
+    }
+    internal Task<GameBackupView> GameBackup(string club,string game,string build,bool prepare,CancellationToken ct)=>
+        prepare?FileWrite(()=>With(club,cfg=>Task.FromResult(InspectBackupCore(cfg,game,build,true,ct)),ct),ct):
+            With(club,cfg=>Task.FromResult(InspectBackupCore(cfg,game,build,false,ct)),ct);
+    internal static void GameBackupSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-game-backup-"+Guid.NewGuid().ToString("N"));
+        try{
+            var cfg=new Saved("LAB",root,"","",DateTimeOffset.UtcNow);
+            var relative=BackupRelative("LAB","phasmophobia","123");var parts=relative.Split('/');
+            Directory.CreateDirectory(Path.Combine(root,Path.Combine(parts[..3])));
+            if(InspectBackupCore(cfg,"phasmophobia","123",false,default).State!="missing"||Directory.Exists(Path.Combine(root,Path.Combine(parts))))throw new Exception("Backup inspection mutated storage");
+            var prepared=InspectBackupCore(cfg,"phasmophobia","123",true,default);
+            if(prepared.State!="empty"||prepared.RelativePath!=relative)throw new Exception("Backup directory preparation");
+            var path=Path.Combine(root,Path.Combine(parts));Directory.CreateDirectory(Path.Combine(path,"part"));File.WriteAllBytes(Path.Combine(path,"part","fixture.bin"),[1,2,3]);
+            var observed=InspectBackupCore(cfg,"phasmophobia","123",false,default);
+            if(observed.State!="present-unverified"||observed.Files!=1||observed.Bytes!=3||observed.Directories!=1||!observed.Complete||
+                InspectBackupCore(cfg,"phasmophobia","124",false,default).State!="missing"||BackupRelative("OTHER","phasmophobia","123")==relative)throw new Exception("Backup metadata scope");
+            foreach(var (game,build) in new[]{("fortnite","123"),("phasmophobia","../outside"),("phasmophobia","0"),("phasmophobia","1:2")}){
+                try{BackupRelative("LAB",game,build);throw new Exception("Invalid backup path accepted");}catch(InvalidDataException){}
+            }
+            Console.WriteLine("PASS: game backup scope, read-only inspection, explicit directory preparation and bounded metadata");
+        }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
     // Dedicated immutable model directory; existing SMB configurations acquire it on first explicit verification.
     string ModelFolder(Saved cfg,bool create){
         var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cfg.Club.ToUpperInvariant())))[..16];
