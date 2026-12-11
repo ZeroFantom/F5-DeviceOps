@@ -9,6 +9,17 @@ internal static class GameDiagnostics {
         new("phasmophobia","Phasmophobia",["Phasmophobia"],[],"Проверить файлы в Steam и подключение к игровой сессии."),
         new("warzone","Call of Duty: Warzone",["Call of Duty: Warzone","Call of Duty®: Warzone","Warzone"],["Call of Duty","Call of Duty®","Call of Duty HQ","Call of Duty® HQ"],"В лаунчере проверить установленный пакет Warzone, состояние античита и сеть.")
     ];
+    internal static InstalledGame? VersionEvidence(string key,PcSoftware? sample,DateTimeOffset now){
+        if(sample==null||sample.At>now.AddMinutes(1)||now-sample.At>TimeSpan.FromHours(1))return null;
+        var rule=Rules.SingleOrDefault(r=>r.Key==key);if(rule==null)return null;
+        var launcher=key=="fortnite"?"Epic Games":key is ("pubg" or "phasmophobia")?"Steam":null;
+        if(launcher==null)return null;
+        var rows=sample.Games.Where(g=>g.Launcher==launcher&&rule.Exact.Contains(g.Name.Trim(),StringComparer.OrdinalIgnoreCase)).ToArray();
+        if(rows.Length==0||rows.Any(g=>g.ProductId==null||g.BuildVersion==null||!GameManifestIdentity.Valid(g)))return null;
+        var first=rows[0];if(rows.Any(g=>g.ProductId!=first.ProductId||g.BuildVersion!=first.BuildVersion))return null;
+        if(key=="pubg"&&first.ProductId!="578080"||key=="phasmophobia"&&first.ProductId!="739630")return null;
+        return first;
+    }
     internal static GameDiagnostic[] Assess(PcSoftware? sample,DateTimeOffset now){
         var fresh=sample!=null&&sample.At<=now.AddMinutes(1)&&now-sample.At<=TimeSpan.FromHours(1);
         return Rules.Select(rule=>{
