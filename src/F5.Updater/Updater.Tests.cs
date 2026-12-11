@@ -76,6 +76,36 @@ sealed partial class Updater {
             rejected=false;try{RequireReplacement(intactParts,previous,expected,Verify);}catch(InvalidDataException){rejected=true;}
             if(!rejected)throw new Exception("Changed replacement accepted");
             File.WriteAllText(Path.Combine(intactParts[0].Item2,"payload.bin"),"original");
+            // Ordinary upgrades must also journal the replacement hashes. An unknown
+            // live replacement blocks the entire rollback before either directory is moved.
+            var upgradeRoot=Path.Combine(root,"verified-upgrade");Directory.CreateDirectory(upgradeRoot);
+            var upgradeParts=new[]{("service",Path.Combine(upgradeRoot,"service")),("agent",Path.Combine(upgradeRoot,"agent"))};
+            var upgradeBackup=Path.Combine(upgradeRoot,"backup");Directory.CreateDirectory(upgradeBackup);
+            foreach(var p in upgradeParts)Fixture(p.Item2,previous);
+            var upgradeOriginals=upgradeParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            foreach(var p in upgradeParts){Directory.Move(p.Item2,Path.Combine(upgradeBackup,p.Item1));Fixture(p.Item2,target);}
+            var upgradeReplacements=upgradeParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            var upgradeTx=new Transaction(target,previous,Originals:upgradeOriginals,Replacements:upgradeReplacements);
+            ValidateTransaction(upgradeTx);
+            Save(tx,upgradeTx);ValidateTransaction(Package.Read<Transaction>(tx));
+            if(!Package.Read<Transaction>(tx).Replacements!.SequenceEqual(upgradeReplacements))
+                throw new Exception("Upgrade replacement fingerprints not persisted");
+            rejected=false;try{ValidateTransaction(upgradeTx with{Originals=null});}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Replacement fingerprints accepted without originals");
+            var unexpected=Path.Combine(upgradeParts[1].Item2,"unexpected.bin");File.WriteAllText(unexpected,"unknown");
+            rejected=false;try{RestoreComponents(upgradeParts,upgradeBackup,previous,Verify,upgradeOriginals,upgradeReplacements,strictUpgrade:true);}catch(InvalidDataException){rejected=true;}
+            if(!rejected||!File.Exists(unexpected)||!Directory.Exists(Path.Combine(upgradeBackup,"service"))||
+                Directory.Exists(Path.Combine(upgradeBackup,"replacement-service")))
+                throw new Exception("Ordinary rollback touched unknown live contents");
+            File.Delete(unexpected);
+            // Simulate interruption after the first verified replacement was moved aside.
+            Directory.Move(upgradeParts[0].Item2,Path.Combine(upgradeBackup,"replacement-service"));
+            RestoreComponents(upgradeParts,upgradeBackup,previous,Verify,upgradeOriginals,upgradeReplacements,strictUpgrade:true);
+            RestoreComponents(upgradeParts,upgradeBackup,previous,Verify,upgradeOriginals,upgradeReplacements,strictUpgrade:true);
+            foreach(var p in upgradeParts){
+                RequireFingerprint(p.Item2,p.Item1,upgradeOriginals);
+                RequireFingerprint(Path.Combine(upgradeBackup,"replacement-"+p.Item1),p.Item1,upgradeReplacements);
+            }
             // Incomplete or absent Agent may be repaired, but rollback must preserve
             // the exact original state and never remove an unrecognized replacement.
             var missingRoot=Path.Combine(root,"missing-agent");Directory.CreateDirectory(missingRoot);
