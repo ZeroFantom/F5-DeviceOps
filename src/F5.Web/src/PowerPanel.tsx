@@ -3,10 +3,11 @@ import {writeAdmin,ApiError,messageOf} from './api';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 interface Operation {id:string;at:string;action:string;origin:string;actor:string;reason:string;state:string}
-interface Power {wolConfigured:boolean;wolReady:boolean;atxConfigured:boolean;atxState:string;windowsOnline:boolean;history:Operation[]}
+interface Power {amtConfigured?:boolean;amtState?:string;wolConfigured:boolean;wolReady:boolean;atxConfigured:boolean;atxState:string;windowsOnline:boolean;history:Operation[]}
 const labels:Record<string,string>={wake:'Wake-on-LAN · включить','atx-on':'ATX · включить','atx-off-hard':'ATX · принудительно выключить','atx-reset':'ATX · аппаратный Reset'};
 const states:Record<string,string>={'packet-sent':'Пакет отправлен','controller-acknowledged':'Контроллер подтвердил команду',dispatching:'Отправка начата; итог неизвестен',uncertain:'Итог неизвестен'};
 const atx:Record<string,string>={on:'Индикатор питания включён',off:'Индикатор питания выключен',busy:'Контроллер занят',unavailable:'Контроллер недоступен','not-configured':'Не настроен'};
+const amt:Record<string,string>={'not-configured':'Не настроен',unavailable:'Нет подтверждённого ответа',busy:'Опрос занят',unknown:'Неизвестно',on:'Включён',sleep:'Сон',hibernate:'Гибернация','off-hard':'Off (hard)','off-soft':'Off (soft)'};
 export function PowerPanel(props:PageProps&{stationId:string;stationName:string}){
  const path='/agents/'+encodeURIComponent(props.stationId)+'/power-control',r=useResource<Power>(path,props),s=r.data;
  const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -23,6 +24,7 @@ export function PowerPanel(props:PageProps&{stationId:string;stationName:string}
  }
  return <div><h3>Аппаратное управление питанием</h3><p>Команды выполняет сервер клуба независимо от агента. Нет связи с Windows ≠ ПК выключен.</p>
  {r.error&&<p role="alert">{r.error}</p>}{s&&<><p>WoL: {s.wolReady?'Маршрут настроен (пробуждение не проверено)':s.wolConfigured?'Нет локального маршрута':'Не настроен'} · ATX: {atx[s.atxState]||s.atxState} · Windows: {s.windowsOnline?'На связи':'Нет связи'}</p>
+ <p>Intel AMT: {amt[s.amtState||'not-configured']||'Неизвестно'} · только чтение состояния при запросе. Управление AMT не добавлено.</p>
  <label>Причина операции <input maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/></label>
  <div className="toolbar">{Object.entries(labels).map(([k,v])=><button key={k} className="secondary" disabled={busy||!reason.trim()||(k==='wake'?!s.wolReady:k==='atx-on'?s.atxState!=='off':s.atxState!=='on')} onClick={()=>void run(k)}>{v}</button>)}<button className="secondary" disabled={busy} onClick={r.refresh}>Проверить состояние</button></div>
  <p>Для обычной перезагрузки используйте существующую команду с подтверждением гостя. ATX — аварийное управление, не штатное завершение Windows.</p>
