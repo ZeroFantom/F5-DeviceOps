@@ -29,10 +29,21 @@ internal sealed partial class GuestMcp {
         "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp"=>network&&a.Value==null,
         _=>false
     };
-    static object Tool(string name,string description,string? arg=null)=>new{name,description,inputSchema=new{type="object",properties=arg==null?new Dictionary<string,object>():new Dictionary<string,object>{{arg,new{type="string"}}},required=arg==null?Array.Empty<string>():new[]{arg},additionalProperties=false}};
-    static object[] Tools(bool network)=>network?
-        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color"),Tool("warp_connect","Включить WARP"),Tool("fixnet_launch","Запустить Fixnet"),Tool("zapret_start","Запустить утверждённый профиль Zapret для Discord и YouTube на текущем ПК"),Tool("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК"),Tool("apex_warp","Подключить утверждённый резервный WARP для Apex")]:
-        [Tool("open_browser","Открыть браузер"),Tool("apex_launch","Запросить запуск установленной Apex Legends через Steam"),Tool("open_page","Открыть публичную HTTPS-страницу","url"),Tool("rgb_pc","Цвет подсветки ПК","color"),Tool("rgb_mouse","Цвет мыши","color")];
+    // Explicit guest-only allowlist; discovery never grants execution permission.
+    enum GuestTool {
+        [McpCommand("open_browser","Открыть браузер")] Browser,
+        [McpCommand("apex_launch","Запросить запуск установленной Apex Legends через Steam")] Apex,
+        [McpCommand("open_page","Открыть публичную HTTPS-страницу",Argument="url")] Page,
+        [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color")] PcRgb,
+        [McpCommand("rgb_mouse","Цвет мыши",Argument="color")] MouseRgb,
+        [McpCommand("warp_connect","Включить WARP",NetworkRequired=true)] Warp,
+        [McpCommand("fixnet_launch","Запустить Fixnet",NetworkRequired=true)] Fixnet,
+        [McpCommand("zapret_start","Запустить утверждённый профиль Zapret для Discord и YouTube на текущем ПК",NetworkRequired=true)] Zapret,
+        [McpCommand("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК",NetworkRequired=true)] ApexNetwork,
+        [McpCommand("apex_warp","Подключить утверждённый резервный WARP для Apex",NetworkRequired=true)] ApexWarp
+    }
+    static readonly McpCommandCatalog.Descriptor[] Catalog=McpCommandCatalog.Read<GuestTool>();
+    static object[] Tools(bool network)=>Catalog.Where(x=>network||!x.NetworkRequired).Select(x=>x.Tool()).ToArray();
     static JsonElement Envelope(JsonElement id,object result)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,result});
     static JsonElement Error(JsonElement id,int code,string message)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,error=new{code,message}});
     static JsonElement ToolResult(JsonElement id,GuestActionResult result)=>Envelope(id,new{content=new[]{new{type="text",text=result.Message}},isError=!result.Ok});
