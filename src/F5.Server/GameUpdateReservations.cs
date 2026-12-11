@@ -11,7 +11,8 @@ internal sealed class GameUpdateReservations(Database db){
     internal sealed record StartRequest(string ReservationId,bool Confirm);
     internal sealed record ReviewRequest(string RunId,string StationId,string Outcome,string Note,bool Confirm);
     internal sealed record StationReview(string StationId,string Outcome,string Note,string Actor,DateTimeOffset At,string? ObservedBuild,DateTimeOffset? ReportAt,string? ScanJobId=null);
-    internal sealed record WaveRun(string Id,int Wave,string[] StationIds,DateTimeOffset Started,string Actor,StationReview[] Reviews,DateTimeOffset? Closed=null);
+    internal sealed record PilotAttempt(string StationId,DateTimeOffset At);
+    internal sealed record WaveRun(string Id,int Wave,string[] StationIds,DateTimeOffset Started,string Actor,StationReview[] Reviews,DateTimeOffset? Closed=null,PilotAttempt? Pilot=null);
     internal sealed record Reservation(string Id,int Wave,string[] StationIds,int BudgetMbps,DateTimeOffset Until,string Actor);
     internal sealed record Saved(string Id,string Club,DateTimeOffset Created,string Actor,GameUpdatePlanner.Request Request,GameUpdatePlanner.Plan Plan,Reservation? Active=null,WaveRun[]? Runs=null);
     sealed record State(Saved[] Plans);
@@ -66,6 +67,19 @@ internal sealed class GameUpdateReservations(Database db){
         plans[i]=p with{Active=null,Runs=[..(p.Runs??[]),run]};
         Database.Put(c,t,"settings",Key,Database.Json(new State(plans)));t.Commit();return plans[i];
     }
+    // Consumed before handing permission to UIA. A lost reply never permits a replay.
+    internal bool ClaimPilot(string station,GameUpdatePlanner.Plan current,DateTimeOffset now){
+        if(current.At>now||now-current.At>TimeSpan.FromSeconds(15))return false;
+        using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
+        int i=Array.FindIndex(plans,p=>p.Request.Game=="phasmophobia"&&Running(p) is {} r&&r.StationIds.Length==1&&r.StationIds[0]==station&&r.Pilot==null&&r.Reviews.Length==0);
+        if(i<0)return false;var p=plans[i];var run=Running(p)!;
+        if(!SameWave(p,run.Wave,current)||!p.Request.UseObservedLoad||p.Request.MinFreeGiB==null||p.Request.ReferenceStationId==null||
+            current.Stations.Where(x=>x.Id==station).Any(x=>x.StorageState!="meets-threshold"||x.ProductId!="739630"||x.InstallDrive==null))return false;
+        var updated=run with{Pilot=new(station,now)};
+        plans[i]=p with{Runs=(p.Runs??[]).Select(r=>r.Id==run.Id?updated:r).ToArray()};
+        Database.Put(c,t,"settings",Key,Database.Json(new State(plans)));t.Commit();return true;
+    }
+    internal Saved? PilotPlan(string station,DateTimeOffset now)=>Read(now).FirstOrDefault(p=>p.Request.Game=="phasmophobia"&&Running(p) is {} r&&r.StationIds.Length==1&&r.StationIds[0]==station&&r.Pilot==null&&r.Reviews.Length==0);
     internal static bool ValidReview(ReviewRequest? req)=>req!=null&&req.Confirm&&Guid.TryParseExact(req.RunId,"N",out _)&&Guid.TryParseExact(req.StationId,"N",out _)&&
         req.Outcome is ("matches-reference" or "stopped-unverified")&&!string.IsNullOrWhiteSpace(req.Note)&&req.Note.Length<=500&&!req.Note.Any(char.IsControl);
     internal Saved? Review(string id,ReviewRequest req,PcSoftware? sample,string? currentClub,string actor,DateTimeOffset now,Job? scan=null){
