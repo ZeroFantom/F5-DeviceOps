@@ -116,9 +116,16 @@ try{
     $env:F5_DATA_DIR=$data
     $env:F5_ADMIN_KEY=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')
     $env:F5_VENDOR_CATALOG='false';$env:F5_LAN_DISCOVERY='false'
+    # The mandatory first-run gate is also active in this isolated fixture.
+    # Use the same exclusive synthetic receipt as Test-WindowsService, not a bypass.
+    & node (Join-Path $root 'tests/initialized_fixture.mjs') $data CI-UPDATER
+    Require ($LASTEXITCODE -eq 0) 'Synthetic initialized updater test data failed'
     $server=Start-Process -FilePath (Join-Path $root 'out/server/F5.Server.exe') -WorkingDirectory (Join-Path $root 'out/server') -ArgumentList '--urls',$url -PassThru -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server-error.log')
     $ready=$false
     for($i=0;$i -lt 30;$i++){try{if((Invoke-RestMethod "$url/api/health" -TimeoutSec 2).status -eq 'ok'){$ready=$true;break}}catch{};if($server.HasExited){throw 'Server exited'};Start-Sleep -Seconds 1}
+    if(-not $ready){
+        try{$health=Invoke-RestMethod "$url/api/health" -TimeoutSec 2;Write-Host "Fixture health status=$($health.status) version=$($health.version)"}catch{Write-Host 'Fixture health endpoint unavailable'}
+    }
     Require $ready 'Local server not ready'
     $null=Admin 'server-club' 'POST' @{name='CI-UPDATER';confirm=$true}
     $a=Admin 'agents' 'POST' @{name='CI-UPDATER';club='CI-UPDATER'}
