@@ -7,7 +7,7 @@ public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null);
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
 public record DiagnosticFinding(string Key,string State);
@@ -140,3 +140,25 @@ public static class RgbRecoveryPolicy {
 }
 
 public record BrowserRollbackRequest(string BackupId,bool Confirm);
+
+/// <summary>Отдельное свидетельство сотрудника, не автоматический результат лаунчера.</summary>
+public record GameRecoveryReview(string Outcome,string Note,string Actor,DateTimeOffset At);
+public record GameRecoveryReviewRequest(string Outcome,string Note,bool Confirm);
+public static class GameRecoveryEvidence {
+    public static bool NeedsReview(Job job)=>GameRecovery.Guide(job.Kind)!=null&&job.GameReview==null&&
+        (job.GameDeliveredAt!=null||job.GameMaintenanceWindowId!=null&&job.State is ("delivered" or "completed" or "failed" or "expired"));
+    public static bool CanReview(Job job)=>NeedsReview(job)&&job.State is ("completed" or "failed" or "declined" or "expired");
+    public static bool Valid(GameRecoveryReviewRequest? request)=>request!=null&&request.Confirm&&
+        request.Outcome is ("verified-working" or "verified-failed" or "stopped-unverified")&&
+        !string.IsNullOrWhiteSpace(request.Note)&&request.Note.Trim().Length<=500&&!request.Note.Any(char.IsControl);
+    public static void SelfTest(){
+        var now=DateTimeOffset.UtcNow;var j=new Job("fixture","game-recovery-pubg",now,GameMaintenanceWindowId:"window");
+        if(NeedsReview(j)||CanReview(j))throw new InvalidOperationException("Queued recovery must not require review");
+        j=j with{State="delivered",GameDeliveredAt=now};
+        if(!NeedsReview(j)||CanReview(j))throw new InvalidOperationException("Delivered recovery must await terminal state");
+        j=j with{State="completed"};
+        if(!CanReview(j)||!NeedsReview(j with{State="expired"})||NeedsReview(j with{GameReview=new("verified-working","checked","fixture",now)})||
+            !Valid(new("stopped-unverified","Проверка остановлена",true))||Valid(new("verified-working"," ",true))||Valid(new("verified-working","checked",false))||Valid(new("unknown","checked",true)))
+            throw new InvalidOperationException("Recovery review evidence policy failed");
+    }
+}
