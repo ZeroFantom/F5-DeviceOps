@@ -7,7 +7,7 @@ public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null);
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
 public record DiagnosticFinding(string Key,string State);
@@ -24,7 +24,7 @@ public static class DiagnosticFindings {
 }
 public record RegisterAgent(string Name, string Club="");
 public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false);
-public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,WebsitePolicyReport? WebsitePolicyReport=null);
+public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,WebsitePolicyReport? WebsitePolicyReport=null,bool RestartConsentReady=false);
 public static class DeviceTests
 {
     public const string AutoLaunchAgentVersion = "0.3.1";
@@ -33,7 +33,7 @@ public static class DeviceTests
     public static readonly string[] Urls = ["https://checkdevice.online/ru/audio/headphones/", "https://checkdevice.online/ru/mic/", "https://checkdevice.online/ru/keyboard/", "https://checkdevice.online/ru/mouse/"];
 }
 
-public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false, bool ConfirmNetwork = false, bool ConfirmServicing = false);
+public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false, bool ConfirmNetwork = false, bool ConfirmServicing = false, bool UrgentRestart=false,string? RestartReason=null);
 public static class MaintenanceJobs {
     public static bool SupportsFullscreen(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && n.Minor==9 && n.Build>=2;
     public static bool SupportsSoftwareRefresh(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=9);

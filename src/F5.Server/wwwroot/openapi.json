@@ -374,6 +374,18 @@
                   "confirmServicing": {
                     "type": "boolean",
                     "description": "Явное подтверждение SFC/DISM на одном ПК"
+                  },
+                  "urgentRestart": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Срочный запрос одного ПК без обязательного согласия гостя; требуется причина и confirmRestart."
+                  },
+                  "restartReason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200
                   }
                 }
               }
@@ -14796,6 +14808,24 @@
                 "type": "null"
               }
             ]
+          },
+          "restartConsent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ask",
+              "urgent",
+              null
+            ]
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
           }
         },
         "required": [
@@ -15196,6 +15226,10 @@
                 "type": "null"
               }
             ]
+          },
+          "restartConsentReady": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": []
