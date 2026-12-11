@@ -116,8 +116,9 @@ sealed class SshDeployment {
             }finally{try{if(!proc.HasExited)proc.Kill(true);}catch{}}
         }catch{return "denied";}finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
-    internal static async Task<int> Run(string stage,string archive,string sha,string id,string ip,string machine,string user,string enrollment,Action<string,int> progress){
+    internal static async Task<int> Run(string stage,string archive,string sha,string id,string ip,string machine,string user,string enrollment,Action<string,int> progress,Func<bool>? allowFreshInstall=null){
         if(!Guid.TryParseExact(id,"N",out _)||!Regex.IsMatch(machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z")||!TransferPolicy.Hash(sha)||!SshManagement.OnLink(ip))throw new InvalidDataException("Проверьте одобренную локальную станцию.");
+        if(allowFreshInstall!=null&&!allowFreshInstall())throw new InvalidDataException("Существующая SSH-привязка блокирует первичную установку.");
         var cfg=Settings();var pins=Pins(ip,File.ReadLines(cfg.KnownHosts));if(pins.Length!=1)throw new InvalidDataException("Нужен один проверенный Ed25519 host key для этого IP.");
         var pinFile=Path.Combine(stage,"ssh-known-hosts");File.WriteAllLines(pinFile,pins,new UTF8Encoding(false));
         using var f=File.OpenRead(archive);if(f.Length is <=0 or >1_073_741_824)throw new InvalidDataException("Некорректный комплект.");
@@ -135,6 +136,7 @@ sealed class SshDeployment {
         try{
             await Line(Enc(new{machine,ip,id,sha,size=f.Length}));await proc.StandardInput.FlushAsync(ct.Token);
             if(!await identity.Task.WaitAsync(TimeSpan.FromSeconds(45),ct.Token))throw new IOException("SSH identity check failed");
+            if(allowFreshInstall!=null&&!allowFreshInstall())throw new InvalidDataException("SSH-привязка изменилась; передача регистрационных данных отменена.");
             // Enrollment secrets are sent only after host key, machine, IP and admin checks.
             await Line(Convert.ToBase64String(Encoding.UTF8.GetBytes(enrollment)));
             progress("SSH: передача проверенного комплекта",45);

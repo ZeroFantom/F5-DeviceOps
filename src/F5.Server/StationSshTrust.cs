@@ -39,6 +39,22 @@ internal static class StationSshTrust {
         }
         return false;
     }
+    // The existing deployment bridge is first-install only. Never reuse its enrollment
+    // workflow for a station already represented by authenticated SSH evidence.
+    internal static bool BlocksFreshInstall(SqliteConnection c,SqliteTransaction? t,string ip,string? machine){
+        using var cmd=Database.Command(c,t,"SELECT payload FROM settings WHERE id LIKE 'station-ssh-candidate:%'");
+        using var reader=cmd.ExecuteReader();
+        while(reader.Read()){
+            var row=Database.Decode<Candidate>(reader.GetString(0));
+            if(row.Ip==ip||row.Conflict?.Ip==ip||
+               (!string.IsNullOrEmpty(machine)&&(string.Equals(row.Machine,machine,StringComparison.OrdinalIgnoreCase)||
+                string.Equals(row.Conflict?.Machine,machine,StringComparison.OrdinalIgnoreCase))))return true;
+        }
+        return false;
+    }
+    internal static bool BlocksFreshInstall(Database db,string ip,string? machine){
+        using var c=db.Open();return BlocksFreshInstall(c,null,ip,machine);
+    }
     internal static bool Eligible(Candidate? row,SshProfile? policy,DateTimeOffset now)=>row is {State:"candidate"}&&policy!=null&&
         row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&
         (row.LastProbe==null||now-row.LastProbe>=TimeSpan.FromSeconds(30));
@@ -163,6 +179,11 @@ internal static class StationSshTrust {
             if(Read(id) is not {State:"conflict",Ip:"192.168.10.2",AutoPending:false,Conflict:{Ip:"192.168.10.3"} latest}||
                latest.HostPublicKey!=changed.SshHost!.HostPublicKey||latest.ObservedAt!=changed.At||Eligible(Read(id),policy,now))
                 throw new Exception("SSH conflict evidence lost or stale report accepted");
+            if(!BlocksFreshInstall(c,t,"192.168.10.2",null)||
+               !BlocksFreshInstall(c,t,"192.168.10.3",null)||
+               !BlocksFreshInstall(c,t,"192.168.10.99","pc-01")||
+               BlocksFreshInstall(c,t,"192.168.10.99","PC-99"))
+                throw new Exception("Fresh SSH deployment must exclude existing and conflicting stations");
             var request=new RecoveryRequest(true,Fingerprint(host.HostPublicKey),Fingerprint(changed.SshHost!.HostPublicKey),changed.At);
             if(ClaimRecovery(c,t,id,request with{Confirm=false},policy,now)!=null||
                ClaimRecovery(c,t,id,request with{ObservedAt=now},policy,now)!=null)throw new Exception("Unconfirmed or stale recovery");
