@@ -10,6 +10,7 @@ public record StationPreparationReport(int Schema,string StationId,DateTimeOffse
 public record PreparationNic(string Name,string Description,string MagicPacket,string WakePattern);
 public static class StationPreparation {
     const string Name="first-preparation.json",RecheckName="preparation-recheck.json";
+    const int MaxReportBytes=65536,MaxOutputChars=65536;
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null);
     const string Script="""
@@ -115,10 +116,22 @@ $r|ConvertTo-Json -Compress -Depth 4
     public static StationPreparationReport? Read(string root,string stationId,bool recheck=false){
         try{
             var path=Path.Combine(root,recheck?RecheckName:Name);var info=new FileInfo(path);
-            if(!info.Exists||info.Length>8192||(info.Attributes&FileAttributes.ReparsePoint)!=0)return null;
+            if(!info.Exists||info.Length>MaxReportBytes||(info.Attributes&FileAttributes.ReparsePoint)!=0)return null;
             var r=JsonSerializer.Deserialize<StationPreparationReport>(File.ReadAllText(path),Json);
             return r!=null&&Valid(r)&&r.StationId==stationId?r:null;
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){return null;}
+    }
+    // Continue draining after the limit to avoid deadlocking a child on a full pipe.
+    // The existing timeout bounds execution even when the child keeps writing.
+    static async Task<string?> ReadBounded(StreamReader reader,CancellationToken ct){
+        var buffer=new char[1024];var text=new StringBuilder();bool overflow=false;
+        while(true){
+            int count=await reader.ReadAsync(buffer.AsMemory(),ct);
+            if(count==0)return overflow?null:text.ToString();
+            if(overflow)continue;
+            if(text.Length+count>MaxOutputChars){overflow=true;text.Clear();}
+            else text.Append(buffer,0,count);
+        }
     }
     static async Task<Observation> Probe(CancellationToken ct){
         var unknown=new Observation("unknown",null,null,"unknown","unknown");
@@ -130,10 +143,10 @@ $r|ConvertTo-Json -Compress -Depth 4
         using var p=Process.Start(start)??throw new IOException("Preparation probe unavailable");
         try{
             p.StandardInput.Close();
-            var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
+            var output=ReadBounded(p.StandardOutput,timeout.Token);var errors=ReadBounded(p.StandardError,timeout.Token);
             await p.WaitForExitAsync(timeout.Token);
-            var json=await output;_ = await errors;
-            var result=p.ExitCode==0&&json.Length<=8192?JsonSerializer.Deserialize<Observation>(json,Json)??unknown:unknown;
+            var json=await output;var stderr=await errors;
+            var result=p.ExitCode==0&&json!=null&&stderr!=null?JsonSerializer.Deserialize<Observation>(json,Json)??unknown:unknown;
             if(result.FirmwareProfile=="unknown"&&result.WakeOnLan=="unknown"&&MsiProfile(result.Board,result.Bios) is {} msi)
                 result=result with{FirmwareProfile=msi,WakeOnLan="manual-review"};
             return result;
@@ -200,6 +213,13 @@ $r|ConvertTo-Json -Compress -Depth 4
             var newer=r with{At=r.At.AddSeconds(5),WakeOnLan="enabled"};
             File.WriteAllText(Path.Combine(dir,RecheckName),JsonSerializer.Serialize(newer,Json));
             if(Read(dir,id,true)!=newer||Read(dir,id)!=r||Read(dir,new string('b',32),true)!=null)throw new Exception("Recheck must not replace original evidence");
+            var large=newer with{WindowsWakeAdapters=Enumerable.Range(0,16).Select(i=>new PreparationNic(i+new string('Ж',120),new string('Я',256),"enabled","unknown")).ToArray()};
+            File.WriteAllText(Path.Combine(dir,RecheckName),JsonSerializer.Serialize(large,Json));
+            if(new FileInfo(Path.Combine(dir,RecheckName)).Length<=8192||Read(dir,id,true)?.WindowsWakeAdapters?.Length!=16||Read(dir,id)!=r)
+                throw new Exception("Large bounded preparation report");
+            using var input=new MemoryStream(Encoding.UTF8.GetBytes(new string('x',MaxOutputChars+1)));
+            using var reader=new StreamReader(input);
+            if(ReadBounded(reader,CancellationToken.None).GetAwaiter().GetResult()!=null)throw new Exception("Preparation output limit");
         }finally{Directory.Delete(dir,true);}
         Console.WriteLine("PASS: station preparation immutable report and validation (no firmware access)");
     }
