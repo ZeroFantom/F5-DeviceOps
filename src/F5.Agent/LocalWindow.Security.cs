@@ -31,7 +31,7 @@ using VerticalAlignment = Avalonia.Layout.VerticalAlignment;
 namespace F5.AgentInternal;
 /// <summary>PIN-сеанс, разрешения и отзыв локального административного доступа.</summary>
 internal sealed partial class LocalWindow {
-    bool Unlocked=>adminSession!=null&&DateTimeOffset.UtcNow<adminExpires;
+    bool Unlocked=>desktopAvailable&&adminSession!=null&&DateTimeOffset.UtcNow<adminExpires;
     void RequirePin(){if(!Unlocked){LockAdmin();throw new InvalidOperationException("Требуется PIN администратора.");}}
 
     async Task RevokePin(string token){try{using var response=await Send(HttpMethod.Post,"admin-pin/logout",new AdminPinSession(token));}catch{/* local lock is already effective; server lease expires independently */}}
@@ -47,7 +47,7 @@ internal sealed partial class LocalWindow {
         pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора.":"Введите PIN администратора."):"PIN ещё не настроен либо нет связи. Обратитесь к администратору.";
     }
     async Task Unlock(){
-        if(checkingPin)return;checkingPin=true;var epoch=lockEpoch;var code=pinBox.Text??"";pinBox.Text="";
+        if(checkingPin||!desktopAvailable)return;checkingPin=true;var epoch=lockEpoch;var code=pinBox.Text??"";pinBox.Text="";
         try{
             if(cfg==null){pinHint.Text="Станция не зарегистрирована. Требуется техническая настройка.";return;}
             if(code.Length is <6 or >10||!code.All(ch=>ch is >= '0' and <= '9')){pinHint.Text="Введите 6–10 цифр.";return;}
