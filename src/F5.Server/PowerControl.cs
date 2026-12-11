@@ -12,7 +12,7 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured");
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null);
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly AmtReadOnly dash;
@@ -131,11 +131,11 @@ internal sealed class PowerControl {
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
         var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);var redfishTask=redfish.Read(a.Id,ct);
-        var snapshot=await amtTask;var dashSnapshot=await dashTask;
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),await redfishTask);
+        var snapshot=await amtTask;var dashSnapshot=await dashTask;var redfishSnapshot=await redfishTask;
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
-        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
+        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset" or "redfish-on" or "redfish-off" or "redfish-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
     bool Save(string id,Operation operation,bool replace){
         using var c=db.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return false;
@@ -146,19 +146,18 @@ internal sealed class PowerControl {
     }
     internal async Task<IResult> Execute(string id,Request req,string origin,string actor,CancellationToken ct){
         if(!Valid(req))return Results.BadRequest(new{error="Выберите действие, подтвердите и укажите причину (1–200 символов)."});
-        bool isAmt=req.Action.StartsWith("amt-",StringComparison.Ordinal),isDash=req.Action.StartsWith("dash-",StringComparison.Ordinal);
-        if((isAmt||isDash)&&origin!="admin-api")return Results.StatusCode(403);
+        bool isAmt=req.Action.StartsWith("amt-",StringComparison.Ordinal),isDash=req.Action.StartsWith("dash-",StringComparison.Ordinal),isRedfish=req.Action.StartsWith("redfish-",StringComparison.Ordinal);
+        if((isAmt||isDash||isRedfish)&&origin!="admin-api")return Results.StatusCode(403);
         if(!await operations.WaitAsync(0,ct))return Results.Conflict(new{error="Выполняется другая аппаратная операция."});
         try{
             var history=History(id);
             if(history.FirstOrDefault(x=>x.Id==req.RequestId) is {} prior)return prior.Action==req.Action&&prior.Origin==origin&&prior.Actor==actor&&prior.Reason==req.Reason.Trim()?Results.Ok(prior):Results.Conflict(new{error="ID операции уже использован."});
             if(history.LastOrDefault() is {} last&&DateTimeOffset.UtcNow-last.At<TimeSpan.FromSeconds(30))return Results.Conflict(new{error="Проверьте результат предыдущей команды; интервал не менее 30 секунд."});
-            if(isAmt||isDash){
+            if(isAmt||isDash||isRedfish){
                 var op=new Operation(req.RequestId,DateTimeOffset.UtcNow,req.Action,origin,actor,req.Reason.Trim(),"dispatching");
-                var outcome=await (isDash?dash:amt).Change(id,req.Action,()=>{
-                    op=op with{At=DateTimeOffset.UtcNow};return Save(id,op,false);
-                },ct);
-                if(outcome==null)return Results.Conflict(new{error="Команда AMT/DASH не разрешена настройкой или свежим состоянием контроллера."});
+                bool Persist(){op=op with{At=DateTimeOffset.UtcNow};return Save(id,op,false);}
+                var outcome=isRedfish?await redfish.Change(id,req.Action,Persist,ct):await (isDash?dash:amt).Change(id,req.Action,Persist,ct);
+                if(outcome==null)return Results.Conflict(new{error="Команда AMT/DASH/Redfish не разрешена настройкой или свежим состоянием контроллера."});
                 op=op with{State=outcome};Save(id,op,true);return Results.Ok(op);
             }
             if(!targets.TryGetValue(id,out var target))return Results.Conflict(new{error="Аппаратная цель не настроена на сервере."});
@@ -465,9 +464,10 @@ internal sealed class AmtReadOnly {
 }
 
 
-// Redfish first stage: one preconfigured ComputerSystem GET, never an action or discovery scan.
+// Redfish: a preconfigured physical ComputerSystem and explicitly opted-in, fixed Reset transitions.
 internal sealed class RedfishReadOnly {
-    internal record Target(string Url,string SystemUuid,string User,string PasswordEnv);
+    internal record Target(string Url,string SystemUuid,string User,string PasswordEnv,bool AllowPower=false);
+    internal record Snapshot(string State,string[] Actions);
     static readonly JsonSerializerOptions Config=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
     readonly Dictionary<string,Target> targets;
     readonly SemaphoreSlim probes=new(1,1);
@@ -523,24 +523,79 @@ internal sealed class RedfishReadOnly {
         if(type==null||!System.Text.RegularExpressions.Regex.IsMatch(type,@"\A#ComputerSystem\.v[0-9]{1,4}_[0-9]{1,4}_[0-9]{1,4}\.ComputerSystem\z"))return "unknown";
         return Field(root,"PowerState") switch{"On"=>"on","Off"=>"off","PoweringOn"=>"powering-on","PoweringOff"=>"powering-off",_=>"unknown"};
     }
-    internal async Task<string> Read(string id,CancellationToken ct){
-        if(!targets.TryGetValue(id,out var t))return "not-configured";
-        var password=Environment.GetEnvironmentVariable(t.PasswordEnv);
-        if(!Endpoint(t.Url,out var uri)||password is not {Length:>=12 and <=256}||password.Any(ch=>ch<32||ch>126))return "unavailable";
-        if(!await probes.WaitAsync(0,ct))return "busy";
+    static JsonElement? Unique(JsonElement root,string key,JsonValueKind kind){
+        if(root.ValueKind!=JsonValueKind.Object)return null;
+        var matches=root.EnumerateObject().Where(x=>x.NameEquals(key)).Take(2).ToArray();
+        return matches.Length==1&&matches[0].Value.ValueKind==kind?matches[0].Value:null;
+    }
+    const string ResetSuffix="/Actions/ComputerSystem.Reset";
+    static string? ResetType(string action)=>action switch{"redfish-on"=>"On","redfish-off"=>"ForceOff","redfish-reset"=>"ForceRestart",_=>null};
+    internal static Snapshot Inspect(JsonElement root,Target t){
+        var state=Decode(root,t);
+        if(!t.AllowPower||state is not ("on" or "off")||!Endpoint(t.Url,out var uri))return new(state,[]);
+        var actions=Unique(root,"Actions",JsonValueKind.Object);
+        if(actions==null)return new(state,[]);
+        var reset=Unique(actions.Value,"#ComputerSystem.Reset",JsonValueKind.Object);
+        if(reset==null||Field(reset.Value,"target")!=uri.AbsolutePath+ResetSuffix)return new(state,[]);
+        // Deliberately require inline allowable values. Never follow ActionInfo or arbitrary controller URLs.
+        var values=Unique(reset.Value,"ResetType@Redfish.AllowableValues",JsonValueKind.Array);
+        if(values==null||values.Value.GetArrayLength()>32||values.Value.EnumerateArray().Any(v=>v.ValueKind!=JsonValueKind.String))return new(state,[]);
+        var codes=values.Value.EnumerateArray().Select(v=>v.GetString()).ToHashSet(StringComparer.Ordinal);
+        string[] candidates=state=="on"?["redfish-off","redfish-reset"]:["redfish-on"];
+        return new(state,candidates.Where(a=>codes.Contains(ResetType(a))).ToArray());
+    }
+    static bool Connect(Target t,out Uri uri,out string password){
+        password=Environment.GetEnvironmentVariable(t.PasswordEnv)??"";
+        return Endpoint(t.Url,out uri)&&password.Length is >=12 and <=256&&!password.Any(ch=>ch<32||ch>126);
+    }
+    static HttpClient Client()=>new(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(6),MaxResponseContentBufferSize=131072};
+    static HttpRequestMessage Request(HttpMethod method,Uri uri,Target t,string password){
+        var req=new HttpRequestMessage(method,uri);
+        req.Headers.Accept.ParseAdd("application/json");
+        req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Basic",Convert.ToBase64String(Encoding.UTF8.GetBytes(t.User+":"+password)));
+        req.Headers.CacheControl=new System.Net.Http.Headers.CacheControlHeaderValue{NoCache=true,NoStore=true};
+        return req;
+    }
+    static async Task<Snapshot> Query(HttpClient client,Uri uri,Target t,string password,CancellationToken ct){
+        using var req=Request(HttpMethod.Get,uri,t,password);
+        using var response=await client.SendAsync(req,ct);
+        if(response.StatusCode!=HttpStatusCode.OK||response.Content.Headers.ContentType?.MediaType!="application/json")return new("unavailable",[]);
+        var bytes=await response.Content.ReadAsByteArrayAsync(ct);
+        if(bytes.Length>131072)return new("unavailable",[]);
+        using var doc=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=32});
+        return Inspect(doc.RootElement,t);
+    }
+    internal async Task<Snapshot> Read(string id,CancellationToken ct){
+        if(!targets.TryGetValue(id,out var t))return new("not-configured",[]);
+        if(!Connect(t,out var uri,out var password))return new("unavailable",[]);
+        if(!await probes.WaitAsync(0,ct))return new("busy",[]);
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(6));
-            using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(6),MaxResponseContentBufferSize=131072};
-            using var req=new HttpRequestMessage(HttpMethod.Get,uri);
-            req.Headers.Accept.ParseAdd("application/json");
-            req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Basic",Convert.ToBase64String(Encoding.UTF8.GetBytes(t.User+":"+password)));
-            using var response=await client.SendAsync(req,timeout.Token);
-            if(response.StatusCode!=HttpStatusCode.OK||response.Content.Headers.ContentType?.MediaType!="application/json")return "unavailable";
-            var bytes=await response.Content.ReadAsByteArrayAsync(timeout.Token);
-            if(bytes.Length>131072)return "unavailable";
-            using var doc=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=32});
-            return Decode(doc.RootElement,t);
-        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidOperationException){return "unavailable";}
+            using var client=Client();
+            return await Query(client,uri,t,password,timeout.Token);
+        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidOperationException){return new("unavailable",[]);}
+        finally{probes.Release();}
+    }
+    internal static string Outcome(HttpStatusCode status)=>status==HttpStatusCode.NoContent?"controller-acknowledged":"uncertain";
+    internal async Task<string?> Change(string id,string action,Func<bool> persist,CancellationToken ct){
+        var reset=ResetType(action);
+        if(reset==null||!targets.TryGetValue(id,out var t)||!t.AllowPower||!Connect(t,out var uri,out var password))return null;
+        if(!await probes.WaitAsync(0,ct))return null;
+        bool dispatched=false;
+        try{
+            using var client=Client();
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            var snapshot=await Query(client,uri,t,password,timeout.Token);
+            if(!snapshot.Actions.Contains(action,StringComparer.Ordinal))return null;
+            timeout.Token.ThrowIfCancellationRequested();
+            using var req=Request(HttpMethod.Post,new Uri(uri.GetLeftPart(UriPartial.Authority)+uri.AbsolutePath+ResetSuffix),t,password);
+            req.Content=new StringContent(JsonSerializer.Serialize(new{ResetType=reset}),Encoding.UTF8,"application/json");
+            if(!persist())return null;
+            dispatched=true;
+            // Do not follow a TaskMonitor on 202 and do not retry an uncertain operation.
+            using var response=await client.SendAsync(req,CancellationToken.None);
+            return Outcome(response.StatusCode);
+        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidOperationException){return dispatched?"uncertain":null;}
         finally{probes.Release();}
     }
     internal static void SelfTest(){
@@ -562,6 +617,18 @@ internal sealed class RedfishReadOnly {
            Check(sample.Replace("Physical","Virtual"))!="unknown"||Check(sample.Replace(target.SystemUuid,Guid.Empty.ToString("D")))!="unknown"||
            Check(sample.Replace("\"PowerState\":\"On\"","\"PowerState\":\"On\",\"PowerState\":\"Off\""))!="unknown"||
            Check(sample.Replace("#ComputerSystem.v1_20_0.ComputerSystem","#Manager.v1_20_0.Manager"))!="unknown")throw new Exception("Redfish state identity");
-        Console.WriteLine("PASS: Redfish read-only endpoint and physical system identity (no network)");
+        string[] Actions(string json,Target t){using var doc=JsonDocument.Parse(json);return Inspect(doc.RootElement,t).Actions;}
+        var advertised=sample[..^1]+""","Actions":{"#ComputerSystem.Reset":{"target":"/redfish/v1/Systems/1/Actions/ComputerSystem.Reset","ResetType@Redfish.AllowableValues":["On","ForceOff","ForceRestart","Nmi"]}}}""";
+        var active=target with{AllowPower=true};
+        if(Parse(config)[id].AllowPower||Actions(advertised,target).Length!=0||
+           !Actions(advertised,active).SequenceEqual(new[]{"redfish-off","redfish-reset"})||
+           !Actions(advertised.Replace("\"PowerState\":\"On\"","\"PowerState\":\"Off\""),active).SequenceEqual(new[]{"redfish-on"})||
+           Actions(advertised.Replace("\"PowerState\":\"On\"","\"PowerState\":\"PoweringOff\""),active).Length!=0||
+           Actions(advertised.Replace("/Actions/ComputerSystem.Reset","/Actions/Other"),active).Length!=0||
+           Actions(advertised.Replace("\"ForceOff\",\"ForceRestart\"","\"GracefulShutdown\""),active).Length!=0||
+           Actions(advertised.Replace(target.SystemUuid,Guid.Empty.ToString("D")),active).Length!=0||
+           Actions(sample,active).Length!=0||Outcome(HttpStatusCode.Accepted)!="uncertain"||
+           Outcome(HttpStatusCode.NoContent)!="controller-acknowledged")throw new Exception("Redfish opt-in reset policy");
+        Console.WriteLine("PASS: Redfish endpoint, identity and opt-in transition policy (no network)");
     }
 }
