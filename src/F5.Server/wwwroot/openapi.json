@@ -15116,6 +15116,357 @@
         ]
       }
     },
+    "/api/v1/admin/diagnostics/ai-tools": {
+      "get": {
+        "summary": "Каталог инструментов Admin AI",
+        "description": "Только чтение; внутренние диагностические инструменты. Не является внешним MCP-транспортом. Query параметры запрещены.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические данные",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "description",
+                      "inputSchema",
+                      "annotations"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "enum": [
+                          "f5_admin_fleet_health",
+                          "f5_admin_workers",
+                          "f5_admin_diagnostics"
+                        ]
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "inputSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "type",
+                          "properties",
+                          "required",
+                          "additionalProperties"
+                        ],
+                        "properties": {
+                          "type": {
+                            "const": "object"
+                          },
+                          "properties": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [],
+                            "properties": {}
+                          },
+                          "required": {
+                            "type": "array",
+                            "maxItems": 0,
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "annotations": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "readOnlyHint",
+                          "destructiveHint",
+                          "idempotentHint",
+                          "openWorldHint"
+                        ],
+                        "properties": {
+                          "readOnlyHint": {
+                            "const": true
+                          },
+                          "destructiveHint": {
+                            "const": false
+                          },
+                          "idempotentHint": {
+                            "const": true
+                          },
+                          "openWorldHint": {
+                            "const": false
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимые параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Неизвестный инструмент"
+          },
+          "500": {
+            "description": "Ошибка получения данных"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-tools/{name}": {
+      "get": {
+        "summary": "Вызов инструмента чтения Admin AI",
+        "description": "Только чтение; внутренние диагностические инструменты. Не является внешним MCP-транспортом. Query параметры запрещены.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "f5_admin_fleet_health",
+                "f5_admin_workers",
+                "f5_admin_diagnostics"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические данные",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "schema",
+                        "at",
+                        "source",
+                        "readOnly",
+                        "stations",
+                        "recommendations"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "type": "integer",
+                          "const": 1
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "source": {
+                          "type": "string",
+                          "const": "fleet-health"
+                        },
+                        "readOnly": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "stations": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "total",
+                            "bothOnline",
+                            "agentOnly",
+                            "serviceOnly",
+                            "neitherOnline",
+                            "healthGood",
+                            "healthAttention",
+                            "healthPoor",
+                            "healthUnknown",
+                            "equipmentChanged"
+                          ],
+                          "properties": {
+                            "total": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "bothOnline": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "agentOnly": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "serviceOnly": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "neitherOnline": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthGood": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthAttention": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthPoor": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthUnknown": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "equipmentChanged": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "recommendations": {
+                          "type": "array",
+                          "maxItems": 5,
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "total",
+                        "running",
+                        "registered",
+                        "failed",
+                        "stopped",
+                        "unknown",
+                        "withFailures"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "running": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "registered": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "stopped": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "withFailures": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "sampled",
+                        "errors",
+                        "warnings",
+                        "unknown",
+                        "droppedSinceStart",
+                        "retentionDays",
+                        "maxEntries",
+                        "mayBeIncomplete"
+                      ],
+                      "properties": {
+                        "sampled": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "errors": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "warnings": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "droppedSinceStart": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "retentionDays": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "maxEntries": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "mayBeIncomplete": {
+                          "const": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимые параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Неизвестный инструмент"
+          },
+          "500": {
+            "description": "Ошибка получения данных"
+          }
+        }
+      }
+    },
     "/api/v1/admin/diagnostics/ai-context": {
       "get": {
         "summary": "Диагностический контекст Admin AI",
