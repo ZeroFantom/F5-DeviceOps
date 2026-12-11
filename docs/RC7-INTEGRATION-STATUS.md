@@ -11,7 +11,7 @@
 ## Пересечения, требующие согласования (37)
 
 - [x] `.github/workflows/ci.yml` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
-- [ ] `scripts/Test-WindowsUpdater.ps1`
+- [x] `scripts/Test-WindowsUpdater.ps1` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
 - [ ] `src/F5.Agent/GuestExperience.cs`
 - [ ] `src/F5.Agent/LocalWindow.Polling.cs`
 - [ ] `src/F5.Agent/LocalWindow.Security.cs`
@@ -37,8 +37,8 @@
 - [x] `src/F5.Updater/FirstRun.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
 - [x] `src/F5.Updater/Package.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
 - [x] `src/F5.Updater/Program.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
-- [ ] `src/F5.Updater/Updater.Recovery.cs`
-- [ ] `src/F5.Updater/Updater.Tests.cs`
+- [x] `src/F5.Updater/Updater.Recovery.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
+- [x] `src/F5.Updater/Updater.Tests.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
 - [ ] `src/F5.Web/src/HardwarePanel.tsx`
 - [ ] `src/F5.Web/src/StationsPanel.tsx`
 - [ ] `src/F5.Web/src/TelemetryUi.tsx`
