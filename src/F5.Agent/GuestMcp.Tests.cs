@@ -8,9 +8,21 @@ using F5.Shared;
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestMcp {
+    enum DuplicateMetadata {
+        [McpCommand("same","First")] First,
+        [McpCommand("same","Second")] Second
+    }
+    enum MissingMetadata { Missing }
     // Самотест разрешений, инструментов и точного совпадения аргументов.
     internal static async Task SelfTest(){
         void Assert(bool test){if(!test)throw new InvalidOperationException("Guest MCP policy test failed");}
+        void RejectMetadata<T>() where T:struct,Enum {
+            try { McpCommandCatalog.Read<T>(); }
+            catch(InvalidOperationException) { return; }
+            throw new Exception("Invalid MCP metadata accepted");
+        }
+        RejectMetadata<DuplicateMetadata>();RejectMetadata<MissingMetadata>();
+        Assert(Catalog.Length==10&&Catalog.Count(x=>x.NetworkRequired)==5);
         Assert(Interpret("Открой браузер").Action?.Name=="open_browser");
         Assert(Interpret("Запусти Apex").Action?.Name=="apex_launch");
         Assert(Interpret("Apex не запускается").Message==ApexHelp);
