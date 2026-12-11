@@ -89,6 +89,15 @@ try{
  await call(gameMaintenancePath,'GET',pc.token,undefined,401);
  const gameMaintenance=await call(gameMaintenancePath);
  assert.equal(gameMaintenance.ready,false);assert.equal(gameMaintenance.mode,'unknown');assert.equal(gameMaintenance.activity,'unknown');assert.equal(gameMaintenance.reviewPending,false);
+ const updateRequest='admin/agents/'+pc.id+'/game-recovery/pubg';
+ await call(updateRequest,'POST',pc.token,{confirm:true,action:'update'},401);
+ await call(updateRequest,'POST',key,{confirm:false,action:'update'},400);
+ await call(updateRequest,'POST',key,{confirm:true,action:'unknown'},400);
+ await call(updateRequest,'POST',key,{confirm:true,action:'update'},409);
+ await call('admin/agents/'+pc.id+'/game-recovery/roblox','POST',key,{confirm:true,action:'update'},400);
+ const updatePermit=a+'/admin-pin/game-update-permit/'+'0'.repeat(32);
+ await call(updatePermit,'POST',pc.serviceToken,{session:'invalid'},401);
+ await call(updatePermit,'POST',pc.token,{session:'invalid'},403);
  const recoveryHistoryPath='admin/agents/'+pc.id+'/game-recovery-jobs';
  await call(recoveryHistoryPath,'GET',pc.token,undefined,401);
  const recoveryHistory=await call(recoveryHistoryPath);assert.deepEqual(recoveryHistory,[]);
