@@ -625,7 +625,12 @@ try{
     assert.notEqual(replacement.profile.sessionId,original.profile.sessionId);
     await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},409);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token});
-    console.log('PASS: independent guest profile, exact station turnover and stale session protection');
+    await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
+    assert.equal((await call(stationGuestPath)).profile,null);
+    await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token},401);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403);
+    console.log('PASS: independent guest profile, exact station turnover, stale session protection and support policy revocation');
 
     await call('agent/'+b.id+'/admin-pin/software','POST',b.token,{session:oldGrant.session},403);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);

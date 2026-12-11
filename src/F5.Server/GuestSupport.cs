@@ -34,11 +34,15 @@ sealed class GuestSupport {
     public GuestState State(string id){lock(gate){Prune();return new(enabled.Contains(id),queues.TryGetValue(id,out var q)?q.ToArray():[],enabled.Contains(id)&&networkTools.Contains(id),UiAutomation:enabled.Contains(id)&&uiAutomation.Contains(id),DisplayChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&displayChanges.Contains(id),PeripheralChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&peripheralChanges.Contains(id),WindowExploration:enabled.Contains(id)&&uiAutomation.Contains(id)&&windowExploration.Contains(id));}}
     void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
-    public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer){
+    public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer,GuestAccounts accounts){
         admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),networkTools=State(id).NetworkTools,uiAutomation=State(id).UiAutomation,displayChanges=State(id).DisplayChanges,peripheralChanges=State(id).PeripheralChanges,windowExploration=State(id).WindowExploration,sources=Sources()}):Results.NotFound());
         admin.MapPost("/guest-support/config",(Config req)=>{
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
-                lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
+                accounts.ApplySupportPolicy(ids,req.Enabled,()=>{
+                    // Revalidate membership after taking the shared lease gate.
+                    if(ids.Any(id=>!store.Exists(id)))throw new InvalidDataException("Станция удалена. Обновите список.");
+                    lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
+                });
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });

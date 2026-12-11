@@ -58,6 +58,23 @@ sealed class GuestAccounts(Database db){
         var profile=new GuestAccountView(account.Id,account.Nick);var expires=now.AddSeconds(90);
         active[station]=new(station,profile,TokenHash(token),expires,now.AddHours(12),Guid.NewGuid().ToString("N"),now);return new(profile,token,expires);
     }
+    // Serialize policy changes and station removal with issuance and renewal of guest leases.
+    // The guest gate is acquired before support/store; neither may call back into GuestAccounts while locked.
+    internal void ApplySupportPolicy(string[] stations,bool enabled,Action persist){
+        lock(gate){
+            persist();
+            if(!enabled)foreach(var id in stations)active.Remove(id);
+        }
+    }
+    internal bool RemoveStation(string station,Func<bool> remove){
+        lock(gate){
+            if(!remove())return false;
+            active.Remove(station);attempts.Remove(station);return true;
+        }
+    }
+    IResult Authorized(Func<bool> authorized,Func<IResult> operation){
+        lock(gate)return authorized()?operation():Results.Unauthorized();
+    }
     IResult SignIn(string station,GuestAccountCredentials req,bool register){
         var nick=req.Nick;var normalized=NickKey(nick);
         if(normalized==null||!PasswordValid(req.Password))return Results.BadRequest(new{error="Ник: 2–24 буквы, цифры, точка, дефис или подчёркивание. Пароль: 4–128 символов."});
@@ -166,9 +183,9 @@ sealed class GuestAccounts(Database db){
         });
         admin.MapPost("/guest-accounts/end-session",(HttpContext c,EndSession req)=>AdminSessions.SameOrigin(c)?End(req):Results.Unauthorized());
         bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled;
-        agent.MapPost("/guest-account/register",(HttpContext c,string id,GuestAccountCredentials req)=>Auth(c,id)?SignIn(id,req,true):Results.Unauthorized());
-        agent.MapPost("/guest-account/login",(HttpContext c,string id,GuestAccountCredentials req)=>Auth(c,id)?SignIn(id,req,false):Results.Unauthorized());
-        agent.MapPost("/guest-account/renew",(HttpContext c,string id,GuestAccountSession req)=>Auth(c,id)?Renew(id,req):Results.Unauthorized());
+        agent.MapPost("/guest-account/register",(HttpContext c,string id,GuestAccountCredentials req)=>Authorized(()=>Auth(c,id),()=>SignIn(id,req,true)));
+        agent.MapPost("/guest-account/login",(HttpContext c,string id,GuestAccountCredentials req)=>Authorized(()=>Auth(c,id),()=>SignIn(id,req,false)));
+        agent.MapPost("/guest-account/renew",(HttpContext c,string id,GuestAccountSession req)=>Authorized(()=>Auth(c,id),()=>Renew(id,req)));
         agent.MapPost("/guest-account/logout",(HttpContext c,string id,GuestAccountSession req)=>store.Auth(id,bearer(c))?Logout(id,req):Results.Unauthorized());
     }
     internal static void SelfTest(){
@@ -197,6 +214,16 @@ sealed class GuestAccounts(Database db){
                 a.End(new(listed.Id,listed.Session.Id,true)) is not IStatusCodeHttpResult{StatusCode:409}||
                 a.Renew("station-b",new(replacement.Token)) is not IValueHttpResult)
                 throw new InvalidOperationException("Stale station turnover revoked new guest");
+            bool supportEnabled=true;
+            a.ApplySupportPolicy(["station-b"],false,()=>supportEnabled=false);
+            a.ApplySupportPolicy(["station-b"],true,()=>supportEnabled=true);
+            if(a.Current("station-b")!=null||a.Authorized(()=>supportEnabled,()=>a.Renew("station-b",new(replacement.Token))) is not IStatusCodeHttpResult{StatusCode:401})
+                throw new InvalidOperationException("Guest lease survived disabling and re-enabling support");
+            var afterEnable=Grant(a.SignIn("station-c",req,false));
+            if(a.RemoveStation("station-c",()=>false)||a.Current("station-c")==null||
+               !a.RemoveStation("station-c",()=>true)||a.Current("station-c")!=null||
+               a.Renew("station-c",new(afterEnable.Token)) is not IStatusCodeHttpResult{StatusCode:401})
+                throw new InvalidOperationException("Guest station removal lease revocation");
             a.Logout("station-b",new(replacement.Token));
             a.Logout("station-b",new(second.Token));
             var restarted=new GuestAccounts(new Database(dir));var third=Grant(restarted.SignIn("station-c",req,false));
