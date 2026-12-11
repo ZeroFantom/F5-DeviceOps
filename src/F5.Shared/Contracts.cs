@@ -1,14 +1,14 @@
 namespace F5.Shared;
 public record Device(string Class, string Name, string Status);
 public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false, RgbWatch? Rgb = null, AiRuntime? Ai = null, bool PeripheralHealthReady=false);
-public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null, bool PinProtection = false, bool StationTools = false,UsageSample? Usage=null);
+public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null, bool PinProtection = false, bool StationTools = false,UsageSample? Usage=null,AudioEndpointReport? AudioStatus=null);
 public record AdminPinSet(string[] AgentIds, string Pin);
 public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
 public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null);
-public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null);
+public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
 public record DiagnosticFinding(string Key,string State);
 public static class DiagnosticFindings {

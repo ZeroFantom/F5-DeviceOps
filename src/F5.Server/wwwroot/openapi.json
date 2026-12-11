@@ -12391,6 +12391,112 @@
         },
         "description": "Не является подтверждением физического подключения; устаревшие сведения помечаются."
       }
+    },
+    "/api/v1/admin/agents/{id}/audio-status": {
+      "get": {
+        "summary": "Состояние программного Mute и громкости",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Текущее состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioStatusView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Unknown station"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "description": "Последний отчёт, история, состояние здоровья, сравнение эталонов и изменения оборудования. Null означает отсутствие измерения, а не исправность."
+      },
+      "post": {
+        "summary": "Включить или отключить мониторинг состояния аудио",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Эталон сохранён"
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "По умолчанию выключено. При выключении последний снимок удаляется."
+      }
     }
   },
   "components": {
@@ -15548,6 +15654,16 @@
                 "type": "null"
               }
             ]
+          },
+          "audioStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioEndpointReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": []
@@ -15864,6 +15980,10 @@
                 "type": "null"
               }
             ]
+          },
+          "audioStatusEnabled": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
@@ -17488,6 +17608,103 @@
           "state",
           "devices",
           "changes"
+        ]
+      },
+      "AudioEndpointState": {
+        "type": "object",
+        "properties": {
+          "muted": {
+            "type": "boolean"
+          },
+          "volume": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "muted",
+          "volume"
+        ]
+      },
+      "AudioEndpointReport": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioEndpointState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "microphone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioEndpointState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "at"
+        ]
+      },
+      "AudioStatusView": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "unknown",
+              "observed",
+              "stale"
+            ]
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioEndpointState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "microphone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioEndpointState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "state"
         ]
       }
     }

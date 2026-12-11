@@ -52,6 +52,16 @@ try{
     const guestPath=pc=>'agent/'+pc.id+'/';
     const localTest=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'device-test-local'});
     assert.equal(localTest[0].status,'old-agent');
+    const audioPath='admin/agents/'+a.id+'/audio-status';
+    const audioReport={at:new Date().toISOString(),output:{muted:true,volume:40},microphone:{muted:false,volume:70}};
+    await agent(a,{audioStatus:audioReport});assert.equal((await call(audioPath)).state,'disabled');
+    await call(audioPath,'POST',a.token,{enabled:true,confirmed:true},401);
+    await call(audioPath,'POST',key,{enabled:true,confirmed:false},400);
+    await call(audioPath,'POST',key,{enabled:true,confirmed:true},204);
+    assert.equal((await agent(a,{})).audioStatusEnabled,true);
+    await agent(a,{audioStatus:audioReport});const audioView=await call(audioPath);checkResponse('get','/api/v1/admin/agents/{id}/audio-status',audioView);
+    assert.equal(audioView.output.muted,true);assert.equal(audioView.microphone.muted,false);
+    await call(audioPath,'POST',key,{enabled:false,confirmed:true},204);assert.equal((await call(audioPath)).output,null);
     const pnp={instance:'a'.repeat(64),kind:'mouse',name:'Test PnP mouse',errorCode:0};
     const pnpPath='service/'+a.id+'/peripheral-presence',pnpView='admin/agents/'+a.id+'/peripheral-presence';
     const sample={at:new Date().toISOString(),devices:[pnp]};

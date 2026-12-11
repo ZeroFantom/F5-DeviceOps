@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/station-groups':{'revision':0,'groups':[]},
                 'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/agents/'+pcid+'/audio-status':{'enabled':True,'state':'observed','at':now,'output':{'muted':True,'volume':40},'microphone':{'muted':False,'volume':70}},
                 'admin/agents/'+pcid+'/peripheral-presence':{'at':now,'state':'observed','devices':[{'instance':'a'*64,'kind':'mouse','name':'PnP fixture mouse','errorCode':0}],'changes':[]},
                 'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}]}],
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
@@ -185,6 +186,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('link',name='Мониторинг',exact=True).click()
             page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
             page.get_by_text('Мышь · PnP fixture mouse',exact=True).wait_for()
+            page.get_by_text('Mute включён · 40%',exact=True).wait_for()
             # Visit all authenticated routes without requiring real hardware.
             for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()

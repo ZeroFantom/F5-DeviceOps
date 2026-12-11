@@ -16,7 +16,7 @@ internal static class PeripheralInventory {
     }
     static PeripheralPresenceSample Read(string station,CancellationToken ct){
         var rows=new List<PeripheralObservation>();
-        using var search=new ManagementObjectSearcher("root\\CIMV2","SELECT PNPDeviceID,PNPClass,Name,ConfigManagerErrorCode,Present FROM Win32_PnPEntity WHERE Present=TRUE AND (PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='AudioEndpoint')",new EnumerationOptions{Timeout=TimeSpan.FromSeconds(10),ReturnImmediately=true,Rewindable=false});
+        using var search=new ManagementObjectSearcher(new ManagementScope("root\\CIMV2"),new ObjectQuery("SELECT PNPDeviceID,PNPClass,Name,ConfigManagerErrorCode,Present FROM Win32_PnPEntity WHERE Present=TRUE AND (PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='AudioEndpoint')"),new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(10),ReturnImmediately=true,Rewindable=false});
         using var result=search.Get();
         foreach(ManagementObject item in result){using(item){
             ct.ThrowIfCancellationRequested();
