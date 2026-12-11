@@ -4,12 +4,35 @@ namespace F5.AgentInternal;
 
 /// <summary>Статический инженерный инвентарь; не список фактически разрешённых действий.</summary>
 internal static class GuestCapabilityInventory {
+    // Snapshot of eligibility to propose an action, never a permission token.
+    internal readonly record struct Availability(bool SessionReady,bool Gaming,bool NetworkTools,bool UiReady,bool DisplayChanges,bool PeripheralChanges) {
+        internal bool CanOffer(string name){
+            if(!SessionReady)return false;
+            if(GuestMcp.IsCatalogTool(name))return !GuestMcp.Network(name)||NetworkTools&&!Gaming;
+            return GuestPlanner.IsPlanned(name)&&UiReady&&!Gaming&&
+                (name!=GuestPlanner.DisplayPreview||DisplayChanges)&&
+                (!GuestPlanner.IsPeripheral(name)||PeripheralChanges);
+        }
+    }
     static object Snapshot()=>new {
         schema=1,staticInventory=true,authorization=false,complete=false,
         capabilities=GuestMcp.CapabilityInventory().Concat(GuestPlanner.CapabilityInventory()).ToArray()
     };
     internal static void Export(TextWriter output)=>output.WriteLine(JsonSerializer.Serialize(Snapshot()));
     internal static void SelfTest(){
+        var all=new Availability(true,false,true,true,true,true);
+        var restricted=new Availability(true,false,false,true,false,false);
+        var gaming=all with{Gaming=true};
+        var unavailable=all with{SessionReady=false};
+        var noUi=all with{UiReady=false};
+        if(!all.CanOffer("warp_connect")||!all.CanOffer(GuestPlanner.DisplayPreview)||
+            !all.CanOffer(GuestPlanner.RgbBrightness)||!restricted.CanOffer("open_browser")||
+            restricted.CanOffer("warp_connect")||restricted.CanOffer(GuestPlanner.DisplayPreview)||
+            restricted.CanOffer(GuestPlanner.PointerCheck)||gaming.CanOffer("warp_connect")||
+            gaming.CanOffer(GuestPlanner.AudioCheck)||!gaming.CanOffer("open_browser")||
+            unavailable.CanOffer("open_browser")||noUi.CanOffer(GuestPlanner.AudioCheck)||
+            all.CanOffer("restart-pc")||all.CanOffer("unknown"))
+            throw new InvalidOperationException("Guest capability availability policy");
         using var buffer=new StringWriter();
         Export(buffer);
         using var doc=JsonDocument.Parse(buffer.ToString());
