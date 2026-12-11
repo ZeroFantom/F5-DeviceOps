@@ -38,13 +38,18 @@ static class Package {
             state.GetString() is not ("queued" or "waiting" or "downloading" or "applying")||
             !root.TryGetProperty("busy",out var busy)||busy.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new InvalidDataException("Invalid rollout target");
-        return new(version.GetString()!,state.GetString()!,busy.GetBoolean());
+        string? repairId=null;
+        if(root.TryGetProperty("repairId",out var repair)&&repair.ValueKind!=JsonValueKind.Null){
+            if(repair.ValueKind!=JsonValueKind.String||!Guid.TryParseExact(repair.GetString(),"N",out _))throw new InvalidDataException("Invalid repair identifier");
+            repairId=repair.GetString();
+        }
+        return new(version.GetString()!,state.GetString()!,busy.GetBoolean(),repairId);
     }
     /// <summary>Проверяет сохранённый терминальный отчёт перед его повторной отправкой.</summary>
     internal static Report ReadTerminalReport(string path){
         var report=Read<Report>(path);
         if(!ValidVersion(report.Version)||report.State is not ("completed" or "failed" or "rolled-back")||
-            report.Detail==null||report.Detail.Length>1000)throw new InvalidDataException("Invalid pending update report");
+            report.Detail==null||report.Detail.Length>1000||report.RepairId!=null&&!Guid.TryParseExact(report.RepairId,"N",out _))throw new InvalidDataException("Invalid pending update report");
         return report;
     }
     /// <summary>Проверяет RSA-подпись и соответствие манифеста запрошенной версии и архитектуре.</summary>
@@ -104,5 +109,37 @@ static class Package {
             if(metadata.Name!=assembly||metadata.Version?.ToString(3)!=version)throw new InvalidDataException("Component version mismatch: "+part+"/"+assembly);
         }
     }
-    internal static void SelfTest(){var root=Path.Combine(Path.GetTempPath(),"F5-updater-test");_ = EntryPath(root,"agent/F5.Agent.exe");foreach(var bad in new[]{"agent/../bad.exe","/agent/a","service/a:stream","agent/CON.exe","agent/a. ","agent//a","updater/x"}){try{EntryPath(root,bad);throw new Exception("Accepted unsafe path: "+bad);}catch(InvalidDataException){}}using var rsa=RSA.Create(3072);if(!ValidVersion("1.1.0")||!ReleaseVersion.ServiceCompatible("1.1.0")||!MaintenanceJobs.SupportsFullscreen("1.1.0")||!MaintenanceJobs.SupportsSoftwareRefresh("1.1.0")||!MaintenanceJobs.SupportsRestart("1.1.0")||!MaintenanceJobs.SupportsSteamUpdate("1.1.0")||!LauncherReview.Supports("1.1.0")||!DeviceTests.Supports("1.1.0")||!ValidVersion("1.0.0")||!ValidVersion("0.9.9")||!ReleaseVersion.ServiceCompatible("1.0.0")||!MaintenanceJobs.SupportsFullscreen("1.0.0")||!MaintenanceJobs.SupportsSoftwareRefresh("1.0.0")||!MaintenanceJobs.SupportsRestart("1.0.0")||!MaintenanceJobs.SupportsSteamUpdate("1.0.0")||!LauncherReview.Supports("1.0.0")||!DeviceTests.Supports("1.0.0"))throw new Exception("Stable protocol compatibility");foreach(var badVersion in new[]{"0.9.4","0.9.05","1.0.1","1.1.1","1.2.0","2.0.0","1.0.0.0","1.0.0-beta","01.0.0"})if(ValidVersion(badVersion))throw new Exception("Unexpected release version: "+badVersion);var stable=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"1.0.0","win-x64",1,new string('A',64),Parts),Json);var stableSig=rsa.SignData(stable,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);Verify(stable,stableSig,rsa.ToXmlString(false),"1.0.0");foreach(var badKey in new[]{rsa.ToXmlString(true),"<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///test'>]><a>&x;</a>"}){var rejected=false;try{Verify(stable,stableSig,badKey,"1.0.0");}catch(InvalidDataException){rejected=true;}catch(System.Xml.XmlException){rejected=true;}if(!rejected)throw new Exception("Accepted invalid release trust key");}var next=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"1.1.0","win-x64",1,new string('A',64),Parts),Json);Verify(next,rsa.SignData(next,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1),rsa.ToXmlString(false),"1.1.0");try{Verify(stable,stableSig,rsa.ToXmlString(false),"0.9.9");throw new Exception("Manifest version substitution accepted");}catch(InvalidDataException){}var data=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"0.9.5","win-x64",1,new string('A',64),Parts),Json);var sig=rsa.SignData(data,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);Verify(data,sig,rsa.ToXmlString(false),"0.9.5");sig[0]^=1;try{Verify(data,sig,rsa.ToXmlString(false),"0.9.5");throw new Exception("Accepted invalid signature");}catch(InvalidDataException){}}
+    // Only called after verification of the signed archive and extraction into protected staging.
+    // A match is evidence for these two files per component, not the entire installation.
+    internal static bool CoreFilesMatch(string live,string staged,string part){
+        if(!Parts.Contains(part,StringComparer.Ordinal))return false;
+        var name=part=="agent"?"F5.Agent":"F5.Service";
+        try{
+            foreach(var file in new[]{name+".exe",name+".dll"}){
+                string a=Path.Combine(live,file),b=Path.Combine(staged,file);
+                if((File.GetAttributes(a)&FileAttributes.ReparsePoint)!=0||(File.GetAttributes(b)&FileAttributes.ReparsePoint)!=0)return false;
+                using var left=new FileStream(a,FileMode.Open,FileAccess.Read,FileShare.Read);
+                using var right=new FileStream(b,FileMode.Open,FileAccess.Read,FileShare.Read);
+                if(left.Length!=right.Length||left.Length is <=0 or >268435456||
+                    !CryptographicOperations.FixedTimeEquals(SHA256.HashData(left),SHA256.HashData(right)))return false;
+            }
+            return true;
+        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+    }
+    static void CoreFilesSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-core-compare-"+Guid.NewGuid().ToString("N"));
+        var live=Path.Combine(root,"live");var staged=Path.Combine(root,"staged");
+        try{
+            Directory.CreateDirectory(live);Directory.CreateDirectory(staged);
+            foreach(var name in new[]{"F5.Agent.exe","F5.Agent.dll"}){
+                File.WriteAllBytes(Path.Combine(live,name),[1,2,3]);File.WriteAllBytes(Path.Combine(staged,name),[1,2,3]);
+            }
+            if(!CoreFilesMatch(live,staged,"agent")||CoreFilesMatch(live,staged,"updater"))throw new Exception("Core file comparison failed");
+            File.WriteAllBytes(Path.Combine(live,"F5.Agent.dll"),[1,2,4]);
+            if(CoreFilesMatch(live,staged,"agent"))throw new Exception("Changed core file accepted");
+            File.Delete(Path.Combine(live,"F5.Agent.dll"));
+            if(CoreFilesMatch(live,staged,"agent"))throw new Exception("Missing core file accepted");
+        }finally{Directory.Delete(root,true);}
+    }
+    internal static void SelfTest(){CoreFilesSelfTest();var root=Path.Combine(Path.GetTempPath(),"F5-updater-test");_ = EntryPath(root,"agent/F5.Agent.exe");foreach(var bad in new[]{"agent/../bad.exe","/agent/a","service/a:stream","agent/CON.exe","agent/a. ","agent//a","updater/x"}){try{EntryPath(root,bad);throw new Exception("Accepted unsafe path: "+bad);}catch(InvalidDataException){}}using var rsa=RSA.Create(3072);if(!ValidVersion("1.1.0")||!ReleaseVersion.ServiceCompatible("1.1.0")||!MaintenanceJobs.SupportsFullscreen("1.1.0")||!MaintenanceJobs.SupportsSoftwareRefresh("1.1.0")||!MaintenanceJobs.SupportsRestart("1.1.0")||!MaintenanceJobs.SupportsSteamUpdate("1.1.0")||!LauncherReview.Supports("1.1.0")||!DeviceTests.Supports("1.1.0")||!ValidVersion("1.0.0")||!ValidVersion("0.9.9")||!ReleaseVersion.ServiceCompatible("1.0.0")||!MaintenanceJobs.SupportsFullscreen("1.0.0")||!MaintenanceJobs.SupportsSoftwareRefresh("1.0.0")||!MaintenanceJobs.SupportsRestart("1.0.0")||!MaintenanceJobs.SupportsSteamUpdate("1.0.0")||!LauncherReview.Supports("1.0.0")||!DeviceTests.Supports("1.0.0"))throw new Exception("Stable protocol compatibility");foreach(var badVersion in new[]{"0.9.4","0.9.05","1.0.1","1.1.1","1.2.0","2.0.0","1.0.0.0","1.0.0-beta","01.0.0"})if(ValidVersion(badVersion))throw new Exception("Unexpected release version: "+badVersion);var stable=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"1.0.0","win-x64",1,new string('A',64),Parts),Json);var stableSig=rsa.SignData(stable,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);Verify(stable,stableSig,rsa.ToXmlString(false),"1.0.0");foreach(var badKey in new[]{rsa.ToXmlString(true),"<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///test'>]><a>&x;</a>"}){var rejected=false;try{Verify(stable,stableSig,badKey,"1.0.0");}catch(InvalidDataException){rejected=true;}catch(System.Xml.XmlException){rejected=true;}if(!rejected)throw new Exception("Accepted invalid release trust key");}var next=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"1.1.0","win-x64",1,new string('A',64),Parts),Json);Verify(next,rsa.SignData(next,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1),rsa.ToXmlString(false),"1.1.0");try{Verify(stable,stableSig,rsa.ToXmlString(false),"0.9.9");throw new Exception("Manifest version substitution accepted");}catch(InvalidDataException){}var data=JsonSerializer.SerializeToUtf8Bytes(new Manifest(1,"0.9.5","win-x64",1,new string('A',64),Parts),Json);var sig=rsa.SignData(data,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);Verify(data,sig,rsa.ToXmlString(false),"0.9.5");sig[0]^=1;try{Verify(data,sig,rsa.ToXmlString(false),"0.9.5");throw new Exception("Accepted invalid signature");}catch(InvalidDataException){}}
 }

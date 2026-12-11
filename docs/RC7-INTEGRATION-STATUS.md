@@ -34,9 +34,9 @@
 - [x] `src/F5.Shared/Contracts.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
 - [x] `src/F5.Shared/Hardware.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
 - [ ] `src/F5.Shared/LocalTransport.cs`
-- [ ] `src/F5.Updater/FirstRun.cs`
-- [ ] `src/F5.Updater/Package.cs`
-- [ ] `src/F5.Updater/Program.cs`
+- [x] `src/F5.Updater/FirstRun.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
+- [x] `src/F5.Updater/Package.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
+- [x] `src/F5.Updater/Program.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
 - [ ] `src/F5.Updater/Updater.Recovery.cs`
 - [ ] `src/F5.Updater/Updater.Tests.cs`
 - [ ] `src/F5.Web/src/HardwarePanel.tsx`
