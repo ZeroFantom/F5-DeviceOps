@@ -168,7 +168,7 @@ internal static class StationSshTrust {
             var result=await SshDeployment.DiagnoseCandidate(dataDir,row,ct);
             ct.ThrowIfCancellationRequested();
             if(result==null||Target()!=row)return Results.Conflict(new{error="Диагностика не подтверждена или привязка изменилась."});
-            return Results.Ok(new{checkedAt=DateTimeOffset.UtcNow,result.Service,result.AgentFiles,result.ServiceFiles});
+            return Results.Ok(new{checkedAt=DateTimeOffset.UtcNow,result.Service,result.AgentFiles,result.ServiceFiles,result.AgentSha256,result.ServiceSha256,result.UpdaterSha256});
         }finally{Probes.Release();}
     }
     internal static object View(Database db,string id){

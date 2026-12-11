@@ -13571,13 +13571,40 @@
                         "missing",
                         "unsafe"
                       ]
+                    },
+                    "agentSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
+                      "description": "Observed executable SHA-256 or read status; not a verified release match."
+                    },
+                    "serviceSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
+                      "description": "Observed executable SHA-256 or read status; not a verified release match."
+                    },
+                    "updaterSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
+                      "description": "Observed executable SHA-256 or read status; not a verified release match."
                     }
                   },
                   "required": [
                     "checkedAt",
                     "service",
                     "agentFiles",
-                    "serviceFiles"
+                    "serviceFiles",
+                    "agentSha256",
+                    "serviceSha256",
+                    "updaterSha256"
                   ]
                 }
               }
