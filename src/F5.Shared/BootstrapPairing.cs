@@ -11,7 +11,7 @@ public record BootstrapHello(string Id,string Machine,string Version);
 public record BootstrapGrant(string Server,string Machine,string Id,string ServiceToken,string AgentToken,string AgentUser,string ReleasePublicKey,SshProfile Ssh);
 public record BootstrapEnvelope(string Nonce,string Ciphertext,string Tag);
 public record BootstrapReply(string State,BootstrapEnvelope? Envelope=null);
-public record BootstrapDefaults(string Club,string AgentUser,string ReleasePublicKey,SshProfile Ssh);
+public record BootstrapDefaults(string Club,string AgentUser,string? ReleasePublicKey,SshProfile Ssh);
 public record BootstrapPending(string Id,string Machine,string Ip,string Version,DateTimeOffset ExpiresAt,string State);
 public static class BootstrapPairing {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
