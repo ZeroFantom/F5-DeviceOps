@@ -10,7 +10,7 @@ public static class GameManifestIdentity {
         _=>false
     };
     public static bool Build(string launcher,string? value)=>launcher switch{
-        "Steam"=>SteamNumber(value),"Epic Games"=>Token(value,160),_=>false
+        "Steam"=>SteamNumber(value),"Epic Games"=>value is {Length:>0 and <=160}&&value==value.Trim()&&value.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_' or '.' or '+' or ' '),_=>false
     };
     public static bool Valid(InstalledGame game)=>(game.ProductId==null||Product(game.Launcher,game.ProductId))&&
         (game.BuildVersion==null||game.ProductId!=null&&Build(game.Launcher,game.BuildVersion));
