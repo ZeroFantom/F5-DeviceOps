@@ -181,6 +181,28 @@ sealed class TelegramClub
             Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;return View(saved);
         }finally{writes.Release();}
     }
+    internal long StaffBotId(){lock(gate)return records.Length==1?records[0].BotId:0;}
+    internal async Task<StaffInvitations.Challenge?> BeginStaffInvitation(StaffInvitations invites,Func<string?> actor,StaffInvitations.Request req,CancellationToken ct){
+        await writes.WaitAsync(ct);
+        try{
+            Saved? s;lock(gate)s=records.Length==1?records[0]:null;
+            return s==null?null:invites.Begin(actor(),s.BotId,req);
+        }finally{writes.Release();}
+    }
+    internal async Task<AdminAccounts.Account?> ConfirmStaffInvitation(StaffInvitations invites,Func<string?> actor,string id,long user,CancellationToken ct){
+        await writes.WaitAsync(ct);
+        try{
+            Saved? s;lock(gate)s=records.Length==1?records[0]:null;
+            if(s==null)return null;
+            var employees=Employees(s);
+            if(!employees.Any(e=>e.UserId==user)&&employees.Length>=100)return null;
+            return invites.Confirm(actor(),s.BotId,id,user,(draft,verified)=>{
+                if(employees.Any(e=>e.UserId==verified))return;
+                var updated=employees.Append(Administrator(verified,draft.Name)).ToArray();
+                Save([s with{UserIds=updated.Select(e=>e.UserId).ToArray(),Employees=updated}]);
+            });
+        }finally{writes.Release();}
+    }
     // Setup-only methods are not exposed by the ordinary admin REST API.
     // The setup controller must validate its local session before invoking them.
     internal async Task<InitializationTelegram.Challenge?> BeginOwnerLink(InitializationTelegram setup,string? target,CancellationToken ct){
@@ -418,7 +440,7 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null){
         long bot=0,offset=0,menuBot=0;
         var menuRetry=DateTimeOffset.MinValue;
         var panels=new Dictionary<long,int>();
@@ -485,6 +507,13 @@ sealed class TelegramClub
                         continue;
                     }
                     if(setupOnly||operational?.Invoke()==false)continue;
+                    if(staff!=null&&update.TryGetProperty("message",out var staffMessage)&&ReferenceEquals(Find(club.Id),club)&&staff.Observe(club.BotId,staffMessage) is {} invitation){
+                        try{
+                            await Call(token,"sendMessage",new{chat_id=invitation.UserId,text="F5 · Telegram подтверждён. Дождитесь активации аккаунта старшим администратором."},ct);
+                            if(ReferenceEquals(Find(club.Id),club))staff.MarkDelivered(invitation);
+                        }catch(InvalidDataException e){if(ReferenceEquals(Find(club.Id),club))deliveryStatus=new(club.BotId,DateTimeOffset.UtcNow,"error",e.Message);}
+                        continue;
+                    }
                     if(!update.TryGetProperty("message",out var message)||!message.TryGetProperty("chat",out var chat)||chat.GetProperty("type").GetString()!="private"||
                        !message.TryGetProperty("from",out var from)||!message.TryGetProperty("text",out var text))continue;
                     var user=from.GetProperty("id").GetInt64();
