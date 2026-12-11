@@ -7909,8 +7909,8 @@
     },
     "/api/v1/admin/agents/{id}/game-recovery/{game}": {
       "post": {
-        "summary": "Восстановление игры",
-        "description": "Ставит поддерживаемую инструкцию восстановления в очередь при подтверждении администратора, действующем окне обычной станции и свежем наблюдении без известных игр. Доставка и исполнение не подтверждают ремонт.",
+        "summary": "Целевое обслуживание игры",
+        "description": "Ставит поддерживаемую инструкцию восстановления в очередь при подтверждении администратора, действующем окне обычной станции и свежем наблюдении без известных игр. Доставка и исполнение не подтверждают ремонт. action=update: только пилот Steam PUBG/Phasmophobia, новая версия Agent и свежий однозначный манифест; запрос не подтверждает скачивание или запуск.",
         "security": [
           {
             "bearerAuth": []
@@ -7945,6 +7945,20 @@
                   "confirm": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "action": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "repair",
+                          "update"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -20812,6 +20826,63 @@
           }
         }
       }
+    },
+    "/api/v1/agent/{id}/admin-pin/game-update-permit/{jobId}": {
+      "post": {
+        "summary": "Одноразовое разрешение целевого обновления игры",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPinSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Разрешение сохранено и израсходовано"
+          },
+          "400": {
+            "description": "Некорректный ID задания"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "403": {
+            "description": "Нет действующего PIN, задания или допуска, либо разрешение уже использовано"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -24064,6 +24135,17 @@
                 "type": "null"
               }
             ]
+          },
+          "gameUpdatePermitAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -24379,6 +24461,10 @@
             "type": "boolean",
             "default": false,
             "description": "Поддерживает встроенный PIN-защищённый тест device-test-local."
+          },
+          "targetGameUpdateReady": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
