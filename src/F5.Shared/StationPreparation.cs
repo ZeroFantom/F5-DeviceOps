@@ -44,6 +44,25 @@ try{
         }
     }
 }catch{}
+# Optional read-only Dell Command | Monitor provider, already installed by the administrator.
+# Exact current value -> matching provider description, never hard-code numerical enum values.
+try{
+    $sys=@(Get-CimInstance Win32_ComputerSystem -ErrorAction Stop)
+    if($sys.Count -eq 1 -and $sys[0].Manufacturer -ieq 'Dell Inc.' -and [string]$sys[0].Model -match '^OptiPlex(?:\s|$)'){
+        $rows=@(Get-CimInstance -Namespace root\dcim\sysman -ClassName DCIM_BIOSEnumeration -Filter "AttributeName='Wake-On-LAN'" -ErrorAction Stop)
+        if($rows.Count -eq 1 -and $rows[0].AttributeName -ieq 'Wake-On-LAN'){
+            $current=@($rows[0].CurrentValue);$values=@($rows[0].PossibleValues);$labels=@($rows[0].PossibleValuesDescription)
+            if($current.Count -eq 1 -and $null -ne $current[0] -and $values.Count -eq $labels.Count -and $values.Count -ge 1 -and $values.Count -le 32){
+                $indexes=@(for($i=0;$i -lt $values.Count;$i++){if($null -ne $values[$i] -and [string]$values[$i] -ceq [string]$current[0]){$i}})
+                if($indexes.Count -eq 1){
+                    $label=([string]$labels[$indexes[0]]).Trim()
+                    if($label -iin @('LAN','LAN Only','LAN or WLAN')){$r.firmwareProfile='dell-optiplex-wol';$r.wakeOnLan='enabled'}
+                    elseif($label -iin @('Disable','Disabled')){$r.firmwareProfile='dell-optiplex-wol';$r.wakeOnLan='manual-required'}
+                }
+            }
+        }
+    }
+}catch{}
 # Only an F5-managed sshd can supply an automatic candidate. Never read a private key.
 function SafeSshPath($path){
     $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
@@ -171,6 +190,8 @@ $r|ConvertTo-Json -Compress -Depth 4
     }
     public static string? ManualGuidance(StationPreparationReport? report){
         if(report==null||!Valid(report))return null;
+        if(report.WakeOnLan=="manual-required"&&report.FirmwareProfile=="dell-optiplex-wol")
+            return "Dell OptiPlex: в окно обслуживания проверьте BIOS → Power Management (или Power) → Wake on LAN. Если имеется LAN Only, выберите его для проводной сети; не выбирайте PXE Boot, WLAN или иные режимы. Названия зависят от модели. Проверьте драйвер и физическое пробуждение; автоматической записи и перезагрузки нет.";
         if(report.WakeOnLan=="manual-required")
             return "Lenovo ThinkCentre: при обслуживании BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.";
         if(report.WakeOnLan=="manual-review"&&report.FirmwareProfile is ("msi-pro-z790-p-wifi" or "msi-z790-gaming-plus-wifi" or "msi-pro-z690-a-ddr4" or "msi-pro-z690-a-wifi-ddr4" or "msi-pro-z690-p-ddr4" or "msi-pro-z690-p-wifi"))
@@ -206,6 +227,7 @@ $r|ConvertTo-Json -Compress -Depth 4
     static bool ValidFirmware(StationPreparationReport r)=>
         (r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
         (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required"))||
+        (r.FirmwareProfile=="dell-optiplex-wol"&&r.Board!=null&&r.Board.StartsWith("Dell Inc. ",StringComparison.OrdinalIgnoreCase)&&!string.IsNullOrWhiteSpace(r.Bios)&&r.WakeOnLan is ("enabled" or "manual-required"))||
         (r.WakeOnLan=="manual-review"&&MsiProfile(r.Board,r.Bios) is {} profile&&r.FirmwareProfile==profile);
     // Preserve independent observations; malformed NIC data must not erase a valid SSH candidate or firmware snapshot.
     // Do not sanitize reports received from other stations: their validation remains strict.
@@ -300,6 +322,10 @@ $r|ConvertTo-Json -Compress -Depth 4
         var id=new string('a',32);
         var r=new StationPreparationReport(1,id,DateTimeOffset.UtcNow,"configured","running","LENOVO board","1.0","lenovo-thinkcentre-wol","manual-required");
         if(!Valid(r)||Valid(r with{FirmwareProfile="unknown"})||Valid(r with{SshPolicy="ready"})||Valid(r with{WakeOnLan="unsupported"})||Valid(r with{Board="x\n"})||Valid(r with{StationId="other"}))throw new Exception("Station preparation validation");
+        var dell=r with{Board="Dell Inc. 0TEST",FirmwareProfile="dell-optiplex-wol"};
+        if(!Valid(dell)||!Valid(dell with{WakeOnLan="enabled"})||ManualGuidance(dell)?.Contains("Dell OptiPlex",StringComparison.Ordinal)!=true||
+           ManualGuidance(dell with{WakeOnLan="enabled"})!=null||Valid(dell with{Board="MSI unknown"})||
+           Valid(dell with{Bios=null})||Valid(dell with{WakeOnLan="manual-review"}))throw new Exception("Dell read-only firmware evidence validation");
         foreach(var m in MsiModels){
             var board="Micro-Star International Co., Ltd. "+m.Model+" ("+m.Code+")";
             var msi=r with{Board=board,FirmwareProfile=m.Profile,WakeOnLan="manual-review"};

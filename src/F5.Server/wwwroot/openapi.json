@@ -25971,7 +25971,7 @@
             "type": "string",
             "enum": [
               "unknown",
-              "lenovo-thinkcentre-wol",
+              "lenovo-thinkcentre-wol","dell-optiplex-wol",
               "msi-b450-tomahawk",
               "msi-b450m-bazooka-v2",
               "msi-mpg-x570-gaming-pro-carbon-wifi",
