@@ -19728,6 +19728,13 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 10000
+                  },
+                  "referenceStationId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[a-fA-F0-9]{32}$"
                   }
                 },
                 "required": [
@@ -19822,6 +19829,27 @@
                               "integer",
                               "null"
                             ]
+                          },
+                          "productId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "buildVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "buildComparison": {
+                            "type": "string",
+                            "enum": [
+                              "unknown",
+                              "matches-reference",
+                              "differs-reference",
+                              "identity-mismatch"
+                            ]
                           }
                         },
                         "required": [
@@ -19832,6 +19860,18 @@
                           "reasons"
                         ]
                       }
+                    },
+                    "referenceStationId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "referenceBuild": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -21125,6 +21165,22 @@
                 "type": "null"
               }
             ]
+          },
+          "productId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256,
+            "description": "Локальный AppID Steam или составной идентификатор Epic; не подтверждение права на игру."
+          },
+          "buildVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 160,
+            "description": "Локальный BuildID/AppVersion, не версия из каталога поставщика."
           }
         },
         "required": [
