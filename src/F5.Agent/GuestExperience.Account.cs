@@ -18,7 +18,7 @@ internal sealed partial class GuestExperience {
     void CheckGuestAccount(){
         if(guestAccount is not {} grant)return;
         if(grant.Expires<=DateTimeOffset.UtcNow){ClearGuestAccount();return;}
-        if(accountBusy||DateTimeOffset.UtcNow<nextAccountRenew||!GuestEntryAvailable)return;
+        if(accountBusy||DateTimeOffset.UtcNow<nextAccountRenew||!GuestLeaseAvailable)return;
         nextAccountRenew=DateTimeOffset.UtcNow.AddSeconds(25);_=RenewGuestAccount(grant);
     }
     async Task RenewGuestAccount(GuestAccountGrant grant){
@@ -46,7 +46,17 @@ internal sealed partial class GuestExperience {
     internal void SetAdministratorMode(bool value){
         if(adminMode==value)return;
         adminMode=value;
-        if(value)RevokeGuestAccess();
+        if(value){
+            // Temporary technician overlay: preserve the existing guest grant, room and timer.
+            accountEpoch++;accountWindow?.Close();openLanAfterLogin=false;CloseLanSurfaces();
+            PauseGuestActions();animationEpoch++;chatAnimating=false;expanded=false;widget?.Hide();
+        }
+    }
+    internal bool HasGuestSession=>GuestSignedIn;
+    internal void PauseGuestActions(){
+        active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();
+        explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
+        _=Suspend();
     }
     internal void RevokeGuestAccess(){
         accountWindow?.Close();openLanAfterLogin=false;_ = LeaveGuestAccount();
