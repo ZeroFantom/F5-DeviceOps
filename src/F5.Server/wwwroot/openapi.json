@@ -18525,6 +18525,24 @@
               ]
             },
             "description": "Available admin API transitions at observation; not authorization for Telegram."
+          },
+          "dashConfigured": {
+            "type": "boolean",
+            "description": "Explicit server-side DASH target configured; not proof of support or reachability."
+          },
+          "dashState": {
+            "type": "string",
+            "enum": [
+              "not-configured",
+              "unavailable",
+              "busy",
+              "unknown",
+              "on",
+              "sleep",
+              "hibernate",
+              "off-hard",
+              "off-soft"
+            ]
           }
         },
         "required": [
