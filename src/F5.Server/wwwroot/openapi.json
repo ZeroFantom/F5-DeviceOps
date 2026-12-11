@@ -21650,6 +21650,18 @@
                 "type": "null"
               }
             ]
+          },
+          "installDrive": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "C:",
+              "D:",
+              "ambiguous",
+              "unknown",
+              null
+            ],
+            "description": "Наблюдаемое расположение исполняемого файла лаунчера; отсутствует в старых отчётах. Не является разрешением на обновление."
           }
         },
         "required": [
@@ -21807,6 +21819,18 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "installDrive": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [
+                        "C:",
+                        "D:",
+                        "ambiguous",
+                        "unknown",
+                        null
+                      ],
+                      "description": "Наблюдаемое расположение исполняемого файла лаунчера; отсутствует в старых отчётах. Не является разрешением на обновление."
                     }
                   },
                   "required": [
