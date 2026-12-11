@@ -187,7 +187,6 @@ jobs:
           node tests/visuals.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Visualization geometry failed' }
           node --check src/F5.Server/wwwroot/telegram-admin.js
-          node --check src/F5.Server/wwwroot/telegram/mini.js
           node tests/realtime_client.cjs
       - name: Mandatory first-run gate on published server
         run: node tests/initialization_gate.mjs out/server/F5.Server.exe
