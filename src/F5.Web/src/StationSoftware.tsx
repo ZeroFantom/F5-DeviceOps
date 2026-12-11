@@ -13,7 +13,7 @@ interface GameMaintenance {mode:string;windowUntil?:string|null;activity:string;
 interface RecoveryReview {outcome:string;note:string;actor:string;at:string}
 interface RecoveryJob {id:string;kind:string;state:string;created:string;updated?:string|null;result?:string|null;gameMaintenanceWindowId?:string|null;gameDeliveredAt?:string|null;gameReview?:RecoveryReview|null}
 const recoveryGames:Record<string,string>={'game-recovery-pubg':'PUBG: BATTLEGROUNDS','game-recovery-phasmophobia':'Phasmophobia','game-recovery-warzone':'Warzone','game-recovery-fortnite':'Fortnite','game-recovery-roblox':'Roblox'};
-const commandStates:Record<string,string>={queued:'В очереди',delivered:'Передано агенту',completed:'Агент завершил команду',failed:'Ошибка команды',declined:'Команда отклонена',expired:'Срок команды истёк'};
+const commandStates:Record<string,string>={queued:'В очереди',delivered:'Выдано агенту; получение не подтверждено',completed:'Агент завершил команду',failed:'Ошибка команды',declined:'Команда отклонена',expired:'Срок команды истёк'};
 const outcomeNames:Record<string,string>={'verified-working':'Проверено сотрудником: игра запускается','verified-failed':'Проверено сотрудником: проблема осталась','stopped-unverified':'Операция завершена/остановлена; итог не подтверждён'};
 function needsReview(j:RecoveryJob){return !j.gameReview&&(!!j.gameDeliveredAt||!!j.gameMaintenanceWindowId&&['delivered','completed','failed','expired'].includes(j.state));}
 function RecoveryEvidenceCard({job,busy,onReview}:{job:RecoveryJob;busy:boolean;onReview:(job:string,outcome:string,note:string)=>void}){
@@ -22,6 +22,7 @@ function RecoveryEvidenceCard({job,busy,onReview}:{job:RecoveryJob;busy:boolean;
  return <article className="settings-card"><h4>{recoveryGames[job.kind]||job.kind}</h4>
  <p>{date(job.created)} · {commandStates[job.state]||job.state}</p>{job.result&&<p>{job.result}</p>}
  <p>{job.gameReview?outcomeNames[job.gameReview.outcome]||'Зафиксирован итог сотрудника':pending?'Фактический результат не подтверждён':'Нет подтверждённого запуска проверки'}</p>
+ {job.state==='delivered'&&<p>Задание выдано однократно. При потере ответа дождитесь истечения срока и проверьте фактическое состояние лаунчера; повторной выдачи не будет.</p>}
  {job.gameReview&&<p>{job.gameReview.note} · {date(job.gameReview.at)} · {job.gameReview.actor}</p>}
  {canReview&&<div className="settings-stack"><label>Результат проверки<select value={outcome} onChange={e=>{setOutcome(e.target.value);setConfirmed(false);}}><option value="">Выберите итог</option>{Object.entries(outcomeNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
  <label>Примечание сотрудника<textarea value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></label>
