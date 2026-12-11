@@ -350,7 +350,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "description": "Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений."
+                    "description": "Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
                   },
                   "color": {
                     "type": [
@@ -24507,6 +24507,11 @@
           "restartConsentReady": {
             "type": "boolean",
             "default": false
+          },
+          "launcherWorkflowReady": {
+            "type": "boolean",
+            "default": false,
+            "description": "Новый изолированный Worker Launcher Manager готов; отсутствие означает false."
           }
         },
         "required": []
@@ -25218,6 +25223,10 @@
                 "type": "null"
               }
             ]
+          },
+          "launcherWorkflowReady": {
+            "type": "boolean",
+            "description": "Свежий Service подтвердил готовность нового Worker."
           }
         },
         "required": [
