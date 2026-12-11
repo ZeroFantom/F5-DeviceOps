@@ -5,7 +5,7 @@ using System.Text.Json;
 internal static class AdminAiModel {
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
         BaseAddress=new Uri("http://127.0.0.1:1234/"),Timeout=TimeSpan.FromSeconds(45)};
-    static readonly SemaphoreSlim Gate=new(1,1);
+    static SemaphoreSlim Gate=>LocalAiRequestGate.Gate;
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     internal sealed record Request(string? Question,string? StationId=null,string? GameKey=null,bool ConfirmLocal=false);
     internal sealed record Source(string Name,string Description,Func<object> Read);
