@@ -7,12 +7,27 @@ internal sealed class GameUpdateReservations(Database db){
     internal sealed record SaveRequest(GameUpdatePlanner.Request Request,bool Confirm);
     internal sealed record ClaimRequest(int Wave,bool Confirm);
     internal sealed record ReleaseRequest(string ReservationId,bool Confirm);
+    internal sealed record StartRequest(string ReservationId,bool Confirm);
+    internal sealed record ReviewRequest(string RunId,string StationId,string Outcome,string Note,bool Confirm);
+    internal sealed record StationReview(string StationId,string Outcome,string Note,string Actor,DateTimeOffset At,string? ObservedBuild,DateTimeOffset? ReportAt);
+    internal sealed record WaveRun(string Id,int Wave,string[] StationIds,DateTimeOffset Started,string Actor,StationReview[] Reviews,DateTimeOffset? Closed=null);
     internal sealed record Reservation(string Id,int Wave,string[] StationIds,int BudgetMbps,DateTimeOffset Until,string Actor);
-    internal sealed record Saved(string Id,string Club,DateTimeOffset Created,string Actor,GameUpdatePlanner.Request Request,GameUpdatePlanner.Plan Plan,Reservation? Active=null);
+    internal sealed record Saved(string Id,string Club,DateTimeOffset Created,string Actor,GameUpdatePlanner.Request Request,GameUpdatePlanner.Plan Plan,Reservation? Active=null,WaveRun[]? Runs=null);
     sealed record State(Saved[] Plans);
     static State Load(SqliteConnection c,SqliteTransaction? t)=>EquipmentHistory.Read<State>(c,t,Key)??new([]);
     static bool SameClub(string a,string b)=>string.Equals(a.Trim(),b.Trim(),StringComparison.OrdinalIgnoreCase);
     static bool Actor(string actor)=>!string.IsNullOrWhiteSpace(actor)&&actor.Length<=128;
+    static WaveRun? Running(Saved p)=>(p.Runs??[]).FirstOrDefault(r=>r.Closed==null);
+    static bool PriorWavesPassed(Saved p,int wave)=>p.Plan.Stations.Where(r=>r.Wave.HasValue&&r.Wave.Value<wave).Select(r=>r.Wave!.Value).Distinct().All(w=>
+        (p.Runs??[]).Any(r=>r.Wave==w&&r.Closed!=null&&r.Reviews.Length==r.StationIds.Length&&r.Reviews.All(v=>v.Outcome=="matches-reference")));
+    static bool AvailableWave(Saved p,int wave)=>!(p.Runs??[]).Any(r=>r.Wave==wave)&&PriorWavesPassed(p,wave);
+    static bool SameWave(Saved p,int wave,GameUpdatePlanner.Plan current){
+        if(current.ExecutionSupported||current.Game!=p.Request.Game||current.ReferenceBuild!=p.Plan.ReferenceBuild||
+            current.Stations.Any(x=>!SameClub(x.Club,p.Club)))return false;
+        var rows=p.Plan.Stations.Where(r=>r.Wave==wave).ToArray();
+        return rows.Length>0&&rows.Length<=current.WaveCapacity&&rows.All(r=>r.ProductId!=null&&r.BuildVersion!=null&&
+            current.Stations.Any(c=>c.Id==r.Id&&c.State=="candidate"&&c.ProductId==r.ProductId&&c.BuildVersion==r.BuildVersion&&c.InstallDrive==r.InstallDrive));
+    }
     static Saved Current(Saved p,DateTimeOffset now)=>p.Active is {} a&&a.Until<=now?p with{Active=null}:p;
     internal Saved[] Read(DateTimeOffset now){
         using var c=db.Open();return Load(c,null).Plans.Select(p=>Current(p,now)).OrderByDescending(p=>p.Created).ToArray();
@@ -30,14 +45,41 @@ internal sealed class GameUpdateReservations(Database db){
         if(wave<1||!Actor(actor)||current.ExecutionSupported||current.At>now||now-current.At>TimeSpan.FromSeconds(15))return null;
         using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
         int i=Array.FindIndex(plans,p=>p.Id==id);if(i<0)return null;var p=plans[i];
-        if(plans.Any(x=>SameClub(x.Club,p.Club)&&x.Active!=null)||current.Game!=p.Request.Game||current.ReferenceBuild!=p.Plan.ReferenceBuild||
-            current.Stations.Any(x=>!SameClub(x.Club,p.Club)))return null;
+        if(plans.Any(x=>SameClub(x.Club,p.Club)&&(x.Active!=null||Running(x)!=null))||!AvailableWave(p,wave)||!SameWave(p,wave,current))return null;
         var rows=p.Plan.Stations.Where(r=>r.Wave==wave).ToArray();
         if(rows.Length==0||rows.Length>current.WaveCapacity||rows.Any(r=>r.ProductId==null||r.BuildVersion==null||
             !current.Stations.Any(c=>c.Id==r.Id&&c.State=="candidate"&&c.ProductId==r.ProductId&&c.BuildVersion==r.BuildVersion&&c.InstallDrive==r.InstallDrive)))return null;
         // Reserve only planning capacity. Expiry never indicates a launcher stopped.
         var lease=new Reservation(Guid.NewGuid().ToString("N"),wave,rows.Select(r=>r.Id).ToArray(),rows.Length*p.Request.PerStationMbps,now.AddMinutes(5),actor);
         plans[i]=p with{Active=lease};Database.Put(c,t,"settings",Key,Database.Json(new State(plans)));t.Commit();return plans[i];
+    }
+    internal Saved? Start(string id,StartRequest req,GameUpdatePlanner.Plan current,string actor,DateTimeOffset now){
+        if(!req.Confirm||!Actor(actor)||current.At>now||now-current.At>TimeSpan.FromSeconds(15))return null;
+        using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
+        int i=Array.FindIndex(plans,p=>p.Id==id);if(i<0)return null;var p=plans[i];
+        if(p.Active is not {} a||a.Id!=req.ReservationId||!AvailableWave(p,a.Wave)||!SameWave(p,a.Wave,current)||
+            plans.Any(x=>SameClub(x.Club,p.Club)&&Running(x)!=null)||
+            p.Request.ReferenceStationId==null||p.Plan.ReferenceBuild==null||p.Request.MinFreeGiB==null||!p.Request.UseObservedLoad||
+            current.Stations.Where(x=>a.StationIds.Contains(x.Id)).Any(x=>x.StorageState!="meets-threshold"||x.InstallDrive==null))return null;
+        var run=new WaveRun(Guid.NewGuid().ToString("N"),a.Wave,a.StationIds,now,actor,[]);
+        plans[i]=p with{Active=null,Runs=[..(p.Runs??[]),run]};
+        Database.Put(c,t,"settings",Key,Database.Json(new State(plans)));t.Commit();return plans[i];
+    }
+    internal static bool ValidReview(ReviewRequest? req)=>req!=null&&req.Confirm&&Guid.TryParseExact(req.RunId,"N",out _)&&Guid.TryParseExact(req.StationId,"N",out _)&&
+        req.Outcome is ("matches-reference" or "stopped-unverified")&&!string.IsNullOrWhiteSpace(req.Note)&&req.Note.Length<=500&&!req.Note.Any(char.IsControl);
+    internal Saved? Review(string id,ReviewRequest req,PcSoftware? sample,string? currentClub,string actor,DateTimeOffset now){
+        if(!ValidReview(req)||!Actor(actor))return null;
+        using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
+        int i=Array.FindIndex(plans,p=>p.Id==id);if(i<0)return null;var p=plans[i];var run=Running(p);
+        if(run==null||run.Id!=req.RunId||!run.StationIds.Contains(req.StationId)||run.Reviews.Any(v=>v.StationId==req.StationId))return null;
+        var original=p.Plan.Stations.Single(r=>r.Id==req.StationId);
+        var evidence=sample!=null&&sample.At>run.Started&&sample.At<=now&&now-sample.At<=TimeSpan.FromMinutes(3)&&currentClub!=null&&SameClub(currentClub,p.Club)?GameDiagnostics.VersionEvidence(p.Request.Game,sample,now):null;
+        if(req.Outcome=="matches-reference"&&(evidence==null||evidence.ProductId!=original.ProductId||evidence.BuildVersion!=p.Plan.ReferenceBuild||!string.Equals(evidence.Drive,original.InstallDrive,StringComparison.OrdinalIgnoreCase)))return null;
+        var review=new StationReview(req.StationId,req.Outcome,req.Note.Trim(),actor,now,evidence?.BuildVersion,evidence==null?null:sample!.At);
+        var reviews=run.Reviews.Append(review).ToArray();
+        var updated=run with{Reviews=reviews,Closed=reviews.Length==run.StationIds.Length?now:null};
+        plans[i]=p with{Runs=(p.Runs??[]).Select(r=>r.Id==run.Id?updated:r).ToArray()};
+        Database.Put(c,t,"settings",Key,Database.Json(new State(plans)));t.Commit();return plans[i];
     }
     internal bool Release(string id,string reservationId,DateTimeOffset now){
         using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
@@ -46,7 +88,7 @@ internal sealed class GameUpdateReservations(Database db){
     }
     internal bool Delete(string id,DateTimeOffset now){
         using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
-        if(!plans.Any(p=>p.Id==id&&p.Active==null))return false;
+        if(!plans.Any(p=>p.Id==id&&p.Active==null&&Running(p)==null))return false;
         Database.Put(c,t,"settings",Key,Database.Json(new State(plans.Where(p=>p.Id!=id).ToArray())));t.Commit();return true;
     }
     internal static void SelfTest(){
