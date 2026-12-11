@@ -3,6 +3,8 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 using F5.Shared;
 
@@ -10,13 +12,14 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History);
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured");
     readonly Database db;
+    readonly AmtReadOnly amt;
     readonly Dictionary<string,Target> targets;
     readonly SemaphoreSlim operations=new(1,1);
     static readonly JsonSerializerOptions ConfigJson=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
     public PowerControl(Database db,ILogger log){
-        this.db=db;
+        this.db=db;amt=new AmtReadOnly(log);
         try{targets=Parse(Environment.GetEnvironmentVariable("F5_POWER_TARGETS"));}
         catch(Exception e) when(e is JsonException or InvalidDataException){targets=new(StringComparer.Ordinal);log.LogWarning("Invalid F5_POWER_TARGETS; hardware power control disabled.");}
     }
@@ -125,7 +128,8 @@ internal sealed class PowerControl {
     }
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await Probe(t,ct),a.Online||a.ServiceOnline,History(a.Id));
+        var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),await amtTask);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
         r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
@@ -194,6 +198,131 @@ internal sealed class PowerControl {
             Broadcast("192.168.10.2","255.255.255.0","192.168.11.255")||
             Broadcast("10.0.0.2","0.0.0.0","255.255.255.255")||
             Broadcast("2001:db8::1","255.255.255.0","192.168.10.255"))throw new Exception("WOL directed broadcast");
+        AmtReadOnly.SelfTest();
         Console.WriteLine("PASS: WOL magic packet, directed broadcast, bounded configured targets, ATX state and explicit requests (no network)");
+    }
+}
+
+
+// Deliberately read-only: the only wire actions are Enumerate and Pull.
+// No command, provisioning, discovery scan, arbitrary resource URI or user-supplied target.
+internal sealed class AmtReadOnly {
+    internal record Target(string Url,string User,string PasswordEnv);
+    static readonly XNamespace S="http://www.w3.org/2003/05/soap-envelope";
+    static readonly XNamespace A="http://schemas.xmlsoap.org/ws/2004/08/addressing";
+    static readonly XNamespace W="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd";
+    static readonly XNamespace N="http://schemas.xmlsoap.org/ws/2004/09/enumeration";
+    const string Cim="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/";
+    const string Resource=Cim+"CIM_AssociatedPowerManagementService";
+    static readonly XNamespace P=Resource;
+    static readonly JsonSerializerOptions Config=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
+    readonly Dictionary<string,Target> targets;
+    readonly SemaphoreSlim probes=new(1,1);
+    internal AmtReadOnly(ILogger log){
+        try{targets=Parse(Environment.GetEnvironmentVariable("F5_AMT_TARGETS"));}
+        catch(Exception e) when(e is JsonException or InvalidDataException){targets=new(StringComparer.Ordinal);log.LogWarning("Invalid F5_AMT_TARGETS; AMT read-only disabled.");}
+    }
+    internal static bool Endpoint(string? input,out Uri uri){
+        uri=null!;
+        if(!Uri.TryCreate(input,UriKind.Absolute,out var p)||p.Scheme!="https"||p.Port!=16993||p.AbsolutePath!="/wsman"||
+           p.UserInfo!=""||p.Query!=""||p.Fragment!=""||!IPAddress.TryParse(p.Host,out var ip)||ip.AddressFamily!=AddressFamily.InterNetwork||p.Host!=ip.ToString())return false;
+        var b=ip.GetAddressBytes();
+        if(!(b[0]==10||b[0]==172&&b[1] is >=16 and <=31||b[0]==192&&b[1]==168))return false;
+        uri=p;return true;
+    }
+    internal static Dictionary<string,Target> Parse(string? json){
+        var map=new Dictionary<string,Target>(StringComparer.Ordinal);
+        if(string.IsNullOrWhiteSpace(json))return map;
+        if(json.Length>256*1024)throw new InvalidDataException("AMT configuration limit");
+        using var doc=JsonDocument.Parse(json);
+        if(doc.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("AMT targets object required");
+        var endpoints=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var entry in doc.RootElement.EnumerateObject()){
+            if(!Guid.TryParseExact(entry.Name,"N",out var id)||entry.Name!=id.ToString("N")||entry.Value.ValueKind!=JsonValueKind.Object||
+               entry.Value.EnumerateObject().Select(x=>x.Name.ToLowerInvariant()).Distinct().Count()!=entry.Value.EnumerateObject().Count())throw new InvalidDataException("Invalid AMT station");
+            var t=entry.Value.Deserialize<Target>(Config);
+            if(t==null||!Endpoint(t.Url,out var u)||!endpoints.Add(u.AbsoluteUri)||t.User is not {Length:>=1 and <=64}||t.User.Any(c=>char.IsControl(c)||c==':')||
+               t.PasswordEnv is not {Length:>=13 and <=96}||!t.PasswordEnv.StartsWith("F5_AMT_PASS_",StringComparison.Ordinal)||
+               !t.PasswordEnv.All(c=>c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')||!map.TryAdd(entry.Name,t)||map.Count>5000)
+                throw new InvalidDataException("Invalid or duplicate AMT target");
+        }
+        return map;
+    }
+    internal bool Configured(string id)=>targets.ContainsKey(id);
+    static XElement Envelope(Uri uri,string operation,XElement body)=>new(S+"Envelope",
+        new XAttribute(XNamespace.Xmlns+"s",S.NamespaceName),new XAttribute(XNamespace.Xmlns+"a",A.NamespaceName),
+        new XAttribute(XNamespace.Xmlns+"w",W.NamespaceName),new XAttribute(XNamespace.Xmlns+"n",N.NamespaceName),
+        new XElement(S+"Header",new XElement(A+"To",uri.AbsoluteUri),
+            new XElement(A+"ReplyTo",new XElement(A+"Address",A.NamespaceName+"/role/anonymous")),
+            new XElement(A+"Action",new XAttribute(S+"mustUnderstand","true"),N.NamespaceName+"/"+operation),
+            new XElement(A+"MessageID","uuid:"+Guid.NewGuid()),
+            new XElement(W+"ResourceURI",new XAttribute(S+"mustUnderstand","true"),Resource),
+            new XElement(W+"MaxEnvelopeSize",16384),new XElement(W+"OperationTimeout","PT4S")),
+        new XElement(S+"Body",body));
+    static async Task<XElement?> Call(HttpClient client,Uri uri,string operation,XElement body,CancellationToken ct){
+        using var req=new HttpRequestMessage(HttpMethod.Post,uri){Content=new StringContent(Envelope(uri,operation,body).ToString(SaveOptions.DisableFormatting),Encoding.UTF8,"application/soap+xml")};
+        using var response=await client.SendAsync(req,ct);
+        if(!response.IsSuccessStatusCode)return null;
+        var bytes=await response.Content.ReadAsByteArrayAsync(ct);
+        if(bytes.Length>65536)return null;
+        using var stream=new MemoryStream(bytes);
+        using var reader=XmlReader.Create(stream,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=65536});
+        var xml=XDocument.Load(reader);
+        if(xml.Root?.Name!=S+"Envelope"||xml.Root.Element(S+"Header")?.Element(A+"Action")?.Value!=N.NamespaceName+"/"+operation+"Response")return null;
+        var bodies=xml.Root.Elements(S+"Body").ToArray();
+        if(bodies.Length!=1)return null;
+        var elements=bodies[0].Elements().ToArray();
+        return elements.Length==1&&elements[0].Name==N+(operation+"Response")?elements[0]:null;
+    }
+    // Require the actual managed host association, not a similarly named resource or an AMT controller.
+    static bool RefersTo(XElement? reference,string resource,bool managed){
+        var parameters=reference?.Element(A+"ReferenceParameters")??reference?.Element(A+"EndpointReference")?.Element(A+"ReferenceParameters");
+        if(parameters?.Element(W+"ResourceURI")?.Value!=Cim+resource)return false;
+        return !managed||parameters.Element(W+"SelectorSet")?.Elements(W+"Selector").Count(x=>(string?)x.Attribute("Name")=="Name"&&x.Value=="ManagedSystem")==1;
+    }
+    internal static string Decode(XElement? pull){
+        if(pull?.Name!=N+"PullResponse"||pull.Elements(N+"EndOfSequence").Count()!=1||pull.Elements(N+"Items").Count()!=1)return "unknown";
+        var items=pull.Element(N+"Items")!.Elements().ToArray();
+        if(items.Length>8)return "unknown";
+        var matches=items.Where(x=>x.Name==P+"CIM_AssociatedPowerManagementService"&&
+            RefersTo(x.Element(P+"UserOfService"),"CIM_ComputerSystem",true)&&
+            RefersTo(x.Element(P+"ServiceProvided"),"CIM_PowerManagementService",false)).ToArray();
+        if(matches.Length!=1)return "unknown";
+        var states=matches[0].Elements(P+"PowerState").ToArray();
+        if(states.Length!=1)return "unknown";
+        return states[0].Value.Trim() switch{"2"=>"on","3" or "4"=>"sleep","6"=>"off-hard","7"=>"hibernate","8"=>"off-soft",_=>"unknown"};
+    }
+    internal async Task<string> Read(string id,CancellationToken ct){
+        if(!targets.TryGetValue(id,out var t))return "not-configured";
+        var password=Environment.GetEnvironmentVariable(t.PasswordEnv);
+        if(!Endpoint(t.Url,out var uri)||password is not {Length:>=8 and <=256}||password.Any(char.IsControl))return "unavailable";
+        if(!await probes.WaitAsync(0,ct))return "busy";
+        try{
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(9));
+            var credentials=new CredentialCache();credentials.Add(uri,"Digest",new NetworkCredential(t.User,password));
+            using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false,Credentials=credentials,PreAuthenticate=false}){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=65536};
+            var start=await Call(client,uri,"Enumerate",new XElement(N+"Enumerate"),timeout.Token);
+            var contexts=start?.Elements(N+"EnumerationContext").ToArray();
+            if(contexts is not {Length:1}||contexts[0].HasElements||contexts[0].Value.Length is <1 or >1024)return "unknown";
+            var pull=await Call(client,uri,"Pull",new XElement(N+"Pull",new XElement(N+"EnumerationContext",contexts[0].Value),new XElement(N+"MaxElements",8)),timeout.Token);
+            return pull==null?"unavailable":Decode(pull);
+        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or XmlException or IOException or InvalidOperationException){return "unavailable";}
+        finally{probes.Release();}
+    }
+    internal static void SelfTest(){
+        var id=new string('a',32);
+        var config=JsonSerializer.Serialize(new Dictionary<string,Target>{{id,new("https://192.168.10.3:16993/wsman","reader","F5_AMT_PASS_A")}});
+        if(Parse(config).Count!=1||Parse(null).Count!=0||Endpoint("http://192.168.10.3:16992/wsman",out _)||Endpoint("https://8.8.8.8:16993/wsman",out _)||
+            Endpoint("https://192.168.10.3:16993/wsman?x=1",out _)||Endpoint("https://localhost:16993/wsman",out _))throw new Exception("AMT endpoint policy");
+        XElement Reference(string name,string kind,bool host)=>new(P+name,new XElement(A+"ReferenceParameters",
+            new XElement(W+"ResourceURI",Cim+kind),new XElement(W+"SelectorSet",new XElement(W+"Selector",new XAttribute("Name","Name"),host?"ManagedSystem":"service"))));
+        XElement Row(string state,bool host=true)=>new(P+"CIM_AssociatedPowerManagementService",Reference("UserOfService","CIM_ComputerSystem",host),
+            Reference("ServiceProvided","CIM_PowerManagementService",false),new XElement(P+"PowerState",state));
+        XElement Pull(params XElement[] rows)=>new(N+"PullResponse",new XElement(N+"Items",rows),new XElement(N+"EndOfSequence"));
+        if(Decode(Pull(Row("2")))!="on"||Decode(Pull(Row("6")))!="off-hard"||Decode(Pull(Row("8")))!="off-soft"||
+            Decode(Pull(Row("4")))!="sleep"||Decode(Pull(Row("7")))!="hibernate"||Decode(Pull(Row("99")))!="unknown"||
+            Decode(Pull(Row("2",false)))!="unknown"||Decode(Pull(Row("2"),Row("8")))!="unknown"||
+            Decode(new XElement(N+"PullResponse",new XElement(N+"Items",Row("2"))))!="unknown")throw new Exception("AMT power state decoding");
+        Console.WriteLine("PASS: AMT read-only endpoint and managed host power state policy (no network)");
     }
 }
