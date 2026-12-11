@@ -161,6 +161,9 @@ with tempfile.TemporaryDirectory() as temp:
                     plan={**payload,'id':'d'*32,'expires':now}
                     fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
                     return route.fulfill(json=plan)
+                if path == 'admin/game-updates/plan' and method == 'POST':
+                    assert route.request.post_data_json=={'game':'pubg','agentIds':[pcid],'maxParallel':2,'budgetMbps':200,'perStationMbps':100}
+                    return route.fulfill(json={'at':now,'game':'pubg','waveCapacity':2,'budgetMbps':200,'perStationMbps':100,'eligible':0,'blocked':1,'executionSupported':False,'stations':[{'id':pcid,'name':'LAB-01','club':'LAB','state':'blocked','reasons':['maintenance-window'],'wave':None}]})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
                     assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc','update-software-scan')
@@ -272,6 +275,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
             assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
+            page.get_by_role('button',name='Рассчитать план обновлений',exact=True).click()
+            page.get_by_role('cell',name='Нет действующего окна обслуживания',exact=True).wait_for()
+            assert len(commands)==0
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1
