@@ -370,11 +370,26 @@ try{
     await call('admin/agents/admin-pin','POST',key,{agentIds:[b.id],pin:'999999'},409);
     const newPc=await call('admin/agents','POST',key,{name:'LAB-03',club:'LAB'});
     const pinPath=pc=>'agent/'+pc.id+'/admin-pin/verify';
+    // The local PIN grant and guest profile are independent. Remote inventory must
+    // be deliverable even while the station has a signed-in guest and no PIN grant.
+    await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
+    const overlayGuest=await call('agent/'+newPc.id+'/guest-account/register','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
+    await call('admin/agents/'+newPc.id+'/jobs/inventory','POST',key);
+    const guestPoll=await agent(newPc,{pinProtection:true});
+    assert.equal(guestPoll.job.kind,'inventory');
+    await call('agent/'+newPc.id+'/jobs/'+guestPoll.job.id+'/result','POST',newPc.token,{state:'completed',summary:'Fixture inventory'});
     const oldGrant=await call(pinPath(b),'POST',b.token,{pin:'654321'});
     const newGrant=await call(pinPath(newPc),'POST',newPc.token,{pin:'654321'});
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:oldGrant.session},403);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session});
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
+    await call('agent/'+newPc.id+'/admin-pin/logout','POST',newPc.token,{session:newGrant.session},204);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
+    const newOverlayGrant=await call(pinPath(newPc),'POST',newPc.token,{pin:'654321'});
     await call('admin/club-admin-pin','POST',key,{pin:'765432',confirm:true},204);
+    await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newOverlayGrant.session},403);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
     await call('agent/'+b.id+'/admin-pin/software','POST',b.token,{session:oldGrant.session},403);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);
     await call(pinPath(b),'POST',b.token,{pin:'654321'},403);
