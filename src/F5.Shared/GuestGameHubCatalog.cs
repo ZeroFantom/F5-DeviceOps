@@ -6,6 +6,9 @@ namespace F5.Shared;
 
 /// <summary>Профиль предпочтений гостя. Не содержит путей, команд, идентификаторов аккаунтов или секретов.</summary>
 public sealed record GuestGamingProfile(int Version,string Game,int Width,int Height,int Hz,string Scaling,int Dpi,int PollingRate,int PointerSpeed,double? Sensitivity);
+public sealed record GuestGamingIssue(GuestGamingProfile Profile,bool Confirmed);
+public sealed record GuestGamingCode(string Code,DateTimeOffset Expires);
+public sealed record GuestGamingRedeem(string Code,bool Confirmed);
 public sealed record GuestGameGuide(string Id,string Title,string Display,string Mouse,string Settings,string Diagnostics,string Training,double? Yaw=null);
 public static class GuestGameHubCatalog {
     public const int Limit=2048;

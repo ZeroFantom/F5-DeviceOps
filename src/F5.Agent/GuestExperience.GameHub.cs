@@ -12,7 +12,7 @@ internal sealed partial class GuestExperience {
         await Suspend();
         if(gameHub!=null||!owner.IsVisible||!LanAvailable||ActionRunning||working||unloading)return;
         var hub=new GuestGameHubWindow(
-            ()=>LanAvailable,
+            ()=>LanAvailable,send,
             (action,confirm,ct)=>RunGameHubAction(action,confirm,ct));
         gameHub=hub;
         try{await hub.ShowDialog(owner);}

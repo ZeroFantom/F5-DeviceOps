@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Http.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -10,6 +11,8 @@ namespace F5.AgentInternal;
 /// <summary>Гостевой редактор предпочтений и безопасных локальных действий. Без автоматического доступа к конфигам игры.</summary>
 internal sealed class GuestGameHubWindow:Window {
     readonly Func<bool> allowed;
+    readonly Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send;
+    readonly TextBox transferCode=new(){MaxLength=29,Watermark="Одноразовый код переноса"};
     readonly Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run;
     readonly CancellationTokenSource lifetime=new();
     readonly GuestGameGuide[] games=GuestGameHubCatalog.Games();
@@ -35,8 +38,8 @@ internal sealed class GuestGameHubWindow:Window {
     sealed record ModeChoice(int Width,int Height,int Hz){
         public override string ToString()=>Width+" × "+Height+" · "+Hz+" Гц";
     }
-    public GuestGameHubWindow(Func<bool> allowed,Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run){
-        this.allowed=allowed;this.run=run;
+    public GuestGameHubWindow(Func<bool> allowed,Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run){
+        this.allowed=allowed;this.send=send;this.run=run;
         Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
         var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(Label("F5 / GAME HUB",28));root.Children.Add(Label("Подготовьте игровой профиль перед запуском игры. Никаких изменений игровых процессов, файлов аккаунта или античита."));
         var body=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};
@@ -69,6 +72,8 @@ internal sealed class GuestGameHubWindow:Window {
         var buttons=new WrapPanel();buttons.Children.Add(Work("Экспорт",()=>{exchange.Text=GuestGameHubCatalog.Export(Profile());status.Text="Профиль подготовлен. Скопируйте или сохраните его у себя.";return Task.CompletedTask;}));
         buttons.Children.Add(Work("Импорт",()=>{Fill(GuestGameHubCatalog.Import(exchange.Text));status.Text="Предпочтения загружены в редактор. Ничего не применено.";return Task.CompletedTask;}));
         buttons.Children.Add(Work("Копировать",async()=>{var json=GuestGameHubCatalog.Export(Profile());if(Clipboard!=null){await Clipboard.SetTextAsync(json);status.Text="Скопировано. Удалите профиль из буфера обмена после переноса.";}else status.Text="Буфер обмена недоступен.";}));right.Children.Add(buttons);
+        right.Children.Add(Label("Перенос на другой ПК клуба",18));right.Children.Add(Label("Одноразовый код действует 5 минут. Передавайте только своему другому ПК. Новый код отменяет предыдущий. Профиль хранится в памяти сервера, после получения не применяется автоматически."));
+        right.Children.Add(transferCode);var move=new WrapPanel();move.Children.Add(Work("Создать код",IssueCode));move.Children.Add(Work("Получить профиль",RedeemCode));right.Children.Add(move);
         var l=Card(left);body.Children.Add(l);var r=Card(right);Grid.SetColumn(r,1);body.Children.Add(r);form.Children.Add(body);root.Children.Add(form);
         confirmation.Children.Add(Label("Новый режим временно установлен. Видите изображение?",18));
         var accept=new WrapPanel();accept.Children.Add(Btn("Сохранить",()=>decision?.TrySetResult(true)));accept.Children.Add(Btn("Вернуть",()=>decision?.TrySetResult(false)));confirmation.Children.Add(accept);confirmation.Margin=new Thickness(16,12);status.Margin=new Thickness(16,8);
@@ -84,7 +89,7 @@ internal sealed class GuestGameHubWindow:Window {
             mode.ItemsSource=data.Select(m=>new ModeChoice(m.Width,m.Height,m.Hz)).ToArray();
             screen.Text=data.Length==0?"Список режимов недоступен: нужен один физический монитор.":data.Length+" режимов прочитано. Применение повторно проверяется драйвером.";
         }catch{screen.Text="Не удалось прочитать режимы дисплея.";}};
-        Closed+=(_,_)=>{lifetime.Cancel();decision?.TrySetResult(false);exchange.Text="";};
+        Closed+=(_,_)=>{lifetime.Cancel();decision?.TrySetResult(false);exchange.Text="";transferCode.Text="";};
     }
     static int Number(TextBox b)=>int.TryParse(b.Text,NumberStyles.None,CultureInfo.InvariantCulture,out var n)?n:throw new InvalidDataException("Число");
     GuestGamingProfile Profile(){
@@ -125,6 +130,23 @@ internal sealed class GuestGameHubWindow:Window {
         var p=Profile();var value=$"{p.Width},{p.Height},{p.Hz}";
         if(GuestDisplayPreview.Parse(value)==null){status.Text="Этот размер доступен только как предпочтение в игре; безопасный режим рабочего стола начинается с 1024×720.";return;}
         var result=await run(new(GuestPlanner.DisplayPreview,value,"Пробный режим экрана"),Confirm,lifetime.Token);status.Text=result.Message;
+    }
+    async Task IssueCode(){
+        using var r=await send(HttpMethod.Post,"gaming-profile/issue",new GuestGamingIssue(Profile(),true));
+        if(lifetime.IsCancellationRequested)return;
+        if(!r.IsSuccessStatusCode){status.Text="Код не создан: сервер недоступен, лимит или нет разрешения.";return;}
+        var code=await r.Content.ReadFromJsonAsync<GuestGamingCode>();if(lifetime.IsCancellationRequested)return;
+        if(code==null){status.Text="Код не подтверждён.";return;}
+        transferCode.Text=code.Code;status.Text="Код действует до "+code.Expires.ToLocalTime().ToString("HH:mm:ss")+". Введите его на другом ПК клуба.";
+    }
+    async Task RedeemCode(){
+        var code=transferCode.Text?.Trim()??"";if(code.Length is <24 or >29){status.Text="Введите одноразовый код.";return;}
+        using var r=await send(HttpMethod.Post,"gaming-profile/redeem",new GuestGamingRedeem(code,true));
+        if(lifetime.IsCancellationRequested)return;
+        if(!r.IsSuccessStatusCode){status.Text="Код недействителен, уже использован, истёк или недоступен в этом клубе.";return;}
+        var profile=await r.Content.ReadFromJsonAsync<GuestGamingProfile>();if(lifetime.IsCancellationRequested)return;
+        if(!GuestGameHubCatalog.Valid(profile)){status.Text="Ответ сервера не соответствует формату профиля.";return;}
+        Fill(profile!);transferCode.Text="";status.Text="Профиль получен. Ничего не применено; проверьте параметры.";
     }
     async Task RestoreDisplay(){
         var m=await Task.Run(()=>global::DisplayInventory.SavedGuestMode());
