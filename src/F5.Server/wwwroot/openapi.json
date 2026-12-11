@@ -15402,6 +15402,11 @@
                 "type": "null"
               }
             ]
+          },
+          "peripheralHealthReady": {
+            "type": "boolean",
+            "default": false,
+            "description": "Поддерживает встроенный PIN-защищённый тест device-test-local."
           }
         },
         "required": [

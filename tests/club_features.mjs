@@ -50,6 +50,8 @@ try{
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
     const guestPath=pc=>'agent/'+pc.id+'/';
+    const localTest=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'device-test-local'});
+    assert.equal(localTest[0].status,'old-agent');
     const physical={tag:'F5-M-001',kind:'mouse',model:'Test mouse',revision:0,stationId:a.id,nominalPerSwitch:20000000,nominalSource:'Manufacturer specification',confirmed:true};
     await call('admin/peripheral-assets/assign','POST',a.token,physical,401);
     await call('admin/peripheral-assets/assign','POST',key,{...physical,confirmed:false},400);

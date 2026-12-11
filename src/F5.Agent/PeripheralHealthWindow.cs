@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using F5.Shared;
 
 namespace F5.AgentInternal;
 
@@ -48,11 +49,11 @@ internal sealed class PeripheralHealthWindow:Window {
     int up,down,left,right,moves;
     static TextBlock Label(string s)=>new(){Text=s,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#F4F1FF")};
     static Button Btn(string s,Action click){var b=new Button{Content=s,CornerRadius=new CornerRadius(10),Padding=new Thickness(10)};b.Click+=(_,_)=>click();return b;}
-    public PeripheralHealthWindow(Func<bool> allowed){
+    public PeripheralHealthWindow(Func<bool> allowed,bool remote=false){
         this.allowed=allowed;Title="F5 · Peripheral Health";Width=820;Height=690;MinWidth=480;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
         var root=new StackPanel{Spacing=12,Margin=new Thickness(20)};
         root.Children.Add(new TextBlock{Text="Локальный тест периферии",FontSize=25,Foreground=Brush.Parse("#F4F1FF")});
-        root.Children.Add(Label("Тест только для администратора. Данные не сохраняются и не отправляются. Проверяйте одну клавиатуру и одну мышь за раз."));
+        root.Children.Add(Label(remote?"Тест только для администратора. На сервер отправится лишь подтверждённая итоговая оценка, без перечня клавиш и событий ввода. Проверяйте одно устройство каждого типа.":"Локальный тест: результаты отдельных нажатий не сохраняются и не отправляются. Проверяйте одно устройство каждого типа."));
         root.Children.Add(hint);
         surface=new Border{Focusable=true,Background=Brush.Parse("#34304A"),CornerRadius=new CornerRadius(14),MinHeight=150,Padding=new Thickness(20),Child=Label("Тестовая область: нажимайте клавиши, кнопки мыши, вращайте колесо, двигайте мышью. Для проверки удержания удерживайте кнопку и наблюдайте счётчик отпусканий.")};
         bool Active()=>testing&&!closed&&IsActive&&allowed()&&surface.IsFocused;
@@ -69,6 +70,14 @@ internal sealed class PeripheralHealthWindow:Window {
         root.Children.Add(new ScrollViewer{Content=stats,MaxHeight=220});root.Children.Add(Label("Аудио · состояние Windows и текущий пик сигнала"));
         root.Children.Add(Btn("Проверить Mute и сигнал",()=>_ = ReadAudio()));root.Children.Add(audio);
         root.Children.Add(Label("Пик не является измерением дБ SPL в помещении. Нулевой сигнал может означать тишину, Mute или неактивный поток. Физические переключатели, которые драйвер не сообщает Windows, не определяются. Прослушайте левый/правый каналы вручную."));
+        var assessment=new ComboBox{ItemsSource=new[]{"Не завершено","Проверено: замечаний нет","Проверено: есть замечания"},SelectedIndex=0};
+        var confirmed=new CheckBox{Content="Я лично проверил устройства и подтверждаю итог. Это оценка оператора, не автоматический диагноз."};
+        root.Children.Add(Label("Итог администратора"));root.Children.Add(assessment);root.Children.Add(confirmed);
+        root.Children.Add(Btn(remote?"Передать итог в веб-панель":"Завершить локальную проверку",()=>{
+            if(!allowed()||!IsActive||confirmed.IsChecked!=true||assessment.SelectedIndex<1||counters.Counts.Count==0){hint.Text="Выполните тест и подтвердите итог.";return;}
+            Stop();
+            Close(new JobResult("completed",assessment.SelectedIndex==1?"Локальный тест периферии: оператор не отметил замечаний.":"Локальный тест периферии: оператор отметил замечания. Требуется проверка. Нажатия и аудио не сохранены."));
+        }));
         Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         timer.Tick+=(_,_)=>{if(!allowed()){Close();return;}if(holdArmed&&holdStarted>=0&&counters.IsHeld(HoldControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
         Deactivated+=(_,_)=>{Stop();Dispatcher.UIThread.Post(()=>{if(!IsActive&&!allowed())Close();});};
