@@ -113,6 +113,18 @@ var traffic=new NetworkTrafficStore(analytics);
 var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
 var software = new SoftwareStore(database);
+store.TargetGameUpdateAllowed=(id,kind)=>{
+    try{
+        if(!string.Equals(Environment.GetEnvironmentVariable("F5_TARGET_GAME_UPDATE_PILOT_STATION"),id,StringComparison.Ordinal)||
+           releases.Target(id)?.State=="applying")return false;
+        var now=DateTimeOffset.UtcNow;var sample=software.ReadSample(id);
+        if(sample==null||sample.At>now.AddSeconds(5)||now-sample.At>TimeSpan.FromMinutes(3))return false;
+        var key=GameRecovery.UpdateGame(kind);if(key==null)return false;
+        var game=GameDiagnostics.VersionEvidence(key,sample,now);
+        return game!=null&&game.ProductId==GameRecovery.UpdateAppId(kind)&&
+            sample.Games.Count(x=>x.Launcher=="Steam"&&x.ProductId==game.ProductId)==1;
+    }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return false;}
+};
 var launcherMaintenance=new LauncherMaintenance(database,software);
 store.LauncherClientPilotReady=(id,kind)=>{
     try{
@@ -568,9 +580,12 @@ admin.MapPost("/agents/{id}/game-recovery-jobs/{jobId}/review",(HttpContext ctx,
     var result=store.ReviewGameRecovery(id,jobId,req,actor);
     return result==null?Results.Conflict(new{error="Задание ещё не завершено, уже проверено или не принадлежит станции."}):Results.Ok(result);
 });
-admin.MapPost("/agents/{id}/game-recovery/{game}",(string id,string game,GameRecoveryRequest req)=>{
-    var kind="game-recovery-"+game;if(!req.Confirm||GameRecovery.Guide(kind)==null)return Results.BadRequest(new {error="Требуется подтверждение и поддерживаемая игра."});
-    return store.Queue(id,kind) switch {null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется новый агент и настроенный PIN"}),{State:"review-required"}=>Results.Conflict(new {error="Сначала зафиксируйте фактический итог предыдущего восстановления."}),{State:"maintenance-blocked"}=>Results.Conflict(new {error="Требуется действующее окно обслуживания обычной станции и свежий отчёт без обнаруженных игр. Свободную станцию подтверждает сотрудник."}),var j=>Results.Ok(j)};
+admin.MapPost("/agents/{id}/game-recovery/{game}",(HttpContext ctx,string id,string game,GameRecoveryRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(req.Action is not (null or "repair" or "update"))return Results.BadRequest(new{error="Неизвестная операция."});
+    var kind=(req.Action=="update"?"game-update-":"game-recovery-")+game;
+    if(!req.Confirm||GameRecovery.Guide(kind)==null)return Results.BadRequest(new {error="Требуется подтверждение и поддерживаемая игра."});
+    return store.Queue(id,kind,origin:"admin-api",actor:adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key") switch {null=>Results.NotFound(),{State:"not-ready"}=>Results.Conflict(new{error="Пилот обновления игры не допущен: проверьте новую версию агента и свежий однозначный манифест."}),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется новый агент и настроенный PIN"}),{State:"review-required"}=>Results.Conflict(new {error="Сначала зафиксируйте фактический итог предыдущего восстановления."}),{State:"maintenance-blocked"}=>Results.Conflict(new {error="Требуется действующее окно обслуживания обычной станции и свежий отчёт без обнаруженных игр. Свободную станцию подтверждает сотрудник."}),var j=>Results.Ok(j)};
 });
 admin.MapPost("/agents/{id}/launcher-review/{launcher}",(string id,string launcher)=>{
     var kind="launcher-review-"+launcher;if(!LauncherReview.Valid(kind))return Results.BadRequest(new {error="Неизвестный лаунчер"});
@@ -743,6 +758,11 @@ agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req
 // Game content is maintained by the club image/snapshot system, never by DeviceOps.
 agent.MapPost("/admin-pin/game-update-pilot",(HttpContext ctx,string id,AdminPinSession req)=>
     !store.Auth(id,Bearer(ctx))?Results.Unauthorized():Results.StatusCode(410));
+agent.MapPost("/admin-pin/game-update-permit/{jobId}",(HttpContext ctx,string id,string jobId,AdminPinSession req)=>{
+    if(!store.Auth(id,Bearer(ctx)))return Results.Unauthorized();
+    if(!Guid.TryParseExact(jobId,"N",out _))return Results.BadRequest();
+    return store.ConsumeGameUpdatePermit(id,jobId,req.Session)?Results.NoContent():Results.StatusCode(403);
+});
 agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());
 agent.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId, JobResult req) => {
