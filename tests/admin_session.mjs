@@ -20,6 +20,11 @@ assert.match(aiResponse.headers.get('cache-control'),/no-store/);
 const aiContext=await aiResponse.json();
 checkResponse('get','/api/v1/admin/diagnostics/ai-context',aiContext);
 const aiHeaders={Cookie:jar,Authorization:'Bearer '+s.token};
+await req('/diagnostics/ai-settings','GET',{},401);
+const aiSettings=await (await req('/diagnostics/ai-settings','GET',aiHeaders,200)).json();
+checkResponse('get','/api/v1/admin/diagnostics/ai-settings',aiSettings);
+assert.equal(aiSettings.enabled,false);assert.equal(aiSettings.canChange,false);assert.equal(aiSettings.provider,'local');
+
 async function aiAsk(body,headers,status){
  const r=await fetch(base+'/diagnostics/ai-ask',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal(r.status,status,'Admin AI request boundary');return r;
