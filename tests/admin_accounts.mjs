@@ -22,6 +22,16 @@ const unlinked={login:'unlinked-'+randomUUID().slice(0,8),password:'Fixture-'+ra
 await req('/admin/accounts','POST',401,{},unlinked);
 await req('/admin/accounts','POST',403,emergency,unlinked);
 await req('/admin/accounts','POST',409,owner,unlinked);
+const invitation={...unlinked,target:'@fixture_staff',confirm:true};
+const invitePath='/admin/accounts/invitations';
+const missingInvite=invitePath+'/'+randomUUID().replaceAll('-','');
+await req(invitePath,'GET',401);
+await req(invitePath,'GET',403,emergency);
+await req(invitePath,'POST',403,emergency,invitation);
+await req(invitePath,'GET',200,owner);
+await req(invitePath,'POST',409,owner,invitation); // no live bot in this isolated installation
+await req(missingInvite+'/confirm','POST',409,owner,{userId:123459,confirm:true});
+await req(missingInvite,'DELETE',404,owner);
 await req('/auth/session','POST',401,{}, {...creds,password:'bad-password-123'});
 const auth=await login(creds,id);
 await req('/admin/agents','GET',200,auth);
@@ -34,6 +44,10 @@ const list=await (await req('/admin/accounts','GET',200,auth)).json();
 const row=list.find(x=>x.id===id);assert.equal(row.role,'admin');assert.equal(row.enabled,true);
 assert(!JSON.stringify(list).includes(creds.password));assert(!('hash' in row));assert(!('salt' in row));
 await req('/admin/accounts','POST',403,auth,unlinked);
+await req(invitePath,'GET',403,auth);
+await req(invitePath,'POST',403,auth,invitation);
+await req(missingInvite+'/confirm','POST',403,auth,{userId:123459,confirm:true});
+await req(missingInvite,'DELETE',403,auth);
 await req('/admin/accounts/'+id,'DELETE',403,auth);
 await req('/admin/accounts/'+id,'DELETE',403,emergency);
 await req('/admin/accounts/'+ownerFixture.id,'DELETE',403,owner);
