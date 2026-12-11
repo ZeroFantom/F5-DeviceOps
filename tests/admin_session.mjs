@@ -20,6 +20,19 @@ assert.match(aiResponse.headers.get('cache-control'),/no-store/);
 const aiContext=await aiResponse.json();
 checkResponse('get','/api/v1/admin/diagnostics/ai-context',aiContext);
 const aiHeaders={Cookie:jar,Authorization:'Bearer '+s.token};
+await req('/diagnostics/ai-station/'+'0'.repeat(32),'GET',{},401);
+await req('/diagnostics/ai-station/invalid','GET',aiHeaders,400);
+await req('/diagnostics/ai-station/'+'A'.repeat(32),'GET',aiHeaders,400);
+await req('/diagnostics/ai-station/'+'0'.repeat(32)+'?command=restart','GET',aiHeaders,400);
+await req('/diagnostics/ai-station/'+'0'.repeat(32),'GET',aiHeaders,404);
+const aiStations=await (await req('/agents','GET',aiHeaders,200)).json();
+if(aiStations.length){
+ const station=await (await req('/diagnostics/ai-station/'+aiStations[0].id,'GET',aiHeaders,200)).json();
+ checkResponse('get','/api/v1/admin/diagnostics/ai-station/{id}',station);
+ assert(station.restarts.sampled<=200&&station.restarts.sampled<=station.restarts.totalRetained);
+ assert.equal(station.restarts.mayBeIncomplete,true);
+ assert.equal(station.games.length,5);
+}
 await req('/diagnostics/ai-tools','GET',{},401);
 await req('/diagnostics/ai-tools/f5_admin_workers','GET',{},401);
 await req('/diagnostics/ai-tools/f5_admin_workers?command=restart','GET',aiHeaders,400);
