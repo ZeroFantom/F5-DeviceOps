@@ -28,7 +28,7 @@ internal sealed partial class GuestExperience {
     internal bool ActionRunning {get;private set;}
     string TariffText()=>stationTariff is {} t&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)?"Тариф ПК: "+GuestTariffZones.Label(t.Zone)+" · "+t.Club:"Тариф ПК: нет актуальных данных";
     // Renewal belongs to the guest session, not to the currently visible interface or job queue.
-    bool GuestLeaseAvailable=>enabled&&!stopping&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30);
+    bool GuestLeaseAvailable=>enabled&&!stopping&&desktopSessionAvailable&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30);
     internal bool GuestEntryAvailable=>GuestLeaseAvailable&&!adminMode&&canAct();
     internal Action? OpenAdministrator {get;set;}
     internal bool LanAvailable=>GuestEntryAvailable&&GuestSignedIn;
@@ -102,7 +102,7 @@ internal sealed partial class GuestExperience {
     }
     internal static bool NoticeAllowed(string kind,bool desktop)=>kind=="center"||kind=="toast"&&desktop;
     void DesktopTick(){
-        if(!enabled||stopping)return;
+        if(!enabled||stopping||!desktopSessionAvailable)return;
         if(DateTimeOffset.UtcNow-policyAt>=TimeSpan.FromSeconds(30)){
             if(guestAccount!=null||accountWindow!=null||widget?.IsVisible==true)RevokeGuestAccess();
             return;
