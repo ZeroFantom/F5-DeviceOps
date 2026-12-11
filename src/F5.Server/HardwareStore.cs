@@ -3,6 +3,7 @@ using F5.Shared;
 sealed class HardwareStore(Database database) {
     static bool Text(string? s)=>s==null||s.Length<=256;
     static bool Range(double? v,double min,double max)=>v==null||(double.IsFinite(v.Value)&&v>=min&&v<=max);
+    internal static bool ManageabilityValid(ManageabilityHints? h)=>h==null||h.LmsState is ("unknown" or "not-detected" or "running" or "stopped" or "other");
     public static bool Valid(HardwareSample s)=>Text(s.Cpu)&&Text(s.Board)&&Text(s.Bios)&&Text(s.Windows)&&Range(s.CpuLoad,0,100)&&Range(s.CpuTemperature,-20,150)
         &&(s.RamTotal==null||s.RamTotal>0)&&(s.RamFree==null||(s.RamFree>=0&&(s.RamTotal==null||s.RamFree<=s.RamTotal)))
         &&s.Gpus is {Length:<=16}&&s.Gpus.All(g=>g!=null&&Text(g.Name)&&Text(g.Driver)&&Text(g.Bus)&&Range(g.Temperature,-20,150)&&Range(g.Load,0,100)&&Range(g.UsedMiB,0,1048576)&&Range(g.TotalMiB,0,1048576))
@@ -11,6 +12,7 @@ sealed class HardwareStore(Database database) {
         &&(s.Monitors==null||s.Monitors.Length<=16&&s.Monitors.All(m=>m!=null&&Text(m.Model)&&Text(m.Code)&&!string.IsNullOrWhiteSpace(m.Model)&&!string.IsNullOrWhiteSpace(m.Code)))
         &&EventHealthPolicy.Valid(s.EventHealth,DateTimeOffset.UtcNow)
         &&(s.WiredAdapters==null||s.WiredAdapters.Length<=16&&s.WiredAdapters.All(n=>n!=null&&Text(n.Name)&&!string.IsNullOrWhiteSpace(n.Name)&&n.Mac is {Length:17}&&PowerControl.Mac(n.Mac)!=null))
+        &&ManageabilityValid(s.Manageability)
         &&s.Warnings is {Length:<=32}&&s.Warnings.All(Text)
         &&(s.Software==null||(s.Software.Length<=32&&s.Software.All(x=>x!=null&&Text(x.Name)&&Text(x.Version))))
         &&(s.Processes==null||(s.Processes.Length<=256&&s.Processes.All(x=>x!=null&&Text(x.Name)&&x.Count is >0 and <=10000)));
@@ -159,7 +161,11 @@ sealed class HardwareStore(Database database) {
     internal static void EquipmentSummaryTest(){
         EquipmentSummary S(params string[] states)=>Summarize(states.Select((s,i)=>new EquipmentCategory(i.ToString(),s)).ToArray());
         if(S("match","match").State!="match"||S("match","not-configured").State!="partial"||S("not-configured","not-configured").State!="not-configured"||S("unknown","match").State!="unknown"||S("changed","unknown","not-configured").State!="changed")throw new Exception("Equipment fleet state failed");
-        Console.WriteLine("PASS: equipment summary distinguishes changes, partial baseline and unknown");
+        if(!ManageabilityValid(null)||!ManageabilityValid(new(null,"unknown"))||
+            !ManageabilityValid(new(false,"not-detected"))||!ManageabilityValid(new(true,"running"))||
+            !ManageabilityValid(new(true,"stopped"))||!ManageabilityValid(new(null,"other"))||
+            ManageabilityValid(new(true,"amt-ready"))||ManageabilityValid(new(null,null!)))throw new Exception("Invalid manageability hints");
+        Console.WriteLine("PASS: equipment summary and bounded AMT discovery hints");
     }
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);
