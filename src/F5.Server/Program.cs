@@ -16,7 +16,7 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,peripheral:true);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
-if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
@@ -113,6 +113,7 @@ var traffic=new NetworkTrafficStore(analytics);
 var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
 var software = new SoftwareStore(database);
+var launcherMaintenance=new LauncherMaintenance(database,software);
 store.SteamClientPilotReady=id=>{
     try{
         if(!string.Equals(Environment.GetEnvironmentVariable("F5_STEAM_CLIENT_PILOT_STATION"),id,StringComparison.Ordinal)||
@@ -534,6 +535,22 @@ admin.MapPost("/agents/{id}/signal-rgb",(string id,SignalRgbRequest req)=>{
 });
 // Legacy experimental game plans are deliberately not exposed. The external club server owns game images.
 admin.MapMethods("/game-updates/{**path}",["GET","POST","DELETE"],()=>Results.Json(new{error="Обновление игр выполняет внешняя система управления клубом."},statusCode:410));
+admin.MapGet("/agents/{id}/launcher-maintenance/{launcher}",(string id,string launcher)=>{
+    if(!store.Exists(id))return Results.NotFound();
+    if(launcher!="epic")return Results.BadRequest(new{error="Пока доступен только ручной пилот Epic."});
+    return Results.Ok(new{entry=launcherMaintenance.Read(id,launcher)});
+});
+admin.MapPost("/agents/{id}/launcher-maintenance/{launcher}/{action}",(HttpContext ctx,string id,string launcher,string action,LauncherMaintenance.Request req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!store.Exists(id))return Results.NotFound();
+    if(launcher!="epic"||action is not ("start" or "finish" or "cancel")||!req.Confirm)return Results.BadRequest(new{error="Подтвердите допустимое действие."});
+    if(action=="start"&&(GameWindow(id)==null||store.PcBusy(id)||store.GameReviewPending(id)||releases.Target(id)?.State=="applying"))
+        return Results.Conflict(new{error="Требуется свободная станция, окно обслуживания и отсутствие конфликтующих задач."});
+    try{
+        var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
+        return Results.Ok(new{entry=launcherMaintenance.Change(id,launcher,action,req,actor,DateTimeOffset.UtcNow)});
+    }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+});
 admin.MapGet("/agents/{id}/game-maintenance",(string id)=>{
     if(!store.Exists(id))return Results.NotFound();
     var policy=compatibilityPolicy.Read(id);
