@@ -3,8 +3,8 @@ import {writeAdmin,ApiError,messageOf} from './api';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 interface Operation {id:string;at:string;action:string;origin:string;actor:string;reason:string;state:string}
-interface Power {amtConfigured?:boolean;amtState?:string;amtActions?:string[];dashConfigured?:boolean;dashState?:string;wolConfigured:boolean;wolReady:boolean;atxConfigured:boolean;atxState:string;windowsOnline:boolean;history:Operation[]}
-const labels:Record<string,string>={wake:'Wake-on-LAN · включить','atx-on':'ATX · включить','atx-off-hard':'ATX · принудительно выключить','atx-reset':'ATX · аппаратный Reset','amt-on':'AMT · включить','amt-off':'AMT · аварийно выключить','amt-reset':'AMT · аппаратный Reset'};
+interface Power {amtConfigured?:boolean;amtState?:string;amtActions?:string[];dashConfigured?:boolean;dashState?:string;dashActions?:string[];wolConfigured:boolean;wolReady:boolean;atxConfigured:boolean;atxState:string;windowsOnline:boolean;history:Operation[]}
+const labels:Record<string,string>={wake:'Wake-on-LAN · включить','atx-on':'ATX · включить','atx-off-hard':'ATX · принудительно выключить','atx-reset':'ATX · аппаратный Reset','amt-on':'AMT · включить','amt-off':'AMT · аварийно выключить','amt-reset':'AMT · аппаратный Reset','dash-on':'DASH · включить','dash-off':'DASH · аварийно выключить','dash-reset':'DASH · аппаратный Reset'};
 const states:Record<string,string>={'packet-sent':'Пакет отправлен','controller-acknowledged':'Контроллер подтвердил команду',dispatching:'Отправка начата; итог неизвестен',uncertain:'Итог неизвестен'};
 const atx:Record<string,string>={on:'Индикатор питания включён',off:'Индикатор питания выключен',busy:'Контроллер занят',unavailable:'Контроллер недоступен','not-configured':'Не настроен'};
 const amt:Record<string,string>={'not-configured':'Не настроен',unavailable:'Нет подтверждённого ответа',busy:'Опрос занят',unknown:'Неизвестно',on:'Включён',sleep:'Сон',hibernate:'Гибернация','off-hard':'Off (hard)','off-soft':'Off (soft)'};
@@ -13,7 +13,7 @@ export function PowerPanel(props:PageProps&{stationId:string;stationName:string}
  const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  async function run(action:string){
   const why=reason.trim();if(busy||!why||why.length>200)return;
-  if(!window.confirm(props.stationName+' · '+labels[action]+'? '+(['atx-off-hard','atx-reset','amt-off','amt-reset'].includes(action)?'Аварийное действие прерывает гостевую сессию и может привести к потере данных. Не используйте вместо обычной перезагрузки.':'Выполнить один раз?')))return;
+  if(!window.confirm(props.stationName+' · '+labels[action]+'? '+(['atx-off-hard','atx-reset','amt-off','amt-reset','dash-off','dash-reset'].includes(action)?'Аварийное действие прерывает гостевую сессию и может привести к потере данных. Не используйте вместо обычной перезагрузки.':'Выполнить один раз?')))return;
   setBusy(true);setMessage('');
   try{
    const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -25,9 +25,9 @@ export function PowerPanel(props:PageProps&{stationId:string;stationName:string}
  return <div><h3>Аппаратное управление питанием</h3><p>Команды выполняет сервер клуба независимо от агента. Нет связи с Windows ≠ ПК выключен.</p>
  {r.error&&<p role="alert">{r.error}</p>}{s&&<><p>WoL: {s.wolReady?'Маршрут настроен (пробуждение не проверено)':s.wolConfigured?'Нет локального маршрута':'Не настроен'} · ATX: {atx[s.atxState]||s.atxState} · Windows: {s.windowsOnline?'На связи':'Нет связи'}</p>
  <p>Intel AMT: {amt[s.amtState||'not-configured']||'Неизвестно'} · Список доступных переходов определяется контроллером при запросе. Активные операции требуют отдельного разрешения на сервере.</p>
- <p>AMD DASH: {amt[s.dashState||'not-configured']||'Неизвестно'} · экспериментальное чтение, команды не реализованы.</p>
+ <p>AMD DASH: {amt[s.dashState||'not-configured']||'Неизвестно'} · Экспериментальное управление, только явно разрешённые переходы.</p>
  <label>Причина операции <input maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/></label>
- <div className="toolbar">{Object.entries(labels).map(([k,v])=><button key={k} className="secondary" disabled={busy||!reason.trim()||(k.startsWith('amt-')?!s.amtActions?.includes(k):k==='wake'?!s.wolReady:k==='atx-on'?s.atxState!=='off':s.atxState!=='on')} onClick={()=>void run(k)}>{v}</button>)}<button className="secondary" disabled={busy} onClick={r.refresh}>Проверить состояние</button></div>
+ <div className="toolbar">{Object.entries(labels).map(([k,v])=><button key={k} className="secondary" disabled={busy||!reason.trim()||(k.startsWith('dash-')?!s.dashActions?.includes(k):k.startsWith('amt-')?!s.amtActions?.includes(k):k==='wake'?!s.wolReady:k==='atx-on'?s.atxState!=='off':s.atxState!=='on')} onClick={()=>void run(k)}>{v}</button>)}<button className="secondary" disabled={busy} onClick={r.refresh}>Проверить состояние</button></div>
  <p>Для обычной перезагрузки используйте существующую команду с подтверждением гостя. ATX — аварийное управление, не штатное завершение Windows.</p>
  <details><summary>Журнал питания ({s.history.length})</summary>{s.history.slice().reverse().map(o=><p key={o.id}>{date(o.at)} · {labels[o.action]||o.action} · {states[o.state]||o.state} · {o.origin} / {o.actor} · {o.reason}</p>)}</details></>}
  {message&&<p role="status">{message}</p>}</div>;
