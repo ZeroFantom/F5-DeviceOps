@@ -69,6 +69,11 @@ try{
  await call(savedPlanPath,'POST',key,{request:planRequest,confirm:true},409);
  await call(savedPlanPath+'/'+'0'.repeat(32)+'/reserve','POST',key,{wave:1,confirm:true},404);
  const absentPlan=savedPlanPath+'/'+'0'.repeat(32);
+ await call(absentPlan+'/backup','GET',pc.token,undefined,401);
+ await call(absentPlan+'/backup','GET',key,undefined,404);
+ await call(absentPlan+'/backup','POST',pc.token,{confirm:true},401);
+ await call(absentPlan+'/backup','POST',key,{confirm:false},400);
+ await call(absentPlan+'/backup','POST',key,{confirm:true},404);
  await call(absentPlan+'/start','POST',pc.token,{reservationId:'a'.repeat(32),confirm:true},401);
  await call(absentPlan+'/start','POST',key,{reservationId:'a'.repeat(32),confirm:false},400);
  await call(absentPlan+'/start','POST',key,{reservationId:'a'.repeat(32),confirm:true},404);
