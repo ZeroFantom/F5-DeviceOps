@@ -186,7 +186,7 @@ internal static class StationSshTrust {
             ct.ThrowIfCancellationRequested();
             if(Target()!=row)return Results.Conflict(new{error="Привязка изменилась во время сверки."});
             if(referenceContext()!=context){agent=null;service=null;updater=null;context=null;}
-            return Results.Ok(new{checkedAt,result.Service,result.AgentFiles,result.ServiceFiles,result.AgentSha256,result.ServiceSha256,result.UpdaterSha256,
+            return Results.Ok(new{checkedAt,result.InteractiveLogons,result.Service,result.AgentFiles,result.ServiceFiles,result.AgentSha256,result.ServiceSha256,result.UpdaterSha256,
                 agentReferenceVersion=agent?.Version,serviceReferenceVersion=service?.Version,updaterReferenceVersion=updater?.Version,updaterObservedVersion=result.UpdaterVersion,
                 agentIntegrity=Releases.CompareExecutable(result.AgentSha256,agent?.AgentSha256),
                 serviceIntegrity=Releases.CompareExecutable(result.ServiceSha256,service?.ServiceSha256),

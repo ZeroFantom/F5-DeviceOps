@@ -13684,6 +13684,15 @@
                         "null"
                       ],
                       "description": "Updater signed reference version or observed assembly version; null if unavailable."
+                    },
+                    "interactiveLogons": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "not-observed",
+                        "unknown"
+                      ],
+                      "description": "Conservative CIM interactive logon observation; not an idle or maintenance authorization."
                     }
                   },
                   "required": [
@@ -13700,7 +13709,8 @@
                     "serviceIntegrity",
                     "updaterIntegrity",
                     "updaterReferenceVersion",
-                    "updaterObservedVersion"
+                    "updaterObservedVersion",
+                    "interactiveLogons"
                   ]
                 }
               }
