@@ -50,6 +50,8 @@ try{
     assert.deepEqual(power.amtActions,[]);assert.equal(power.amtState,'not-configured');
     assert.equal(power.dashConfigured,false);assert.equal(power.dashState,'not-configured');
     assert.deepEqual(power.dashActions,[]);
+    assert.equal(power.redfishConfigured,false);assert.equal(power.redfishState,'not-configured');
+    await call(powerPath,'POST',key,{requestId:uuid(),action:'redfish-on',reason:'Isolated test',confirmed:true},400);
     for(const action of ['dash-on','dash-off','dash-reset']){
         const dashRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
         await call(powerPath,'POST',a.token,dashRequest,401);
