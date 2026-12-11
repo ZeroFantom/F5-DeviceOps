@@ -786,6 +786,20 @@ agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req
     if(!store.Auth(id,Bearer(ctx)))return Results.Unauthorized();
     store.RevokePin(id,req.Session);return Results.NoContent();
 });
+// Disabled by default; only the explicitly configured station may consume a pilot permit.
+agent.MapPost("/admin-pin/game-update-pilot",(HttpContext ctx,string id,AdminPinSession req)=>{
+    IResult result=Results.StatusCode(403);
+    if(!store.AgentWrite(id,Bearer(ctx),()=>{
+        if(!string.Equals(Environment.GetEnvironmentVariable("F5_GAME_UPDATE_PILOT_STATION"),id,StringComparison.Ordinal)||
+           !store.PinStatus(id,req.Session).SessionValid||GameWindow(id)==null||store.PcBusy(id)||store.GameReviewPending(id)||
+           releases.Target(id)?.State=="applying")return;
+        var saved=gamePlans.PilotPlan(id,DateTimeOffset.UtcNow);
+        if(saved==null)return;
+        var run=saved.Runs!.Single(r=>r.Closed==null);var plan=CalculateGamePlan(saved.Request);
+        if(plan!=null&&gamePlans.ClaimPilot(saved.Id,run.Id,id,plan,DateTimeOffset.UtcNow))result=Results.NoContent();
+    }))return Results.Unauthorized();
+    return result;
+});
 agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());
 agent.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId, JobResult req) => {
