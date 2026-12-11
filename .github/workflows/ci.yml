@@ -84,6 +84,19 @@ jobs:
       - name: Publish four applications
         shell: pwsh
         run: ./scripts/Build.ps1 -SelfContained
+      - name: Record resolved dependency and binary inventory
+        shell: pwsh
+        run: |
+          python tests/dependency_inventory.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency inventory self-test failed' }
+          python tests/dependency_inventory.py --output dependency-inventory.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency inventory failed' }
+      - name: Upload dependency review evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: F5-dependency-inventory
+          path: dependency-inventory.json
+          if-no-files-found: error
       - name: Verify persistent administrator key and sharing contention
         shell: pwsh
         run: |
