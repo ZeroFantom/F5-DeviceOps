@@ -25,6 +25,7 @@ static class LauncherClientUpdate {
         if(File.Exists(resultPath))throw new InvalidOperationException("Обнаружена прежняя запись результата. Повтор запрещён.");
         await InteractiveInstall.Run(job.Kind,job.Id,profile.PackageSha256.ToUpperInvariant(),progress,digest,before);
         var result=InstallerProtocol.Read<LauncherWorkflow.ExecutionResult>(resultPath);
+        if(LauncherWorkflow.ReadProfile(Operations.Root,product.Key).Digest!=digest)throw new InvalidOperationException("Профиль изменён во время обслуживания.");
         var after=Observe(profile);
         if(result.Before!=before||result.After!=after||!LauncherWorkflow.TerminalSuccess(result.State)||
             result.State=="Updated"&&!LauncherWorkflow.Increased(product.Key,before,after)||
