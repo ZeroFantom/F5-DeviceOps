@@ -50,6 +50,21 @@ try{
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
     const guestPath=pc=>'agent/'+pc.id+'/';
+    const physical={tag:'F5-M-001',kind:'mouse',model:'Test mouse',revision:0,stationId:a.id,nominalPerSwitch:20000000,nominalSource:'Manufacturer specification',confirmed:true};
+    await call('admin/peripheral-assets/assign','POST',a.token,physical,401);
+    await call('admin/peripheral-assets/assign','POST',key,{...physical,confirmed:false},400);
+    const registered=await call('admin/peripheral-assets/assign','POST',key,physical);
+    checkResponse('post','/api/v1/admin/peripheral-assets/assign',registered);
+    assert.equal(registered.revision,1);
+    await call('admin/peripheral-assets/assign','POST',key,physical,409);
+    const moved=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:1,stationId:b.id});
+    assert.equal(moved.history.length,2);
+    const returned=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:2});
+    assert.equal(returned.history.length,3);assert.equal(returned.history[2].fromStation,b.id);
+    assert.equal((await call('admin/peripheral-assets?stationId='+a.id))[0].tag,physical.tag);
+    assert.deepEqual(await call('admin/peripheral-assets?stationId='+b.id),[]);
+    assert.equal((await call('admin/peripheral-assets?tag='+physical.tag))[0].revision,3);
+
     const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};
     const issue=guestPath(a)+'gaming-profile/issue',redeem=guestPath(b)+'gaming-profile/redeem';
     await call(issue,'POST',a.serviceToken,{profile:gaming,confirmed:true},401);

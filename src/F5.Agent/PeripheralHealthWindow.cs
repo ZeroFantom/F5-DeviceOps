@@ -27,6 +27,7 @@ internal sealed class PeripheralTestCounters {
         if(counts.TryGetValue(control,out var c)){counts[control]=c with{Releases=c.Releases+1};released[control]=now;}
     }
     internal void ResetHeld(){down.Clear();released.Clear();}
+    internal bool IsHeld(string control)=>down.Contains(control);
     internal static void SelfTest(){
         var x=new PeripheralTestCounters();x.Press("A",0);x.Press("A",1);x.Release("A",20);x.Press("A",25);x.Release("A",26);
         if(x.Counts["A"]!=new Count(2,2,1))throw new Exception("Peripheral counters autorepeat");
@@ -42,6 +43,8 @@ internal sealed class PeripheralHealthWindow:Window {
     readonly TextBlock stats=Label(""),audio=Label(""),hint=Label("Нажмите «Начать», затем проверяйте клавиши и кнопки в тестовой области.");
     readonly Border surface;
     bool testing,reading,closed;
+    long holdStarted=-1;bool holdArmed;const string HoldControl="Мышь: левая";
+    readonly TextBlock hold=Label("Проверка удержания: не начата.");
     int up,down,left,right,moves;
     static TextBlock Label(string s)=>new(){Text=s,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#F4F1FF")};
     static Button Btn(string s,Action click){var b=new Button{Content=s,CornerRadius=new CornerRadius(10),Padding=new Thickness(10)};b.Click+=(_,_)=>click();return b;}
@@ -57,21 +60,22 @@ internal sealed class PeripheralHealthWindow:Window {
         surface.KeyUp+=(_,e)=>{if(!Active())return;counters.Release("Клавиша "+e.Key,clock.ElapsedMilliseconds);e.Handled=true;};
         string? ButtonName(PointerEventArgs e)=>e.GetCurrentPoint(surface).Properties.PointerUpdateKind.ToString() switch{
             "LeftButtonPressed" or "LeftButtonReleased"=>"Мышь: левая","RightButtonPressed" or "RightButtonReleased"=>"Мышь: правая","MiddleButtonPressed" or "MiddleButtonReleased"=>"Мышь: средняя","XButton1Pressed" or "XButton1Released"=>"Мышь: боковая 1","XButton2Pressed" or "XButton2Released"=>"Мышь: боковая 2",_=>null};
-        surface.PointerPressed+=(_,e)=>{if(!testing||!allowed()||!IsActive)return;surface.Focus();if(Active()&&ButtonName(e) is {} n)counters.Press(n,clock.ElapsedMilliseconds);};
-        surface.PointerReleased+=(_,e)=>{if(Active()&&ButtonName(e) is {} n)counters.Release(n,clock.ElapsedMilliseconds);};
+        surface.PointerPressed+=(_,e)=>{if(!testing||!allowed()||!IsActive)return;surface.Focus();if(Active()&&ButtonName(e) is {} n){counters.Press(n,clock.ElapsedMilliseconds);if(holdArmed&&n==HoldControl&&holdStarted<0){holdStarted=clock.ElapsedMilliseconds;hold.Text="Удерживайте левую кнопку 5 секунд, не двигая мышь за пределы области.";}}};
+        surface.PointerReleased+=(_,e)=>{if(Active()&&ButtonName(e) is {} n){counters.Release(n,clock.ElapsedMilliseconds);if(holdArmed&&n==HoldControl&&holdStarted>=0){var elapsed=clock.ElapsedMilliseconds-holdStarted;hold.Text=elapsed>=5000?"Удержание 5 секунд зарегистрировано.":"Раннее отпускание через "+elapsed+" мс. Если кнопку не отпускали, повторите тест: возможен срыв зажима.";holdArmed=false;holdStarted=-1;}}};
         surface.PointerMoved+=(_,_)=>{if(Active()&&moves<int.MaxValue)moves++;};
         surface.PointerWheelChanged+=(_,e)=>{if(!Active())return;if(e.Delta.Y>0)up++;if(e.Delta.Y<0)down++;if(e.Delta.X>0)right++;if(e.Delta.X<0)left++;e.Handled=true;};
-        surface.LostFocus+=(_,_)=>counters.ResetHeld();
-        var buttons=new WrapPanel();buttons.Children.Add(Btn("Начать",()=>{if(!allowed())return;testing=true;counters.ResetHeld();surface.Focus();hint.Text="Тест активен. Esc — остановить. Сверхбыстрые повторы ≤30 мс — только подозрение, не диагноз.";}));buttons.Children.Add(Btn("Остановить",Stop));root.Children.Add(buttons);root.Children.Add(surface);
+        surface.LostFocus+=(_,_)=>{counters.ResetHeld();CancelHold();};surface.PointerExited+=(_,_)=>{if(holdArmed)CancelHold();};
+        var buttons=new WrapPanel();buttons.Children.Add(Btn("Начать",()=>{if(!allowed())return;testing=true;counters.ResetHeld();surface.Focus();hint.Text="Тест активен. Esc — остановить. Сверхбыстрые повторы ≤30 мс — только подозрение, не диагноз.";}));buttons.Children.Add(Btn("Остановить",Stop));buttons.Children.Add(Btn("Тест удержания ЛКМ",()=>{if(!allowed())return;testing=true;counters.ResetHeld();surface.Focus();holdArmed=true;holdStarted=-1;hold.Text="Нажмите левую кнопку в тестовой области и удерживайте 5 секунд."; }));root.Children.Add(buttons);root.Children.Add(hold);root.Children.Add(surface);
         root.Children.Add(new ScrollViewer{Content=stats,MaxHeight=220});root.Children.Add(Label("Аудио · состояние Windows и текущий пик сигнала"));
         root.Children.Add(Btn("Проверить Mute и сигнал",()=>_ = ReadAudio()));root.Children.Add(audio);
         root.Children.Add(Label("Пик не является измерением дБ SPL в помещении. Нулевой сигнал может означать тишину, Mute или неактивный поток. Физические переключатели, которые драйвер не сообщает Windows, не определяются. Прослушайте левый/правый каналы вручную."));
         Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
-        timer.Tick+=(_,_)=>{if(!allowed()){Close();return;}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
+        timer.Tick+=(_,_)=>{if(!allowed()){Close();return;}if(holdArmed&&holdStarted>=0&&counters.IsHeld(HoldControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
         Deactivated+=(_,_)=>{Stop();Dispatcher.UIThread.Post(()=>{if(!IsActive&&!allowed())Close();});};
         Closed+=(_,_)=>{closed=true;timer.Stop();Stop();};timer.Start();
     }
-    void Stop(){testing=false;counters.ResetHeld();hint.Text="Тест остановлен. Нажмите «Начать» для продолжения.";}
+    void CancelHold(){if(holdArmed){hold.Text="Тест удержания прерван; повторите в тестовой области.";holdArmed=false;holdStarted=-1;}}
+    void Stop(){testing=false;CancelHold();counters.ResetHeld();hint.Text="Тест остановлен. Нажмите «Начать» для продолжения.";}
     async Task ReadAudio(){
         if(reading||closed||!allowed())return;reading=true;
         try{

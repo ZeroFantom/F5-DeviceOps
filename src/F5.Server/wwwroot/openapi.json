@@ -12188,6 +12188,114 @@
           }
         }
       }
+    },
+    "/api/v1/admin/peripheral-assets": {
+      "get": {
+        "summary": "Физические паспорта по станции или точному инвентарному ID",
+        "description": "Назначение подтверждается администратором и не доказывает физическое подключение.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "stationId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Паспорта периферии",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PeripheralAsset"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/peripheral-assets/assign": {
+      "post": {
+        "summary": "Подтвердить назначение или снятие назначения физического устройства",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Явный инвентарный ID, optimistic revision, история перемещений. Никаких счётчиков ввода.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeripheralAssetAssignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Паспорта периферии",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralAsset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "429": {
+            "description": "Лимит реестра"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16997,6 +17105,147 @@
         "required": [
           "code",
           "expires"
+        ]
+      },
+      "PeripheralAsset": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "maxLength": 48
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mouse",
+              "keyboard",
+              "headset"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nominalPerSwitch": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 1000000000
+          },
+          "nominalSource": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "fromStation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "toStation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "tag",
+          "kind",
+          "model",
+          "revision",
+          "updatedAt",
+          "history"
+        ]
+      },
+      "PeripheralAssetAssignment": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "maxLength": 48
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mouse",
+              "keyboard",
+              "headset"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nominalPerSwitch": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 1000000000
+          },
+          "nominalSource": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "tag",
+          "kind",
+          "model",
+          "revision",
+          "confirmed"
         ]
       }
     }
