@@ -23,7 +23,6 @@ function Assert-PE64([string]$path) {
     } finally { $stream.Dispose() }
 }
 # Validate the complete publish inventory before opening binaries or copying files.
-# Only the four component roots and the generated operator guide may be at the top level.
 function Assert-PublishInventory([string]$publishRoot) {
     $rootItem = Get-Item -LiteralPath $publishRoot -Force
     if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -43,7 +42,34 @@ function Assert-PublishInventory([string]$publishRoot) {
         if (-not (Test-Path -LiteralPath $component -PathType Container)) { throw "Missing component: $name" }
         $unsafe = @(Get-ChildItem -LiteralPath $component -Recurse -Force | Where-Object {
             ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            $_.Name -match '^(admin\.key|agents\.json|settings\.json|release-private.*|(?:.*[.-])?enrollment\.json|.*\.sqlite3(?:-wal|-shm|-journal)?|.*\.pfx|.*\.key|\.env(?:\..*)?)
+            $_.Name -match '\A(admin\.key|agents\.json|settings\.json|release-private.*|(?:.*[.-])?enrollment\.json|.*\.sqlite3(?:-wal|-shm|-journal)?|.*\.pfx|.*\.key|\.env(?:\..*)?)\z'
+        })
+        if ($unsafe.Count) { throw "Unexpected runtime data or link in $name output" }
+    }
+}
+function Test-PublishInventory {
+    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('f5-package-inventory-'+[Guid]::NewGuid().ToString('N'))
+    try {
+        foreach ($name in @('server','agent','service','updater')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $fixture $name) -Force
+        }
+        [IO.File]::WriteAllText((Join-Path $fixture 'START-WINDOWS.txt'),'fixture')
+        Assert-PublishInventory $fixture
+        foreach ($bad in @('unexpected.txt','agent/F5-enrollment.json','service/deviceops.sqlite3-journal','updater/.env.local','server/settings.json')) {
+            $file = Join-Path $fixture $bad
+            [IO.File]::WriteAllText($file,'fixture')
+            $rejected = $false
+            try { Assert-PublishInventory $fixture } catch { $rejected = $true }
+            if (-not $rejected) { throw "Unsafe publish fixture accepted: $bad" }
+            Remove-Item -LiteralPath $file -Force
+        }
+        Assert-PublishInventory $fixture
+    } finally { Remove-Item -LiteralPath $fixture -Recurse -Force }
+    Write-Host 'PASS: publish inventory rejects unexpected root files and runtime data'
+}
+Test-PublishInventory
+Assert-PublishInventory $out
+foreach ($part in $parts) {
     $dir = Join-Path $out $part.ToLowerInvariant()
     $name = "F5.$part"
     foreach ($file in @("$name.exe","$name.dll","$name.deps.json","$name.runtimeconfig.json",'F5.Shared.dll','coreclr.dll','hostfxr.dll','hostpolicy.dll')) {
