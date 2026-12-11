@@ -237,7 +237,7 @@ workerDiagnostics.Register(app.Lifetime, "telegram-health", ct => telegram.Deliv
 workerDiagnostics.Register(app.Lifetime, "telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
 workerDiagnostics.Register(app.Lifetime, "telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
 workerDiagnostics.Register(app.Lifetime, "telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,powerControl,ct));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
