@@ -100,6 +100,10 @@ internal sealed partial class GuestExperience {
     internal static bool NoticeAllowed(string kind,bool desktop)=>kind=="center"||kind=="toast"&&desktop;
     void DesktopTick(){
         if(!enabled||stopping)return;
+        if(DateTimeOffset.UtcNow-policyAt>=TimeSpan.FromSeconds(30)){
+            if(guestAccount!=null||accountWindow!=null||widget?.IsVisible==true)RevokeGuestAccess();
+            return;
+        }
         SyncActivityNotice();
         CheckGuestAccount();
         CheckLanInvitations();
