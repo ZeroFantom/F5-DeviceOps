@@ -52,7 +52,7 @@ internal static class GameManifestReader {
     internal static (string? Id,string? Build) EpicIdentity(JsonElement root){
         var ns=UniqueString(root,"CatalogNamespace");var item=UniqueString(root,"CatalogItemId");var app=UniqueString(root,"AppName");
         if(!GameManifestIdentity.Token(ns,84)||!GameManifestIdentity.Token(item,84)||!GameManifestIdentity.Token(app,84))return (null,null);
-        var id=ns+":"+item+":"+app;var build=UniqueString(root,"AppVersion");
+        var id=ns+":"+item+":"+app;var build=UniqueString(root,"AppVersionString");
         return (id,GameManifestIdentity.Build("Epic Games",build)?build:null);
     }
     internal static void SelfTest(){
@@ -61,8 +61,8 @@ internal static class GameManifestReader {
            SteamFields("\"AppState\" { \"appid\" \"578080\" \"appid\" \"1\" }")!=null||
            SteamFields("\"AppState\" { \"appid\" \"578080\" ")!=null)
             throw new InvalidOperationException("Steam manifest identity fixture");
-        using var epic=JsonDocument.Parse("""{"CatalogNamespace":"ns","CatalogItemId":"id","AppName":"Fortnite","AppVersion":"++Fortnite+Release-1.0"}""");
-        using var duplicate=JsonDocument.Parse("""{"CatalogNamespace":"ns","CatalogItemId":"id","AppName":"Fortnite","AppName":"Other","AppVersion":"1"}""");
+        using var epic=JsonDocument.Parse("""{"CatalogNamespace":"ns","CatalogItemId":"id","AppName":"Fortnite","AppVersionString":"++Fortnite+Release-1.0"}""");
+        using var duplicate=JsonDocument.Parse("""{"CatalogNamespace":"ns","CatalogItemId":"id","AppName":"Fortnite","AppName":"Other","AppVersionString":"1"}""");
         if(EpicIdentity(epic.RootElement)!=("ns:id:Fortnite","++Fortnite+Release-1.0")||EpicIdentity(duplicate.RootElement)!=(null,null)||
            GameManifestIdentity.Valid(new("Folder","Local",ProductId:"123"))||GameManifestIdentity.Valid(new("Steam","Steam",BuildVersion:"123")))
             throw new InvalidOperationException("Epic manifest identity fixture");
