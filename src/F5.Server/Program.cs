@@ -16,7 +16,7 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,peripheral:true);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
-if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();LauncherWorkflow.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
@@ -114,15 +114,15 @@ var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
 var software = new SoftwareStore(database);
 var launcherMaintenance=new LauncherMaintenance(database,software);
-store.SteamClientPilotReady=id=>{
+store.LauncherClientPilotReady=(id,kind)=>{
     try{
-        if(!string.Equals(Environment.GetEnvironmentVariable("F5_STEAM_CLIENT_PILOT_STATION"),id,StringComparison.Ordinal)||
+        if(!string.Equals(Environment.GetEnvironmentVariable("F5_LAUNCHER_CLIENT_PILOT_STATION"),id,StringComparison.Ordinal)||
            GameWindow(id)==null||store.GameReviewPending(id)||releases.Target(id)?.State=="applying")return false;
+        var product=LauncherWorkflow.FromKind(kind);if(product==null)return false;
         var sample=software.ReadSample(id);var now=DateTimeOffset.UtcNow;
         if(sample==null||sample.At>now.AddSeconds(5)||now-sample.At>TimeSpan.FromMinutes(3))return false;
-        var steam=sample.Launchers?.SingleOrDefault(x=>x.Key=="steam");
-        return steam!=null&&LauncherLocation.Candidate(steam)&&steam.Evidence=="Steam client manifest"&&
-            steam.Version is {Length:10}&&steam.Version.All(char.IsAsciiDigit);
+        var client=(sample.Launchers??[]).Concat(sample.AdditionalLaunchers??[]).SingleOrDefault(x=>x.Key==product.Key);
+        return client!=null&&LauncherLocation.Candidate(client)&&(product.Key!="steam"||client.Evidence=="Steam client manifest");
     }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return false;}
 };
 var vendorCatalog = new VendorCatalog(initializationGate);
@@ -608,7 +608,11 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(MaintenanceJobs.NetworkFix(req.Kind)&&!req.ConfirmNetwork)return Results.BadRequest(new {error="Требуется явное подтверждение сетевого фикса."});
     if(MaintenanceJobs.NetworkFix(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(MaintenanceJobs.PackageStage(req.Kind)&&!req.ConfirmInstallation)return Results.BadRequest(new {error="Требуется подтверждение подготовки пакета Zapret."});
-    if(req.Kind=="update-steam"&&(!req.ConfirmInstallation||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Пилот обновления клиента Steam: выберите один свободный ПК и явно подтвердите обслуживание."});
+    if(req.Kind=="update-steam")req=req with{Kind="update-launcher-steam"};
+    if(LauncherWorkflow.FromKind(req.Kind)!=null){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!req.ConfirmInstallation||req.AgentIds.Length!=1)return Results.BadRequest(new{error="Пилот Launcher Manager: выберите один свободный ПК и явно подтвердите обслуживание клиента."});
+    }
     if(req.UrgentRestart&&(!MaintenanceJobs.Restart(req.Kind)||req.AgentIds.Length!=1||string.IsNullOrWhiteSpace(req.RestartReason)||req.RestartReason.Length>200||req.RestartReason.Any(char.IsControl)))return Results.BadRequest(new {error="Срочная перезагрузка: выберите один ПК и укажите причину (1–200 символов)."});
     if(MaintenanceJobs.Restart(req.Kind)&&!req.ConfirmRestart)return Results.BadRequest(new {error="Требуется явное подтверждение перезагрузки."});
     if(MaintenanceJobs.Restart(req.Kind) && req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
