@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.0%20RC7%20candidate-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.0%20RC8%20candidate-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -28,7 +28,7 @@
 Проект имеет собственную идентичность F5: графитовая палитра, фиолетовые акценты, фирменный коралловый цвет, плавные переходы и понятная обратная связь. Это независимый проект, не часть MysticEgo.
 
 > [!IMPORTANT]
-> **Последний опубликованный кандидат — [1.1.0 RC6](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.0-rc.6). RC7 готовится в [PR №15](https://github.com/ZeroFantom/F5-DeviceOps/pull/15), ещё не опубликован.** Репозиторий содержит исходный код. Успешная сборка установщика, реальная приёмка на Windows и проверка физического оборудования необходимы до эксплуатации на рабочем парке.
+> **Последний опубликованный кандидат — [1.1.0 RC7](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.0-rc.7) от 11 декабря 2026 года. RC8 готовится в [PR №25](https://github.com/ZeroFantom/F5-DeviceOps/pull/25), не опубликован.** Репозиторий содержит исходный код. Успешная сборка установщика, реальная приёмка на Windows и проверка физического оборудования необходимы до эксплуатации на рабочем парке.
 
 ## Возможности
 
@@ -102,7 +102,7 @@ flowchart TD
 
 ### 1. Скачать установщики
 
-Откройте [релизы F5 DeviceOps](https://github.com/ZeroFantom/F5-DeviceOps/releases) и скачайте файлы **одного и того же релиза**. Для RC7 планируется тот же комплект из трёх EXE. До публикации используйте файлы опубликованного релиза для соответствующей версии:
+Откройте [релизы F5 DeviceOps](https://github.com/ZeroFantom/F5-DeviceOps/releases) и скачайте файлы **одного и того же релиза**. Для RC8 сохраняется комплект из трёх EXE. До публикации используйте файлы одного уже опубликованного релиза:
 
 | Файл | Назначение |
 | :--- | :--- |
@@ -204,9 +204,10 @@ CI включает архитектурные проверки, публика�
 - [x] Интеграционный кандидат RC7, исходные ветки согласованы.
 - [ ] Полный CI точного HEAD и раздельное подтверждение сценариев восстановления.
 - [ ] Физический пилот на свободных ПК: инициализация, SSH/WoL, совместимость клубного ПО, периферия, FlaUI/AI, NAS, Telegram, обновления и производительность.
-- [ ] Отдельное решение владельца о выпуске RC7, затем пилотное развёртывание и стабильный 1.1.0.
+- [x] RC7 опубликован 11 декабря 2026 года.
+- [ ] Интеграционный CI RC8, физический пилот и отдельное решение о выпуске; стабильный 1.1.0 после приёмки.
 
-Актуальные критерии: [шлюз релиза](docs/RELEASE-GATE-RC7.md), [план приёмки](docs/PILOT-RC7.md), [интеграционный журнал](docs/RC7-INTEGRATION-STATUS.md).
+Актуальная проверка RC8: [реестр интеграции](docs/RELEASE-GATE-RC8.md), [Admin AI](docs/ADMIN-AI.md). Базовые критерии: [шлюз релиза](docs/RELEASE-GATE-RC7.md), [план приёмки](docs/PILOT-RC7.md), [интеграционный журнал](docs/RC7-INTEGRATION-STATUS.md).
 
 ## Документация
 
@@ -230,7 +231,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows x64 · 1.1.0 RC7 candidate · [MIT](LICENSE)
+F5 DeviceOps · Windows x64 · 1.1.0 RC8 candidate · [MIT](LICENSE)
 
 </div>
 

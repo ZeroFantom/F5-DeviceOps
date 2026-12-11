@@ -162,7 +162,7 @@ try {
         ) | Set-Content -LiteralPath $childScript -Encoding UTF8
         Start-Service seclogon -ErrorAction Stop
         $credential=[pscredential]::new("$env:COMPUTERNAME\$name",$pw)
-        $child=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $fixture -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $childScript + '"') -PassThru
+        $child=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory "$env:SystemRoot\System32" -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $childScript + '"') -PassThru
         $agentOnline=$false
         for($i=0;$i -lt 25;$i++){
             $pc=@(Admin 'agents' | Where-Object id -eq $a.id)[0]
@@ -179,10 +179,19 @@ try {
         Require (@($pc.jobs | Where-Object { $_.id -eq $job.jobId -and $_.state -eq 'completed' }).Count -eq 1) 'Agent job result not persisted'
         Write-Host 'PASS: non-admin service registration read/write denied, interactive IPC, agent online transition, command delivery and acknowledgement'
     } finally {
-        if($child -and -not $child.HasExited){Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue}
-        if($child){$child.Dispose()}
-        if($user){Remove-LocalUser -Name $name -ErrorAction SilentlyContinue}
-        if(Test-Path $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
+        if($child){
+            try {
+                if(-not $child.HasExited){Stop-Process -Id $child.Id -Force -ErrorAction Stop}
+                Require ($child.WaitForExit(10000)) 'Disposable IPC process did not exit during cleanup'
+            } finally {$child.Dispose()}
+        }
+        try {
+            # Allow the OS to release handles; never ignore an undeleted credential fixture.
+            for($attempt=0;$attempt -lt 10 -and (Test-Path -LiteralPath $fixture);$attempt++){
+                try {Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop}
+                catch {if($attempt -eq 9){throw};Start-Sleep -Milliseconds 500}
+            }
+        } finally {if($user){Remove-LocalUser -Name $name -ErrorAction Stop}}
     }
     # Restart the server with the same isolated database and credentials, without restarting the client service.
     $before=[DateTimeOffset]::Parse((@(Admin 'agents' | Where-Object id -eq $a.id)[0]).serviceLastSeen.ToString())

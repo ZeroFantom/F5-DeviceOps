@@ -34,7 +34,40 @@ await req(missingInvite+'/confirm','POST',409,owner,{userId:123459,confirm:true}
 await req(missingInvite,'DELETE',404,owner);
 await req('/auth/session','POST',401,{}, {...creds,password:'bad-password-123'});
 const auth=await login(creds,id);
+const aiSettings='/admin/diagnostics/ai-settings';
+const initialAi=await (await req(aiSettings,'GET',200,owner)).json();
+assert.equal(initialAi.enabled,false);assert.equal(initialAi.canChange,true);assert.equal(initialAi.provider,'local');
+await req('/admin/diagnostics/ai-readiness','GET',401);
+await req('/admin/diagnostics/ai-readiness','GET',403,owner);
+const ordinaryAi=await (await req(aiSettings,'GET',200,auth)).json();assert.equal(ordinaryAi.canChange,false);
+await req(aiSettings,'POST',401,{}, {revision:initialAi.revision,enabled:true,confirm:true});
+await req(aiSettings,'POST',403,auth,{revision:initialAi.revision,enabled:true,confirm:true});
+await req(aiSettings,'POST',403,emergency,{revision:initialAi.revision,enabled:true,confirm:true});
+await req(aiSettings,'POST',400,owner,{revision:initialAi.revision,enabled:true,confirm:false});
+const activeAi=await (await req(aiSettings,'POST',200,owner,{revision:initialAi.revision,enabled:true,confirm:true})).json();
+assert.equal(activeAi.enabled,true);assert.equal(activeAi.revision,initialAi.revision+1);
+await req(aiSettings,'POST',409,owner,{revision:initialAi.revision,enabled:false,confirm:true});
+assert.equal((await (await req(aiSettings,'GET',200,auth)).json()).enabled,true);
+const inactiveAi=await (await req(aiSettings,'POST',200,owner,{revision:activeAi.revision,enabled:false,confirm:true})).json();
+assert.equal(inactiveAi.enabled,false);
+await req('/admin/diagnostics/ai-readiness','GET',403,auth);
+await req('/admin/diagnostics/ai-ask','POST',403,auth,{question:'Проверить парк',confirmLocal:true});
+
 await req('/admin/agents','GET',200,auth);
+const guestStations=await (await req('/admin/agents','GET',200,auth)).json();
+if(guestStations.length){
+ const stationId=guestStations[0].id,guestPath='/admin/guest-support/'+stationId,config='/admin/guest-support/config';
+ const original=await (await req(guestPath,'GET',200,auth)).json();
+ try{
+  await req(config,'POST',401,{}, {agentIds:[stationId],enabled:true,confirmed:true});
+  await req(config,'POST',400,auth,{agentIds:[stationId],enabled:true,confirmed:false});
+  await req(config,'POST',204,auth,{agentIds:[stationId],enabled:true,confirmed:true});
+  assert.equal((await (await req(guestPath,'GET',200,auth)).json()).enabled,true);
+  await req(config,'POST',204,auth,{agentIds:[stationId],enabled:false,confirmed:true});
+  assert.equal((await (await req(guestPath,'GET',200,auth)).json()).enabled,false);
+ }finally{await req(config,'POST',204,auth,{agentIds:[stationId],enabled:original.enabled,confirmed:true});}
+}
+
 await req('/admin/guest-tickets','GET',200,auth);
 await req('/admin/guest-scenarios','GET',401);
 const catalog=await (await req('/admin/guest-scenarios','GET',200,auth)).json();

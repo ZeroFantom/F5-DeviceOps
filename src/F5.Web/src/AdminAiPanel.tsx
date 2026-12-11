@@ -1,0 +1,54 @@
+import {useEffect,useRef,useState} from 'react';
+import type {FormEvent} from 'react';
+import {ApiError,messageOf,writeAdmin} from './api';
+import {StationSelect,useResource,date} from './TelemetryUi';
+import type {PageProps,Station} from './TelemetryUi';
+
+interface Settings {enabled:boolean;configured:boolean;revision:number;provider:'local'}
+interface Answer {answer:string;evidence:{source:string;data:unknown}[];modelGenerated:true;verified:false;readOnly:true}
+interface Turn {id:number;question:string;scope:string;response:Answer;at:string}
+const gameOptions=[['cs2','Counter-Strike 2'],['dota2','Dota 2'],['r5apex','Apex Legends'],['valorant-win64-shipping','VALORANT'],['tslgame','PUBG'],['fortniteclient-win64-shipping','Fortnite'],['robloxplayerbeta','Roblox'],['cod','Call of Duty'],['phasmophobia','Phasmophobia'],['gta5','GTA V'],['overwatch','Overwatch 2']];
+const names:Record<string,string>={f5_admin_fleet_health:'Состояние парка',f5_admin_workers:'Фоновые задачи',f5_admin_diagnostics:'Диагностические события',station:'Выбранная станция',performance:'Игровая производительность'};
+export function AdminAiPanel(props:PageProps){
+ const settings=useResource<Settings>('/diagnostics/ai-settings',props,5000),s=settings.data;
+ if(settings.error||!s)return <section className="panel"><h2>Admin AI</h2><p role="status">{settings.error||'Проверка разрешения…'}</p><button className="secondary" onClick={settings.refresh}>Обновить</button></section>;
+ if(!s.enabled||!s.configured)return <section className="panel"><h2>{s.enabled?'Модель не настроена':'Admin AI выключен'}</h2><p>{s.enabled?'Укажите локальную модель на сервере.':'Старший администратор должен разрешить режим.'}</p><a href="#aisettings">Настройки AI</a></section>;
+ return <AdminAiChat key={s.revision+':'+props.session.token} {...props}/>;
+}
+function AdminAiChat(props:PageProps){
+ const {session,onExpire}=props;
+ const fleet=useResource<Station[]>('/agents',props,10000),stations=fleet.data||[];
+ const [station,setStation]=useState(''),[game,setGame]=useState(''),[question,setQuestion]=useState(''),[consent,setConsent]=useState(false),[turns,setTurns]=useState<Turn[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const pending=useRef<AbortController|null>(null),sequence=useRef(0);
+ useEffect(()=>()=>{pending.current?.abort();pending.current=null;},[]);
+ const target=stations.find(s=>s.id===station),validScope=!station||!!target&&!fleet.error;
+ const canSend=!busy&&validScope&&consent&&question.trim().length>=3&&question.trim().length<=600&&!/[\x00-\x1f\x7f-\x9f]/.test(question.trim());
+ function cancel(){pending.current?.abort();pending.current=null;setBusy(false);setNotice('Запрос отменён.');}
+ async function send(e:FormEvent<HTMLFormElement>){
+  e.preventDefault();if(!canSend||pending.current)return;
+  const controller=new AbortController();pending.current=controller;setBusy(true);setError('');setNotice('');
+  const text=question.trim(),scope=target?target.name+(game?' · '+(gameOptions.find(x=>x[0]===game)?.[1]||game):''):'Весь клуб';
+  const id=++sequence.current;
+  setConsent(false);
+  try{
+   const response=await writeAdmin<Answer>('/diagnostics/ai-ask',session,{question:text,confirmLocal:true,...(station?{stationId:station}:{}),...(station&&game?{gameKey:game}:{})},controller.signal);
+   if(controller.signal.aborted||pending.current!==controller)return;
+   if(response.modelGenerated!==true||response.verified!==false||response.readOnly!==true||typeof response.answer!=='string'||!Array.isArray(response.evidence))throw new Error('Неподдерживаемый ответ Admin AI.');
+   setTurns(old=>[...old,{id,question:text,scope,response,at:new Date().toISOString()}].slice(-10));setQuestion('');
+  }catch(e){if(!controller.signal.aborted&&pending.current===controller){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}}
+  finally{if(pending.current===controller){pending.current=null;setBusy(false);}}
+ }
+ return <div className="settings-stack admin-ai-chat">
+ <section className="panel"><div className="section-heading"><div><h2>Локальный помощник</h2><p>Только чтение · ответы не проверены · без запуска команд</p></div><a href="#aisettings">Настройки AI</a></div>
+ <div className="toolbar"><StationSelect stations={stations} value={station} onChange={v=>{setStation(v);setGame('');setConsent(false);}} all disabled={busy}/>
+ <label>Игра<select aria-label="Игра" value={game} disabled={busy||!station||!validScope} onChange={e=>{setGame(e.target.value);setConsent(false);}}><option value="">Без выбора игры</option>{gameOptions.map(([key,title])=><option key={key} value={key}>{title}</option>)}</select></label></div>
+ {fleet.error&&<p role="alert">Список станций недоступен: {fleet.error}</p>}{!validScope&&<p role="alert">Выберите зарегистрированную станцию заново.</p>}
+ <p>Каждый вопрос анализируется отдельно. Вопрос и выбранные измерения передаются локальной модели на сервере. Не вводите пароли или персональные данные.</p></section>
+ <section className="panel ai-conversation" aria-label="История Admin AI"><div className="section-heading"><h2>Диалог</h2><button className="secondary" type="button" disabled={busy||!turns.length} onClick={()=>setTurns([])}>Очистить историю</button></div>
+ {!turns.length&&<p>Спросите о доступности парка, сбоях выбранного ПК или производительности игры.</p>}
+ {turns.map(t=><article key={t.id} className="settings-card ai-turn"><small>{t.scope} · {date(t.at)}</small><h3>Вы</h3><p className="ai-text">{t.question}</p><h3>Admin AI · непроверенный вывод</h3><p className="ai-text">{t.response.answer}</p><h4>Фактические источники</h4>{t.response.evidence.map((ev,i)=><details key={i}><summary>{names[ev.source]||ev.source}</summary><pre className="ai-evidence">{JSON.stringify(ev.data,null,2)}</pre></details>)}</article>)}
+ {busy&&<p role="status">Локальная модель анализирует данные…</p>}{notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="feedback error">{error}</p>}</section>
+ <form className="panel settings-form" onSubmit={send}><label>Вопрос<textarea aria-label="Вопрос" rows={3} value={question} maxLength={600} disabled={busy} onChange={e=>{setQuestion(e.target.value);setConsent(false);}} placeholder="Например, почему снизился FPS на выбранном ПК?"/></label><small>{question.length}/600 · одна строка в запросе</small>
+ <label><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/> Разрешаю передать этот запрос локальной модели на сервере.</label>
+ <div className="toolbar"><button type="submit" disabled={!canSend}>Отправить</button>{busy&&<button type="button" className="secondary" onClick={cancel}>Отменить запрос</button>}</div></form></div>;
+}

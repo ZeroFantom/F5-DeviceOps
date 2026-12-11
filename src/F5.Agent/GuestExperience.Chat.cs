@@ -19,6 +19,12 @@ internal sealed partial class GuestExperience {
         if(GuestTimer.Parse(q) is {} timerCommand){question.Text="";history.Text+="\n\nВы: "+q;try{history.Text+="\n\nF5 · "+guestTimer.Handle(timerCommand);}catch{history.Text+="\n\nF5 · Не удалось открыть виджет таймера.";}if(history.Text.Length>8000)history.Text=history.Text[^8000..];return;}
         if(manualPaused||working||preparing||unloading||pendingAction!=null)return;
         question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}
+        if(q.TrimEnd('?','!','.').Equals("Возможности AI",StringComparison.OrdinalIgnoreCase)){
+            var policy=CurrentAvailability();
+            var options=GuestMcp.AvailableDescriptions(policy).Concat(GuestPlanner.AvailableDescriptions(policy)).ToArray();
+            history.Text+="\n\nF5 · AI: "+(options.Length==0?"Сейчас действия недоступны.":"Доступны для предложения (потребуется подтверждение):\n"+string.Join("\n",options.Select(x=>"• "+x)));
+            return;
+        }
         if(q.TrimEnd('?','!','.').Equals("Графы помощи",StringComparison.OrdinalIgnoreCase)){await ListSignedGraphs();return;}
         if(q.TrimEnd('?','!','.').Equals("Сценарии помощи",StringComparison.OrdinalIgnoreCase)){await ListSignedScenarios();return;}
         if(q.StartsWith("Граф:",StringComparison.OrdinalIgnoreCase)){var id=GuestScenarioClient.ParseGraphId(q);if(id==null){history.Text+="\n\nУкажите ID из списка «Графы помощи».";return;}await PrepareSignedGraph(id);return;}
@@ -33,7 +39,7 @@ internal sealed partial class GuestExperience {
         if(TicketCategory(q) is {} category){Offer(new("ticket_create",category,"Передать администратору номер ПК и категорию «"+GuestTicketCategories.Label(category)+"» (без переписки)"));return;}
         if(q.Trim().TrimEnd('?','.','!').Equals("Статус обращения",StringComparison.OrdinalIgnoreCase)){Offer(new("ticket_status",null,"Проверить статус обращения этого ПК"));return;}
         var intent=GuestMcp.Interpret(q);if(intent.Message!=null){history.Text+="\n\nF5 · AI: "+intent.Message;return;}if((intent.Action?.Name==GuestFaceitRepair.ActionName?intent.Action:GuestWindowExplorer.Offer(q)??intent.Action) is {} action){if(!CanExecute(action)){history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}Offer(action);return;}working=true;activityStage="Анализируем запрос";active=new();UpdateButtons();try{
-        if(CanPlan()&&GuestPlanner.Topic(q) is {} topic&&(topic!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(topic)||peripheralChanges)){
+        if(GuestPlanner.Topic(q) is {} topic&&CurrentAvailability().CanOffer(topic)){
             GuestAction? planned=null;try{planned=await model.Plan(q,topic,profile,Set,active.Token);}catch(OperationCanceledException) when(active.IsCancellationRequested){throw;}catch{/* No model proposal: never invent an action. */}
             active.Token.ThrowIfCancellationRequested();
             if(planned!=null&&CanExecute(planned)){Offer(planned);return;}

@@ -8,8 +8,102 @@ internal static class DiagnosticEndpoints
     /// <summary>Регистрирует журналы, фоновые задачи и рекомендации без изменения политик станции.</summary>
     internal static void Map(RouteGroupBuilder admin,StationDiagnostics stationDiagnostics,DiagnosticStore diagnosticStore,
         WorkerDiagnostics workerDiagnostics,Store store,HardwareStore hardware,SoftwareStore software,
-        VendorCatalog vendorCatalog,NetworkTrafficStore traffic)
+        VendorCatalog vendorCatalog,NetworkTrafficStore traffic,ClubAnalytics analytics,Func<HttpContext,bool> authorizeAi,Func<HttpContext,bool> ownerAi,AdminAiPolicy aiPolicy)
     {
+        object AiSettings(HttpContext ctx,AdminAiPolicy.State state)=>new{state.Revision,state.Enabled,configured=AdminAiModel.Configured,canChange=ownerAi(ctx),provider="local"};
+        admin.MapGet("/diagnostics/ai-settings",(HttpContext ctx)=>Results.Ok(AiSettings(ctx,aiPolicy.Read())));
+        admin.MapPost("/diagnostics/ai-settings",(HttpContext ctx,AdminAiPolicy.Change req)=>{
+            if(!authorizeAi(ctx))return Results.Unauthorized();
+            if(!ownerAi(ctx))return Results.StatusCode(403);
+            if(!AdminAiPolicy.Valid(req))return Results.BadRequest();
+            var state=aiPolicy.Set(req);
+            return state==null?Results.Conflict():Results.Ok(AiSettings(ctx,state));
+        });
+        admin.MapGet("/diagnostics/ai-readiness",async Task<IResult>(HttpContext ctx)=>{
+            ctx.Response.Headers.CacheControl="no-store";
+            if(!authorizeAi(ctx))return Results.Unauthorized();
+            if(ctx.Request.Query.Count!=0)return Results.BadRequest();
+            using var lease=aiPolicy.Begin(ctx.RequestAborted);
+            if(lease==null)return Results.StatusCode(403);
+            try{
+                var result=await AdminAiModel.Probe(lease.Token);
+                if(lease.IsCancellationRequested)return Results.StatusCode(403);
+                return authorizeAi(ctx)?Results.Ok(result):Results.Unauthorized();
+            }catch(OperationCanceledException) when(!ctx.RequestAborted.IsCancellationRequested&&lease.IsCancellationRequested){return Results.StatusCode(403);}
+        });
+        admin.MapPost("/diagnostics/ai-ask", async Task<IResult>(HttpContext ctx,AdminAiModel.Request req) => {
+            if(!authorizeAi(ctx))return Results.Unauthorized();
+            if(ctx.Request.Query.Count!=0||!AdminAiModel.Valid(req))return Results.BadRequest();
+            var sources=new List<AdminAiModel.Source>();
+            if(req.StationId==null){
+                if(req.GameKey!=null)return Results.BadRequest();
+                foreach(var tool in AdminAiTools.Descriptors){
+                    var name=tool.Name;
+                    sources.Add(new(name,tool.Description,()=>AdminAiTools.Invoke(name,System.Text.Json.JsonSerializer.SerializeToElement(new{}),
+                        ()=>AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow),
+                        workerDiagnostics.Snapshot,()=>diagnosticStore.Read(null,null,200))!));
+                }
+            }else{
+                var id=req.StationId;
+                if(!Guid.TryParseExact(id,"N",out var guid)||id!=guid.ToString("N"))return Results.BadRequest();
+                if(!store.Exists(id))return Results.NotFound();
+                AgentView Pc()=>store.Views().FirstOrDefault(a=>a.Id==id)??throw new InvalidOperationException("Station no longer registered");
+                sources.Add(new("station","Состояние и события выбранной станции",()=>{
+                    var pc=Pc();var now=DateTimeOffset.UtcNow;
+                    return AdminAiStation.Build(pc,hardware.ReadRecommendationInput(pc,now),
+                        hardware.ReadFleetRestarts([pc],7,200,0,null,null,now),software.ReadAssessments(id,vendorCatalog.View(),now).Sample,now);
+                }));
+                if(req.GameKey!=null){
+                    if(!UsageCatalog.ValidName(req.GameKey)||UsageCatalog.Game(req.GameKey) is not {} game)return Results.BadRequest();
+                    sources.Add(new("performance","Игровая производительность выбранной станции",()=>{
+                        var pc=Pc();var now=DateTimeOffset.UtcNow;
+                        return AdminAiPerformance.Build(pc,game,analytics.ComparePerformance([pc],game,24,now),
+                            analytics.ReadHourly([pc],game,true,24,now),hardware.ReadRecommendationInput(pc,now).Latest,traffic.Read(pc,false),now);
+                    }));
+                }
+            }
+            using var lease=aiPolicy.Begin(ctx.RequestAborted);
+            if(lease==null)return Results.Json(new{error="Admin AI отключён старшим администратором."},statusCode:403);
+            try{
+                var result=await AdminAiModel.Ask(req,sources.ToArray(),()=>authorizeAi(ctx)&&!lease.IsCancellationRequested,lease.Token);
+                // Policy revocation is not a personal-session authentication failure.
+                return lease.IsCancellationRequested&&!ctx.RequestAborted.IsCancellationRequested?Results.StatusCode(403):result;
+            }
+            catch(OperationCanceledException) when(!ctx.RequestAborted.IsCancellationRequested&&lease.IsCancellationRequested){return Results.StatusCode(403);}
+        });
+        admin.MapGet("/diagnostics/ai-tools", (HttpContext ctx) => {
+            if(ctx.Request.Query.Count!=0)return Results.BadRequest();
+            return Results.Ok(AdminAiTools.List());
+        });
+        admin.MapGet("/diagnostics/ai-tools/{name}", (HttpContext ctx,string name) => {
+            if(ctx.Request.Query.Count!=0)return Results.BadRequest();
+            if(!AdminAiTools.Known(name))return Results.NotFound();
+            var value=AdminAiTools.Invoke(name,System.Text.Json.JsonSerializer.SerializeToElement(new{}),
+                ()=>AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow),
+                workerDiagnostics.Snapshot,()=>diagnosticStore.Read(null,null,200));
+            return value==null?Results.NotFound():Results.Ok(value);
+        });
+        admin.MapGet("/diagnostics/ai-performance/{id}/{gameKey}", (HttpContext ctx,string id,string gameKey) => {
+            if(ctx.Request.Query.Count!=0||!Guid.TryParseExact(id,"N",out var guid)||id!=guid.ToString("N")||
+                !UsageCatalog.ValidName(gameKey)||UsageCatalog.Game(gameKey) is not {} game)return Results.BadRequest();
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} pc)return Results.NotFound();
+            var now=DateTimeOffset.UtcNow;
+            return Results.Ok(AdminAiPerformance.Build(pc,game,analytics.ComparePerformance([pc],game,24,now),
+                analytics.ReadHourly([pc],game,true,24,now),hardware.ReadRecommendationInput(pc,now).Latest,traffic.Read(pc,false),now));
+        });
+        admin.MapGet("/diagnostics/ai-station/{id}", (HttpContext ctx,string id) => {
+            if(ctx.Request.Query.Count!=0||!Guid.TryParseExact(id,"N",out var guid)||id!=guid.ToString("N"))return Results.BadRequest();
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} pc)return Results.NotFound();
+            var now=DateTimeOffset.UtcNow;
+            var hw=hardware.ReadRecommendationInput(pc,now);
+            var restarts=hardware.ReadFleetRestarts([pc],7,200,0,null,null,now);
+            var sw=software.ReadAssessments(id,vendorCatalog.View(),now);
+            return Results.Ok(AdminAiStation.Build(pc,hw,restarts,sw.Sample,now));
+        });
+        admin.MapGet("/diagnostics/ai-context", (HttpContext ctx) => {
+            ctx.Response.Headers.CacheControl="no-store";
+            return Results.Ok(AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/diagnostics/stations", (string? stationId, string? component, string? severity, int? limit) =>
         {
             if (StationDiagnostics.FilterError(stationId, component, severity) is {} error) return Results.BadRequest(new { error });

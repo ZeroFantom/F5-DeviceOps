@@ -11,13 +11,22 @@ internal sealed class ScenarioMcp(bool peripheral=false) {
     static object Schema(Dictionary<string,object> properties,string[] required)=>new{type="object",properties,required,additionalProperties=false};
     static object TextField(int max)=>new{type="string",maxLength=max};
     static object EnumField(params string[] values)=>new{type="string",@enum=values};
-    object[] Tools()=>peripheral?[new{name="f5_peripheral_assess",description="Interpret supplied local diagnostic category statuses offline. No station access, credentials, execution or input events. Unknown does not mean healthy.",inputSchema=Schema(new(){["findings"]=new{type="array",maxItems=8,items=Schema(new(){["key"]=EnumField(DiagnosticFindings.Keys("device-test-local")),["state"]=EnumField("ok","attention","unknown")},["key","state"]) }},["findings"])}]:[
-        new{name="f5_scenario_catalog",description="Read the built-in permitted FlaUI navigation actions. No station or account data.",inputSchema=Schema(new(),[])},
-        new{name="f5_scenario_draft",description="Build a validated unsigned scenario draft for import into Scenario Studio. Does not sign, publish, execute, reserve an ID or contact a station.",inputSchema=Schema(new(){
+    enum OfflineTool {
+        [McpCommand("f5_scenario_catalog","Read the built-in permitted FlaUI navigation actions. No station or account data.",Risk=McpRisk.ReadOnly)] Catalog,
+        [McpCommand("f5_scenario_draft","Build a validated unsigned scenario draft for import into Scenario Studio. Does not sign, publish, execute, reserve an ID or contact a station.",Risk=McpRisk.ReadOnly,ArgumentKind=McpArgumentKind.Structured)] Draft,
+        [McpCommand("f5_peripheral_assess","Interpret supplied local diagnostic category statuses offline. No station access, credentials, execution or input events. Unknown does not mean healthy.",Risk=McpRisk.ReadOnly,ArgumentKind=McpArgumentKind.Structured)] Peripheral
+    }
+    static readonly McpCommandCatalog.Descriptor[] Catalog=McpCommandCatalog.Read<OfflineTool>();
+    static McpCommandCatalog.Descriptor Descriptor(string name)=>Catalog.Single(x=>x.Name==name);
+    object[] Tools()=>peripheral?[
+        Descriptor("f5_peripheral_assess").Tool(Schema(new(){["findings"]=new{type="array",maxItems=8,items=Schema(new(){["key"]=EnumField(DiagnosticFindings.Keys("device-test-local")),["state"]=EnumField("ok","attention","unknown")},["key","state"])}},["findings"]))
+    ]:[
+        Descriptor("f5_scenario_catalog").Tool(),
+        Descriptor("f5_scenario_draft").Tool(Schema(new(){
             ["id"]=new{type="string",pattern="^[a-z0-9][a-z0-9-]{2,47}$"},
             ["name"]=TextField(80),["dialog"]=EnumField("sound","mouse"),["days"]=new{type="integer",minimum=1,maximum=90},
             ["steps"]=new{type="array",minItems=1,maxItems=4,items=Schema(new(){["kind"]=EnumField("tab","button"),["name"]=TextField(80)},["kind","name"])}
-        },["id","name","dialog","days","steps"])}
+        },["id","name","dialog","days","steps"]))
     ];
     static object Result(JsonElement? id,object result)=>new{jsonrpc="2.0",id,result};
     static object Error(JsonElement? id,int code,string message)=>new{jsonrpc="2.0",id,error=new{code,message}};

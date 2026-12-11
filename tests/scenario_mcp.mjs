@@ -30,6 +30,11 @@ try{
  send({jsonrpc:'2.0',method:'notifications/initialized'});
  const tools=(await rpc('tools/list')).result.tools;
  assert.deepEqual(tools.map(t=>t.name),['f5_scenario_catalog','f5_scenario_draft']);
+ for(const tool of tools){assert.equal(tool.annotations.readOnlyHint,true);assert.equal(tool.annotations.destructiveHint,false);assert.equal(tool.inputSchema.additionalProperties,false);}
+ assert.deepEqual(tools[0].inputSchema.required,[]);
+ assert.deepEqual(tools[1].inputSchema.required,['id','name','dialog','days','steps']);
+ assert.equal(tools[1].inputSchema.properties.steps.maxItems,4);
+ assert.equal(tools[1].inputSchema.properties.steps.items.additionalProperties,false);
  assert.equal((await rpc('tools/list',{cursor:'invalid'})).error.code,-32602);
  assert.equal((await rpc('tools/list',{_meta:{}})).result.tools.length,2);
  assert.equal((await rpc('tools/call',{name:'f5_scenario_catalog',arguments:{},extra:true})).error.code,-32602);

@@ -17,9 +17,13 @@ sealed class UsageCollector {
     public UsageSample? Collect(){
         var now=Environment.TickCount64;if(last!=long.MinValue&&now-last<9000)return null;last=now;
         if(!OperatingSystem.IsWindows())return null;
+        // Every actual collection attempt owns one sequence number, including failures.
+        var currentSequence=++sequence;
         try{
             using var self=Process.GetCurrentProcess();var session=self.SessionId;
-            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();frames.Reset();return new(run,++sequence,[],null,true);}
+            // Losing the console is a loss of observation, not evidence that applications closed.
+            // Reserve a sequence number so the server breaks the interval on the next sample.
+            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();frames.Reset();return null;}
             var input=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
             var idle=!GetLastInputInfo(ref input)||unchecked((uint)Environment.TickCount-input.Tick)>120000;
             GetWindowThreadProcessId(GetForegroundWindow(),out var foregroundPid);
@@ -63,7 +67,15 @@ sealed class UsageCollector {
             if(!selected.Contains("dota2",StringComparer.OrdinalIgnoreCase))dota.Reset();
             var frameKey=!idle&&foreground!=null&&UsageCatalog.Game(foreground)!=null&&resources.TryGetValue(foreground,out var front)?front.Keys.FirstOrDefault(k=>k.Pid==(int)foregroundPid):default;
             var frame=frames.Poll(frameKey.Pid>0?foreground:null,frameKey);
-            return new(run,++sequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match,frame);
-        }catch{return null;}
+            return new(run,currentSequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match,frame);
+        }catch{
+            // Never bridge an unknown observation interval using cached counters.
+            previous.Clear();
+            try{gpu.Reset();}catch{/* collection is already unavailable */}
+            try{cs2.Reset();}catch{/* collection is already unavailable */}
+            try{dota.Reset();}catch{/* collection is already unavailable */}
+            try{frames.Reset();}catch{/* collection is already unavailable */}
+            return null;
+        }
     }
 }

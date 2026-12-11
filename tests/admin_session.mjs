@@ -13,6 +13,75 @@ await req('/agents','GET',{Authorization:'Bearer '+s.token},401);
 await req('/agents','GET',{Cookie:jar},401);
 await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token,Origin:'https://invalid.example'},401);
 await req('/agents','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
+await req('/diagnostics/ai-context','GET',{},401);
+await req('/diagnostics/ai-context','GET',{Authorization:'Bearer '+s.token},401);
+const aiResponse=await req('/diagnostics/ai-context','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
+assert.match(aiResponse.headers.get('cache-control'),/no-store/);
+const aiContext=await aiResponse.json();
+checkResponse('get','/api/v1/admin/diagnostics/ai-context',aiContext);
+const aiHeaders={Cookie:jar,Authorization:'Bearer '+s.token};
+await req('/diagnostics/ai-settings','GET',{},401);
+const aiSettings=await (await req('/diagnostics/ai-settings','GET',aiHeaders,200)).json();
+checkResponse('get','/api/v1/admin/diagnostics/ai-settings',aiSettings);
+assert.equal(aiSettings.enabled,false);assert.equal(aiSettings.canChange,false);assert.equal(aiSettings.provider,'local');
+
+async function aiAsk(body,headers,status){
+ const r=await fetch(base+'/diagnostics/ai-ask',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal(r.status,status,'Admin AI request boundary');return r;
+}
+await aiAsk({question:'Проверить парк',confirmLocal:true},{},401);
+await aiAsk({question:'Проверить парк',confirmLocal:true},{...aiHeaders,Origin:'https://invalid.example'},401);
+await aiAsk({question:'Проверить парк'},aiHeaders,400);
+await aiAsk({question:'x'.repeat(601),confirmLocal:true},aiHeaders,400);
+await aiAsk({question:'Проверить парк',gameKey:'cs2',confirmLocal:true},aiHeaders,400);
+await aiAsk({question:'Проверить ПК',stationId:'invalid',confirmLocal:true},aiHeaders,400);
+await aiAsk({question:'Проверить ПК',stationId:'0'.repeat(32),confirmLocal:true},aiHeaders,404);
+
+await req('/diagnostics/ai-station/'+'0'.repeat(32),'GET',{},401);
+await req('/diagnostics/ai-station/invalid','GET',aiHeaders,400);
+await req('/diagnostics/ai-station/'+'A'.repeat(32),'GET',aiHeaders,400);
+await req('/diagnostics/ai-station/'+'0'.repeat(32)+'?command=restart','GET',aiHeaders,400);
+await req('/diagnostics/ai-station/'+'0'.repeat(32),'GET',aiHeaders,404);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/cs2','GET',{},401);
+await req('/diagnostics/ai-performance/invalid/cs2','GET',aiHeaders,400);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/unknown-game','GET',aiHeaders,400);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/cs2?command=restart','GET',aiHeaders,400);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/cs2','GET',aiHeaders,404);
+const aiStations=await (await req('/agents','GET',aiHeaders,200)).json();
+if(aiStations.length){
+ const performance=await (await req('/diagnostics/ai-performance/'+aiStations[0].id+'/cs2','GET',aiHeaders,200)).json();
+ checkResponse('get','/api/v1/admin/diagnostics/ai-performance/{id}/{gameKey}',performance);
+ assert.equal(performance.game,'Counter-Strike 2');
+ assert.equal(performance.minimumSamples,5);
+ assert.equal(performance.frameMetrics.samples,performance.frameMetrics.recentSamples+performance.frameMetrics.baselineSamples);
+ if(!performance.network.fresh)assert.equal(performance.network.downloadMbps,null);
+ if(!performance.hardware.fresh)assert.equal(performance.hardware.cpuPercent,null);
+}
+if(aiStations.length){
+ const station=await (await req('/diagnostics/ai-station/'+aiStations[0].id,'GET',aiHeaders,200)).json();
+ checkResponse('get','/api/v1/admin/diagnostics/ai-station/{id}',station);
+ assert(station.restarts.sampled<=200&&station.restarts.sampled<=station.restarts.totalRetained);
+ assert.equal(station.restarts.mayBeIncomplete,true);
+ assert.equal(station.games.length,5);
+}
+await req('/diagnostics/ai-tools','GET',{},401);
+await req('/diagnostics/ai-tools/f5_admin_workers','GET',{},401);
+await req('/diagnostics/ai-tools/f5_admin_workers?command=restart','GET',aiHeaders,400);
+await req('/diagnostics/ai-tools/restart','GET',aiHeaders,404);
+const tools=await (await req('/diagnostics/ai-tools','GET',aiHeaders,200)).json();
+checkResponse('get','/api/v1/admin/diagnostics/ai-tools',tools);
+assert.deepEqual(tools.map(t=>t.name),['f5_admin_fleet_health','f5_admin_workers','f5_admin_diagnostics']);
+for(const tool of tools){
+ const data=await (await req('/diagnostics/ai-tools/'+tool.name,'GET',aiHeaders,200)).json();
+ checkResponse('get','/api/v1/admin/diagnostics/ai-tools/{name}',data);
+ assert(!JSON.stringify(data).includes(key));
+ if(tool.name==='f5_admin_workers')assert.equal(data.total,data.running+data.registered+data.failed+data.stopped+data.unknown);
+ if(tool.name==='f5_admin_diagnostics'){assert(data.sampled<=200);assert.equal(data.sampled,data.errors+data.warnings+data.unknown);assert.equal(data.mayBeIncomplete,true);}
+}
+const ai=aiContext.stations;
+assert.equal(ai.total,ai.bothOnline+ai.agentOnly+ai.serviceOnly+ai.neitherOnline);
+assert.equal(ai.total,ai.healthGood+ai.healthAttention+ai.healthPoor+ai.healthUnknown);
+assert(!JSON.stringify(aiContext).includes(key));
 await req('/diagnostics/workers','GET',{},401);
 const diagnostics=await req('/diagnostics/workers','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200);
 checkResponse('get','/api/v1/admin/events',await (await req('/events?limit=1','GET',{Cookie:jar,Authorization:'Bearer '+s.token},200)).json());
