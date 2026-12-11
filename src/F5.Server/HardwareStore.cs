@@ -100,8 +100,11 @@ sealed class HardwareStore(Database database) {
                 }
             }
         }
+        var page=rows.OrderByDescending(x=>x.Detail.Evidence.At).ThenBy(x=>x.StationId,StringComparer.Ordinal).ThenByDescending(x=>x.Detail.Evidence.RecordId).Skip(offset).Take(limit).ToArray();
+        var histories=page.Select(x=>x.StationId).Distinct(StringComparer.Ordinal).ToDictionary(id=>id,id=>SmartShellSessionHistory.Read(c,t,id),StringComparer.Ordinal);
+        page=page.Select(x=>x with{Detail=x.Detail with{SessionObservation=SmartShellSessionHistory.Match(histories[x.StationId],x.Detail.Evidence.At)}}).ToArray();
         t.Commit();
-        return new(rows.OrderByDescending(x=>x.Detail.Evidence.At).ThenBy(x=>x.StationId,StringComparer.Ordinal).ThenByDescending(x=>x.Detail.Evidence.RecordId).Skip(offset).Take(limit).ToArray(),rows.Count,limit,offset,from);
+        return new(page,rows.Count,limit,offset,from);
     }
     /// <summary>Сохраняет отдельный пакет событий вне цикла телеметрии; одинаковые записи не дублируются.</summary>
     internal bool AppendRestartEvidence(string id,RestartEvidenceBatch batch){
@@ -117,7 +120,8 @@ sealed class HardwareStore(Database database) {
     RestartEvidenceView[] ReadRestartHistory(AgentView a,DateTimeOffset now){
         using var c=database.Open();
         var rows=EquipmentHistory.Read<RestartEvidence[]>(c,null,RestartEvidencePolicy.Key(a.Id))??[];
-        return rows.Where(e=>e.At>=now.AddDays(-7)).Select(e=>RestartEvidencePolicy.Project(e,a.Jobs)).ToArray();
+        var sessions=SmartShellSessionHistory.Read(c,null,a.Id);
+        return rows.Where(e=>e.At>=now.AddDays(-7)).Select(e=>RestartEvidencePolicy.Project(e,a.Jobs) with{SessionObservation=SmartShellSessionHistory.Match(sessions,e.At)}).ToArray();
     }
     EquipmentHistoryEvent[] ReadEquipmentHistory(string id){
         using var c=database.Open();return EquipmentHistory.Read<EquipmentHistoryState>(c,null,EquipmentHistory.Key(id))?.Events??[];

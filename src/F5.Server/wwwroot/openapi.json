@@ -16470,6 +16470,16 @@
               "string",
               "null"
             ]
+          },
+          "sessionObservation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IncidentSessionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -16573,10 +16583,27 @@
             "format": "date-time"
           },
           "stations": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SmartShellStation"
-            }
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SmartShellStation"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionMonitor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmartShellSessionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -16603,6 +16630,116 @@
         "required": [
           "at",
           "events"
+        ]
+      },
+      "IncidentSessionObservation": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "externalStationId": {
+            "type": "string"
+          },
+          "externalSessionId": {
+            "type": "string"
+          },
+          "firstSeen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "window",
+              "prior"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "externalStationId",
+          "externalSessionId",
+          "firstSeen",
+          "lastSeen",
+          "relation"
+        ]
+      },
+      "SmartShellSessionStatus": {
+        "type": "object",
+        "properties": {
+          "mappingState": {
+            "type": "string",
+            "enum": [
+              "configured",
+              "not-configured",
+              "invalid"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "read-ok",
+              "unavailable",
+              "not-configured"
+            ]
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stationId": {
+                  "type": "string"
+                },
+                "externalStationId": {
+                  "type": "string"
+                },
+                "externalSessionId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "occupied",
+                    "unknown"
+                  ]
+                }
+              },
+              "required": [
+                "stationId",
+                "externalStationId",
+                "state"
+              ]
+            }
+          }
+        },
+        "required": [
+          "mappingState",
+          "state",
+          "stations"
         ]
       }
     }

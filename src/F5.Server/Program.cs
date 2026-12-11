@@ -278,7 +278,9 @@ admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{l
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
 var smartShellIntegration=new SmartShellIntegration();
-admin.MapGet("/integrations/smartshell",async (HttpContext ctx)=>await smartShellIntegration.Probe(ctx.RequestAborted));
+var smartShellSessions=new SmartShellSessionHistory(database,store,smartShellIntegration,app.Logger);
+workerDiagnostics.Register(app.Lifetime,"smartshell-sessions",smartShellSessions.Run);
+admin.MapGet("/integrations/smartshell",async (HttpContext ctx)=>await smartShellIntegration.Probe(ctx.RequestAborted,smartShellSessions.View));
 admin.MapPost("/agents", (RegisterAgent req) => {
     if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Length > 80) return Results.BadRequest(new { error = "Укажите название ПК (до 80 символов)." });
     try{return Results.Ok(store.Create(req));}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}

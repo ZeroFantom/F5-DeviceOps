@@ -19,7 +19,9 @@ public record WindowsEventHealth(DateTimeOffset At,DateTimeOffset? Oldest,Window
 /// <summary>Структурированное свидетельство Windows, не установленная причина инцидента.</summary>
 public record RestartEvidence(long RecordId,DateTimeOffset At,string Provider,int EventId,string? Process=null,string? JobId=null,uint? BugCheckCode=null);
 public record RestartEvidenceBatch(DateTimeOffset At,RestartEvidence[] Events);
-public record RestartEvidenceView(RestartEvidence Evidence,string? Origin=null,string? Actor=null,string? JobState=null,string? RestartConsent=null,string? RestartReason=null,string? JobResult=null);
+public record RestartEvidenceView(RestartEvidence Evidence,string? Origin=null,string? Actor=null,string? JobState=null,string? RestartConsent=null,string? RestartReason=null,string? JobResult=null,IncidentSessionObservation? SessionObservation=null);
+/// <summary>Ближайшее положительное наблюдение биллинга, не доказательство момента прерывания сессии.</summary>
+public record IncidentSessionObservation(string Provider,string ExternalStationId,string ExternalSessionId,DateTimeOffset FirstSeen,DateTimeOffset LastSeen,string Relation);
 
 public record PeripheralModel(string Class,string Name);
 public record PeripheralBaseline(DateTimeOffset CapturedAt,DateTimeOffset InventoryAt,PeripheralModel[] Models);

@@ -30,7 +30,7 @@ internal static class RestartEventCollector {
     static RestartEvidence[] Read(CancellationToken ct){
         using var reader=new EventLogReader(new EventLogQuery("System",PathType.LogName,Query){ReverseDirection=true});
         var list=new List<RestartEvidence>();
-        while(list.Count<100&&!ct.IsCancellationRequested){
+        for(int i=0;i<100&&!ct.IsCancellationRequested;i++){
             using var record=reader.ReadEvent(TimeSpan.FromSeconds(2));
             if(record==null)break;
             if(record.RecordId is not {} id||id<=0||record.TimeCreated is not {} time||record.ProviderName is not {} provider)continue;
@@ -41,7 +41,10 @@ internal static class RestartEventCollector {
         return list.ToArray();
     }
     static RestartEvidence[] Merge(IEnumerable<RestartEvidence> old,IEnumerable<RestartEvidence> incoming,DateTimeOffset now)=>
-        old.Concat(incoming).Where(x=>x!=null&&x.At>=now.AddDays(-7)&&x.At<=now.AddMinutes(2))
+        old.Concat(incoming).Where(x=>x!=null&&x.RecordId>0&&x.At>=now.AddDays(-7)&&x.At<=now.AddMinutes(2)&&
+            ((x.Provider,x.EventId) is ("Microsoft-Windows-Kernel-Power",41) or ("User32",1074) or ("EventLog",6008) or ("Microsoft-Windows-WER-SystemErrorReporting",1001))&&
+            (x.Process==null||x.EventId==1074&&Regex.IsMatch(x.Process,@"\A[a-z0-9_.-]{1,128}\.exe\z",RegexOptions.CultureInvariant))&&
+            (x.JobId==null||x.EventId==1074&&x.Process=="shutdown.exe"&&Guid.TryParseExact(x.JobId,"N",out _))&&(x.BugCheckCode==null||x.EventId==41))
         .GroupBy(Key).Select(g=>g.OrderByDescending(x=>x.BugCheckCode.HasValue).ThenByDescending(x=>x.JobId!=null).First())
         .OrderByDescending(x=>x.At).ThenByDescending(x=>x.RecordId).Take(500).ToArray();
     static void Save(string path,RestartEvidence[] rows){
