@@ -43,6 +43,7 @@ internal sealed partial class GuestMcp {
         [McpCommand("apex_warp","Подключить утверждённый резервный WARP для Apex",NetworkRequired=true,Risk=McpRisk.NetworkChange)] ApexWarp
     }
     static readonly McpCommandCatalog.Descriptor[] Catalog=McpCommandCatalog.Read<GuestTool>();
+    internal static bool IsCatalogTool(string name)=>Catalog.Any(x=>x.Name==name);
     static object[] Tools(bool network)=>Catalog.Where(x=>network||!x.NetworkRequired).Select(x=>x.Tool()).ToArray();
     internal static object[] CapabilityInventory()=>Catalog.Select(x=>(object)new {
         name=x.Name,description=x.Description,risk=x.Risk.ToString(),transport="private-mcp",
