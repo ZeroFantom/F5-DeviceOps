@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/station-groups':{'revision':0,'groups':[]},
                 'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/agents/'+pcid+'/power-control':{'wolConfigured':False,'wolReady':False,'atxConfigured':False,'atxState':'not-configured','windowsOnline':True,'history':[]},
                 'admin/agents/'+pcid+'/audio-status':{'enabled':True,'state':'observed','at':now,'output':{'muted':True,'volume':40},'microphone':{'muted':False,'volume':70}},
                 'admin/agents/'+pcid+'/peripheral-presence':{'at':now,'state':'observed','devices':[{'instance':'a'*64,'kind':'mouse','name':'PnP fixture mouse','errorCode':0}],'changes':[]},
                 'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}],'wear':[{'control':'left','count':12000000,'source':'Fixture counter','at':now,'generation':0}],'maintenance':[{'at':now,'action':'reading','control':'left','previousCount':None,'count':12000000,'source':'Fixture counter','note':None,'generation':0}]}],

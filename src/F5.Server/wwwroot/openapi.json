@@ -12625,6 +12625,231 @@
           }
         }
       }
+    },
+    "/api/v1/admin/agents/{id}/power-control": {
+      "get": {
+        "summary": "Состояние аппаратного управления питанием",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Unknown station"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "description": "Только заранее настроенная станция. ATX state — индикатор контроллера, WoL не подтверждает включение."
+      },
+      "post": {
+        "summary": "Подтверждённая однократная операция аппаратного питания",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerOperation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Один ПК, причина, явное подтверждение и ID запроса. Аварийный ATX не зависит от ОС и может прервать гостевую сессию. Сервер не повторяет операцию автоматически."
+      }
+    },
+    "/api/v1/telegram/{clubId}/pc/{id}/power-control": {
+      "get": {
+        "summary": "Состояние аппаратного управления питанием",
+        "description": "Только заранее настроенная станция. ATX state — индикатор контроллера, WoL не подтверждает включение.",
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      },
+      "post": {
+        "summary": "Подтверждённая однократная операция аппаратного питания",
+        "description": "Один ПК, причина, явное подтверждение и ID запроса. Аварийный ATX не зависит от ОС и может прервать гостевую сессию. Сервер не повторяет операцию автоматически.",
+        "security": [
+          {
+            "TelegramInitData": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние / результат запроса, не доказательство загрузки Windows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerOperation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "409": {
+            "description": "Конфликт состояния; повторять изменяющую операцию без сверки нельзя."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "502": {
+            "description": "Внешний ресурс недоступен или проверка не завершена."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13176,6 +13401,16 @@
                 "type": "null"
               }
             ]
+          },
+          "wiredAdapters": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/PowerNic"
+            }
           }
         },
         "required": [
@@ -18110,6 +18345,144 @@
           "limit",
           "offset",
           "from"
+        ]
+      },
+      "PowerNic": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "mac": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mac"
+        ]
+      },
+      "PowerRequest": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "wake",
+              "atx-on",
+              "atx-off-hard",
+              "atx-reset"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "confirmed": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "requestId",
+          "action",
+          "reason",
+          "confirmed"
+        ]
+      },
+      "PowerOperation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "wake",
+              "atx-on",
+              "atx-off-hard",
+              "atx-reset"
+            ]
+          },
+          "origin": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "dispatching",
+              "packet-sent",
+              "controller-acknowledged",
+              "uncertain"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "action",
+          "origin",
+          "actor",
+          "reason",
+          "state"
+        ]
+      },
+      "PowerView": {
+        "type": "object",
+        "properties": {
+          "wolConfigured": {
+            "type": "boolean"
+          },
+          "wolReady": {
+            "type": "boolean"
+          },
+          "atxConfigured": {
+            "type": "boolean"
+          },
+          "atxState": {
+            "type": "string",
+            "enum": [
+              "not-configured",
+              "unavailable",
+              "busy",
+              "on",
+              "off"
+            ]
+          },
+          "windowsOnline": {
+            "type": "boolean"
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PowerOperation"
+            }
+          }
+        },
+        "required": [
+          "wolConfigured",
+          "wolReady",
+          "atxConfigured",
+          "atxState",
+          "windowsOnline",
+          "history"
         ]
       }
     }

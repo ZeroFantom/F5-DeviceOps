@@ -15,7 +15,7 @@ const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener
 const base='http://127.0.0.1:'+port, sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let child;
 async function start(){
-    child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false',F5_NETWORK_GEO:'false',F5_ROUTEROS_URL:'',F5_ROUTEROS_USER:'',F5_ROUTEROS_PASSWORD:'',F5_SCENARIO_AI_MODEL:'',Logging__LogLevel__Default:'Warning'},stdio:'inherit'});
+    child=spawn(exe,['--urls',base],{cwd:dirname(exe),env:{...process.env,F5_DATA_DIR:root,F5_ADMIN_KEY:key,F5_LAN_DISCOVERY:'false',F5_VENDOR_CATALOG:'false',F5_NETWORK_GEO:'false',F5_POWER_TARGETS:'',F5_ROUTEROS_URL:'',F5_ROUTEROS_USER:'',F5_ROUTEROS_PASSWORD:'',F5_SCENARIO_AI_MODEL:'',Logging__LogLevel__Default:'Warning'},stdio:'inherit'});
     let failure;child.on('error',e=>failure=e);
     for(let i=0;i<80;i++){if(failure)throw failure;if(child.exitCode!==null)throw Error('server exited');try{if((await (await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)})).json()).status==='ok')return;}catch{}await sleep(250);}
     throw Error('server start timeout');
@@ -39,6 +39,14 @@ try{
     await call('admin/operations?status=invalid','GET',key,undefined,400);
     await call('admin/operations/'+uuid(),'GET',key,undefined,404);
     await agent(a,{});
+    const powerPath='admin/agents/'+a.id+'/power-control';
+    const power=await call(powerPath);checkResponse('get','/api/v1/admin/agents/{id}/power-control',power);
+    assert.equal(power.wolConfigured,false);assert.equal(power.atxState,'not-configured');
+    const powerRequest={requestId:uuid(),action:'atx-off-hard',reason:'Isolated test',confirmed:true};
+    await call(powerPath,'POST',a.token,powerRequest,401);
+    await call(powerPath,'POST',key,{...powerRequest,confirmed:false},400);
+    await call(powerPath,'POST',key,powerRequest,409);
+    assert.deepEqual((await call(powerPath)).history,[]);
     const notice={agentIds:[a.id],kind:'toast',text:'Первое',confirmed:true};
     await call('admin/guest-support/notice','POST',key,notice);
     await call('admin/guest-support/notice','POST',key,{...notice,text:'Последнее'});
