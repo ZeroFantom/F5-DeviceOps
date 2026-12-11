@@ -18,6 +18,29 @@ $url='http://127.0.0.1:5275'
 $names=@('F5_DATA_DIR','F5_ADMIN_KEY','F5_VENDOR_CATALOG','F5_LAN_DISCOVERY')
 $saved=@{};foreach($n in $names){$saved[$n]=[Environment]::GetEnvironmentVariable($n,'Process')}
 $server=$null;$created=$false;$ownedService=$false;$ownedAgent=$false;$rsa=$null
+# Explicit scenario evidence. A successful step is not proof of a skipped swap.
+$coverage=[ordered]@{
+    schema=1
+    sourceSha=$env:GITHUB_SHA
+    runId=$env:GITHUB_RUN_ID
+    runAttempt=$env:GITHUB_RUN_ATTEMPT
+    physicalAcceptance=$false
+    wtsEvidence='not-observed'
+    scenarios=[ordered]@{
+        signedUpgradeRollback='not-run'
+        signedUpgradeAndRetry='not-run'
+        sameVersionMismatch='not-run'
+        repairAuthorizationAndCorrelation='not-run'
+        wtsGuard='not-run'
+        sameVersionRepairRollback='not-run'
+        sameVersionRepair='not-run'
+        absentComponentsRollback='not-run'
+        absentComponentsRepair='not-run'
+    }
+}
+function Save-Coverage {
+    $coverage | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $logs 'updater-coverage.json') -Encoding utf8
+}
 function Require($condition,[string]$message){if(-not $condition){throw $message}}
 function Admin([string]$path,[string]$method='GET',$body=$null){
     $request=@{Uri="$url/api/v1/admin/$path";Method=$method;Headers=@{Authorization="Bearer $env:F5_ADMIN_KEY"};TimeoutSec=45}
@@ -172,6 +195,7 @@ try{
     Require ((Get-FileHash -LiteralPath $liveExe).Hash -eq $oldServiceHash -and (Get-FileHash -LiteralPath $liveAgent).Hash -eq $oldAgentHash) 'Original launcher hash mismatch'
     Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Rollback transaction not cleared'
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during rollback'
+    $coverage.scenarios.signedUpgradeRollback='pass'
     Write-Host 'PASS: signed invalid-launcher package rolled back with previous real service heartbeat'
     Publish-Fixture $new $false
     Admin 'releases/assign' 'POST' @{version=$target;agentIds=@($a.id)} | Out-Null
@@ -186,6 +210,7 @@ try{
     Admin 'releases/assign' 'POST' @{version=$target;agentIds=@($a.id)} | Out-Null
     Run-Updater 'idempotent' 'completed'
     Wait-Heartbeat $target
+    $coverage.scenarios.signedUpgradeAndRetry='pass'
     Write-Host "PASS: signed $previous to $target upgrade, real SCM heartbeat, preserved settings and verified same-version retry"
 
     # Change an inactive Agent launcher only, leaving assembly identity and rollback structure intact.
@@ -199,6 +224,8 @@ try{
     Run-Updater 'same-version-mismatch' 'failed'
     Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $damaged) 'Verification unexpectedly modified Agent'
     Wait-Heartbeat $target
+
+    $coverage.scenarios.sameVersionMismatch='pass'
 
     # Same-version repair with a signed but unlaunchable service must roll back
     # to the exact original bytes, including the damaged Agent; not claim integrity.
@@ -219,23 +246,29 @@ try{
     Require ($stale.StatusCode -eq 409) 'Uncorrelated report confirmed repair'
     $premature=Invoke-WebRequest -Uri "$poll/report" -Method POST -Headers @{Authorization="Bearer $($a.serviceToken)";'X-F5-Repair-Protocol'='2'} -ContentType 'application/json' -Body (ConvertTo-Json @{version=$target;state='completed';detail='premature fixture report';repairId=$repair} -Compress) -SkipHttpErrorCheck -TimeoutSec 10
     Require ($premature.StatusCode -eq 409) 'Repair completed before applying'
+    $coverage.scenarios.repairAuthorizationAndCorrelation='pass'
     $observation=Start-Process -FilePath (Join-Path $root 'out/updater/F5.Updater.exe') -ArgumentList '--session-evidence' -PassThru -Wait
     try{$evidence=$observation.ExitCode}finally{$observation.Dispose()}
     Require ($evidence -in @(0,4,5)) 'Invalid WTS evidence result'
+    $coverage.wtsEvidence=switch($evidence){0{'clear'} 4{'present'} 5{'unknown'}}
     if($evidence -ne 0){
         Run-Updater 'repair-wts-blocked' 'waiting' $repair
         Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $damaged -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'WTS guard changed live files'
         Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'WTS guard created a transaction'
         Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'WTS guard changed settings'
         Admin "releases/targets/$($a.id)" 'DELETE' | Out-Null
+        $coverage.scenarios.wtsGuard='pass'
+        foreach($scenario in @('sameVersionRepairRollback','sameVersionRepair','absentComponentsRollback','absentComponentsRepair')){$coverage.scenarios[$scenario]='blocked-wts'}
         Write-Host 'PASS: real WTS guard blocks repair; SKIP binary swap cases on runner with interactive or unknown sessions'
         return
     }
+    $coverage.scenarios.wtsGuard='not-exercised-clear'
     Run-Updater 'repair-rollback' 'rolled-back' $repair
     Wait-Heartbeat $target
     Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $damaged -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'Repair rollback did not preserve original bytes'
     Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Repair rollback journal not cleared'
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during repair rollback'
+    $coverage.scenarios.sameVersionRepairRollback='pass'
 
     Publish-Fixture $new $false
     $repair=Assign-RepairFixture
@@ -246,6 +279,7 @@ try{
     Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Repair transaction not cleared'
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during repair'
     Require (@(Admin 'agents' | Where-Object id -eq $a.id).Count -eq 1) 'Registered station identity not preserved'
+    $coverage.scenarios.sameVersionRepair='pass'
     Write-Host 'PASS: same-version mismatch, legacy protocol rejection, correlated rollback and repair, preserved registration'
 
     # Both component directories absent; preserve the existing service registration.
@@ -263,12 +297,14 @@ try{
     Run-Updater 'absent-components-rollback' 'rolled-back' $repair
     Require ((Get-Service $svc).Status -eq 'Stopped' -and -not (Test-Path (Join-Path $serviceRoot 'bin')) -and -not (Test-Path $agentRoot)) 'Absent original or stopped SCM state not preserved'
     Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Absent component rollback journal not cleared'
+    $coverage.scenarios.absentComponentsRollback='pass'
     Publish-Fixture $new $false
     $repair=Assign-RepairFixture
     Run-Updater 'absent-components-repair' 'completed' $repair
     Wait-Heartbeat $target
     Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $goodAgent -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'Missing components not restored'
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Offline repair changed registration settings'
+    $coverage.scenarios.absentComponentsRepair='pass'
     Write-Host 'PASS: offline Service and Agent directories restored; stopped-state rollback and original registration preserved'
 }finally{
     try{
@@ -283,6 +319,6 @@ try{
         if($null -ne $server){if(-not $server.HasExited){Stop-Process -Id $server.Id -Force;$server.WaitForExit()};$server.Dispose()}
         if($null -ne $rsa){$rsa.Dispose()}
         foreach($n in $names){[Environment]::SetEnvironmentVariable($n,$saved[$n],'Process')}
-        if(Test-Path $work){Remove-Item -LiteralPath $work -Recurse -Force}
+        try{if(Test-Path $work){Remove-Item -LiteralPath $work -Recurse -Force}}finally{Save-Coverage}
     }
 }
