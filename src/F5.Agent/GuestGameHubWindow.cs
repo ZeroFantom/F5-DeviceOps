@@ -52,11 +52,18 @@ internal sealed class GuestGameHubWindow:Window {
         scale.ItemsSource=scales;Field(left,"Предпочтительное масштабирование",scale);
         left.Children.Add(Label("Применяется только режим рабочего стола, уже поддерживаемый драйвером. Масштабирование меняйте отдельно в панели GPU/монитора; NVIDIA: «Регулировка размера и положения рабочего стола». Не создаём произвольные режимы. Таймер возврата — 15 секунд."));
         left.Children.Add(Work("Пробно применить режим",ApplyDisplay));
+        left.Children.Add(Work("Вернуть сохранённый режим Windows",RestoreDisplay));
+        left.Children.Add(Label("Возвращается режим из системных настроек Windows, если он поддерживается. Это не гарантированно утверждённый стандарт клуба; подтверждение и откат обязательны."));
         right.Children.Add(Label("Mouse Studio",20));Field(right,"DPI (ввод с мыши или программы производителя)",dpi);Field(right,"Polling rate, Гц (предпочтение)",polling);Field(right,"Скорость указателя Windows, 1–20",pointer);
         right.Children.Add(Work("Проверить скорость указателя",ReadPointer));right.Children.Add(Work("Изменить скорость указателя Windows",ApplyPointer));
-        right.Children.Add(Label("DPI и polling rate пока записываются только как предпочтения. Скорость Windows не равна DPI; изменение временное, без автоматического восстановления в конце клубной сессии."));
+        right.Children.Add(Work("Выключить ускорение указателя",()=>MouseAction(GuestMouseTuning.AccelerationOff)));
+        right.Children.Add(Work("Вернуть исходные параметры мыши F5",()=>MouseAction(GuestMouseTuning.Restore)));
+        right.Children.Add(Label("DPI и polling rate пока записываются только как предпочтения. Скорость Windows не равна DPI. F5 может вернуть свои подтверждённые изменения указателя и ускорения; чужие изменения не перезаписывает. Автоматического сброса по концу платной сессии пока нет."));
         Field(right,"Чувствительность в игре",sens);target.ItemsSource=games.Where(g=>g.Yaw!=null).Select(g=>g.Title).ToArray();target.SelectedIndex=2;Field(right,"Перенести hipfire в игру",target);Field(right,"DPI целевой мыши",targetDpi);
         right.Children.Add(calculation);
+        right.Children.Add(Label("Game Doctor",20));
+        var report=new TextBox{IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=120,MaxHeight=280};
+        right.Children.Add(Work("Проверить компьютер",async()=>{if(game.SelectedIndex<0||game.SelectedIndex>=games.Length)return;var result=await run(new(GuestGameDoctor.Action,games[game.SelectedIndex].Id,"Локальная диагностика"),Confirm,lifetime.Token);report.Text=result.Message;status.Text=result.Ok?"Локальная диагностика завершена.":result.Message;}));right.Children.Add(report);
         right.Children.Add(Label("Игровой паспорт",20));right.Children.Add(Label("JSON только с числовыми параметрами и ID игры. Импорт ничего не применяет. Сохраните у себя; F5 не сохраняет профиль на ПК и не привязывает к аккаунту."));
         right.Children.Add(exchange);
         var buttons=new WrapPanel();buttons.Children.Add(Work("Экспорт",()=>{exchange.Text=GuestGameHubCatalog.Export(Profile());status.Text="Профиль подготовлен. Скопируйте или сохраните его у себя.";return Task.CompletedTask;}));
@@ -119,6 +126,12 @@ internal sealed class GuestGameHubWindow:Window {
         if(GuestDisplayPreview.Parse(value)==null){status.Text="Этот размер доступен только как предпочтение в игре; безопасный режим рабочего стола начинается с 1024×720.";return;}
         var result=await run(new(GuestPlanner.DisplayPreview,value,"Пробный режим экрана"),Confirm,lifetime.Token);status.Text=result.Message;
     }
-    async Task ReadPointer(){var result=await run(new(GuestPlanner.PointerCheck,null,"Проверить скорость указателя"),Confirm,lifetime.Token);status.Text=result.Message;}
-    async Task ApplyPointer(){var p=Profile();var result=await run(new(GuestPlanner.PointerSet,p.PointerSpeed.ToString(CultureInfo.InvariantCulture),"Скорость указателя Windows"),Confirm,lifetime.Token);status.Text=result.Message;}
+    async Task RestoreDisplay(){
+        var m=await Task.Run(()=>global::DisplayInventory.SavedGuestMode());
+        if(m==null){status.Text="Сохранённый режим Windows не подтверждён.";return;}
+        var result=await run(new(GuestPlanner.DisplayPreview,$"{m.Width},{m.Height},{m.Hz}","Вернуть режим Windows"),Confirm,lifetime.Token);status.Text=result.Message;
+    }
+    async Task MouseAction(string action,string? value=null){var result=await run(new(action,value,"Настройка указателя"),Confirm,lifetime.Token);status.Text=result.Message;}
+    Task ReadPointer()=>MouseAction(GuestMouseTuning.Check);
+    Task ApplyPointer()=>MouseAction(GuestMouseTuning.Speed,Number(pointer).ToString(CultureInfo.InvariantCulture));
 }

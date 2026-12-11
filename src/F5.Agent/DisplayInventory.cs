@@ -43,6 +43,11 @@ internal static class DisplayInventory {
         return (a.Name,monitors[0].Id);
     }
     static Mode? Current(string name){var m=new Mode{Size=(ushort)Marshal.SizeOf<Mode>()};return Settings(name,-1,ref m)?m:null;}
+    internal static F5.AgentInternal.GuestDisplayPreview.Mode? SavedGuestMode(){
+        if(Single() is not {} screen)return null;
+        var m=new Mode{Size=(ushort)Marshal.SizeOf<Mode>()};
+        return Settings(screen.Name,-2,ref m)&&m.Frequency>1&&F5.AgentInternal.GuestDisplayPreview.Valid((int)m.Width,(int)m.Height,(int)m.Frequency)?new((int)m.Width,(int)m.Height,(int)m.Frequency):null;
+    }
     internal static F5.AgentInternal.GuestDisplayPreview.Mode[] SupportedGuestModes(){
         if(Single() is not {} screen||Current(screen.Name) is not {} current)return [];
         var list=new HashSet<F5.AgentInternal.GuestDisplayPreview.Mode>();
