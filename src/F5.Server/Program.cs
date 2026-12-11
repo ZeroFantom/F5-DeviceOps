@@ -433,7 +433,11 @@ admin.MapPost("/agents/{id}/ssh-candidate/check",async Task<IResult>(string id,S
     if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
     var policy=bootstrap.RemoteDefaults();
     if(!a.ServiceOnline||policy==null||!a.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужна онлайн-служба и действующая политика SSH клуба."});
-    return await StationSshTrust.Check(database,dataDir,id,policy.Ssh,ctx.RequestAborted);
+    SshProfile? CurrentPolicy(){
+        var station=store.Views().FirstOrDefault(a=>a.Id==id);var current=bootstrap.RemoteDefaults();
+        return initializationGate.Ready&&station!=null&&station.ServiceOnline&&current!=null&&station.Club.Equals(current.Club,StringComparison.OrdinalIgnoreCase)?current.Ssh:null;
+    }
+    return await StationSshTrust.Check(database,dataDir,id,CurrentPolicy,ctx.RequestAborted);
 });
 admin.MapPost("/agents/{id}/ssh-candidate/recover",async Task<IResult>(string id,StationSshTrust.RecoveryRequest req,HttpContext ctx)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();

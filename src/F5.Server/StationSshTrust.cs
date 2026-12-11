@@ -89,23 +89,36 @@ internal static class StationSshTrust {
         var row=candidate with{ProbeState="checking",LastProbe=now,AutoPending=false,ProbeOrigin=automatic?"initial":"manual"};
         Database.Put(c,t,"settings",Key(id),Database.Json(row));return row;
     }
-    internal static async Task<IResult> Check(Database db,string dataDir,string id,SshProfile? policy,CancellationToken ct,bool automatic=false){
+    // A completed probe is not evidence for a changed policy or an expired/conflicting observation.
+    internal static bool FinishProbe(SqliteConnection c,SqliteTransaction t,Candidate row,SshProfile? policy,DateTimeOffset now,string outcome){
+        var current=EquipmentHistory.Read<Candidate>(c,t,Key(row.Id));
+        if(current==null||current.LastProbe!=row.LastProbe||current.ProbeState!="checking")return false;
+        bool valid=current.State=="candidate"&&current.Conflict==null&&current.Ip==row.Ip&&
+            current.Machine==row.Machine&&current.HostPublicKey==row.HostPublicKey&&current.ServerPublicKey==row.ServerPublicKey&&current.AdminUser==row.AdminUser&&
+            policy!=null&&policy.PublicKey==row.ServerPublicKey&&policy.AdminUser==row.AdminUser&&
+            current.ObservedAt<=now.AddMinutes(2)&&now-current.ObservedAt<=TimeSpan.FromMinutes(10)&&
+            row.LastProbe is {} started&&started<=now&&now-started<=TimeSpan.FromMinutes(10)&&
+            !Collision(c,t,row.Id,row.Ip,row.HostPublicKey);
+        Database.Put(c,t,"settings",Key(row.Id),Database.Json(current with{ProbeState=valid?outcome:"invalidated",AutoPending=false}));
+        return valid;
+    }
+    internal static async Task<IResult> Check(Database db,string dataDir,string id,Func<SshProfile?> currentPolicy,CancellationToken ct,bool automatic=false){
         if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая проверка SSH выполняется."});
         try{
-            Candidate row;var now=DateTimeOffset.UtcNow;
+            Candidate row;var now=DateTimeOffset.UtcNow;var policy=currentPolicy();
             using(var c=db.Open())using(var t=c.BeginTransaction()){
                 var claimed=Claim(c,t,id,policy,now,automatic);
                 if(claimed==null)return Results.Conflict(new{error="Нет свежей однозначной привязки и действующей политики SSH. Перепроверьте конфигурацию станции."});
                 row=claimed;t.Commit();
             }
             var outcome=await SshDeployment.ProbeCandidate(dataDir,row,ct);
+            ct.ThrowIfCancellationRequested();
+            // Resolve the live policy outside the database transaction to avoid lock inversion with Store.
+            var latestPolicy=currentPolicy();bool accepted;
             using(var c=db.Open())using(var t=c.BeginTransaction()){
-                var current=EquipmentHistory.Read<Candidate>(c,t,Key(id));
-                if(current==null||current.State!="candidate"||current.LastProbe!=row.LastProbe||current.HostPublicKey!=row.HostPublicKey||
-                   current.Ip!=row.Ip||Collision(c,t,id,row.Ip,row.HostPublicKey))
-                    return Results.Conflict(new{error="Привязка изменилась во время проверки; результат не принят."});
-                Database.Put(c,t,"settings",Key(id),Database.Json(current with{ProbeState=outcome}));t.Commit();
+                accepted=FinishProbe(c,t,row,latestPolicy,DateTimeOffset.UtcNow,outcome);t.Commit();
             }
+            if(!accepted)return Results.Conflict(new{error="Привязка, политика или актуальность наблюдения изменилась; результат не принят."});
             return Results.Ok(View(db,id));
         }finally{Probes.Release();}
     }
@@ -264,6 +277,18 @@ internal static class StationSshTrust {
                Claim(c,t,recheck,policy,now,true)!=null)throw new Exception("SSH durable attempt claim");
             Observe(c,t,fresh,"192.168.10.5",New(fresh,3) with{At=now.AddSeconds(1)},policy,now,true);
             if(Read(fresh)?.AutoPending!=false)throw new Exception("SSH telemetry re-armed attempt");
+            var claimedFresh=Read(fresh)!;var claimedManual=Read(manual)!;
+            if(FinishProbe(c,t,claimedFresh,null,now.AddSeconds(2),"verified")||
+               Read(fresh) is not {ProbeState:"invalidated",AutoPending:false}||
+               MaintenanceTarget(c,t,fresh,policy,now.AddSeconds(2))!=null||
+               FinishProbe(c,t,claimedFresh,policy,now.AddSeconds(2),"verified"))
+                throw new Exception("Stale SSH policy result accepted or replayed");
+            if(!FinishProbe(c,t,claimedManual,policy,now.AddSeconds(2),"verified")||
+               Read(manual)?.ProbeState!="verified"||MaintenanceTarget(c,t,manual,policy,now.AddSeconds(2))==null)
+                throw new Exception("Current SSH probe result not persisted");
+            var stale=Claim(c,t,recheck,policy,now,false)??throw new Exception("Manual recheck not claimed");
+            if(FinishProbe(c,t,stale,policy,now.AddMinutes(11),"verified")||Read(recheck)?.ProbeState!="invalidated")
+                throw new Exception("Expired SSH observation accepted");
             var abandoned=new string('f',32);
             Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6),policy,now,true);
             Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6) with{At=now.AddSeconds(1)},policy,now,false);
