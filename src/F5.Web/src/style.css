@@ -121,3 +121,6 @@ body{background:var(--f5-atmosphere)}.shell{background:var(--f5-atmosphere)}.sid
 @media(prefers-reduced-motion:reduce){button:not(:disabled):hover,.action:hover{translate:none}.page-content{animation:none!important}}
 @media(max-width:850px){html{scroll-padding-top:80px}.sidebar-top>*{min-width:0}.sidebar-top .mobile-toggle{flex:none}.sidebar nav a:focus-visible{outline-offset:-3px}}
 @media(max-width:360px){main{padding-inline:12px}.sidebar{padding-inline:12px}.header-actions{min-width:0}.metrics{grid-template-columns:minmax(0,1fr)}.profile-link{max-width:100%}.header-actions .transport-status{white-space:normal}}
+
+/* Local Admin AI: plaintext only, bounded evidence display. */
+.admin-ai-chat .ai-turn{margin-block:12px;min-width:0}.admin-ai-chat .ai-text{white-space:pre-wrap;overflow-wrap:anywhere}.admin-ai-chat .ai-evidence{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;font-size:.82rem}.admin-ai-chat details{margin-block:8px}.admin-ai-chat textarea{width:100%;resize:vertical;min-height:84px}.admin-ai-chat .toolbar{flex-wrap:wrap}
