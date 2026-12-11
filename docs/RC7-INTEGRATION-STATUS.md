@@ -56,3 +56,9 @@
 Обе исходные ревизии включены в историю интеграционного кандидата. Исключения перечислены выше; все пересечения согласованы на уровне исходников. Общий CI и физическая приёмка остаются обязательными.
 
 Guest gaming-profile transfer routes now use the RC7 live-profile endpoint filter; integration fixtures cover denied access before registration and authenticated redemption. Full integration CI is required; the source reconciliation is not release acceptance.
+
+## Синхронизация Telegram после первоначального объединения
+
+- Исходный интеграционный CI [48737292724](https://github.com/ZeroFantom/F5-DeviceOps/actions/runs/48737292724) завершился успешно на `c3427b581e6593d7571feed1bc3390d37afd2df2` до последующих изменений Telegram.
+- Из RC7 `163818d3eda53f2ae21297e247e09a049e2ac954` перенесены шесть файлов: TelegramClub.cs (согласованы три пересекающихся участка с сохранением /power), TelegramWidgets.cs, telegram-admin.js, TelegramPanel.tsx, telegram_ui.py и TELEGRAM.md. Пять непересекающихся файлов перенесены без изменения содержимого исходных blob. Нативный Widget, личные настройки уведомлений и раздельная диагностика отправки сохранены. Mini App не возвращён.
+- Последняя проверяемая ревизия должна включать и эти изменения; предыдущий PASS не считается проверкой нового HEAD. Реальный бот, получатели, Widget и физическая приёмка остаются неподтверждёнными. Публикация не активируется.
