@@ -1,5 +1,10 @@
 namespace F5.Shared;
-public record InstalledComponent(string Key,string State,string? Version,string? Available,string? Activity,string? Evidence);
+public record InstalledComponent(string Key,string State,string? Version,string? Available,string? Activity,string? Evidence,string? InstallDrive=null);
+public static class LauncherLocation {
+    // Null is a legacy report; unknown/ambiguous never authorizes client maintenance.
+    public static bool Valid(string? value)=>value is null or "C:" or "D:" or "ambiguous" or "unknown";
+    public static bool Candidate(InstalledComponent item)=>item.State=="installed"&&item.InstallDrive=="C:"&&!string.IsNullOrWhiteSpace(item.Version);
+}
 public record InstalledGame(string Name,string Launcher,string? Drive=null,string? ProductId=null,string? BuildVersion=null);
 public static class GameManifestIdentity {
     public static bool Token(string? value,int max)=>value is {Length:>0}&&value.Length<=max&&value.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_' or '.' or '+');
