@@ -12,37 +12,45 @@ sealed class TelegramClub
 {
     public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds,bool RemoveWebhook=false);
     public record Employee(long UserId,string Name,string Role,string[] Permissions);
-    const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь";
+    const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь",NoticesButton="🔔 Уведомления";
     static object CommandMenu()=>new{commands=new[]{
         new{command="start",description="Открыть главное меню"},
         new{command="panel",description="Интерактивная панель клуба"},
         new{command="status",description="Краткая сводка состояния ПК"},
+        new{command="notifications",description="Мои уведомления и проверка доставки"},
         new{command="help",description="Помощь и кнопки управления"}}};
-    static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
+    static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=NoticesButton}},new[]{new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
     static string ChatCommand(string? text,string botUsername){
         var input=(text??"").Trim();
         if(input==PanelButton)return "/panel";
         if(input==StatusButton)return "/status";
         if(input==HelpButton)return "/help";
+        if(input==NoticesButton)return "/notifications";
         var first=input.Split(' ',2)[0].ToLowerInvariant();
         var at=first.IndexOf('@');
         if(at>=0){
             if(!first[(at+1)..].Equals(botUsername,StringComparison.OrdinalIgnoreCase))return "";
             first=first[..at];
         }
-        return first is "/start" or "/help" or "/status" or "/panel"?first:"";
+        return first is "/start" or "/help" or "/status" or "/panel" or "/notifications"?first:"";
     }
     internal static void MenuSelfTest(){
-        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("restart",""),("Панель клуба","")}){
+        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),(NoticesButton,"/notifications"),("/notifications@F5_Test_Bot","/notifications"),("/notifications@other_bot",""),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("restart",""),("Панель клуба","")}){
             if(ChatCommand(pair.Item1,"f5_test_bot")!=pair.Item2)throw new InvalidOperationException("Telegram menu command routing");
         }
         using var keyboard=JsonDocument.Parse(JsonSerializer.Serialize(ReplyMenu(),Json));
         var root=keyboard.RootElement;
-        if(!root.GetProperty("is_persistent").GetBoolean()||root.GetProperty("keyboard").EnumerateArray().SelectMany(r=>r.EnumerateArray()).Count()!=3)
+        if(!root.GetProperty("is_persistent").GetBoolean()||root.GetProperty("keyboard").EnumerateArray().SelectMany(r=>r.EnumerateArray()).Count()!=4)
             throw new InvalidOperationException("Telegram persistent keyboard contract");
         using var commands=JsonDocument.Parse(JsonSerializer.Serialize(CommandMenu(),Json));
-        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=4)throw new InvalidOperationException("Telegram command menu contract");
+        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=5)throw new InvalidOperationException("Telegram command menu contract");
+        if(NotificationState(false,true)!="выключены"||NotificationState(true,false)!="не назначены вам"||NotificationState(true,true)!="включены для вас")throw new InvalidOperationException("Telegram notification status contract");
         Console.WriteLine("PASS: Telegram persistent keyboard and command menu routing");
+    }
+    static string NotificationState(bool enabled,bool recipient)=>!enabled?"выключены":recipient?"включены для вас":"не назначены вам";
+    static string NotificationStatus(Saved s,long user){
+        var health=s.HealthAlerts;var equipment=s.EquipmentAlerts;var guest=s.GuestAlerts;
+        return "F5 · Мои уведомления\nСостояние оборудования: "+NotificationState(health?.Enabled==true,health?.Recipients?.Contains(user)==true)+"\nКомплектация: "+NotificationState(equipment?.Enabled==true,equipment?.Recipients?.Contains(user)==true)+"\nОбращения гостей: "+NotificationState(guest?.Enabled==true,guest?.Recipients?.Contains(user)==true)+"\nРезультаты операций: при запросе уведомления для поддерживаемого задания.\nЭто сообщение проверяет ответ бота, но не фоновую доставку событий. Настройки меняются в локальной веб-панели F5.";
     }
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
@@ -543,7 +551,8 @@ sealed class TelegramClub
                     else if(command=="/status"){
                         var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToArray();
                         reply=$"F5 · {club.Club}\nПК онлайн: {stations.Count(x=>x.Online)} / {stations.Length}\nСлужбы онлайн: {stations.Count(x=>x.ServiceOnline)}";
-                    }else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Помощь» — это меню. Запоминать команды не нужно.";
+                    }else if(command=="/notifications")reply=NotificationStatus(current,user);
+                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. Запоминать команды не нужно.";
                     if(ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==user)&& (account==null||accounts.FindTelegram(user)!=null)){
                         try{
                             await Call(token,"sendMessage",new{chat_id=user,text=reply,reply_markup=account!=null?ReplyMenu():new{remove_keyboard=true}},ct);
