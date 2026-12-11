@@ -77,14 +77,30 @@ public static class LauncherWorkflow {
     }
     public sealed record ExecutionResult(string State,string Before,string? After);
     public static bool TerminalSuccess(string state)=>state is "Updated" or "Current" or "Reinstalled";
-    public static bool Increased(string key,string before,string after){
-        if(key=="steam")return before.Length==10&&after.Length==10&&before.All(char.IsAsciiDigit)&&after.All(char.IsAsciiDigit)&&string.CompareOrdinal(after,before)>0;
-        return Version.TryParse(before,out var a)&&Version.TryParse(after,out var b)&&b>a;
+    // Positive means after is newer; null means that ordering is not established.
+    public static int? CompareVersions(string key,string before,string after){
+        if(key=="steam")return before.Length==10&&after.Length==10&&before.All(char.IsAsciiDigit)&&after.All(char.IsAsciiDigit)
+            ?string.CompareOrdinal(after,before):null;
+        return Version.TryParse(before,out var a)&&Version.TryParse(after,out var b)?b.CompareTo(a):null;
     }
+    public static bool Increased(string key,string before,string after)=>CompareVersions(key,before,after)>0;
+    public static bool MatchesTarget(Profile profile,string version)=>profile.TargetClientVersion==null||
+        string.Equals(profile.TargetClientVersion,version,StringComparison.Ordinal);
+    public static bool ConfirmedIncrease(Profile profile,string before,string after)=>Increased(profile.Key,before,after)&&MatchesTarget(profile,after);
     public static void SelfTest(){
         if(Products.Length!=8||Products.Select(x=>x.Key).Distinct().Count()!=8||FromKind("update-launcher-epic")?.Key!="epic"||
             FromKind("update-launcher-unknown")!=null||ClientButton("Update")||ClientButton("Sign in")||!ClientButton("Restart and Update")||
             !CanonicalC(@"C:\Program Files\Epic\launcher.exe")||CanonicalC(@"D:\launcher.exe")||CanonicalC(@"C:\a\..\launcher.exe"))throw new Exception("Launcher identity");
+        var profile=new Profile("steam",@"C:\Steam\steam.exe",new string('A',64),null,null,null,false,false,true,"1760000001");
+        if(CompareVersions("steam","1760000000","1760000001") is not >0||
+           CompareVersions("steam","1760000001","1760000000") is not <0||
+           CompareVersions("steam","bad","1760000001")!=null||
+           CompareVersions("epic","1.2.3","1.2.4") is not >0||
+           !ConfirmedIncrease(profile,"1760000000","1760000001")||
+           ConfirmedIncrease(profile,"1760000000","1760000002")||
+           ConfirmedIncrease(profile,"1760000001","1760000000")||
+           !ConfirmedIncrease(profile with{TargetClientVersion=null},"1760000000","1760000002"))
+            throw new Exception("Launcher version ordering or approved target");
         int attempts=0,reinstalls=0;
         var result=Execute(()=>Task.FromResult(Result.Unavailable),_=>{attempts++;return Task.FromResult(Result.CleanNoChange);},()=>{reinstalls++;return Task.FromResult(Result.Updated);},_=>{}).GetAwaiter().GetResult();
         if(result!=Result.Updated||attempts!=3||reinstalls!=1)throw new Exception("Launcher fallback sequence");
