@@ -7,9 +7,10 @@ internal sealed class GameUpdateReservations(Database db){
     internal sealed record SaveRequest(GameUpdatePlanner.Request Request,bool Confirm);
     internal sealed record ClaimRequest(int Wave,bool Confirm);
     internal sealed record ReleaseRequest(string ReservationId,bool Confirm);
+    internal sealed record ScanRequest(string RunId,string StationId,bool Confirm);
     internal sealed record StartRequest(string ReservationId,bool Confirm);
     internal sealed record ReviewRequest(string RunId,string StationId,string Outcome,string Note,bool Confirm);
-    internal sealed record StationReview(string StationId,string Outcome,string Note,string Actor,DateTimeOffset At,string? ObservedBuild,DateTimeOffset? ReportAt);
+    internal sealed record StationReview(string StationId,string Outcome,string Note,string Actor,DateTimeOffset At,string? ObservedBuild,DateTimeOffset? ReportAt,string? ScanJobId=null);
     internal sealed record WaveRun(string Id,int Wave,string[] StationIds,DateTimeOffset Started,string Actor,StationReview[] Reviews,DateTimeOffset? Closed=null);
     internal sealed record Reservation(string Id,int Wave,string[] StationIds,int BudgetMbps,DateTimeOffset Until,string Actor);
     internal sealed record Saved(string Id,string Club,DateTimeOffset Created,string Actor,GameUpdatePlanner.Request Request,GameUpdatePlanner.Plan Plan,Reservation? Active=null,WaveRun[]? Runs=null);
@@ -67,16 +68,16 @@ internal sealed class GameUpdateReservations(Database db){
     }
     internal static bool ValidReview(ReviewRequest? req)=>req!=null&&req.Confirm&&Guid.TryParseExact(req.RunId,"N",out _)&&Guid.TryParseExact(req.StationId,"N",out _)&&
         req.Outcome is ("matches-reference" or "stopped-unverified")&&!string.IsNullOrWhiteSpace(req.Note)&&req.Note.Length<=500&&!req.Note.Any(char.IsControl);
-    internal Saved? Review(string id,ReviewRequest req,PcSoftware? sample,string? currentClub,string actor,DateTimeOffset now){
+    internal Saved? Review(string id,ReviewRequest req,PcSoftware? sample,string? currentClub,string actor,DateTimeOffset now,Job? scan=null){
         if(!ValidReview(req)||!Actor(actor))return null;
         using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
         int i=Array.FindIndex(plans,p=>p.Id==id);if(i<0)return null;var p=plans[i];var run=Running(p);
         if(run==null||run.Id!=req.RunId||!run.StationIds.Contains(req.StationId)||run.Reviews.Any(v=>v.StationId==req.StationId))return null;
         var original=p.Plan.Stations.Single(r=>r.Id==req.StationId);
         var evidence=sample!=null&&sample.At>run.Started&&sample.At<=now&&now-sample.At<=TimeSpan.FromMinutes(3)&&currentClub!=null&&SameClub(currentClub,p.Club)?GameDiagnostics.VersionEvidence(p.Request.Game,sample,now):null;
-        if(req.Outcome=="matches-reference"&&(evidence==null||evidence.ProductId!=original.ProductId||evidence.BuildVersion!=p.Plan.ReferenceBuild||!string.Equals(evidence.Drive,original.InstallDrive,StringComparison.OrdinalIgnoreCase)||
+        if(req.Outcome=="matches-reference"&&(scan==null||scan.Kind!="update-software-scan"||scan.State!="completed"||scan.Created<=run.Started||sample?.ScanJobId!=scan.Id||sample.At<scan.Created||evidence==null||evidence.ProductId!=original.ProductId||evidence.BuildVersion!=p.Plan.ReferenceBuild||!string.Equals(evidence.Drive,original.InstallDrive,StringComparison.OrdinalIgnoreCase)||
             sample!.Games.Any(g=>g.Launcher==evidence.Launcher&&g.ProductId==evidence.ProductId&&!string.Equals(g.Drive,original.InstallDrive,StringComparison.OrdinalIgnoreCase))))return null;
-        var review=new StationReview(req.StationId,req.Outcome,req.Note.Trim(),actor,now,evidence?.BuildVersion,evidence==null?null:sample!.At);
+        var review=new StationReview(req.StationId,req.Outcome,req.Note.Trim(),actor,now,evidence?.BuildVersion,evidence==null?null:sample!.At,req.Outcome=="matches-reference"?scan?.Id:null);
         var reviews=run.Reviews.Append(review).ToArray();
         var updated=run with{Reviews=reviews,Closed=reviews.Length==run.StationIds.Length?now:null};
         plans[i]=p with{Runs=(p.Runs??[]).Select(r=>r.Id==run.Id?updated:r).ToArray()};
@@ -122,12 +123,15 @@ internal sealed class GameUpdateReservations(Database db){
             var later=now.AddMinutes(6);var freshPlan=strictPlan with{At=later};
             if(store.Claim(a.Id,1,plan with{At=later},"fixture",later)!=null||store.Delete(strictSaved.Id,later)||store.Find(strictSaved.Id,later)?.Runs?.Single().Closed!=null)throw new Exception("Active wave lost");
             var reqReview=new ReviewRequest(run.Id,id,"matches-reference","Launcher stopped; tested launch",true);
-            var fresh=new PcSoftware(later,[],[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","124")],[]);
-            if(store.Review(strictSaved.Id,reqReview,fresh with{At=now},"LAB","fixture",later)!=null||
-               store.Review(strictSaved.Id,reqReview,fresh with{Games=[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","123")]},"LAB","fixture",later)!=null||
-               store.Review(strictSaved.Id,reqReview,fresh,"OTHER","fixture",later)!=null)throw new Exception("Invalid readback accepted");
-            var reviewed=store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later);
-            if(reviewed?.Runs?.Single().Closed==null||store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later)!=null||
+            var scan=new Job(Guid.NewGuid().ToString("N"),"update-software-scan",now.AddMinutes(1),"completed");
+            var fresh=new PcSoftware(later,[],[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","124")],[],ScanJobId:scan.Id);
+            if(store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later)!=null||
+               store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later,scan with{State="delivered"})!=null)throw new Exception("Uncorrelated scan accepted");
+            if(store.Review(strictSaved.Id,reqReview,fresh with{At=now},"LAB","fixture",later,scan)!=null||
+               store.Review(strictSaved.Id,reqReview,fresh with{Games=[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","123")]},"LAB","fixture",later,scan)!=null||
+               store.Review(strictSaved.Id,reqReview,fresh,"OTHER","fixture",later,scan)!=null)throw new Exception("Invalid readback accepted");
+            var reviewed=store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later,scan);
+            if(reviewed?.Runs?.Single().Closed==null||store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later,scan)!=null||
                store.Claim(strictSaved.Id,2,freshPlan,"fixture",later)==null)throw new Exception("Wave completion or advancement failed");
             Console.WriteLine("PASS: persisted game plans, changed build rejection, club reservation isolation and expiry");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
