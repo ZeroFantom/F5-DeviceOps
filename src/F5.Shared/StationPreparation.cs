@@ -202,9 +202,21 @@ $r|ConvertTo-Json -Compress -Depth 4
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
         r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
-        Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&ValidWakeAction(r)&&(r.SshHost==null||r.SshService=="running"&&NormalizeHost(r.SshHost)==r.SshHost)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
+        Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&ValidWakeAction(r)&&(r.SshHost==null||r.SshService=="running"&&NormalizeHost(r.SshHost)==r.SshHost)&&ValidFirmware(r);
+    static bool ValidFirmware(StationPreparationReport r)=>
+        (r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
         (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required"))||
-        (r.WakeOnLan=="manual-review"&&MsiProfile(r.Board,r.Bios) is {} profile&&r.FirmwareProfile==profile));
+        (r.WakeOnLan=="manual-review"&&MsiProfile(r.Board,r.Bios) is {} profile&&r.FirmwareProfile==profile);
+    // Preserve independent observations; malformed NIC data must not erase a valid SSH candidate or firmware snapshot.
+    // Do not sanitize reports received from other stations: their validation remains strict.
+    static StationPreparationReport NormalizeLocalObservation(StationPreparationReport r){
+        if(r.SshService is not ("unknown" or "not-detected" or "running" or "stopped" or "other"))r=r with{SshService="unknown"};
+        if(r.SshHost!=null&&(r.SshService!="running"||NormalizeHost(r.SshHost)!=r.SshHost))r=r with{SshHost=null};
+        if(!ValidFirmware(r))r=r with{FirmwareProfile="unknown",WakeOnLan="unknown"};
+        if(!ValidAdapters(r.WindowsWakeAdapters))r=r with{WindowsWakeAdapters=null};
+        if(!ValidWakeAction(r))r=r with{WindowsWakeAction="uncertain"};
+        return r;
+    }
     static string? Clean(string? s)=>string.IsNullOrWhiteSpace(s)?null:new string(s.Where(c=>!char.IsControl(c)).Take(256).ToArray());
     public static StationPreparationReport? Read(string root,string stationId,bool recheck=false){
         try{
@@ -261,8 +273,7 @@ $r|ConvertTo-Json -Compress -Depth 4
             o=new("unknown",null,null,"unknown","unknown");
         }
         var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,prepare?o.WindowsWakeAction??"uncertain":File.Exists(Path.Combine(root,AttemptName))?"uncertain":"skipped",o.SshHost);
-        if(!Valid(report))report=report with{WindowsWakeAction="uncertain"};
-        if(!Valid(report))report=report with{SshService="unknown",FirmwareProfile="unknown",WakeOnLan="unknown",WindowsWakeAdapters=null,SshHost=null};
+        report=NormalizeLocalObservation(report);
         if(!Valid(report))return null;
         var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
         try{
@@ -276,7 +287,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         var policy=Read(root,stationId)?.SshPolicy??"unknown";
         var o=await Probe(ct);
         var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,policy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,null,o.SshHost);
-        if(!Valid(report))report=report with{WindowsWakeAdapters=null};
+        report=NormalizeLocalObservation(report);
         if(!Valid(report))throw new InvalidDataException("Invalid preparation observation");
         var path=Path.Combine(root,RecheckName);var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
         try{
@@ -327,6 +338,20 @@ $r|ConvertTo-Json -Compress -Depth 4
            Valid(r with{WindowsWakeAction="configured-pending"})||
            Valid(r with{WindowsWakeAdapters=[nic with{MagicPacket="disabled"}],WindowsWakeAction="configured-pending"})||
            Valid(r with{WindowsWakeAdapters=[nic],WindowsWakeAction="ready"}))throw new Exception("Windows wake action evidence");
+        var good=r with{SshHost=host,WindowsWakeAdapters=[nic],WindowsWakeAction="configured-pending"};
+        var badNic=good with{WindowsWakeAdapters=[nic,nic with{Name="ethernet"}]};
+        var normalized=NormalizeLocalObservation(badNic);
+        if(Valid(badNic)||!Valid(normalized)||normalized.WindowsWakeAdapters!=null||normalized.WindowsWakeAction!="uncertain"||
+            normalized.SshHost!=host||normalized.WakeOnLan!=good.WakeOnLan)throw new Exception("Invalid NIC must not erase independent SSH or firmware evidence");
+        var badFirmware=good with{FirmwareProfile="unknown"};
+        normalized=NormalizeLocalObservation(badFirmware);
+        if(Valid(badFirmware)||!Valid(normalized)||normalized.WakeOnLan!="unknown"||normalized.SshHost!=host||
+            normalized.WindowsWakeAction!="configured-pending")throw new Exception("Invalid firmware must not erase verified NIC evidence");
+        var badHost=good with{SshService="stopped"};
+        normalized=NormalizeLocalObservation(badHost);
+        if(Valid(badHost)||!Valid(normalized)||normalized.SshHost!=null||normalized.SshService!="stopped"||
+            normalized.WindowsWakeAction!="configured-pending")throw new Exception("Invalid SSH candidate must not erase independent observations");
+        if(Valid(NormalizeLocalObservation(good with{StationId="other"}))||Valid(NormalizeLocalObservation(good with{SshPolicy="ready"})))throw new Exception("Invalid report identity or policy must still fail");
         var dir=Path.Combine(Path.GetTempPath(),"f5-preparation-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try{
             if(!ClaimWakeAttempt(dir)||ClaimWakeAttempt(dir))throw new Exception("Initial wake attempt must not repeat");
