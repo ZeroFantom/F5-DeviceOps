@@ -141,11 +141,14 @@ internal static class GuestUiaIsolation
             var input = process.StandardInput.BaseStream;
             var output = process.StandardOutput.BaseStream;
             await LocalTransport.Write(input, request, deadline.Token).ConfigureAwait(false);
+            bool permissionGranted = false;
             while (true)
             {
                 var message = await LocalTransport.Read<Message>(output, deadline.Token).ConfigureAwait(false);
                 if (message.Kind == "guard")
                 {
+                    if (message.Snapshot != null || message.Result != null)
+                        throw new InvalidDataException("Unexpected UIA guard payload");
                     deadline.Token.ThrowIfCancellationRequested();
                     bool permit;
                     try { permit = await Task.Run(allowed, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false); }
@@ -154,9 +157,21 @@ internal static class GuestUiaIsolation
                     deadline.Token.ThrowIfCancellationRequested();
                     await LocalTransport.Write(input, new Permit(permit), deadline.Token).ConfigureAwait(false);
                     if (!permit) throw new UncertainException("UIA: разрешение отозвано; результат действия может быть неизвестен. Повтора не было.");
+                    permissionGranted = true;
                     continue;
                 }
-                if (message.Kind != "result") throw new InvalidDataException("Unexpected UIA worker reply");
+                if (message.Kind != "result" || !permissionGranted)
+                    throw new InvalidDataException("Unexpected or unauthorized UIA worker reply");
+                // An inspection may return an empty snapshot; a mutating operation must
+                // return an action result, never a snapshot or an ambiguous payload.
+                if (request.Operation == "inspect")
+                {
+                    if (message.Result != null || message.Snapshot is {} wire &&
+                        (wire.Pid != request.Pid || wire.Kind != request.Kind || wire.Items is not {Length: <= GuestScenarioCatalog.MaxCandidates}))
+                        throw new InvalidDataException("Unexpected UIA inspection payload");
+                }
+                else if (message.Result == null || message.Snapshot != null)
+                    throw new InvalidDataException("Unexpected UIA action payload");
                 await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
                 deadline.Token.ThrowIfCancellationRequested();
                 if (process.ExitCode != 0) throw new IOException("UIA worker failed");
@@ -164,7 +179,7 @@ internal static class GuestUiaIsolation
             }
         }
         catch (UncertainException) { throw; }
-        catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or InvalidOperationException)
         {
             if (ct.IsCancellationRequested)
                 throw new UncertainException("UIA: отменено; результат начатого действия может быть неизвестен. Повтора не было.");
@@ -221,6 +236,22 @@ internal static class GuestUiaIsolation
             {
                 if (!Guard()) return 4;
                 return 9;
+            }
+            if (request.Operation == "test-result-without-guard")
+            {
+                LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (request.Operation == "test-invalid-result")
+            {
+                if (!Guard()) return 4;
+                LocalTransport.Write(output, new Message("result"), ct).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (request.Operation == "test-invalid-guard")
+            {
+                LocalTransport.Write(output, new Message("guard", Result: new(true, "test")), ct).GetAwaiter().GetResult();
+                return 0;
             }
             if (request.Operation == "test-result")
             {
@@ -296,6 +327,23 @@ internal static class GuestUiaIsolation
         catch (UncertainException) { }
         var ok = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8));
         if (ok.Result?.Ok != true) throw new InvalidOperationException("UIA worker IPC failed");
+        // No success without a host grant, even if a worker returns exit code zero.
+        foreach (var mode in new[]{Mode.Guest, Mode.Recorder, Mode.Recovery})
+        {
+            foreach (var (operation, expectedChecks) in new[]{
+                ("test-result-without-guard",0),("test-invalid-result",1),("test-invalid-guard",0)})
+            {
+                int checks = 0;
+                try
+                {
+                    await Exchange(new(operation, 0, 0, ""), () => { checks++; return true; },
+                        CancellationToken.None, TimeSpan.FromSeconds(8), mode);
+                    throw new InvalidOperationException("Invalid UIA protocol accepted: " + operation);
+                }
+                catch (UncertainException) { }
+                if (checks != expectedChecks) throw new InvalidOperationException("Unexpected UIA permission checks: " + operation);
+            }
+        }
         var watch = Stopwatch.StartNew();
         try { await Exchange(new("test-hang", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(2)); throw new InvalidOperationException("Hanging worker accepted"); }
         catch (UncertainException) { }
