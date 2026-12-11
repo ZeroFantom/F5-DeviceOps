@@ -68,19 +68,24 @@ internal sealed class PowerControl {
         }
         return map;
     }
+    // RFC 3021 /31 and /32 have no usable directed broadcast. Reject malformed masks
+    // and source addresses that are themselves network or broadcast addresses.
+    internal static bool IsDirectedBroadcast(IPAddress source,IPAddress mask,IPAddress destination){
+        if(!Private(source)||!Private(destination)||mask.AddressFamily!=AddressFamily.InterNetwork)return false;
+        static uint Bits(IPAddress ip)=>System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(ip.GetAddressBytes());
+        uint address=Bits(source),hostMask=~Bits(mask),target=Bits(destination);
+        if(hostMask<3||hostMask==uint.MaxValue||(hostMask&(hostMask+1))!=0)return false;
+        uint host=address&hostMask;
+        return host!=0&&host!=hostMask&&(address|hostMask)==target;
+    }
     // Only a directed broadcast belonging to a directly attached, up IPv4 interface. No arbitrary remote IP/port.
     static IPAddress? Source(string? broadcast){
         if(!Address(broadcast,out var destination))return null;
-        var target=destination.GetAddressBytes();
         try{
             var matches=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback)
                 .SelectMany(n=>n.GetIPProperties().UnicastAddresses)
-                .Where(a=>Private(a.Address)&&a.IPv4Mask!=null)
-                .Where(a=>{
-                    var ip=a.Address.GetAddressBytes();var mask=a.IPv4Mask.GetAddressBytes();
-                    return mask.Length==4&&mask.Any(b=>b!=255)&&mask.Take(3).Any(b=>b!=0)&&!ip.SequenceEqual(target)&&
-                        Enumerable.Range(0,4).All(i=>(byte)(ip[i]|~mask[i])==target[i]);
-                }).Select(a=>a.Address).Distinct().ToArray();
+                .Where(a=>a.Address.AddressFamily==AddressFamily.InterNetwork&&a.IPv4Mask!=null&&IsDirectedBroadcast(a.Address,a.IPv4Mask,destination))
+                .Select(a=>a.Address).ToArray();
             return matches.Length==1?matches[0]:null;
         }catch(NetworkInformationException){return null;}
     }
@@ -178,6 +183,17 @@ internal sealed class PowerControl {
         bool rejected=false;try{Parse(config.Replace("192.168.10.255","8.8.8.8"));}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Public WOL target");
         using var state=JsonDocument.Parse("""{"ok":true,"result":{"busy":false,"enabled":true,"leds":{"power":true}}}""");
         if(DecodeAtx(state.RootElement)!="on"||!Valid(new(id,"atx-off-hard","Boot hung",true))||Valid(new(id,"atx-off-hard","",true))||Valid(new(id,"wake","test",false)))throw new Exception("ATX validation");
-        Console.WriteLine("PASS: WOL magic packet, bounded configured targets, ATX state and explicit requests (no network)");
+        static bool Broadcast(string ip,string mask,string dest)=>IsDirectedBroadcast(IPAddress.Parse(ip),IPAddress.Parse(mask),IPAddress.Parse(dest));
+        if(!Broadcast("192.168.10.2","255.255.255.0","192.168.10.255")||
+            !Broadcast("10.0.0.5","255.255.255.252","10.0.0.7")||
+            Broadcast("192.168.10.2","255.255.255.254","192.168.10.3")||
+            Broadcast("192.168.10.2","255.255.255.255","192.168.10.2")||
+            Broadcast("192.168.10.2","255.0.255.0","192.255.10.255")||
+            Broadcast("192.168.10.0","255.255.255.0","192.168.10.255")||
+            Broadcast("192.168.10.255","255.255.255.0","192.168.10.255")||
+            Broadcast("192.168.10.2","255.255.255.0","192.168.11.255")||
+            Broadcast("10.0.0.2","0.0.0.0","255.255.255.255")||
+            Broadcast("2001:db8::1","255.255.255.0","192.168.10.255"))throw new Exception("WOL directed broadcast");
+        Console.WriteLine("PASS: WOL magic packet, directed broadcast, bounded configured targets, ATX state and explicit requests (no network)");
     }
 }
