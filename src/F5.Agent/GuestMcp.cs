@@ -44,6 +44,7 @@ internal sealed partial class GuestMcp {
     }
     static readonly McpCommandCatalog.Descriptor[] Catalog=McpCommandCatalog.Read<GuestTool>();
     internal static bool IsCatalogTool(string name)=>Catalog.Any(x=>x.Name==name);
+    internal static IEnumerable<string> AvailableDescriptions(GuestCapabilityInventory.Availability policy)=>Catalog.Where(x=>policy.CanOffer(x.Name)).Select(x=>x.Description);
     static object[] Tools(bool network)=>Catalog.Where(x=>network||!x.NetworkRequired).Select(x=>x.Tool()).ToArray();
     internal static object[] CapabilityInventory()=>Catalog.Select(x=>(object)new {
         name=x.Name,description=x.Description,risk=x.Risk.ToString(),transport="private-mcp",
