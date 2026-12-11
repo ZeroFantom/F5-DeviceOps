@@ -19735,6 +19735,17 @@
                       "null"
                     ],
                     "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "minFreeGiB": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 4096
+                  },
+                  "useObservedLoad": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -19770,7 +19781,7 @@
                     },
                     "waveCapacity": {
                       "type": "integer",
-                      "minimum": 1,
+                      "minimum": 0,
                       "maximum": 10
                     },
                     "budgetMbps": {
@@ -19850,6 +19861,27 @@
                               "differs-reference",
                               "identity-mismatch"
                             ]
+                          },
+                          "installDrive": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "freeBytes": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "storageState": {
+                            "type": "string",
+                            "enum": [
+                              "not-requested",
+                              "unknown",
+                              "insufficient",
+                              "meets-threshold"
+                            ]
                           }
                         },
                         "required": [
@@ -19871,6 +19903,52 @@
                       "type": [
                         "string",
                         "null"
+                      ]
+                    },
+                    "minFreeGiB": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "availableBudgetMbps": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "networkLoad": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "stationCount": {
+                              "type": "integer"
+                            },
+                            "freshCount": {
+                              "type": "integer"
+                            },
+                            "observedDownloadMbps": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "observedUploadMbps": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "stationCount",
+                            "freshCount"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
                       ]
                     }
                   },
