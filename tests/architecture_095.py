@@ -10,11 +10,13 @@ for file in ['scripts/Build.ps1','scripts/Package-Windows.ps1']:
 s=(p/'src/F5.Server/Program.cs').read_text();assert 'AddWindowsService' not in s
 agent=p/'src/F5.Agent'
 window_files=sorted(agent.glob('LocalWindow*.cs'))
-assert {x.name for x in window_files} >= {'LocalWindow.cs','LocalWindow.Inventory.cs','LocalWindow.Maintenance.cs','LocalWindow.Polling.cs','LocalWindow.Registration.cs','LocalWindow.Security.cs','LocalWindow.Transport.cs'}
+assert {x.name for x in window_files} >= {'LocalWindow.cs','LocalWindow.Pages.cs','LocalWindow.Inventory.cs','LocalWindow.Maintenance.cs','LocalWindow.Polling.cs','LocalWindow.Registration.cs','LocalWindow.Security.cs','LocalWindow.Transport.cs'}
 s='\n'.join(x.read_text(encoding='utf-8-sig') for x in window_files)
 assert 'NamedPipeClientStream' in s and 'new HttpClient' not in s and 'new JobSignal' not in s
 assert 'NamedPipeClientStream' in (agent/'LocalWindow.Transport.cs').read_text(encoding='utf-8-sig')
 assert 'NamedPipeClientStream' not in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
+assert 'Ui.ActionButton(label,primary,wrap:true)' in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
+assert 'Ui.LayoutSelfTest()' in (agent/'EntryPoint.cs').read_text(encoding='utf-8-sig')
 assert 'SubscribeRelay' in (p/'src/F5.Server/Realtime.cs').read_text()
 service=p/'src/F5.Service'
 assert 'relay:true' in (service/'Worker.cs').read_text()
