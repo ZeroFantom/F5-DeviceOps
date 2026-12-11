@@ -18394,7 +18394,10 @@
               "dash-reset",
               "redfish-on",
               "redfish-off",
-              "redfish-reset"
+              "redfish-reset",
+              "ipmi-on",
+              "ipmi-off",
+              "ipmi-reset"
             ]
           },
           "reason": {
@@ -18439,7 +18442,10 @@
               "dash-reset",
               "redfish-on",
               "redfish-off",
-              "redfish-reset"
+              "redfish-reset",
+              "ipmi-on",
+              "ipmi-off",
+              "ipmi-reset"
             ]
           },
           "origin": {
@@ -18621,6 +18627,23 @@
               "on",
               "off"
             ]
+          },
+          "ipmiActions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "ipmi-on",
+                "ipmi-off",
+                "ipmi-reset"
+              ]
+            },
+            "description": "Configured and state-compatible admin API transitions at observation; not proof of BMC capability or authorization for Telegram."
           }
         },
         "required": [
