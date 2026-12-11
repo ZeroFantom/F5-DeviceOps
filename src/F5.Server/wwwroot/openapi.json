@@ -22919,6 +22919,278 @@
         ]
       }
     },
+    "/api/v1/admin/game-updates/plans/{id}/backup/integrity": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Последнее сохранённое состояние; не подтверждение текущего содержимого NAS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "no-baseline",
+                        "baseline-recorded",
+                        "matches-baseline",
+                        "mismatch",
+                        "configuration-changed"
+                      ]
+                    },
+                    "baselineAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "files": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "format": "int64",
+                      "nullable": true,
+                      "minimum": 0
+                    },
+                    "history": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "matches-baseline",
+                              "mismatch"
+                            ]
+                          },
+                          "files": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "state",
+                          "files",
+                          "bytes"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "history"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректная конфигурация или каталог"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "План не найден"
+          },
+          "409": {
+            "description": "Нет подходящего эталона или настройки NAS"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          },
+          "503": {
+            "description": "NAS недоступен"
+          }
+        },
+        "summary": "Получить состояние эталонной описи без чтения NAS"
+      }
+    },
+    "/api/v1/admin/game-updates/plans/{id}/backup/integrity/{action}": {
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "capture",
+                "verify"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Последнее сохранённое состояние; не подтверждение текущего содержимого NAS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "no-baseline",
+                        "baseline-recorded",
+                        "matches-baseline",
+                        "mismatch",
+                        "configuration-changed"
+                      ]
+                    },
+                    "baselineAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "files": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 0
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "format": "int64",
+                      "nullable": true,
+                      "minimum": 0
+                    },
+                    "history": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "matches-baseline",
+                              "mismatch"
+                            ]
+                          },
+                          "files": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "bytes": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "state",
+                          "files",
+                          "bytes"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "history"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректная конфигурация или каталог"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "План не найден"
+          },
+          "409": {
+            "description": "Нет подходящего эталона или настройки NAS"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          },
+          "503": {
+            "description": "NAS недоступен"
+          }
+        },
+        "summary": "Создать неизменяемую опись или повторно сравнить содержимое NAS"
+      }
+    },
     "/api/v1/admin/game-updates/plans/{id}/backup": {
       "get": {
         "security": [
