@@ -50,7 +50,7 @@ sealed partial class SetupForm {
             Version? observed;
             try{observed=AssemblyName.GetAssemblyName(file).Version;}
             catch(Exception e) when(e is IOException or BadImageFormatException){continue;}
-            if(observed==null||observed.Build<0||!SupportedPrevious(observed.ToString(3))||observed>Version.Parse(ReleaseVersion.Current))
+            if(observed==null||observed.Build<0||!SupportedPrevious(observed.ToString(3))||Version.Parse(observed.ToString(3))>Version.Parse(ReleaseVersion.Current))
                 throw new IOException("Не поддерживается обнаруженная версия Updater");
         }
         string version;
