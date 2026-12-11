@@ -1,19 +1,38 @@
 import {useState} from 'react';
-import {writeAdmin} from './api';
+import {writeAdmin,deleteAdmin} from './api';
 import {useMutation,Feedback} from './AdminUi';
-import {date,bytes,number} from './TelemetryUi';
+import {date,bytes,number,useResource} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 
 interface PlanRow {id:string;name:string;club:string;state:string;reasons:string[];wave:number|null;productId?:string|null;buildVersion?:string|null;buildComparison?:string;installDrive?:string|null;freeBytes?:number|null;storageState?:string}
 interface Plan {at:string;game:string;waveCapacity:number;budgetMbps:number;perStationMbps:number;eligible:number;blocked:number;stations:PlanRow[];executionSupported:boolean;referenceStationId?:string|null;referenceBuild?:string|null;minFreeGiB?:number|null;availableBudgetMbps?:number|null;networkLoad?:{stationCount:number;freshCount:number;observedDownloadMbps?:number|null;observedUploadMbps?:number|null}|null}
+interface SavedPlan {id:string;club:string;created:string;actor:string;plan:Plan;active?:{id:string;wave:number;stationIds:string[];budgetMbps:number;until:string;actor:string}|null}
 const reasons:Record<string,string>={'offline':'Agent или Service не в сети','active-job':'Активное задание','review-pending':'Не подтверждён прошлый итог','release-applying':'Применяется релиз F5','disk-mode':'Не подтверждён обычный диск','maintenance-window':'Нет действующего окна обслуживания','game-observed':'Обнаружена запущенная игра','activity-unknown':'Нет свежей телеметрии игр','inventory-unknown':'Нет свежей инвентаризации','manifest-unconfirmed':'Манифест нужной игры не подтверждён','reference-unknown':'Эталонная сборка не определена','build-unknown':'Локальная сборка не определена','identity-mismatch':'Разные идентификаторы продукта','matches-reference':'Уже соответствует выбранному эталону','storage-unknown':'Нет однозначного свежего измерения диска игры','storage-insufficient':'Недостаточно места по заданному порогу','network-unknown':'Неполная телеметрия сети клуба','network-budget':'Недостаточный расчётный бюджет'};
 export function GameUpdatePlan({stations,...props}:PageProps&{stations:Station[]}){
+ const saved=useResource<SavedPlan[]>('/game-updates/plans',props,15000);
  const m=useMutation(props),[game,setGame]=useState('pubg'),[reference,setReference]=useState(''),[parallel,setParallel]=useState('2'),[budget,setBudget]=useState('200'),[perStation,setPerStation]=useState('100'),[minFree,setMinFree]=useState(''),[observed,setObserved]=useState(false),[result,setResult]=useState<{key:string;plan:Plan}|null>(null);
  const ids=stations.map(s=>s.id).sort(),referenceStationId=ids.includes(reference)?reference:null,key=JSON.stringify([ids,game,parallel,budget,perStation,referenceStationId,minFree,observed]),plan=result?.key===key?result.plan:null;
  const maxParallel=Number(parallel),budgetMbps=Number(budget),perStationMbps=Number(perStation);
  const valid=ids.length>=1&&ids.length<=100&&new Set(stations.map(s=>s.club)).size===1&&Number.isInteger(maxParallel)&&maxParallel>=1&&maxParallel<=10&&Number.isInteger(budgetMbps)&&budgetMbps>=1&&budgetMbps<=10000&&Number.isInteger(perStationMbps)&&perStationMbps>=1&&perStationMbps<=budgetMbps&&(!minFree||Number.isInteger(Number(minFree))&&Number(minFree)>=1&&Number(minFree)<=4096);
+ const request={game,agentIds:ids,maxParallel,budgetMbps,perStationMbps,...(referenceStationId?{referenceStationId}:{}),...(minFree?{minFreeGiB:Number(minFree)}:{}),...(observed?{useObservedLoad:true}:{})};
+ async function savePlan(){
+  if(!valid||!plan?.eligible||m.busy||!window.confirm('Сохранить новый план? Сервер повторно рассчитает состав волн; задания не запускаются.'))return;
+  await m.run(async()=>{await writeAdmin<SavedPlan>('/game-updates/plans',props.session,{request,confirm:true});saved.refresh();m.setNotice('План сохранён после повторного расчёта.');});
+ }
+ async function reserve(p:SavedPlan,wave:number){
+  if(m.busy||!window.confirm('Зарезервировать расчётную волну '+wave+' на 5 минут? Это не запуск обновления и не блокировка ПК.'))return;
+  await m.run(async()=>{await writeAdmin('/game-updates/plans/'+encodeURIComponent(p.id)+'/reserve',props.session,{wave,confirm:true});saved.refresh();m.setNotice('Логический резерв создан. Обновление не запущено.');});
+ }
+ async function release(p:SavedPlan){
+  if(m.busy||!p.active||!window.confirm('Освободить логический резерв? Это не останавливает запущенные вручную загрузки.'))return;
+  await m.run(async()=>{await writeAdmin('/game-updates/plans/'+encodeURIComponent(p.id)+'/release',props.session,{reservationId:p.active!.id,confirm:true});saved.refresh();m.setNotice('Резерв освобождён.');});
+ }
+ async function remove(p:SavedPlan){
+  if(m.busy||p.active||!window.confirm('Удалить сохранённый план?'))return;
+  await m.run(async()=>{await deleteAdmin('/game-updates/plans/'+encodeURIComponent(p.id),props.session);saved.refresh();m.setNotice('План удалён.');});
+ }
  async function calculate(){if(!valid||m.busy)return;setResult(null);await m.run(async()=>{
-  const plan=await writeAdmin<Plan>('/game-updates/plan',props.session,{game,agentIds:ids,maxParallel,budgetMbps,perStationMbps,...(referenceStationId?{referenceStationId}:{}),...(minFree?{minFreeGiB:Number(minFree)}:{}),...(observed?{useObservedLoad:true}:{})});
+  const plan=await writeAdmin<Plan>('/game-updates/plan',props.session,request);
   setResult({key,plan});m.setNotice('Предварительный план рассчитан. Никаких заданий не создано.');
  });}
  return <section className="panel settings-stack"><h3>Планирование обновлений игр</h3><p>Предварительное распределение выбранных ПК по волнам. Бюджет — расчётное допущение, а не измерение свободного канала или установленный лимит.</p>
@@ -29,6 +48,11 @@ export function GameUpdatePlan({stations,...props}:PageProps&{stations:Station[]
  <Feedback error={m.error} notice={m.notice}/>{plan&&<><p>Снимок: {date(plan.at)} · кандидатов {plan.eligible} · исключено {plan.blocked} · до {plan.waveCapacity} ПК в волне.</p>
  {plan.networkLoad&&<p>Телеметрия сети: {plan.networkLoad.freshCount} из {plan.networkLoad.stationCount} ПК · входящий {number(plan.networkLoad.observedDownloadMbps," Мбит/с")} · исходящий {number(plan.networkLoad.observedUploadMbps," Мбит/с")} · расчётный остаток {number(plan.availableBudgetMbps," Мбит/с")}. Включает LAN; не измерение свободного WAN.</p>}
  <div className="table-scroll"><table><thead><tr><th>ПК</th><th>Сборка</th><th>Сравнение</th><th>Диск / свободно</th><th>Волна</th><th>Предварительное состояние</th></tr></thead><tbody>{plan.stations.map(s=><tr key={s.id}><td>{s.name}</td><td>{s.buildVersion||'Не определена'}</td><td>{s.buildComparison==='matches-reference'?'Совпадает':s.buildComparison==='differs-reference'?'Отличается':s.buildComparison==='identity-mismatch'?'Другой продукт':'Не определено'}</td><td>{s.installDrive||'—'} · {bytes(s.freeBytes)}</td><td>{s.wave??'—'}</td><td>{s.state==='candidate'?'Кандидат; свободную станцию подтверждает сотрудник':s.reasons.map(x=>reasons[x]||x).join(' · ')}</td></tr>)}</tbody></table></div>
- <p>Эталон: {plan.referenceBuild||'не определён'}. Отличие сборок не доказывает наличие новой версии; эталон может быть старее.</p><p>Порог диска задаётся сотрудником, а не размером патча. План не резервирует канал и не запускает обновление. Перед каждой волной нужна повторная проверка станций, версии игры, места на диске и фактической занятости. Автоматический запуск недоступен.</p></>}
+ <p>Эталон: {plan.referenceBuild||'не определён'}. Отличие сборок не доказывает наличие новой версии; эталон может быть старее.</p><p>Порог диска задаётся сотрудником, а не размером патча. План не резервирует канал и не запускает обновление. Перед каждой волной нужна повторная проверка станций, версии игры, места на диске и фактической занятости. Автоматический запуск недоступен.</p><button type="button" disabled={!valid||!plan.eligible||m.busy} onClick={()=>void savePlan()}>Сохранить план обновления</button></>}
+ <h3>Сохранённые планы обновления</h3>
+ {saved.error?<p role="status">Не удалось получить планы: {saved.error}</p>:saved.loading&&!saved.data?<p>Получаем планы…</p>:!saved.data?.length?<p>Нет сохранённых планов.</p>:<div className="settings-stack">{saved.data.map(p=><article className="settings-card" key={p.id}><h4>{p.plan.game} · {p.club}</h4><p>{date(p.created)} · {p.actor} · кандидатов {p.plan.eligible}</p>
+ {p.active?<><p>Резерв волны {p.active.wave} · {p.active.stationIds.length} ПК · {p.active.budgetMbps} Мбит/с до {date(p.active.until)}</p><button type="button" disabled={m.busy} onClick={()=>void release(p)}>Освободить резерв</button></>:<><div className="toolbar">{[...new Set(p.plan.stations.flatMap(s=>s.wave==null?[]:[s.wave]))].map(w=><button type="button" key={w} disabled={m.busy} onClick={()=>void reserve(p,w)}>Резервировать волну {w}</button>)}</div><button type="button" className="secondary" disabled={m.busy} onClick={()=>void remove(p)}>Удалить план</button></>}
+ <details><summary>Состав волн</summary>{p.plan.stations.filter(s=>s.wave!=null).map(s=><p key={s.id}>{s.name} · волна {s.wave} · {s.buildVersion||'Сборка неизвестна'}</p>)}</details></article>)}</div>}
+ <p>Один логический резерв на клуб. Истечение резерва не подтверждает остановку ручной загрузки. Для каждой волны требуется отдельное решение.</p>
  </section>;
 }
