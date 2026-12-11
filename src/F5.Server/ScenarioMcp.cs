@@ -22,6 +22,7 @@ internal sealed class ScenarioMcp(bool peripheral=false) {
     static object Result(JsonElement? id,object result)=>new{jsonrpc="2.0",id,result};
     static object Error(JsonElement? id,int code,string message)=>new{jsonrpc="2.0",id,error=new{code,message}};
     static object ToolResult(JsonElement? id,object data,bool failed=false)=>Result(id,new{content=new[]{new{type="text",text=JsonSerializer.Serialize(data,Json)}},isError=failed});
+    static bool UniqueObject(JsonElement element)=>element.ValueKind==JsonValueKind.Object&&element.EnumerateObject().GroupBy(x=>x.Name,StringComparer.Ordinal).All(g=>g.Count()==1);
     static bool Exact(JsonElement element,params string[] names)=>element.ValueKind==JsonValueKind.Object&&element.EnumerateObject().Count()==names.Length&&names.All(n=>element.TryGetProperty(n,out _));
     object? Call(JsonElement? id,JsonElement parameters){
         if(parameters.EnumerateObject().Any(p=>p.Name is not ("name" or "arguments" or "_meta"))||!parameters.TryGetProperty("name",out var tool)||tool.ValueKind!=JsonValueKind.String)return Error(id,-32602,"Invalid tool name");
@@ -59,13 +60,13 @@ internal sealed class ScenarioMcp(bool peripheral=false) {
         var m=method.GetString();
         if(id==null){
             // Notifications never execute tools or produce responses. Only a valid initialized notification advances the lifecycle.
-            if(m=="notifications/initialized"&&initialized&&(!root.TryGetProperty("params",out var notice)||notice.ValueKind==JsonValueKind.Object))ready=true;
+            if(m=="notifications/initialized"&&initialized&&(!root.TryGetProperty("params",out var notice)||UniqueObject(notice)&&notice.EnumerateObject().All(p=>p.Name=="_meta"&&UniqueObject(p.Value))))ready=true;
             return null;
         }
         if(m=="ping")return Result(id,new{});
         if(m=="initialize"){
             if(initialized)return Error(id,-32600,"Already initialized");
-            if(!root.TryGetProperty("params",out var pars)||pars.ValueKind!=JsonValueKind.Object||!pars.TryGetProperty("protocolVersion",out var v)||v.ValueKind!=JsonValueKind.String)return Error(id,-32602,"Protocol version required");
+            if(!root.TryGetProperty("params",out var pars)||!UniqueObject(pars)||!pars.TryGetProperty("protocolVersion",out var v)||v.ValueKind!=JsonValueKind.String||string.IsNullOrWhiteSpace(v.GetString()))return Error(id,-32602,"Protocol version required");
             initialized=true;return Result(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name=peripheral?"F5 Peripheral Assessment":"F5 Scenario Authoring",version="1.1.0"},instructions=peripheral?"Offline assessment of explicitly supplied diagnostic categories only. No station access or execution.":"Offline authoring only. No signing, publishing, station access or execution."});
         }
         if(!ready)return Error(id,-32002,"Initialize first");
