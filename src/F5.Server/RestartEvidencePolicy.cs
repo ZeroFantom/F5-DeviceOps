@@ -1,0 +1,34 @@
+using F5.Shared;
+using System.Text.RegularExpressions;
+
+/// <summary>Проверяет границы отчёта, сохраняет свидетельства и сопоставляет только точные ID заданий.</summary>
+internal static class RestartEvidencePolicy {
+    internal static string Key(string id)=>"restart-evidence:"+id;
+    internal static bool Valid(WindowsEventHealth report){
+        if(report.RestartEvents==null)return report.RestartEventsCapped==null;
+        if(report.RestartEvents.Length>100||report.RestartEventsCapped==null||report.RestartEventsCapped==true&&report.RestartEvents.Length!=100)return false;
+        return report.RestartEvents.All(e=>e!=null&&e.RecordId>0&&e.At>=report.At.AddDays(-7).AddMinutes(-2)&&e.At<=report.At.AddMinutes(2)&&
+            ((e.Provider,e.EventId) is ("Microsoft-Windows-Kernel-Power",41) or ("User32",1074) or ("EventLog",6008) or ("Microsoft-Windows-WER-SystemErrorReporting",1001))&&
+            (e.Process==null||e.EventId==1074&&Regex.IsMatch(e.Process,@"\A[a-z0-9_.-]{1,128}\.exe\z",RegexOptions.CultureInvariant))&&
+            (e.JobId==null||e.EventId==1074&&e.Process=="shutdown.exe"&&Guid.TryParseExact(e.JobId,"N",out _)));
+    }
+    internal static RestartEvidence[] Merge(RestartEvidence[] prior,RestartEvidence[] incoming,DateTimeOffset now)=>
+        prior.Concat(incoming).Where(e=>e.At>=now.AddDays(-7)&&e.At<=now.AddMinutes(2))
+        .DistinctBy(e=>(e.Provider,e.EventId,e.RecordId,e.At)).OrderByDescending(e=>e.At).ThenByDescending(e=>e.RecordId).Take(500).ToArray();
+    internal static RestartEvidenceView Project(RestartEvidence evidence,IEnumerable<Job> jobs){
+        // A Windows comment is not cryptographic proof. Only a matching delivered/finished server job is shown.
+        var j=evidence.JobId==null?null:jobs.FirstOrDefault(x=>x.Id==evidence.JobId&&MaintenanceJobs.Restart(x.Kind)&&x.State!="queued"&&
+            evidence.At>=x.Created.AddMinutes(-2)&&evidence.At<=x.Created.AddMinutes(5));
+        return new(evidence,j?.Origin,j?.Actor,j?.State);
+    }
+    internal static void SelfTest(){
+        var now=DateTimeOffset.UtcNow;var id=Guid.NewGuid().ToString("N");
+        var e=new RestartEvidence(1,now,"User32",1074,"shutdown.exe",id);
+        var report=new WindowsEventHealth(now,null,[],[e],false);
+        if(!Valid(report)||Valid(report with{RestartEvents=[e with{Provider="Other"}]})||Valid(report with{RestartEvents=[e with{Process="cmd.exe"}]})||
+            Valid(report with{RestartEventsCapped=true})||Merge([e],[e],now).Length!=1||Merge([e with{At=now.AddDays(-8)}],[],now).Length!=0)throw new Exception("Restart evidence validation");
+        var job=new Job(id,"restart-pc",now.AddSeconds(-1),"delivered",Origin:"telegram",Actor:"fixture");
+        if(Project(e,[job]).Origin!="telegram"||Project(e,[job with{State="queued"}]).Origin!=null||
+            Project(e,[job with{Created=now.AddHours(-1)}]).Origin!=null||Project(e,[job with{Id=Guid.NewGuid().ToString("N")}]).Origin!=null)throw new Exception("Restart evidence correlation");
+    }
+}

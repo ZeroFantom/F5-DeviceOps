@@ -33,17 +33,17 @@ static class RestartOperation {
             throw new InvalidDataException("Invalid restart marker");
         return a;
     }
-    static async Task<int> RequestWindows(bool firmware){
+    static async Task<int> RequestWindows(bool firmware,string jobId){
         // No /f; /t 0 avoids implicit forced application termination with positive timeout.
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"shutdown.exe")){UseShellExecute=false,CreateNoWindow=true};
-        foreach(var arg in new[]{"/r","/t","0","/d","p:4:1","/c","F5 DeviceOps: подтверждённое обслуживание"})si.ArgumentList.Add(arg);
+        foreach(var arg in new[]{"/r","/t","0","/d","p:4:1","/c","F5 DeviceOps job:"+jobId})si.ArgumentList.Add(arg);
         if(firmware)si.ArgumentList.Add("/fw");
         using var p=Process.Start(si)??throw new IOException("Не запущена системная перезагрузка.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await p.WaitForExitAsync(timeout.Token);return p.ExitCode;
     }
     internal static Task<JobResult> Run(Job job,Action<string> progress)=>
-        RunCore(job,Path.Combine(Operations.Root,"journal"),progress,BootTime,()=>DateTimeOffset.UtcNow,FirmwareReady,RequestWindows,()=>Task.Delay(TimeSpan.FromSeconds(10)));
+        RunCore(job,Path.Combine(Operations.Root,"journal"),progress,BootTime,()=>DateTimeOffset.UtcNow,FirmwareReady,firmware=>RequestWindows(firmware,job.Id),()=>Task.Delay(TimeSpan.FromSeconds(10)));
 
     /// <summary>Сначала захватывает ID и сохраняет маркер, затем один раз вызывает системную операцию.</summary>
     static async Task<JobResult> RunCore(Job job,string dir,Action<string> progress,Func<DateTimeOffset> boot,

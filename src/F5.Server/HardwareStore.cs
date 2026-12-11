@@ -76,7 +76,12 @@ sealed class HardwareStore(Database database) {
         var reading=cmd.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;var inv=Inventory(a);
         return new(reading,[],inv,HealthAssessment.Evaluate(reading,inv,now,a.Jobs),Compare(a.Id,inv,now),CompareComponents(a,reading,now));
     }
-    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id)};}
+    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id),RestartHistory=ReadRestartHistory(a,now)};}
+    RestartEvidenceView[] ReadRestartHistory(AgentView a,DateTimeOffset now){
+        using var c=database.Open();
+        var rows=EquipmentHistory.Read<RestartEvidence[]>(c,null,RestartEvidencePolicy.Key(a.Id))??[];
+        return rows.Where(e=>e.At>=now.AddDays(-7)).Select(e=>RestartEvidencePolicy.Project(e,a.Jobs)).ToArray();
+    }
     EquipmentHistoryEvent[] ReadEquipmentHistory(string id){
         using var c=database.Open();return EquipmentHistory.Read<EquipmentHistoryState>(c,null,EquipmentHistory.Key(id))?.Events??[];
     }
@@ -126,6 +131,12 @@ sealed class HardwareStore(Database database) {
         if(baseline!=null){
             var cmp=ComponentInventory.Compare(baseline,new(now,s),true,now);
             EquipmentHistory.ObserveBatch(c,t,id,cmp.Categories.Select(category=>("components:"+category.Key,category.State,category.Expected.Select(v=>"− "+v).Concat(category.Current.Select(v=>"+ "+v)).ToArray())),now,now);
+        }
+        if(s.EventHealth?.RestartEvents is {} restartRows){
+            var key=RestartEvidencePolicy.Key(id);
+            var prior=EquipmentHistory.Read<RestartEvidence[]>(c,t,key)??[];
+            var merged=RestartEvidencePolicy.Merge(prior,restartRows,now);
+            Database.Put(c,t,"settings",key,Database.Json(merged));
         }
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }

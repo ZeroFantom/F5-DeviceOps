@@ -13,9 +13,12 @@ public record StationInventory(DateTimeOffset? At,Device[] Devices,DisplayMode[]
 public record HealthFactor(string Key,string Label,int Weight,int? Score,int Coverage,string Detail);
 public record StationHealth(int? Score,int Coverage,string State,HealthFactor[] Factors);
 public record HealthSummary(int? Score,int Coverage,string State,DateTimeOffset? MeasuredAt);
-public record HardwareView(HardwareReading? Latest,HardwarePoint[] History,StationInventory? Inventory=null,StationHealth? Health=null,PeripheralComparison? PeripheralBaseline=null,ComponentComparison? ComponentBaseline=null,EquipmentHistoryEvent[]? EquipmentHistory=null);
+public record HardwareView(HardwareReading? Latest,HardwarePoint[] History,StationInventory? Inventory=null,StationHealth? Health=null,PeripheralComparison? PeripheralBaseline=null,ComponentComparison? ComponentBaseline=null,EquipmentHistoryEvent[]? EquipmentHistory=null,RestartEvidenceView[]? RestartHistory=null);
 public record WindowsEventGroup(string Key,int? Count24h,int? Count7d,DateTimeOffset? Latest,bool Capped);
-public record WindowsEventHealth(DateTimeOffset At,DateTimeOffset? Oldest,WindowsEventGroup[] Groups);
+public record WindowsEventHealth(DateTimeOffset At,DateTimeOffset? Oldest,WindowsEventGroup[] Groups,RestartEvidence[]? RestartEvents=null,bool? RestartEventsCapped=null);
+/// <summary>Структурированное свидетельство Windows, не установленная причина инцидента.</summary>
+public record RestartEvidence(long RecordId,DateTimeOffset At,string Provider,int EventId,string? Process=null,string? JobId=null);
+public record RestartEvidenceView(RestartEvidence Evidence,string? Origin=null,string? Actor=null,string? JobState=null);
 
 public record PeripheralModel(string Class,string Name);
 public record PeripheralBaseline(DateTimeOffset CapturedAt,DateTimeOffset InventoryAt,PeripheralModel[] Models);

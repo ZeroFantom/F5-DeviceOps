@@ -9,7 +9,7 @@ internal static class EventHealthPolicy {
             if(g.Count24h is <0 or >201||g.Count7d is <0 or >201||g.Count24h>g.Count7d||g.Latest>e.At.AddMinutes(2)||g.Latest<e.At.AddDays(-7).AddMinutes(-2))return false;
             if((g.Count24h==null)!=(g.Count7d==null)||(g.Count7d==null||g.Count7d==0)!=(g.Latest==null)||g.Capped!=(g.Count7d==201))return false;
         }
-        return true;
+        return RestartEvidencePolicy.Valid(e);
     }
     internal static int? Score(WindowsEventHealth? e,WindowsEventGroup g,DateTimeOffset now){
         if(e==null||!Valid(e,now)||now-e.At>TimeSpan.FromMinutes(20)||g.Count7d==null)return null;
@@ -24,6 +24,7 @@ internal static class EventHealthPolicy {
         if(!Valid(report,now)||Score(report,report.Groups[0],now)!=100||Score(report with{Oldest=now.AddDays(-1)},report.Groups[0],now)!=null||Score(report,report.Groups[0],now.AddMinutes(21))!=null)throw new Exception("Event log coverage failed");
         var bad=new WindowsEventGroup("whea",3,3,now,false);
         if(Score(report with{Groups=[bad,..report.Groups.Skip(1)]},bad,now)!=25||Valid(report with{Groups=[bad,bad,..report.Groups.Skip(2)]},now))throw new Exception("Event policy failed");
+        RestartEvidencePolicy.SelfTest();
         Console.WriteLine("PASS: event counts, retention coverage, freshness and repeated errors");
     }
 }
