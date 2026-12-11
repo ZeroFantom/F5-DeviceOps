@@ -82,7 +82,7 @@ public static class DurableJobJournal
         var root = Path.Combine(Path.GetTempPath(), "f5-job-journal-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var id = Guid.NewGuid().ToString("N");
+            var id = "abcdef0123456789abcdef0123456789";
             int calls = 0;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -121,7 +121,7 @@ public static class DurableJobJournal
             // The same GUID must not acquire a second file on a case-sensitive filesystem.
             // Reject noncanonical IDs without migrating or deleting existing markers.
             var alias = id.ToUpperInvariant();
-            if(alias != id && ((await Run(root,alias,() => { calls++; return Task.FromResult(new JobResult("completed","wrong")); })).State != "declined" || calls != 1))
+            if((await Run(root,alias,() => { calls++; return Task.FromResult(new JobResult("completed","wrong")); })).State != "declined" || calls != 1)
                 throw new InvalidOperationException("Noncanonical job ID accepted.");
 
             var expired = Guid.NewGuid().ToString("N");
