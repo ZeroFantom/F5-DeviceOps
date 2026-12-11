@@ -6,7 +6,7 @@ export interface Employee {userId:number;name:string;role:string;permissions:str
 interface AlertPolicy {enabled:boolean;recipients:number[]|null;threshold?:number;minimumCoverage?:number;cooldownMinutes?:number}
 export interface Bot {id:string;club:string;username:string;employees:Employee[];healthAlerts?:AlertPolicy;equipmentAlerts?:AlertPolicy;guestAlerts?:AlertPolicy;setupWarnings?:string[];connection?:{at:string;state:string;detail?:string}|null;delivery?:{at:string;state:string;detail?:string}|null}
 interface Diagnostic {at:string;steps:{key:string;state:string;detail:string}[]}
-const checkNames:Record<string,string>={token:'Хранилище токена',getMe:'Токен и HTTPS',webhook:'Режим получения',poll:'Получение обновлений',delivery:'Ответ в личный чат'};
+const checkNames:Record<string,string>={token:'Хранилище токена',getMe:'Токен и HTTPS',webhook:'Режим получения',poll:'Получение обновлений',delivery:'Ответ в личный чат','alert-health':'Уведомления: состояние ПК','alert-equipment':'Уведомления: комплектация','alert-guest':'Уведомления: обращения','alert-jobs':'Уведомления: результаты операций'};
 const stamp=(at?:string)=>at&&Number.isFinite(Date.parse(at))?new Date(at).toLocaleString('ru-RU'):'—';
 interface Club {name:string|null;conflict:boolean}
 interface Props {session:Session;onExpire:()=>void}
