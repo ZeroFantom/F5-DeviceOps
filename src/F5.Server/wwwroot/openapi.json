@@ -12924,6 +12924,88 @@
         ],
         "description": "Только для совместимой онлайн-службы со свежей телеметрией. Сохраняет отдельный снимок; не изменяет первый отчёт, SSH или BIOS."
       }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate": {
+      "get": {
+        "summary": "Кандидат SSH-ключа станции",
+        "description": "Привязка публичного ключа из аутентифицированного локального HTTPS-отчёта; не разрешение на развёртывание.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-observed",
+                        "candidate",
+                        "conflict"
+                      ]
+                    },
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "machine": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "ip",
+                    "machine",
+                    "fingerprint",
+                    "at"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18922,6 +19004,41 @@
               null
             ],
             "description": "Initial installer only; configured-pending means driver readback enabled without adapter restart, not physical wake proof. Recheck has null."
+          },
+          "sshHost": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "machine": {
+                    "type": "string",
+                    "pattern": "^[A-Z0-9][A-Z0-9-]{0,14}$"
+                  },
+                  "hostPublicKey": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "serverPublicKey": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "adminUser": {
+                    "type": "string",
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "machine",
+                  "hostPublicKey",
+                  "serverPublicKey",
+                  "adminUser"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Managed sshd public key observation only; never a private key or successful login."
           }
         },
         "required": [

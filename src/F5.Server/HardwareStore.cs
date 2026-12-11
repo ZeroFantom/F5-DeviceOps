@@ -171,7 +171,7 @@ sealed class HardwareStore(Database database) {
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);
         var history=new List<HardwarePoint>();using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_points WHERE id=$id AND at>=$cut ORDER BY at DESC LIMIT 1440",("$id",id),("$cut",Database.Time(DateTimeOffset.UtcNow.AddHours(-24)))))using(var r=cmd.ExecuteReader())while(r.Read())history.Add(Database.Decode<HardwarePoint>(r.GetString(0)));t.Commit();history.Reverse();return new(latest,history.ToArray());}
-    public bool Append(string id,HardwareSample s,StationInventory? inventory=null,Job[]? jobs=null){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction();var now=DateTimeOffset.UtcNow;
+    public bool Append(string id,HardwareSample s,StationInventory? inventory=null,Job[]? jobs=null,string? sshSource=null,SshProfile? sshPolicy=null){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction();var now=DateTimeOffset.UtcNow;
         using(var cmd=Database.Command(c,t,"SELECT at FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is long last&&Database.Time(now)-last<45000)return false;
         double? ram=s.RamTotal is >0&&s.RamFree is {} free?100.0*(s.RamTotal.Value-free)/s.RamTotal.Value:null;
         var h=HealthAssessment.Evaluate(new(now,s),inventory,now,jobs);
@@ -187,6 +187,7 @@ sealed class HardwareStore(Database database) {
             var merged=RestartEvidencePolicy.Merge(prior,restartRows,now);
             Database.Put(c,t,"settings",key,Database.Json(merged));
         }
+        if(sshSource!=null)StationSshTrust.Observe(c,t,id,sshSource,s.PreparationRecheck??s.Preparation,sshPolicy,now);
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }
 }

@@ -86,6 +86,9 @@ try{
     // Preparation recheck is an explicit single-station administrator operation.
     {
         const pc=await call('admin/agents','POST',key,{name:'LAB-PREP',club:'LAB'});
+        const candidatePath='admin/agents/'+pc.id+'/ssh-candidate';
+        await call(candidatePath,'GET',pc.token,undefined,401);
+        const candidate=await call(candidatePath);checkResponse('get','/api/v1/admin/agents/{id}/ssh-candidate',candidate);assert.equal(candidate.state,'not-observed');
         const path='admin/agents/'+pc.id+'/hardware/preparation-recheck';
         await call(path,'POST',pc.token,{confirm:true},401);
         await call(path,'POST',key,{confirm:false},400);

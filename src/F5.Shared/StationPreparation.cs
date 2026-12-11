@@ -6,17 +6,18 @@ namespace F5.Shared;
 
 // Initial preparation evidence, not proof of end-to-end SSH or wake capability.
 // Only the initial installer invokes the probe. Telemetry reads the immutable result.
-public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null);
+public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null,SshHostObservation? SshHost=null);
+public record SshHostObservation(string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser);
 public record PreparationNic(string Name,string Description,string MagicPacket,string WakePattern);
 public static class StationPreparation {
     const string Name="first-preparation.json",RecheckName="preparation-recheck.json",AttemptName="first-wake-attempt.marker";
     const int MaxReportBytes=65536,MaxOutputChars=65536;
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null);
+    sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null,SshHostObservation? SshHost=null);
     const string Script="""
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
-$r=@{sshService='unknown';board=$null;bios=$null;firmwareProfile='unknown';wakeOnLan='unknown';windowsWakeAdapters=$null;windowsWakeAction=$null}
+$r=@{sshService='unknown';board=$null;bios=$null;firmwareProfile='unknown';wakeOnLan='unknown';windowsWakeAdapters=$null;windowsWakeAction=$null;sshHost=$null}
 if($f5Prepare){$r.windowsWakeAction='skipped'}
 try{
     $s=@(Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop)
@@ -39,6 +40,40 @@ try{
             if($parts.Count -eq 2 -and $parts[0] -ieq 'WakeonLAN'){
                 if($parts[1] -ieq 'Enabled'){$r.firmwareProfile='lenovo-thinkcentre-wol';$r.wakeOnLan='enabled'}
                 elseif($parts[1] -ieq 'Disabled'){$r.firmwareProfile='lenovo-thinkcentre-wol';$r.wakeOnLan='manual-required'}
+            }
+        }
+    }
+}catch{}
+# Only an F5-managed sshd can supply an automatic candidate. Never read a private key.
+function SafeSshPath($path){
+    $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){return $false}
+    $acl=Get-Acl -LiteralPath $path
+    $owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $allowed=@('S-1-5-18','S-1-5-32-544')
+    if($owner -notin $allowed){return $false}
+    $write=[Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData -bor
+        [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+        [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+        [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership
+    foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+        if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed -and ($rule.FileSystemRights -band $write)){return $false}
+    }
+    return $true
+}
+try{
+    if($r.sshService -eq 'running'){
+        $root=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
+        $marker=Join-Path $root 'managed-ssh.json'
+        $dir=Join-Path $env:ProgramData 'ssh'
+        $pub=Join-Path $dir 'ssh_host_ed25519_key.pub'
+        $parents=@($env:ProgramFiles,$env:ProgramData)
+        $links=@($parents|Where-Object {((Get-Item -LiteralPath $_ -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0})
+        if($links.Count -eq 0 -and (SafeSshPath $root) -and (SafeSshPath $marker) -and (SafeSshPath $dir) -and (SafeSshPath $pub) -and
+           (Get-Item -LiteralPath $marker).Length -le 4096 -and (Get-Item -LiteralPath $pub).Length -le 1024){
+            $m=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+            if($m.schema -eq 1 -and $m.machine -ieq $env:COMPUTERNAME -and $m.profile){
+                $r.sshHost=@{machine=$env:COMPUTERNAME;hostPublicKey=(Get-Content -LiteralPath $pub -Raw).Trim();serverPublicKey=[string]$m.profile.publicKey;adminUser=[string]$m.profile.adminUser}
             }
         }
     }
@@ -145,6 +180,15 @@ $r|ConvertTo-Json -Compress -Depth 4
         return null;
     }
     static bool Text(string? s)=>s==null||s.Length<=256&&!s.Any(char.IsControl);
+    public static SshHostObservation? NormalizeHost(SshHostObservation? h){
+        if(h==null||h.Machine==null||!System.Text.RegularExpressions.Regex.IsMatch(h.Machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z"))return null;
+        try{
+            var host=SshManagement.Validate(new(h.AdminUser,h.HostPublicKey));
+            var server=SshManagement.Validate(new(h.AdminUser,h.ServerPublicKey));
+            if(host.PublicKey==server.PublicKey)return null;
+            return new(h.Machine.ToUpperInvariant(),host.PublicKey,server.PublicKey,server.AdminUser);
+        }catch(Exception e) when(e is InvalidDataException or FormatException or ArgumentException){return null;}
+    }
     static bool WakeSetting(string? value)=>value is ("unknown" or "unsupported" or "disabled" or "enabled");
     static bool ValidWakeAction(StationPreparationReport r)=>r.WindowsWakeAction switch{
         null or "skipped" or "uncertain"=>true,
@@ -158,7 +202,7 @@ $r|ConvertTo-Json -Compress -Depth 4
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
         r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
-        Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&ValidWakeAction(r)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
+        Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&ValidWakeAction(r)&&(r.SshHost==null||r.SshService=="running"&&NormalizeHost(r.SshHost)==r.SshHost)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
         (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required"))||
         (r.WakeOnLan=="manual-review"&&MsiProfile(r.Board,r.Bios) is {} profile&&r.FirmwareProfile==profile));
     static string? Clean(string? s)=>string.IsNullOrWhiteSpace(s)?null:new string(s.Where(c=>!char.IsControl(c)).Take(256).ToArray());
@@ -198,7 +242,7 @@ $r|ConvertTo-Json -Compress -Depth 4
             var result=p.ExitCode==0&&json!=null&&stderr!=null?JsonSerializer.Deserialize<Observation>(json,Json)??unknown:unknown;
             if(result.FirmwareProfile=="unknown"&&result.WakeOnLan=="unknown"&&MsiProfile(result.Board,result.Bios) is {} msi)
                 result=result with{FirmwareProfile=msi,WakeOnLan="manual-review"};
-            return result;
+            return result with{SshHost=NormalizeHost(result.SshHost)};
         }finally{try{if(!p.HasExited)p.Kill(true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}
     }
     // Claim before any driver write; a crash or interrupted install cannot replay it.
@@ -216,9 +260,9 @@ $r|ConvertTo-Json -Compress -Depth 4
         try{o=await Probe(ct,prepare);}catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception){
             o=new("unknown",null,null,"unknown","unknown");
         }
-        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,prepare?o.WindowsWakeAction??"uncertain":File.Exists(Path.Combine(root,AttemptName))?"uncertain":"skipped");
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,prepare?o.WindowsWakeAction??"uncertain":File.Exists(Path.Combine(root,AttemptName))?"uncertain":"skipped",o.SshHost);
         if(!Valid(report))report=report with{WindowsWakeAction="uncertain"};
-        if(!Valid(report))report=report with{SshService="unknown",FirmwareProfile="unknown",WakeOnLan="unknown",WindowsWakeAdapters=null};
+        if(!Valid(report))report=report with{SshService="unknown",FirmwareProfile="unknown",WakeOnLan="unknown",WindowsWakeAdapters=null,SshHost=null};
         if(!Valid(report))return null;
         var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
         try{
@@ -231,7 +275,7 @@ $r|ConvertTo-Json -Compress -Depth 4
     public static async Task<StationPreparationReport> CaptureRecheck(string root,string stationId,CancellationToken ct){
         var policy=Read(root,stationId)?.SshPolicy??"unknown";
         var o=await Probe(ct);
-        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,policy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters);
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,policy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,null,o.SshHost);
         if(!Valid(report))report=report with{WindowsWakeAdapters=null};
         if(!Valid(report))throw new InvalidDataException("Invalid preparation observation");
         var path=Path.Combine(root,RecheckName);var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
@@ -266,6 +310,10 @@ $r|ConvertTo-Json -Compress -Depth 4
            MsiProfile("MSI PRO Z690-P WIFI (MS-7D36)","1.0")!=null||
            MsiProfile("MSI PRO Z690-A DDR4 (MS-7D25)","1.0")!="msi-pro-z690-a-ddr4"||
            MsiProfile("MSI PRO Z690-A WIFI DDR4 (MS-7D25)","1.0")!="msi-pro-z690-a-wifi-ddr4")throw new Exception("F5 club Z690/Z790 profile identity");
+        var hostBlob=new byte[51];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(hostBlob,11);Encoding.ASCII.GetBytes("ssh-ed25519").CopyTo(hostBlob,4);System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(hostBlob.AsSpan(15),32);
+        var hostKey="ssh-ed25519 "+Convert.ToBase64String(hostBlob);hostBlob[50]=1;var serverKey="ssh-ed25519 "+Convert.ToBase64String(hostBlob);
+        var host=NormalizeHost(new("pc-01",hostKey+" comment",serverKey,"Admin"));
+        if(host==null||host.Machine!="PC-01"||!Valid(r with{SshHost=host})||Valid(r with{SshHost=host,SshService="stopped"})||NormalizeHost(host with{HostPublicKey=serverKey})!=null||NormalizeHost(host with{Machine="bad host"})!=null)throw new Exception("SSH public host observation");
         var nic=new PreparationNic("Ethernet","Test controller","enabled","unsupported");
         if(!Valid(r with{WindowsWakeAdapters=[nic]})||!Valid(r with{WindowsWakeAdapters=[]})||
             !Valid(r with{WindowsWakeAdapters=[nic with{MagicPacket="unknown"}]})||
