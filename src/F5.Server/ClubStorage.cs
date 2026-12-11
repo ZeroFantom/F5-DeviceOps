@@ -444,6 +444,64 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
     internal Task<GameBackupView> GameBackup(string club,string game,string build,bool prepare,CancellationToken ct)=>
         prepare?FileWrite(()=>With(club,cfg=>Task.FromResult(InspectBackupCore(cfg,game,build,true,ct)),ct),ct):
             With(club,cfg=>Task.FromResult(InspectBackupCore(cfg,game,build,false,ct)),ct);
+
+    // A read-only inventory of backup bytes, not proof of a Steam build or a trusted publisher.
+    internal sealed record BackupHashEntry(string Path,long Bytes,string Sha256);
+    internal sealed record BackupHashManifest(string Game,string Build,string RelativePath,DateTimeOffset At,BackupHashEntry[] Files,long Bytes);
+    const long MaxBackupHashBytes=256L*1024*1024*1024;
+    static BackupHashManifest HashBackupCore(Saved cfg,string game,string build,CancellationToken ct){
+        var relative=BackupRelative(cfg.Club,game,build);
+        var root=Resolve(cfg,relative);
+        var pending=new Stack<(string Path,int Depth)>();pending.Push((root,0));
+        var entries=new List<BackupHashEntry>();
+        var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var buffer=new byte[128*1024];
+        int visited=0;long total=0;
+        while(pending.Count>0){
+            ct.ThrowIfCancellationRequested();
+            var current=pending.Pop();CheckNotLink(current.Path);
+            foreach(var entry in new DirectoryInfo(current.Path).EnumerateFileSystemInfos()){
+                ct.ThrowIfCancellationRequested();
+                if(++visited>4096||(entry.Attributes&FileAttributes.ReparsePoint)!=0)
+                    throw new InvalidDataException("Опись превышает лимит или содержит ссылку.");
+                var name=Path.GetRelativePath(root,entry.FullName).Replace(Path.DirectorySeparatorChar,'/');
+                if(!paths.Add(name))throw new InvalidDataException("Неоднозначный путь в описи.");
+                if(entry is DirectoryInfo){
+                    if(current.Depth>=8)throw new InvalidDataException("Опись превышает глубину.");
+                    pending.Push((entry.FullName,current.Depth+1));continue;
+                }
+                if(entry is not FileInfo f)throw new InvalidDataException("Неизвестный тип объекта.");
+                CheckNotLink(f.FullName);f.Refresh();
+                var expected=f.Length;var modified=f.LastWriteTimeUtc;
+                if(expected<0||expected>MaxBackupHashBytes-total)throw new InvalidDataException("Превышен лимит объёма описи.");
+                using var stream=new FileStream(f.FullName,FileMode.Open,FileAccess.Read,FileShare.Read,buffer.Length);
+                using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                long readTotal=0;
+                while(true){
+                    ct.ThrowIfCancellationRequested();
+                    int n=stream.Read(buffer,0,buffer.Length);
+                    if(n==0)break;
+                    if(n>expected-readTotal)throw new InvalidDataException("Файл изменился при чтении.");
+                    hash.AppendData(buffer,0,n);readTotal+=n;
+                }
+                f.Refresh();CheckNotLink(f.FullName);
+                if(readTotal!=expected||f.Length!=expected||f.LastWriteTimeUtc!=modified)
+                    throw new InvalidDataException("Файл изменился при чтении.");
+                entries.Add(new(name,expected,Convert.ToHexString(hash.GetHashAndReset())));
+                total+=expected;
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        if(entries.Count==0)throw new InvalidDataException("Нельзя подтвердить пустую копию.");
+        return new(game,build,relative,DateTimeOffset.UtcNow,entries.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),total);
+    }
+    internal Task<BackupHashManifest> HashGameBackup(string club,string game,string build,CancellationToken ct)=>
+        FileWrite(()=>With(club,cfg=>Task.FromResult(HashBackupCore(cfg,game,build,ct)),ct),ct);
+    // Compare against a separately retained trusted manifest; never treat a newly computed hash as verification.
+    internal static bool BackupManifestMatches(BackupHashManifest expected,BackupHashManifest observed)=>
+        expected.Game==observed.Game&&expected.Build==observed.Build&&expected.RelativePath==observed.RelativePath&&
+        expected.Files.Length>0&&expected.Bytes==observed.Bytes&&expected.Files.SequenceEqual(observed.Files);
+
     internal static void GameBackupSelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-game-backup-"+Guid.NewGuid().ToString("N"));
         try{
@@ -459,6 +517,23 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
                 InspectBackupCore(cfg,"phasmophobia","124",false,default).State!="missing"||BackupRelative("OTHER","phasmophobia","123")==relative)throw new Exception("Backup metadata scope");
             foreach(var (game,build) in new[]{("fortnite","123"),("phasmophobia","../outside"),("phasmophobia","0"),("phasmophobia","1:2")}){
                 try{BackupRelative("LAB",game,build);throw new Exception("Invalid backup path accepted");}catch(InvalidDataException){}
+            }
+
+            var baseline=HashBackupCore(cfg,"phasmophobia","123",default);
+            if(baseline.Files.Length!=1||baseline.Bytes!=3||baseline.Files[0].Path!="part/fixture.bin"||
+                baseline.Files[0].Sha256!=Convert.ToHexString(SHA256.HashData(new byte[]{1,2,3}))||
+                !BackupManifestMatches(baseline,HashBackupCore(cfg,"phasmophobia","123",default)))
+                throw new Exception("Backup SHA256 inventory");
+            var fixture=Path.Combine(path,"part","fixture.bin");
+            File.WriteAllBytes(fixture,[1,2,4]);
+            if(BackupManifestMatches(baseline,HashBackupCore(cfg,"phasmophobia","123",default)))throw new Exception("Changed backup matched");
+            File.WriteAllBytes(fixture,[1,2,3]);
+            var extra=Path.Combine(path,"extra.bin");File.WriteAllBytes(extra,[5]);
+            if(BackupManifestMatches(baseline,HashBackupCore(cfg,"phasmophobia","123",default)))throw new Exception("Extra file matched");
+            File.Delete(extra);
+            using(var canceled=new CancellationTokenSource()){
+                canceled.Cancel();
+                try{HashBackupCore(cfg,"phasmophobia","123",canceled.Token);throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
             }
             var deep=path;for(int i=0;i<9;i++){deep=Path.Combine(deep,"d");Directory.CreateDirectory(deep);}
             var partial=InspectBackupCore(cfg,"phasmophobia","123",false,default);
