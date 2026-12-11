@@ -37,6 +37,29 @@ const antiCheatNames:Record<string,string>={'vanguard-service':'Riot Vanguard ·
 const antiCheatStates:Record<string,string>={registered:'Запись регистрации обнаружена','not-detected':'Известная запись не обнаружена',unknown:'Не удалось проверить регистрацию'};
 const states:Record<string,string>={installed:'Обнаружено', 'not-detected':'Не обнаружено',unknown:'Не определено'};
 const sources:Record<string,string>={baseline:'Эталон клуба',catalog:'Каталог поставщика','device-catalog':'Каталог для оборудования'};
+interface LauncherMaintenanceEntry {launcher:string;state:string;beforeVersion:string;afterVersion?:string|null;started:string;finished?:string|null;actor:string;finishedBy?:string|null;note?:string|null}
+function EpicMaintenance({pc,...props}:PageProps&{pc:Station}){
+ const path='/agents/'+encodeURIComponent(pc.id)+'/launcher-maintenance/epic',resource=useResource<{entry:LauncherMaintenanceEntry|null}>(path,props,15000),m=useMutation(props);
+ const [note,setNote]=useState(''),entry=resource.data?.entry,active=entry?.state==='active';
+ const labels:Record<string,string>={'active':'Ожидает обслуживания и новой проверки ПО','unchanged':'Версия не изменилась','version-increased':'Наблюдаемая версия увеличилась','version-decreased':'Наблюдаемая версия уменьшилась','changed-unclassified':'Версия изменилась; направление не подтверждено','unverified':'Завершено без подтверждения'};
+ async function change(action:'start'|'finish'|'cancel'){
+  if(m.busy||resource.error||resource.loading&&!resource.data)return;
+  if(action==='start'&&!window.confirm('Подтвердите свободный ПК, окно обслуживания и отсутствие загрузок. Это только запись исходной версии клиента, без запуска установки.'))return;
+  if(action==='finish'&&!window.confirm('Подтвердите, что обслуживание завершено, и после него выполнена новая проверка ПО. Изменение версии не подтверждает запуск клиента или сохранность игр.'))return;
+  if(action==='cancel'&&!note.trim())return;
+  await m.run(async()=>{await writeAdmin(path+'/'+action,props.session,{confirm:true,note:note.trim()||null});setNote('');resource.refresh();m.setNotice('Запись обслуживания сохранена.');});
+ }
+ return <div className="settings-card"><h4>Epic Games Launcher · обслуживание клиента</h4>
+ <p>Ручной пилот на C:. После фиксации исходной версии сотрудник проверяет загрузки и выбирает штатное обновление клиента в настройках Epic. Автоматический запуск и переустановка не выполняются.</p>
+ <p><a href="https://www.epicgames.com/help/c-32735058/c-36403860/epic-games-launcher-a12304262" target="_blank" rel="noopener noreferrer">Официальная инструкция Epic</a></p>
+ <Feedback error={resource.error||m.error} notice={m.notice}/>
+ {entry&&<><p>{labels[entry.state]||'Неизвестный результат'} · {date(entry.started)} · {entry.actor}</p><p>Версия до: {entry.beforeVersion} · после: {entry.afterVersion||'не подтверждена'}</p>{entry.finished&&<p>{date(entry.finished)} · {entry.finishedBy}{entry.note?' · '+entry.note:''}</p>}</>}
+ {active&&<><p>Выполните обслуживание вручную, затем нажмите «Проверить ПО» в карточке ПК. Дождитесь нового отчёта, после чего завершите операцию.</p><label>Примечание<textarea maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></label></>}
+ <div className="toolbar"><button type="button" className="secondary" disabled={m.busy} onClick={resource.refresh}>Обновить запись</button><button type="button" disabled={m.busy||!!resource.error||!resource.data||active||!pc.serviceOnline} onClick={()=>void change('start')}>Зафиксировать версию Epic</button>
+ <button type="button" disabled={m.busy||!active||!!resource.error} onClick={()=>void change('finish')}>Сверить версию Epic</button><button type="button" className="secondary" disabled={m.busy||!active||!note.trim()||!!resource.error} onClick={()=>void change('cancel')}>Завершить без подтверждения</button></div>
+ <p>Хранится последняя операция; её запись не резервирует ПК и не останавливает другие задачи. Не возвращайте ПК гостям до ручной проверки.</p>
+ </div>;
+}
 export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const path='/agents/'+encodeURIComponent(pc.id)+'/software',resource=useResource<SoftwareView>(path,props,15000),m=useMutation(props);
  const maintenance=useResource<GameMaintenance>('/agents/'+encodeURIComponent(pc.id)+'/game-maintenance',props,15000);
@@ -85,6 +108,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <Metrics items={[{label:'Компоненты в отчёте',value:String(components.length)},{label:'Лаунчеры в отчёте',value:String(launchers.length)},{label:'Записи об играх',value:String(games.length)},{label:'Требуют обновления',value:fresh?String(view.assessments.filter(a=>!a.stale&&a.state==='update').length):'—',detail:'По сопоставимому каталогу или эталону'}]}/>
  <h3>Системное и клубное ПО</h3><div className="settings-columns">{rows(components)}</div>
  <h3>Лаунчеры</h3><p>Обновления самого клиента на C: будут обслуживаться отдельно. D: управляется сервером клуба. Кандидат не означает разрешение на запуск обновления.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
+ <EpicMaintenance key={pc.id} pc={pc} {...props}/>
  <h3>Античиты</h3><p>Только регистрация известных компонентов защиты. Не подтверждает работу, совместимость или необходимость ремонта.</p>
  {sample.antiCheats?.length?<div className="settings-columns">{sample.antiCheats.map(c=><article className="settings-card" key={c.key}><h4>{antiCheatNames[c.key]||'Неизвестный компонент защиты'}</h4><p>{fresh?(antiCheatStates[c.state]||'Не удалось проверить регистрацию'):'Устаревшее наблюдение'}</p></article>)}</div>:<p>Отчёт об античитах ещё не получен. Обновите службу и запросите проверку ПО.</p>}
  <h3>Диагностика известных игр</h3><div className="settings-columns">{view.gameDiagnostics.map(g=><article className="settings-card" key={g.key}><h4>{g.name}</h4><p>{fresh?g.label:'Нужен свежий отчёт'}</p>{fresh&&g.evidence.map((e,i)=><small key={i}>{e}</small>)}<p>{g.next}</p></article>)}</div>
