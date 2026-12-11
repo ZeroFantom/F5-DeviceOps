@@ -27,7 +27,7 @@ internal sealed partial class GuestExperience {
     int uiTargetPid; bool audioActionRunning; string? lastUiResult;
     internal bool ActionRunning {get;private set;}
     string TariffText()=>stationTariff is {} t&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)?"Тариф ПК: "+GuestTariffZones.Label(t.Zone)+" · "+t.Club:"Тариф ПК: нет актуальных данных";
-    internal bool GuestEntryAvailable=>enabled&&!stopping&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct();
+    internal bool GuestEntryAvailable=>enabled&&!stopping&&!adminMode&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct();
     internal bool LanAvailable=>GuestEntryAvailable&&GuestSignedIn;
     internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled,working||preparing||unloading,ct);
     readonly DispatcherTimer desktopTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
@@ -50,7 +50,7 @@ internal sealed partial class GuestExperience {
     DateTimeOffset nextProfileCheck,nextMemoryCheck,nextUnloadRetry;
     Task<bool>? profileProbe;
     DateTimeOffset lastGameSeen=DateTimeOffset.UtcNow;
-    bool enabled,expanded,manualPaused,working,preparing,attempted,unloading,stopping;
+    bool enabled,expanded,manualPaused,working,preparing,attempted,unloading,stopping,adminMode;
     DateTimeOffset checkedKnowledge;
     public GuestExperience(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,string folder,Func<bool> canAct,Func<string,int,string,CancellationToken,Task> receiveModelPart){
         this.receiveModelPart=receiveModelPart;
@@ -99,7 +99,7 @@ internal sealed partial class GuestExperience {
     }
     internal static bool NoticeAllowed(string kind,bool desktop)=>kind=="center"||kind=="toast"&&desktop;
     void DesktopTick(){
-        if(!enabled||stopping)return;
+        if(!enabled||stopping||adminMode)return;
         if(DateTimeOffset.UtcNow-policyAt>=TimeSpan.FromSeconds(30)){
             if(guestAccount!=null||accountWindow!=null||widget?.IsVisible==true)RevokeGuestAccess();
             return;
