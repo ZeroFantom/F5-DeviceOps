@@ -242,7 +242,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         var unknown=new Observation("unknown",null,null,"unknown","unknown");
         if(!OperatingSystem.IsWindows())return unknown;
         var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
-        var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
         foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes((prepare?"$f5Prepare=$true\n":"$f5Prepare=$false\n")+Script))})start.ArgumentList.Add(a);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var p=Process.Start(start)??throw new IOException("Preparation probe unavailable");
@@ -367,6 +367,16 @@ $r|ConvertTo-Json -Compress -Depth 4
             using var input=new MemoryStream(Encoding.UTF8.GetBytes(new string('x',MaxOutputChars+1)));
             using var reader=new StreamReader(input);
             if(ReadBounded(reader,CancellationToken.None).GetAwaiter().GetResult()!=null)throw new Exception("Preparation output limit");
+            var unicodeJson=JsonSerializer.Serialize(large, new JsonSerializerOptions(Json){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
+            using var unicodeInput=new MemoryStream(Encoding.UTF8.GetBytes(unicodeJson));
+            using var unicodeReader=new StreamReader(unicodeInput,Encoding.UTF8);
+            var decoded=ReadBounded(unicodeReader,CancellationToken.None).GetAwaiter().GetResult();
+            if(decoded!=unicodeJson||JsonSerializer.Deserialize<StationPreparationReport>(decoded!,Json)?.WindowsWakeAdapters?[0].Description!=large.WindowsWakeAdapters![0].Description)
+                throw new Exception("Preparation UTF-8 observation roundtrip");
+            using var exactInput=new MemoryStream(Encoding.UTF8.GetBytes(new string('x',MaxOutputChars)));
+            using var exactReader=new StreamReader(exactInput,Encoding.UTF8);
+            if(ReadBounded(exactReader,CancellationToken.None).GetAwaiter().GetResult()?.Length!=MaxOutputChars)
+                throw new Exception("Preparation exact output limit");
         }finally{Directory.Delete(dir,true);}
         Console.WriteLine("PASS: station preparation immutable report and validation (no firmware access)");
     }
