@@ -56,7 +56,7 @@ internal static class GameUpdatePlanner {
                 else comparison="differs-reference";
             }
             // A build comparison may agree across multiple installations; space requires one unambiguous volume.
-            var installs=evidence==null?[]:x.Sample!.Games.Where(g=>g.Launcher==evidence.Launcher&&g.ProductId==evidence.ProductId).Select(g=>Drive(g.Drive)).Distinct().ToArray();
+            var installs=evidence==null?Array.Empty<string?>():x.Sample!.Games.Where(g=>g.Launcher==evidence.Launcher&&g.ProductId==evidence.ProductId).Select(g=>Drive(g.Drive)).Distinct().ToArray();
             var storage=Storage(installs.Length==1&&installs[0]!=null?evidence:null,x.Hardware,now);
             var storageState="not-requested";
             if(request.MinFreeGiB is {} minimum){
