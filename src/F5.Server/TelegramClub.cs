@@ -12,14 +12,15 @@ sealed class TelegramClub
 {
     public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds,bool RemoveWebhook=false);
     public record Employee(long UserId,string Name,string Role,string[] Permissions);
-    const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь",NoticesButton="🔔 Уведомления";
+    const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь",NoticesButton="🔔 Уведомления",TicketsButton="📋 Обращения";
     static object CommandMenu()=>new{commands=new[]{
         new{command="start",description="Открыть главное меню"},
         new{command="panel",description="Интерактивная панель клуба"},
         new{command="status",description="Краткая сводка состояния ПК"},
         new{command="notifications",description="Мои уведомления и проверка доставки"},
+        new{command="tickets",description="Открытые обращения и подтверждение действий"},
         new{command="help",description="Помощь и кнопки управления"}}};
-    static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=NoticesButton}},new[]{new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
+    static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=NoticesButton}},new[]{new{text=TicketsButton},new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
     internal static AgentView? PowerStation(IEnumerable<AgentView> stations,string club,string name){
         if(string.IsNullOrWhiteSpace(name)||name.Length>128||name.Any(char.IsControl))return null;
         var matches=stations.Where(x=>string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)&&
@@ -39,25 +40,27 @@ sealed class TelegramClub
         if(input==StatusButton)return "/status";
         if(input==HelpButton)return "/help";
         if(input==NoticesButton)return "/notifications";
+        if(input==TicketsButton)return "/tickets";
         var first=input.Split(' ',2)[0].ToLowerInvariant();
         var at=first.IndexOf('@');
         if(at>=0){
             if(!first[(at+1)..].Equals(botUsername,StringComparison.OrdinalIgnoreCase))return "";
             first=first[..at];
         }
-        return first is "/start" or "/help" or "/status" or "/panel" or "/power" or "/notifications"?first:"";
+        return first is "/start" or "/help" or "/status" or "/panel" or "/power" or "/notifications" or "/tickets" or "/ticket_confirm"?first:"";
     }
     internal static void MenuSelfTest(){
-        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),(NoticesButton,"/notifications"),("/notifications@F5_Test_Bot","/notifications"),("/notifications@other_bot",""),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
+        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),(NoticesButton,"/notifications"),(TicketsButton,"/tickets"),("/ticket_confirm ABC","/ticket_confirm"),("/ticket_confirm@other_bot ABC",""),("/notifications@F5_Test_Bot","/notifications"),("/notifications@other_bot",""),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
             if(ChatCommand(pair.Item1,"f5_test_bot")!=pair.Item2)throw new InvalidOperationException("Telegram menu command routing");
         }
         using var keyboard=JsonDocument.Parse(JsonSerializer.Serialize(ReplyMenu(),Json));
         var root=keyboard.RootElement;
-        if(!root.GetProperty("is_persistent").GetBoolean()||root.GetProperty("keyboard").EnumerateArray().SelectMany(r=>r.EnumerateArray()).Count()!=4)
+        if(!root.GetProperty("is_persistent").GetBoolean()||root.GetProperty("keyboard").EnumerateArray().SelectMany(r=>r.EnumerateArray()).Count()!=5)
             throw new InvalidOperationException("Telegram persistent keyboard contract");
         using var commands=JsonDocument.Parse(JsonSerializer.Serialize(CommandMenu(),Json));
-        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=5)throw new InvalidOperationException("Telegram command menu contract");
+        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=6)throw new InvalidOperationException("Telegram command menu contract");
         if(NotificationState(0)!="выключены"||NotificationState(1)!="не назначены вам"||NotificationState(2)!="включены для вас")throw new InvalidOperationException("Telegram notification status contract");
+        TelegramTicketConfirmation.SelfTest();
         Console.WriteLine("PASS: Telegram persistent keyboard and command menu routing");
     }
     static string NotificationState(int code)=>code switch{0=>"выключены",1=>"не назначены вам",2=>"включены для вас",_=>"неизвестно"};
@@ -487,12 +490,12 @@ sealed class TelegramClub
     public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null){
         long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
-        var panels=new Dictionary<long,int>();
+        var panels=new Dictionary<long,int>();var ticketGrants=new TelegramTicketConfirmation();
         while(!ct.IsCancellationRequested){
             if(blocked?.Invoke()==true){await Task.Delay(Timeout.Infinite,ct);return;}
             Saved? club;lock(gate)club=records.Length==1?records[0]:null;
             if(club==null){await Task.Delay(3000,ct);continue;}
-            if(bot!=club.BotId){bot=club.BotId;offset=0;panels.Clear();menuBot=0;menuRetry=DateTimeOffset.MinValue;}
+            if(bot!=club.BotId){bot=club.BotId;offset=0;panels.Clear();ticketGrants.Clear();menuBot=0;menuRetry=DateTimeOffset.MinValue;}
             try{
                 var setupOnly=operational?.Invoke()==false;
                 var token=protector.Unprotect(club.TokenCipher);
@@ -609,8 +612,30 @@ sealed class TelegramClub
                                 reply=PowerStatusText(station.Name,view);
                             }
                         }
+                    }else if(command is "/tickets" or "/ticket_confirm"){
+                        var scope=new TelegramTicketConfirmation.Scope(club.BotId,club.Id,user,account.Id);
+                        if(tickets==null||!Employees(club).Any(e=>e.UserId==user&&Allowed(e,"guest-tickets")))reply="F5: обращения недоступны.";
+                        else if(command=="/tickets"){
+                            var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToDictionary(x=>x.Id,x=>x.Name);
+                            reply=ticketGrants.Issue(scope,tickets.ChatOpen(stations),DateTimeOffset.UtcNow);
+                        }else{
+                            var now=DateTimeOffset.UtcNow;
+                            var age=now.ToUnixTimeSeconds()-date.GetInt64();
+                            if(age<0||age>120)reply="F5: сообщение устарело. Откройте /tickets.";
+                            else if(ticketGrants.Take(scope,TelegramTicketConfirmation.Code(text.GetString()),now) is not {} grant)reply="F5: код неверен, истёк или уже использован. Откройте /tickets.";
+                            else{
+                                await writes.WaitAsync(ct);
+                                try{
+                                    if(!ReferenceEquals(Find(club.Id),club)||operational?.Invoke()==false||blocked?.Invoke()==true||
+                                        accounts.FindTelegram(user)?.Id!=account.Id||!Employees(club).Any(e=>e.UserId==user&&Allowed(e,"guest-tickets"))||grant.Until<=DateTimeOffset.UtcNow)continue;
+                                    var ids=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).Select(x=>x.Id).ToHashSet(StringComparer.Ordinal);
+                                    var result=tickets.Update(grant.Ticket,new(grant.Expected,grant.Next,true),new GuestTickets.Actor(account.Id,GuestTickets.CleanName(account.Name)),ids);
+                                    reply=result is IStatusCodeHttpResult {StatusCode:204}?"F5: статус изменён. Откройте /tickets.":"F5: обращение изменилось или недоступно. Откройте /tickets.";
+                                }finally{writes.Release();}
+                            }
+                        }
                     }else if(command=="/notifications")reply=NotificationStatus(current,user);
-                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. Запоминать команды не нужно. /power <имя ПК> — только чтение состояния питания.";
+                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. «Обращения» — список и одноразовые команды подтверждения. /power <имя ПК> — только чтение состояния питания.";
                     if(ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==user)&& (account==null||accounts.FindTelegram(user)!=null)){
                         try{
                             await Call(token,"sendMessage",new{chat_id=user,text=reply,reply_markup=account!=null?ReplyMenu():new{remove_keyboard=true}},ct);

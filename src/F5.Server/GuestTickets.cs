@@ -72,6 +72,17 @@ sealed class GuestTickets {
         }
         return TelegramWidgets.TicketReply(fresh,accepted,attention,high);
     }
+    internal record ChatTicket(string Id,string Station,string Category,string Status);
+    internal ChatTicket[] ChatOpen(IReadOnlyDictionary<string,string> stations){
+        using var c=database.Open();
+        using var cmd=Database.Command(c,null,"SELECT t.id,t.pc,t.category,t.status FROM guest_tickets t JOIN agents a ON a.id=t.pc WHERE t.status IN ('new','accepted') ORDER BY t.created,t.id");
+        using var r=cmd.ExecuteReader();var list=new List<ChatTicket>();
+        while(list.Count<5&&r.Read()){
+            if(!stations.TryGetValue(r.GetString(1),out var station)||!Guid.TryParseExact(r.GetString(0),"N",out _)||!GuestTicketCategories.Valid(r.GetString(2)))continue;
+            list.Add(new(r.GetString(0),CleanName(station),GuestTicketCategories.Label(r.GetString(2)),r.GetString(3)));
+        }
+        return list.ToArray();
+    }
     internal IResult List(Store store,string? status,string? club=null){
         if(!string.IsNullOrEmpty(status)&&status is not ("new" or "accepted" or "closed"))return Results.BadRequest(new{error="Неизвестный статус."});
         var stations=store.Views().Where(x=>club==null||string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)).ToDictionary(x=>x.Id,x=>x.Name);
@@ -163,6 +174,9 @@ sealed class GuestTickets {
                 var r=result.RootElement;
                 Assert(r.GetProperty("fresh").GetInt32()==fresh&&r.GetProperty("accepted").GetInt32()==accepted&&r.GetProperty("attention").GetInt32()==attention&&r.GetProperty("high").GetInt32()==high);
             }
+            var chat=tickets.ChatOpen(new Dictionary<string,string>{{"pc-one","PC-1"}});
+            Assert(chat.Length==1&&chat[0].Id==id&&chat[0].Station=="PC-1"&&chat[0].Status=="new");
+            Assert(tickets.ChatOpen(new Dictionary<string,string>()).Length==0);
             Summary(["pc-one"],1,0,0,1);Summary(["pc-other"],0,1,0,1);Summary([],0,0,0,0);
             Assert(tickets.Update(id,new("new","accepted",true),a) is IStatusCodeHttpResult {StatusCode:204});
             Assert(tickets.Update(id,new("new","closed",true),b) is IStatusCodeHttpResult {StatusCode:409});
@@ -172,6 +186,7 @@ sealed class GuestTickets {
             Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"other-pc"}) is IStatusCodeHttpResult {StatusCode:404});
             Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"pc-one"}) is IStatusCodeHttpResult {StatusCode:204});
             Summary(["pc-one"],0,0,0,0);
+            Assert(tickets.ChatOpen(new Dictionary<string,string>{{"pc-one","PC-1"}}).Length==0);
             using(var c=db.Open()){
                 using(var history=Database.Command(c,null,"SELECT COUNT(*) FROM guest_ticket_history WHERE ticket=$id",("$id",id)))Assert(Convert.ToInt64(history.ExecuteScalar())==4);
                 using var owner=Database.Command(c,null,"SELECT name FROM guest_ticket_owners WHERE ticket=$id",("$id",id));Assert((string?)owner.ExecuteScalar()=="A");
