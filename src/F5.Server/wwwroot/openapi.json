@@ -20455,6 +20455,335 @@
         },
         "deprecated": true
       }
+    },
+    "/api/v1/admin/agents/{id}/launcher-maintenance/{launcher}": {
+      "get": {
+        "summary": "Прочитать запись ручного обслуживания Epic",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "launcher",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "epic"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Последняя запись ручного обслуживания, не разрешение на запуск",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "launcher": {
+                              "type": "string",
+                              "enum": [
+                                "epic"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "active",
+                                "unchanged",
+                                "version-increased",
+                                "version-decreased",
+                                "changed-unclassified",
+                                "unverified"
+                              ]
+                            },
+                            "beforeVersion": {
+                              "type": "string"
+                            },
+                            "afterVersion": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "started": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "finished": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "format": "date-time"
+                            },
+                            "actor": {
+                              "type": "string"
+                            },
+                            "finishedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "beforeScanJobId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "afterScanJobId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "launcher",
+                            "state",
+                            "beforeVersion",
+                            "started",
+                            "actor"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый запрос или недостаточно данных"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/launcher-maintenance/{launcher}/{action}": {
+      "post": {
+        "summary": "Зафиксировать исходную версию, сравнить свежую опись или завершить без подтверждения",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "launcher",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "epic"
+              ]
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "start",
+                "finish",
+                "cancel"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  },
+                  "note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Последняя запись ручного обслуживания, не разрешение на запуск",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "launcher": {
+                              "type": "string",
+                              "enum": [
+                                "epic"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "active",
+                                "unchanged",
+                                "version-increased",
+                                "version-decreased",
+                                "changed-unclassified",
+                                "unverified"
+                              ]
+                            },
+                            "beforeVersion": {
+                              "type": "string"
+                            },
+                            "afterVersion": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "started": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "finished": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "format": "date-time"
+                            },
+                            "actor": {
+                              "type": "string"
+                            },
+                            "finishedBy": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "note": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "beforeScanJobId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "afterScanJobId": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "launcher",
+                            "state",
+                            "beforeVersion",
+                            "started",
+                            "actor"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "entry"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый запрос или недостаточно данных"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Нет подходящего окна обслуживания или есть конфликтующие задачи"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          }
+        }
+      }
     }
   },
   "components": {
