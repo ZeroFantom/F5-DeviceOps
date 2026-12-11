@@ -18391,7 +18391,10 @@
               "amt-reset",
               "dash-on",
               "dash-off",
-              "dash-reset"
+              "dash-reset",
+              "redfish-on",
+              "redfish-off",
+              "redfish-reset"
             ]
           },
           "reason": {
@@ -18433,7 +18436,10 @@
               "amt-reset",
               "dash-on",
               "dash-off",
-              "dash-reset"
+              "dash-reset",
+              "redfish-on",
+              "redfish-off",
+              "redfish-reset"
             ]
           },
           "origin": {
@@ -18583,6 +18589,23 @@
               "powering-on",
               "powering-off"
             ]
+          },
+          "redfishActions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "redfish-on",
+                "redfish-off",
+                "redfish-reset"
+              ]
+            },
+            "description": "Available admin API transitions at observation; not authorization for Telegram."
           }
         },
         "required": [
