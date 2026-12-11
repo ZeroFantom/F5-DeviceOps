@@ -4,7 +4,7 @@ using F5.Shared;
 
 /// <summary>Только чтение SCM и UWF WMI. Не запускает процессы, не меняет службы и фильтры.</summary>
 internal static class ClubSoftwareProbe {
-    internal static StationCompatibilityObservation Read(){
+    internal static StationCompatibilityObservation Read(string stationId){
         var evidence=new Dictionary<string,bool>(StringComparer.Ordinal);bool complete=false;
         try{
             var services=ServiceController.GetServices();
@@ -33,6 +33,6 @@ internal static class ClubSoftwareProbe {
                 break;
             }
         }catch{/* Absent, inaccessible or unavailable provider is unknown, not disabled. */}
-        return new(DateTimeOffset.UtcNow,complete,evidence.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new ClubSoftwareEvidence(x.Key,x.Value)).ToArray(),current,next);
+        return new(DateTimeOffset.UtcNow,complete,evidence.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new ClubSoftwareEvidence(x.Key,x.Value)).ToArray(),current,next,StationStateProbe.Read(stationId));
     }
 }

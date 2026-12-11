@@ -70,7 +70,7 @@ builder.Services.AddHostedService<DatabaseMaintenance>();
 var stationRecovery=OperatingSystem.IsWindows()&&string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_DATA_DIR"))
     ?StationRecoveryLedger.Windows(dataDir):null;
 var store = new Store(database,stationRecovery);
-var compatibilityMonitor=new ClubCompatibilityMonitor();
+var compatibilityMonitor=new ClubCompatibilityMonitor(database);
 var compatibilityPolicy=new ClubCompatibilityPolicy(database);
 var accounts=new AdminAccounts(dataDir,database);
 var adminSessions=new AdminSessions(key!,accounts);
@@ -565,7 +565,7 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.Kind=="restart-firmware"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для входа в UEFI выберите ровно один ПК."});
     return Results.Ok(store.Batch(req,"admin-api",adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
 });
-admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);compatibilityPolicy.Forget(id);return Results.NoContent();});
+admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);compatibilityPolicy.Forget(id);compatibilityMonitor.Forget(id);return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
 // Guest endpoints require a live account on the authenticated station. PIN, heartbeat,
 // managed jobs, update traffic and administrative notices are intentionally independent.
