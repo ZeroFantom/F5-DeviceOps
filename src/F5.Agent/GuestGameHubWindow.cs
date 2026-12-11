@@ -26,9 +26,9 @@ internal sealed class GuestGameHubWindow:Window {
     TaskCompletionSource<bool>? decision;
     bool busy;
     static TextBlock Label(string text,double size=14)=>new(){Text=text,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
-    static Border Card(Control c)=>new(){Background=Brush.Parse("#242133"),CornerRadius=new CornerRadius(16),Padding=new Thickness(16),Child=c};
+    static Border Card(Control c)=>new(){Background=Brush.Parse("#242133"),CornerRadius=new CornerRadius(16),Padding=new Thickness(16),BorderBrush=Brush.Parse("#393348"),BorderThickness=new Thickness(1),Child=c};
     static void Field(StackPanel panel,string title,Control control){panel.Children.Add(Label(title));panel.Children.Add(control);}
-    static Button Btn(string label,Action action){var b=new Button{Content=label,CornerRadius=new CornerRadius(10),Padding=new Thickness(12,9),Margin=new Thickness(0,0,6,6)};b.Click+=(_,_)=>action();return b;}
+    static Button Btn(string label,Action action){var b=Ui.ActionButton(label,wrap:true);b.Click+=(_,_)=>action();return b;}
     Button Work(string label,Func<Task> work)=>Btn(label,async()=>{
         if(busy||!allowed()){status.Text="Нет свежего разрешения гостевого режима либо уже выполняется действие.";return;}
         busy=true;form.IsEnabled=false;
@@ -82,8 +82,8 @@ internal sealed class GuestGameHubWindow:Window {
         var accept=new WrapPanel();accept.Children.Add(Btn("Сохранить",()=>decision?.TrySetResult(true)));accept.Children.Add(Btn("Вернуть",()=>decision?.TrySetResult(false)));confirmation.Children.Add(accept);confirmation.Margin=new Thickness(16,12);status.Margin=new Thickness(16,8);
         // Confirmation is fixed above the scrollable editor, not below the fold.
         var layout=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};layout.Children.Add(confirmation);
-        var scroll=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};Grid.SetRow(scroll,1);layout.Children.Add(scroll);Grid.SetRow(status,2);layout.Children.Add(status);Content=layout;
-        SizeChanged+=(_,_)=>{bool compact=Bounds.Width<720;body.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*");body.RowDefinitions=new RowDefinitions(compact?"Auto,Auto":"Auto");body.RowSpacing=12;Grid.SetColumn(r,compact?0:1);Grid.SetRow(r,compact?1:0);};
+        var scroll=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};Grid.SetRow(scroll,1);layout.Children.Add(scroll);Grid.SetRow(status,2);layout.Children.Add(status);Content=layout;
+        SizeChanged+=(_,_)=>{bool compact=Bounds.Width<760;root.Margin=new Thickness(compact?12:22);body.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*");body.RowDefinitions=new RowDefinitions(compact?"Auto,Auto":"Auto");body.RowSpacing=12;Grid.SetColumn(r,compact?0:1);Grid.SetRow(r,compact?1:0);};
         game.SelectionChanged+=(_,_)=>Update();target.SelectionChanged+=(_,_)=>Update();scale.SelectionChanged+=(_,_)=>Update();
         foreach(var box in new[]{width,height,hz,dpi,polling,pointer,sens,targetDpi})box.TextChanged+=(_,_)=>Update();
         Fill(GuestGameHubCatalog.Default("cs2"));

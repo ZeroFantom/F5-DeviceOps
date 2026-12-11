@@ -36,8 +36,8 @@ internal static class InspectorQuery {
 internal sealed class PagedInspector<T> where T:class {
     readonly Func<T,string> name,description,group,searchable;
     readonly Func<T,long>? metric;
-    readonly TextBox query=new(){Watermark="Поиск по списку",MinWidth=185};
-    readonly ComboBox filter=new(){MinWidth=145},sort=new(){MinWidth=145},size=new(){MinWidth=95};
+    readonly TextBox query=new(){Watermark="Поиск по списку",MinWidth=150,MinHeight=38};
+    readonly ComboBox filter=new(){MinWidth=130,MinHeight=38},sort=new(){MinWidth=130,MinHeight=38},size=new(){MinWidth=80,MinHeight=38};
     readonly ListBox list=new(){MinHeight=95,MaxHeight=310};
     readonly TextBlock info=new(){Foreground=Brush.Parse("#A9A4BA"),TextWrapping=TextWrapping.Wrap};
     readonly Button prev=Ui.Button("Назад"),next=Ui.Button("Далее");
@@ -50,8 +50,8 @@ internal sealed class PagedInspector<T> where T:class {
         filter.ItemsSource=new[]{"Все категории"};filter.SelectedIndex=0;
         var order=new List<string>{"Исходный порядок","Название А–Я","Название Я–А"};if(metric!=null){order.Add(metricLabel+" ↓");order.Add(metricLabel+" ↑");}sort.ItemsSource=order;sort.SelectedIndex=0;
         size.ItemsSource=new[]{"10","25","50","100"};size.SelectedIndex=1;
-        var controls=new WrapPanel{Orientation=Orientation.Horizontal};foreach(var control in new Control[]{query,filter,sort}){control.Margin=new Thickness(0,0,7,5);controls.Children.Add(control);}
-        var bottom=new WrapPanel{Orientation=Orientation.Horizontal};bottom.Children.Add(prev);bottom.Children.Add(next);bottom.Children.Add(size);
+        var controls=new WrapPanel{Orientation=Orientation.Horizontal};foreach(var control in new Control[]{query,filter,sort}){control.Margin=new Thickness(0,0,6,6);controls.Children.Add(control);}
+        var bottom=new WrapPanel{Orientation=Orientation.Horizontal};bottom.Children.Add(prev);bottom.Children.Add(next);size.Margin=new Thickness(0,0,6,6);bottom.Children.Add(size);
         var panel=new StackPanel{Spacing=8};panel.Children.Add(controls);panel.Children.Add(list);panel.Children.Add(info);panel.Children.Add(bottom);
         View=new Border{Background=Brush.Parse("#1B1A2A"),BorderBrush=Brush.Parse("#38334B"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(12),Child=panel};
         query.TextChanged+=(_,_)=>Changed();filter.SelectionChanged+=(_,_)=>Changed();sort.SelectionChanged+=(_,_)=>Changed();size.SelectionChanged+=(_,_)=>Changed();
