@@ -16,7 +16,7 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
 if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
-if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
+if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
 if(args is ["--configure-guest-scenario-trust"]){Environment.ExitCode=ServerScenarioTrust.Run();return;}
@@ -70,6 +70,7 @@ var stationRecovery=OperatingSystem.IsWindows()&&string.IsNullOrWhiteSpace(Envir
     ?StationRecoveryLedger.Windows(dataDir):null;
 var store = new Store(database,stationRecovery);
 var compatibilityMonitor=new ClubCompatibilityMonitor();
+var compatibilityPolicy=new ClubCompatibilityPolicy(database);
 var accounts=new AdminAccounts(dataDir,database);
 var adminSessions=new AdminSessions(key!,accounts);
 var initialization=new ServerInitialization(dataDir);
@@ -193,6 +194,27 @@ app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
 admin.MapGet("/station-compatibility",()=>Results.Ok(compatibilityMonitor.Read(store.Views().ToArray(),DateTimeOffset.UtcNow)));
+admin.MapGet("/station-compatibility/{id}/policy",(string id)=>!store.Exists(id)?Results.NotFound():Results.Ok(compatibilityPolicy.Read(id)));
+admin.MapPost("/station-compatibility/{id}/policy",(HttpContext ctx,string id,ClubCompatibilityPolicy.Change req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!store.Exists(id))return Results.NotFound();
+    if(!ClubCompatibilityPolicy.Valid(req))return Results.BadRequest(new{error="Подтвердите режим диска и актуальную ревизию."});
+    var result=compatibilityPolicy.Set(id,req);
+    return result==null?Results.Conflict(new{error="Политика изменена. Обновите данные."}):Results.Ok(result);
+});
+admin.MapPost("/station-compatibility/{id}/maintenance",(HttpContext ctx,string id,ClubCompatibilityPolicy.MaintenanceChange req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!store.Exists(id))return Results.NotFound();
+    if(!ClubCompatibilityPolicy.Valid(req))return Results.BadRequest(new{error="Подтвердите окно от 5 до 60 минут."});
+    if(!store.Views().Any(s=>s.Id==id&&s.ServiceOnline))return Results.Conflict(new{error="Служба станции не в сети."});
+    var result=compatibilityPolicy.Begin(id,req,adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key");
+    return result==null?Results.Conflict(new{error="Уточните режим, ревизию или завершите прежнее окно."}):Results.Ok(result);
+});
+admin.MapDelete("/station-compatibility/{id}/maintenance/{windowId}",(HttpContext ctx,string id,string windowId)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!store.Exists(id))return Results.NotFound();
+    return compatibilityPolicy.End(id,windowId)?Results.NoContent():Results.NotFound();
+});
 DiagnosticEndpoints.Map(admin, new StationDiagnostics(database), diagnosticStore, workerDiagnostics, store, hardware, software, vendorCatalog, traffic);
 admin.MapGet("/session",(HttpContext ctx)=>adminSessions.Restore(ctx));
 admin.MapPost("/session",(HttpContext ctx)=>adminSessions.Login(ctx,Bearer(ctx)));
@@ -449,7 +471,7 @@ admin.MapPost("/jobs/batch", (BatchJob req) => {
     if(req.Kind=="restart-firmware"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для входа в UEFI выберите ровно один ПК."});
     return Results.Ok(store.Batch(req));
 });
-admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);return Results.NoContent();});
+admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);compatibilityPolicy.Forget(id);return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
 // Guest endpoints require a live account on the authenticated station. PIN, heartbeat,
 // managed jobs, update traffic and administrative notices are intentionally independent.
