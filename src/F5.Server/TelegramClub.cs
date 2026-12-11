@@ -12,13 +12,14 @@ sealed class TelegramClub
 {
     public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds,bool RemoveWebhook=false);
     public record Employee(long UserId,string Name,string Role,string[] Permissions);
-    const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь";
+    const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь",NoticesButton="🔔 Уведомления";
     static object CommandMenu()=>new{commands=new[]{
         new{command="start",description="Открыть главное меню"},
         new{command="panel",description="Интерактивная панель клуба"},
         new{command="status",description="Краткая сводка состояния ПК"},
+        new{command="notifications",description="Мои уведомления и проверка доставки"},
         new{command="help",description="Помощь и кнопки управления"}}};
-    static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
+    static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=NoticesButton}},new[]{new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
     internal static AgentView? PowerStation(IEnumerable<AgentView> stations,string club,string name){
         if(string.IsNullOrWhiteSpace(name)||name.Length>128||name.Any(char.IsControl))return null;
         var matches=stations.Where(x=>string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)&&
@@ -37,25 +38,36 @@ sealed class TelegramClub
         if(input==PanelButton)return "/panel";
         if(input==StatusButton)return "/status";
         if(input==HelpButton)return "/help";
+        if(input==NoticesButton)return "/notifications";
         var first=input.Split(' ',2)[0].ToLowerInvariant();
         var at=first.IndexOf('@');
         if(at>=0){
             if(!first[(at+1)..].Equals(botUsername,StringComparison.OrdinalIgnoreCase))return "";
             first=first[..at];
         }
-        return first is "/start" or "/help" or "/status" or "/panel" or "/power"?first:"";
+        return first is "/start" or "/help" or "/status" or "/panel" or "/power" or "/notifications"?first:"";
     }
     internal static void MenuSelfTest(){
-        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
+        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),(NoticesButton,"/notifications"),("/notifications@F5_Test_Bot","/notifications"),("/notifications@other_bot",""),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
             if(ChatCommand(pair.Item1,"f5_test_bot")!=pair.Item2)throw new InvalidOperationException("Telegram menu command routing");
         }
         using var keyboard=JsonDocument.Parse(JsonSerializer.Serialize(ReplyMenu(),Json));
         var root=keyboard.RootElement;
-        if(!root.GetProperty("is_persistent").GetBoolean()||root.GetProperty("keyboard").EnumerateArray().SelectMany(r=>r.EnumerateArray()).Count()!=3)
+        if(!root.GetProperty("is_persistent").GetBoolean()||root.GetProperty("keyboard").EnumerateArray().SelectMany(r=>r.EnumerateArray()).Count()!=4)
             throw new InvalidOperationException("Telegram persistent keyboard contract");
         using var commands=JsonDocument.Parse(JsonSerializer.Serialize(CommandMenu(),Json));
-        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=4)throw new InvalidOperationException("Telegram command menu contract");
+        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=5)throw new InvalidOperationException("Telegram command menu contract");
+        if(NotificationState(0)!="выключены"||NotificationState(1)!="не назначены вам"||NotificationState(2)!="включены для вас")throw new InvalidOperationException("Telegram notification status contract");
         Console.WriteLine("PASS: Telegram persistent keyboard and command menu routing");
+    }
+    static string NotificationState(int code)=>code switch{0=>"выключены",1=>"не назначены вам",2=>"включены для вас",_=>"неизвестно"};
+    static TelegramWidgets.NotificationSummary PersonalNotices(Saved s,long user)=>new(
+        TelegramWidgets.NotificationCode(s.HealthAlerts?.Enabled==true,s.HealthAlerts?.Recipients?.Contains(user)==true),
+        TelegramWidgets.NotificationCode(s.EquipmentAlerts?.Enabled==true,s.EquipmentAlerts?.Recipients?.Contains(user)==true),
+        TelegramWidgets.NotificationCode(s.GuestAlerts?.Enabled==true,s.GuestAlerts?.Recipients?.Contains(user)==true));
+    static string NotificationStatus(Saved s,long user){
+        var notices=PersonalNotices(s,user);
+        return "F5 · Мои уведомления\nСостояние оборудования: "+NotificationState(notices.Health)+"\nКомплектация: "+NotificationState(notices.Equipment)+"\nОбращения гостей: "+NotificationState(notices.Guest)+"\nРезультаты операций: при запросе уведомления для поддерживаемого задания.\nЭто сообщение проверяет ответ бота, но не фоновую доставку событий. Настройки меняются в локальной веб-панели F5.";
     }
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
@@ -90,7 +102,7 @@ sealed class TelegramClub
                     // No raw installer output, token, or sensitive PC data is sent to chat.
                     var latest=Find(n.ClubId);var current=latest==null?null:Employees(latest).FirstOrDefault(e=>e.UserId==n.User);
                     if(latest!=null&&latest.BotId==n.BotId&&current!=null&&accounts.FindTelegram(n.User)!=null&&Allowed(current,"job-notifications")&&Allowed(current,n.Kind)){
-                        await Call(protector.Unprotect(latest.TokenCipher),"sendMessage",new{chat_id=n.User,text=$"F5 · {latest.Club}\n{n.Kind}\nУспешно: {ok} / {jobs.Length}\nОшибка или истечение: {failed}\nНе подтверждено: {jobs.Length-ok-failed}"},ct);
+                        await SendAlert(latest,"jobs",n.User,$"F5 · {latest.Club}\n{n.Kind}\nУспешно: {ok} / {jobs.Length}\nОшибка или истечение: {failed}\nНе подтверждено: {jobs.Length-ok-failed}",ct);
                         events.Audit("telegram job notification delivered club="+n.ClubId);
                     }
                 }catch(Exception) when(!ct.IsCancellationRequested){events.Audit("telegram job notification failed club="+n.ClubId);}finally{if(!requeued)Interlocked.Decrement(ref noticeCount);}
@@ -105,6 +117,20 @@ sealed class TelegramClub
     public TelegramClub(string dataDir,IDataProtectionProvider provider,AdminAccounts accounts){this.accounts=accounts;file=Path.Combine(dataDir,"telegram-clubs.json");protector=provider.CreateProtector("F5.Telegram.Bots.v1");records=File.Exists(file)?JsonSerializer.Deserialize<Saved[]>(File.ReadAllText(file),Json)??[]:[];}
     sealed record PollStatus(long BotId,DateTimeOffset At,string State,string? Detail=null);
     volatile PollStatus? pollStatus,deliveryStatus;
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,PollStatus> alertDelivery=new();
+    // Fixed categories only; no recipient IDs, payloads, or raw exceptions in diagnostic state.
+    void RecordAlert(Saved s,string category,string state,string detail){
+        if(ReferenceEquals(Find(s.Id),s))alertDelivery[category]=new(s.BotId,DateTimeOffset.UtcNow,state,detail);
+    }
+    async Task SendAlert(Saved s,string category,long user,string message,CancellationToken ct){
+        string token;
+        try{token=protector.Unprotect(s.TokenCipher);}catch{RecordAlert(s,category,"error","Не удалось расшифровать токен.");throw;}
+        try{
+            await Call(token,"sendMessage",new{chat_id=user,text=message},ct);
+            RecordAlert(s,category,"online","Telegram API подтвердил отправку сообщения.");
+        }catch(InvalidDataException e){RecordAlert(s,category,"error",e.Message);throw;}
+        catch(Exception) when(!ct.IsCancellationRequested){RecordAlert(s,category,"error","Доставка не подтверждена.");throw;}
+    }
     readonly SemaphoreSlim diagnosticGate=new(1,1);
     DateTimeOffset nextDiagnostic;
     sealed record DiagnosticStep(string Key,string State,string Detail);
@@ -191,7 +217,7 @@ sealed class TelegramClub
             await Optional("setChatMenuButton",new{menu_button=new{type="commands"}});
             await Optional("setMyCommands",CommandMenu());
             var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),"",users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null,warnings.ToArray());
-            Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;return View(saved);
+            Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;alertDelivery.Clear();return View(saved);
         }finally{writes.Release();}
     }
     internal long StaffBotId(){lock(gate)return records.Length==1?records[0].BotId:0;}
@@ -304,6 +330,11 @@ sealed class TelegramClub
                 :new("poll","warning",poll?.BotId==s.BotId&&poll.State=="error"?poll.Detail??"Ошибка опроса.":"Нет свежего подтверждения getUpdates."));
             var delivery=deliveryStatus;
             steps.Add(delivery?.BotId==s.BotId?new("delivery",delivery.State=="online"?"ok":"warning",delivery.Detail??"Ответ в личный чат подтверждён."):new("delivery","warning","Отправка ответа ещё не проверена. Напишите /start или /status боту."));
+            foreach(var category in new[]{"health","equipment","guest","jobs"}){
+                if(alertDelivery.TryGetValue(category,out var evidence)&&evidence.BotId==s.BotId)
+                    steps.Add(new("alert-"+category,evidence.State=="online"?"ok":"warning",(evidence.Detail??"Доставка не подтверждена.")+" UTC: "+evidence.At.ToString("yyyy-MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture)));
+                else steps.Add(new("alert-"+category,"warning","Нет подтверждённой попытки после запуска или перенастройки бота."));
+            }
             return Results.Ok(new DiagnosticReport(DateTimeOffset.UtcNow,steps.ToArray()));
         }finally{diagnosticGate.Release();}
     }
@@ -354,7 +385,7 @@ sealed class TelegramClub
                         if(accounts.FindTelegram(user)==null||!ReferenceEquals(Find(club.Id),club)){GuestTicketAlerts.Complete(database,club.Id,club.BotId,user,batch,"skipped");continue;}
                         string status="unconfirmed";
                         try{
-                            await Call(protector.Unprotect(club.TokenCipher),"sendMessage",new{chat_id=user,text=GuestTicketAlerts.Message(club.Club,batch)},ct);
+                            await SendAlert(club,"guest",user,GuestTicketAlerts.Message(club.Club,batch),ct);
                             status="sent";
                         }catch(Exception) when(!ct.IsCancellationRequested){}
                         GuestTicketAlerts.Complete(database,club.Id,club.BotId,user,batch,status);
@@ -384,7 +415,7 @@ sealed class TelegramClub
                         if(pending.Length==0)continue;
                         budget--;
                         if(!ReferenceEquals(Find(club.Id),club))continue;
-                        try{if(accounts.FindTelegram(user)==null)continue;await Call(protector.Unprotect(club.TokenCipher),"sendMessage",new{chat_id=user,text=EquipmentAlerts.Message(club.Club,pending)},ct);events.Audit("telegram equipment digest delivered club="+club.Id);}
+                        try{if(accounts.FindTelegram(user)==null)continue;await SendAlert(club,"equipment",user,EquipmentAlerts.Message(club.Club,pending),ct);events.Audit("telegram equipment digest delivered club="+club.Id);}
                         catch(Exception) when(!ct.IsCancellationRequested){events.Audit("telegram equipment digest failed club="+club.Id);}
                     }
                 }
@@ -412,7 +443,7 @@ sealed class TelegramClub
                         budget--;
                         // Recheck after the reservation; revocation/change must prevent subsequent sends.
                         if(!ReferenceEquals(Find(club.Id),club))continue;
-                        try{if(accounts.FindTelegram(user)==null)continue;await Call(protector.Unprotect(club.TokenCipher),"sendMessage",new{chat_id=user,text=message},ct);events.Audit("telegram health digest delivered club="+club.Id);}
+                        try{if(accounts.FindTelegram(user)==null)continue;await SendAlert(club,"health",user,message,ct);events.Audit("telegram health digest delivered club="+club.Id);}
                         catch(Exception) when(!ct.IsCancellationRequested){events.Audit("telegram health digest failed club="+club.Id);}
                     }
                 }
@@ -504,7 +535,7 @@ sealed class TelegramClub
                             panels.TryGetValue(viewer,out var activeMessage)&&activeMessage==messageId){
                             var rows=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase)
                                 .Select(x=>new TelegramWidgets.Station(x.Name,x.Online,x.ServiceOnline)).ToArray();
-                            response=TelegramWidgets.Reply(request,rows);
+                            response=TelegramWidgets.Reply(request,rows,PersonalNotices(club,viewer));
                         }
                         if(!ReferenceEquals(Find(club.Id),club))continue;
                         using var answerTimeout=CancellationTokenSource.CreateLinkedTokenSource(ct);answerTimeout.CancelAfter(TimeSpan.FromSeconds(6));
@@ -569,7 +600,8 @@ sealed class TelegramClub
                                 reply=PowerStatusText(station.Name,view);
                             }
                         }
-                    }else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Помощь» — это меню. Запоминать команды не нужно. /power <имя ПК> — только чтение состояния питания.";
+                    }else if(command=="/notifications")reply=NotificationStatus(current,user);
+                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. Запоминать команды не нужно. /power <имя ПК> — только чтение состояния питания.";
                     if(ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==user)&& (account==null||accounts.FindTelegram(user)!=null)){
                         try{
                             await Call(token,"sendMessage",new{chat_id=user,text=reply,reply_markup=account!=null?ReplyMenu():new{remove_keyboard=true}},ct);
