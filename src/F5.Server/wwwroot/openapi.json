@@ -4247,6 +4247,49 @@
         }
       }
     },
+    "/api/v1/agent/{id}/admin-pin/logout": {
+      "post": {
+        "summary": "Завершить локальный PIN-сеанс",
+        "description": "Отзывает только предъявленный сеанс текущей станции. Повторный или запоздалый выход не отменяет новый сеанс.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPinSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Выход обработан"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/agent/{id}/admin-pin/software": {
       "post": {
         "summary": "Чтение инвентаризации в административном сеансе",
