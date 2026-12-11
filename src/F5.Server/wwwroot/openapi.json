@@ -13411,6 +13411,16 @@
             "items": {
               "$ref": "#/components/schemas/PowerNic"
             }
+          },
+          "manageability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManageabilityHints"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -18483,6 +18493,31 @@
           "atxState",
           "windowsOnline",
           "history"
+        ]
+      },
+      "ManageabilityHints": {
+        "type": "object",
+        "description": "Windows observations only; not verified AMT support, provisioning or reachability.",
+        "properties": {
+          "meiDetected": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "lmsState": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "not-detected",
+              "running",
+              "stopped",
+              "other"
+            ]
+          }
+        },
+        "required": [
+          "lmsState"
         ]
       }
     }
