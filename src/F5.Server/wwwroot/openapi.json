@@ -18484,6 +18484,24 @@
             "items": {
               "$ref": "#/components/schemas/PowerOperation"
             }
+          },
+          "amtConfigured": {
+            "type": "boolean",
+            "description": "Explicit server-side target configured; does not establish support or reachability."
+          },
+          "amtState": {
+            "type": "string",
+            "enum": [
+              "not-configured",
+              "unavailable",
+              "busy",
+              "unknown",
+              "on",
+              "sleep",
+              "hibernate",
+              "off-hard",
+              "off-soft"
+            ]
           }
         },
         "required": [
