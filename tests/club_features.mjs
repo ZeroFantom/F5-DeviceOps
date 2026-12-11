@@ -50,6 +50,7 @@ try{
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
     const guestPath=pc=>'agent/'+pc.id+'/';
+    {
     const localTest=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'device-test-local'});
     assert.equal(localTest[0].status,'old-agent');
     const audioPath='admin/agents/'+a.id+'/audio-status';
@@ -97,6 +98,7 @@ try{
     assert.equal(transfer.instance,null);
     assert.equal(transfer.history.length,4);
 
+    }
     const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};
     const issue=guestPath(a)+'gaming-profile/issue',redeem=guestPath(b)+'gaming-profile/redeem';
     await call(issue,'POST',a.serviceToken,{profile:gaming,confirmed:true},401);
