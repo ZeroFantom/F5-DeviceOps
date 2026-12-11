@@ -79,7 +79,7 @@ internal static partial class Program {
     static R ObserveVersion(LauncherWorkflow.Profile p,string before,bool reinstall=false){
         var after=LauncherWorkflow.VersionOf(p);
         if(string.IsNullOrEmpty(after)||!LauncherStopped(p))return R.Uncertain;
-        if(LauncherWorkflow.Increased(p.Key,before,after))return R.Updated;
+        if(LauncherWorkflow.Increased(p.Key,before,after))return LauncherWorkflow.ConfirmedIncrease(p,before,after)?R.Updated:R.Uncertain;
         if(after==before){
             if(reinstall)return p.TargetClientVersion==after?R.Reinstalled:R.Uncertain;
             return p.TargetClientVersion==after?R.Current:R.CleanNoChange;
@@ -143,6 +143,8 @@ internal static partial class Program {
         VerifyLauncherFile(p.ClientPath,product.Publishers,null,pulse);
         var before=LauncherWorkflow.VersionOf(p)??throw new InvalidDataException("Версия клиента не подтверждена.");
         if(request.Expires<DateTimeOffset.UtcNow||before!=request.BeforeVersion)throw new InvalidDataException("Версия клиента изменилась после допуска.");
+        if(p.TargetClientVersion is {} target&&target!=before&&LauncherWorkflow.CompareVersions(p.Key,before,target) is not >0)
+            throw new InvalidDataException("Целевая версия не подтверждена как более новая. Обслуживание отменено до запуска.");
         var result=LauncherWorkflow.Execute(
             ()=>{
                 if(p.TargetClientVersion==before)return Task.FromResult(R.Current);
