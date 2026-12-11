@@ -9,6 +9,7 @@ interface Assessment {key:string;state:string;label:string;available?:string|nul
 interface Game {name:string;launcher:string;drive?:string|null}
 interface GameDiagnostic {key:string;name:string;state:string;label:string;evidence:string[];next:string}
 interface AntiCheat {key:string;state:string}
+interface GameMaintenance {mode:string;windowUntil?:string|null;activity:string;ready:boolean;sessionState:string}
 interface RepairGuide {key:string;name:string;steps:string;sourceUrl:string}
 interface SoftwareView {sample:{at:string;components:Component[];launchers?:Component[]|null;additionalLaunchers?:Component[]|null;antiCheats?:AntiCheat[]|null;games:Game[];notes:string[]}|null;assessments:Assessment[];gameDiagnostics:GameDiagnostic[];repairGuides?:RepairGuide[];repairPreconditions?:string;repairCompletion?:string}
 const names:Record<string,string>={nvidia:'NVIDIA Driver', 'nvidia-app':'NVIDIA App',ghub:'Logitech G HUB',msi:'MSI Center',warp:'Cloudflare WARP',zapret:'Zapret',fixnet:'Fixnet',signalrgb:'SignalRGB','fury-ctrl':'Kingston FURY CTRL',openrgb:'OpenRGB',steam:'Steam',epic:'Epic Games Launcher',riot:'Riot Client',battlenet:'Battle.net',tlauncher:'TLauncher','ea-app':'EA app',ubisoft:'Ubisoft Connect',gog:'GOG GALAXY'};
@@ -18,6 +19,8 @@ const states:Record<string,string>={installed:'Обнаружено', 'not-detec
 const sources:Record<string,string>={baseline:'Эталон клуба',catalog:'Каталог поставщика','device-catalog':'Каталог для оборудования'};
 export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const path='/agents/'+encodeURIComponent(pc.id)+'/software',resource=useResource<SoftwareView>(path,props,15000),m=useMutation(props);
+ const maintenance=useResource<GameMaintenance>('/agents/'+encodeURIComponent(pc.id)+'/game-maintenance',props,15000);
+ const readiness=maintenance.error?null:maintenance.data;
  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[page,setPage]=useState(0);
  const view=resource.error?null:resource.data,sample=view?.sample,stamp=Date.parse(sample?.at||'');
  const fresh=!!sample&&Number.isFinite(stamp)&&stamp<=Date.now()+60000&&Date.now()-stamp<=3600000;
@@ -31,6 +34,13 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
    const row=result.find(x=>x.id===pc.id);
    if(row?.status!=='queued'){m.setError('Проверка не поставлена в очередь: '+(row?.status||'нет подтверждения'));return;}
    m.setNotice('Проверка поставлена в очередь. Результат появится после нового отчёта службы.');resource.refresh();
+  });
+ }
+ async function recovery(game:string,name:string){
+  if(!readiness?.ready||m.busy||!window.confirm('Подтвердите, что '+pc.name+' свободен, игра закрыта, открыто окно обслуживания и выбран '+name+'. Задание потребует локального согласия; это не подтверждение ремонта.'))return;
+  await m.run(async()=>{const job=await writeAdmin<{id:string;state:string}>('/agents/'+encodeURIComponent(pc.id)+'/game-recovery/'+encodeURIComponent(game),props.session,{confirm:true});
+   if(job.state!=='queued'){m.setError('Задание не подтверждено сервером.');return;}
+   m.setNotice('Задание поставлено в очередь: '+job.id+'. Проверьте журнал и фактический итог в лаунчере.');maintenance.refresh();
   });
  }
  function rows(items:Component[]){return items.map(c=>{const a=assessments.get(c.key);
@@ -51,6 +61,10 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <h3>Античиты</h3><p>Только регистрация известных компонентов защиты. Не подтверждает работу, совместимость или необходимость ремонта.</p>
  {sample.antiCheats?.length?<div className="settings-columns">{sample.antiCheats.map(c=><article className="settings-card" key={c.key}><h4>{antiCheatNames[c.key]||'Неизвестный компонент защиты'}</h4><p>{fresh?(antiCheatStates[c.state]||'Не удалось проверить регистрацию'):'Устаревшее наблюдение'}</p></article>)}</div>:<p>Отчёт об античитах ещё не получен. Обновите службу и запросите проверку ПО.</p>}
  <h3>Диагностика известных игр</h3><div className="settings-columns">{view.gameDiagnostics.map(g=><article className="settings-card" key={g.key}><h4>{g.name}</h4><p>{fresh?g.label:'Нужен свежий отчёт'}</p>{fresh&&g.evidence.map((e,i)=><small key={i}>{e}</small>)}<p>{g.next}</p></article>)}</div>
+ <h3>Готовность к обслуживанию игр</h3>
+ {!readiness?<p role="status">Готовность не подтверждена. {maintenance.error||'Получаем сведения об окне обслуживания.'}</p>:<div className="settings-card"><p>{readiness.mode==='ordinary'?'Обычная установка Windows':'Требуется подтверждённая обычная установка Windows'} · окно до {date(readiness.windowUntil)}</p><p>{readiness.activity==='game-observed'?'Обнаружена запущенная игра':readiness.activity==='no-known-game'?'Известные игровые процессы не обнаружены':'Нет свежих данных об играх'}</p><p role="status">{readiness.ready?'Предварительные условия выполнены. Свободную станцию подтверждает сотрудник.':'Восстановление заблокировано'}</p></div>}
+ <div className="toolbar"><button type="button" className="secondary" onClick={maintenance.refresh}>Проверить готовность</button>{[{key:'pubg',name:'PUBG: BATTLEGROUNDS'},{key:'phasmophobia',name:'Phasmophobia'}].map(g=><button type="button" key={g.key} disabled={!readiness?.ready||m.busy||!fresh||!view.gameDiagnostics.some(d=>d.key===g.key&&d.state==='manifest'&&d.evidence.some(e=>e.split(' · ')[1]==='Steam'))} onClick={()=>void recovery(g.key,g.name)}>Запросить проверку: {g.name}</button>)}</div>
+ <p>Экспериментальная проверка Steam: только точная игра, локальное согласие и подходящее окно. Не запускается автоматически и не гарантирует завершение проверки.</p>
  <h3>Штатная проверка и восстановление</h3>
  {view.repairGuides?.length?<><p>{view.repairPreconditions}</p><p>Инструкции для сотрудника; открытие справки не отправляет команду на ПК.</p><div className="settings-columns">{view.repairGuides.map(g=><article className="settings-card" key={g.key}><h4>Проверка: {g.name}</h4><p>{g.steps}</p><a href={g.sourceUrl} target="_blank" rel="noopener noreferrer">Официальная инструкция</a></article>)}</div><p>{view.repairCompletion}</p></>:<p>Каталог процедур недоступен на этой версии сервера.</p>}
  <h3>Каталог обнаруженных игр</h3><div className="toolbar"><input aria-label="Поиск игры" placeholder="Название игры" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/><label>Источник<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="all">Все источники</option>{[...new Set(games.map(g=>g.launcher))].sort().map(l=><option key={l}>{l}</option>)}</select></label></div>
