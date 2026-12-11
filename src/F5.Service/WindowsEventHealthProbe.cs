@@ -48,38 +48,8 @@ try{
                 $xml=[xml]$e.ToXml()
                 $p=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'param1'}|Select-Object -First 1).'#text'
                 $comment=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'param6'}|Select-Object -First 1).'#text'
-                if($p -match '(?i)(?:^|[\\/])([a-z0-9_.-]{1,128}\.exe)(?:\s+\([^)]*\))?
-""";
-    internal static async Task<WindowsEventHealth?> Read(CancellationToken ct){
-        var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
-        foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Script))})start.ArgumentList.Add(a);
-        using var p=Process.Start(start)??throw new IOException("Event probe unavailable");
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        try{
-            var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
-            await p.WaitForExitAsync(timeout.Token);var raw=await output;_ = await errors;
-            if(p.ExitCode!=0||raw.Length>65536)return null;
-            return JsonSerializer.Deserialize<WindowsEventHealth>(raw,new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        }catch{try{if(!p.HasExited)p.Kill(true);}catch{}if(ct.IsCancellationRequested)throw;return null;}
-    }
-}
-){$proc=$Matches[1].ToLowerInvariant()}
-                if($proc -eq 'shutdown.exe' -and $comment -cmatch '^F5 DeviceOps job:([a-f0-9]{32})
-""";
-    internal static async Task<WindowsEventHealth?> Read(CancellationToken ct){
-        var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
-        foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Script))})start.ArgumentList.Add(a);
-        using var p=Process.Start(start)??throw new IOException("Event probe unavailable");
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        try{
-            var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
-            await p.WaitForExitAsync(timeout.Token);var raw=await output;_ = await errors;
-            if(p.ExitCode!=0||raw.Length>8192)return null;
-            return JsonSerializer.Deserialize<WindowsEventHealth>(raw,new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        }catch{try{if(!p.HasExited)p.Kill(true);}catch{}if(ct.IsCancellationRequested)throw;return null;}
-    }
-}
-){$job=$Matches[1]}
+                if($p -match '(?i)(?:^|[\\/])([a-z0-9_.-]{1,128}\.exe)(?:\s+\([^)]*\))?$'){$proc=$Matches[1].ToLowerInvariant()}
+                if($proc -eq 'shutdown.exe' -and $comment -cmatch '^F5 DeviceOps job:([a-f0-9]{32})$'){$job=$Matches[1]}
             }catch{}
         }
         @{recordId=[long]$e.RecordId;at=$e.TimeCreated.ToUniversalTime().ToString('o');provider=[string]$e.ProviderName;eventId=[int]$e.Id;process=$proc;jobId=$job}
@@ -97,7 +67,7 @@ try{
         try{
             var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
             await p.WaitForExitAsync(timeout.Token);var raw=await output;_ = await errors;
-            if(p.ExitCode!=0||raw.Length>8192)return null;
+            if(p.ExitCode!=0||raw.Length>65536)return null;
             return JsonSerializer.Deserialize<WindowsEventHealth>(raw,new JsonSerializerOptions(JsonSerializerDefaults.Web));
         }catch{try{if(!p.HasExited)p.Kill(true);}catch{}if(ct.IsCancellationRequested)throw;return null;}
     }
