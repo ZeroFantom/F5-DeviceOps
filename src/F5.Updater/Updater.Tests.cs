@@ -160,13 +160,13 @@ sealed partial class Updater {
             Save(marker,new{version=previous});if(HealthMarker(previous,now,marker))throw new Exception("Incomplete health marker accepted");
             File.WriteAllText(marker,new string('x',8193));if(HealthMarker(previous,now,marker))throw new Exception("Oversized health marker accepted");
             var metadata=Path.Combine(root,"target.json");
-            Atomic(metadata,"{\"version\":\"1.1.0\",\"state\":\"queued\",\"busy\":false}");
+            Atomic(metadata,"{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":false}");
             if(Package.ReadTarget(metadata)!=new Target(target,"queued",false))throw new Exception("Valid target rejected");
             foreach(var bad in new[]{
-                "{\"version\":\"1.1.0\",\"state\":\"queued\"}",
-                "{\"version\":\"1.1.0\",\"state\":\"completed\",\"busy\":false}",
-                "{\"version\":\"1.1.0\",\"state\":\"queued\",\"busy\":false,\"Busy\":true}",
-                "{\"version\":\"1.1.0\",\"state\":\"queued\",\"busy\":\"false\"}",
+                "{\"version\":\""+target+"\",\"state\":\"queued\"}",
+                "{\"version\":\""+target+"\",\"state\":\"completed\",\"busy\":false}",
+                "{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":false,\"Busy\":true}",
+                "{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":\"false\"}",
                 new string('x',8193)
             }){
                 Atomic(metadata,bad);bool invalid=false;
