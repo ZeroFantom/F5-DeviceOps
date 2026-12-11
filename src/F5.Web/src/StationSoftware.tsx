@@ -8,16 +8,16 @@ interface Component {key:string;state:string;version?:string|null;activity?:stri
 interface Assessment {key:string;state:string;label:string;available?:string|null;source?:string|null;sourceUrl?:string|null;stale:boolean}
 interface Game {name:string;launcher:string;drive?:string|null}
 interface GameDiagnostic {key:string;name:string;state:string;label:string;evidence:string[];next:string}
-interface SoftwareView {sample:{at:string;components:Component[];launchers?:Component[]|null;games:Game[];notes:string[]}|null;assessments:Assessment[];gameDiagnostics:GameDiagnostic[]}
-const names:Record<string,string>={nvidia:'NVIDIA Driver', 'nvidia-app':'NVIDIA App',ghub:'Logitech G HUB',msi:'MSI Center',warp:'Cloudflare WARP',zapret:'Zapret',fixnet:'Fixnet',signalrgb:'SignalRGB','fury-ctrl':'Kingston FURY CTRL',openrgb:'OpenRGB',steam:'Steam',epic:'Epic Games Launcher',riot:'Riot Client',battlenet:'Battle.net',tlauncher:'TLauncher'};
+interface SoftwareView {sample:{at:string;components:Component[];launchers?:Component[]|null;additionalLaunchers?:Component[]|null;games:Game[];notes:string[]}|null;assessments:Assessment[];gameDiagnostics:GameDiagnostic[]}
+const names:Record<string,string>={nvidia:'NVIDIA Driver', 'nvidia-app':'NVIDIA App',ghub:'Logitech G HUB',msi:'MSI Center',warp:'Cloudflare WARP',zapret:'Zapret',fixnet:'Fixnet',signalrgb:'SignalRGB','fury-ctrl':'Kingston FURY CTRL',openrgb:'OpenRGB',steam:'Steam',epic:'Epic Games Launcher',riot:'Riot Client',battlenet:'Battle.net',tlauncher:'TLauncher','ea-app':'EA app',ubisoft:'Ubisoft Connect',gog:'GOG GALAXY'};
 const states:Record<string,string>={installed:'Обнаружено', 'not-detected':'Не обнаружено',unknown:'Не определено'};
 const sources:Record<string,string>={baseline:'Эталон клуба',catalog:'Каталог поставщика','device-catalog':'Каталог для оборудования'};
 export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const path='/agents/'+encodeURIComponent(pc.id)+'/software',resource=useResource<SoftwareView>(path,props,15000),m=useMutation(props);
  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[page,setPage]=useState(0);
  const view=resource.error?null:resource.data,sample=view?.sample,stamp=Date.parse(sample?.at||'');
- const fresh=!!sample&&Number.isFinite(stamp)&&stamp<=Date.now()+300000&&Date.now()-stamp<=3600000;
- const components=sample?.components||[],launchers=sample?.launchers||[],games=sample?.games||[];
+ const fresh=!!sample&&Number.isFinite(stamp)&&stamp<=Date.now()+60000&&Date.now()-stamp<=3600000;
+ const components=sample?.components||[],launchers=[...(sample?.launchers||[]),...(sample?.additionalLaunchers||[])],games=sample?.games||[];
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
  const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
@@ -43,7 +43,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <p role="status">Последний отчёт: {date(sample.at)} · {fresh?'Свежий по времени получения':'Устаревший или некорректный'}. {pc.serviceOnline?'Служба на связи.':'Служба не в сети; сохранённые данные.'}</p>
  <Metrics items={[{label:'Компоненты в отчёте',value:String(components.length)},{label:'Лаунчеры в отчёте',value:String(launchers.length)},{label:'Записи об играх',value:String(games.length)},{label:'Требуют обновления',value:fresh?String(view.assessments.filter(a=>!a.stale&&a.state==='update').length):'—',detail:'По сопоставимому каталогу или эталону'}]}/>
  <h3>Системное и клубное ПО</h3><div className="settings-columns">{rows(components)}</div>
- <h3>Лаунчеры</h3>{launchers.length?<div className="settings-columns">{rows(launchers)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
+ <h3>Лаунчеры</h3>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
  <h3>Диагностика известных игр</h3><div className="settings-columns">{view.gameDiagnostics.map(g=><article className="settings-card" key={g.key}><h4>{g.name}</h4><p>{fresh?g.label:'Нужен свежий отчёт'}</p>{fresh&&g.evidence.map((e,i)=><small key={i}>{e}</small>)}<p>{g.next}</p></article>)}</div>
  <h3>Каталог обнаруженных игр</h3><div className="toolbar"><input aria-label="Поиск игры" placeholder="Название игры" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/><label>Источник<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="all">Все источники</option>{[...new Set(games.map(g=>g.launcher))].sort().map(l=><option key={l}>{l}</option>)}</select></label></div>
  {!filtered.length?<p>Нет подходящих записей.</p>:<div className="table-scroll"><table><thead><tr><th>Игра</th><th>Источник обнаружения</th><th>Диск</th></tr></thead><tbody>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td></tr>)}</tbody></table></div>}
