@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/station-groups':{'revision':0,'groups':[]},
                 'admin/server-club':{'name':'Fixture','conflict':False,'existingClubs':['Fixture']},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}]}],
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
                 'admin/website-rules':{'revision':0,'categories':[]},
                 'admin/website-rules/status':[],
@@ -180,6 +181,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Проверить подключение').click()
             page.get_by_text('VIP-01',exact=True).first.wait_for()
             page.get_by_text('Активная сессия · 12',exact=True).wait_for()
+            page.get_by_role('link',name='Оборудование',exact=True).click()
+            page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
             # Visit all authenticated routes without requiring real hardware.
             for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
