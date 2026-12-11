@@ -66,6 +66,14 @@ try{
  await call(savedPlanPath,'POST',key,{request:planRequest,confirm:false},400);
  await call(savedPlanPath,'POST',key,{request:planRequest,confirm:true},409);
  await call(savedPlanPath+'/'+'0'.repeat(32)+'/reserve','POST',key,{wave:1,confirm:true},404);
+ const absentPlan=savedPlanPath+'/'+'0'.repeat(32);
+ await call(absentPlan+'/start','POST',pc.token,{reservationId:'a'.repeat(32),confirm:true},401);
+ await call(absentPlan+'/start','POST',key,{reservationId:'a'.repeat(32),confirm:false},400);
+ await call(absentPlan+'/start','POST',key,{reservationId:'a'.repeat(32),confirm:true},404);
+ const waveReview={runId:'a'.repeat(32),stationId:pc.id,outcome:'matches-reference',note:'Fixture',confirm:true};
+ await call(absentPlan+'/review','POST',pc.token,waveReview,401);
+ await call(absentPlan+'/review','POST',key,{...waveReview,confirm:false},400);
+ await call(absentPlan+'/review','POST',key,waveReview,404);
  assert.deepEqual(await call(savedPlanPath),savedBefore);
  const resourcePlan=await call(planPath,'POST',key,{...planRequest,minFreeGiB:50,useObservedLoad:true});
  checkResponse('post','/api/v1/admin/game-updates/plan',resourcePlan);
