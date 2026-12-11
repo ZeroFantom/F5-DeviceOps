@@ -12,7 +12,7 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured");
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null);
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly Dictionary<string,Target> targets;
@@ -129,10 +129,11 @@ internal sealed class PowerControl {
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
         var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),await amtTask);
+        var snapshot=await amtTask;
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
-        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
+        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
     bool Save(string id,Operation operation,bool replace){
         using var c=db.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return false;
@@ -143,11 +144,20 @@ internal sealed class PowerControl {
     }
     internal async Task<IResult> Execute(string id,Request req,string origin,string actor,CancellationToken ct){
         if(!Valid(req))return Results.BadRequest(new{error="Выберите действие, подтвердите и укажите причину (1–200 символов)."});
+        if(req.Action.StartsWith("amt-",StringComparison.Ordinal)&&origin!="admin-api")return Results.StatusCode(403);
         if(!await operations.WaitAsync(0,ct))return Results.Conflict(new{error="Выполняется другая аппаратная операция."});
         try{
             var history=History(id);
             if(history.FirstOrDefault(x=>x.Id==req.RequestId) is {} prior)return prior.Action==req.Action&&prior.Origin==origin&&prior.Actor==actor&&prior.Reason==req.Reason.Trim()?Results.Ok(prior):Results.Conflict(new{error="ID операции уже использован."});
             if(history.LastOrDefault() is {} last&&DateTimeOffset.UtcNow-last.At<TimeSpan.FromSeconds(30))return Results.Conflict(new{error="Проверьте результат предыдущей команды; интервал не менее 30 секунд."});
+            if(req.Action.StartsWith("amt-",StringComparison.Ordinal)){
+                var op=new Operation(req.RequestId,DateTimeOffset.UtcNow,req.Action,origin,actor,req.Reason.Trim(),"dispatching");
+                var outcome=await amt.Change(id,req.Action,()=>{
+                    op=op with{At=DateTimeOffset.UtcNow};return Save(id,op,false);
+                },ct);
+                if(outcome==null)return Results.Conflict(new{error="AMT-команда не разрешена настройкой или свежим состоянием контроллера."});
+                op=op with{State=outcome};Save(id,op,true);return Results.Ok(op);
+            }
             if(!targets.TryGetValue(id,out var target))return Results.Conflict(new{error="Аппаратная цель не настроена на сервере."});
             IPAddress? source=null;IPAddress? broadcast=null;
             string? action=null;
@@ -204,10 +214,11 @@ internal sealed class PowerControl {
 }
 
 
-// Deliberately read-only: the only wire actions are Enumerate and Pull.
-// No command, provisioning, discovery scan, arbitrary resource URI or user-supplied target.
+// Explicit per-target opt-in. Only Enumerate, Pull and three fixed immediate power transitions.
+// No provisioning, discovery scan, arbitrary resource URI or user-supplied target.
 internal sealed class AmtReadOnly {
-    internal record Target(string Url,string User,string PasswordEnv);
+    internal record Target(string Url,string User,string PasswordEnv,bool AllowPower=false);
+    internal record Snapshot(string State,string[] Actions);
     static readonly XNamespace S="http://www.w3.org/2003/05/soap-envelope";
     static readonly XNamespace A="http://schemas.xmlsoap.org/ws/2004/08/addressing";
     static readonly XNamespace W="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd";
@@ -215,6 +226,9 @@ internal sealed class AmtReadOnly {
     const string Cim="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/";
     const string Resource=Cim+"CIM_AssociatedPowerManagementService";
     static readonly XNamespace P=Resource;
+    const string Service=Cim+"CIM_PowerManagementService";
+    const string Method="RequestPowerStateChange";
+    static readonly XNamespace M=Service;
     static readonly JsonSerializerOptions Config=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
     readonly Dictionary<string,Target> targets;
     readonly SemaphoreSlim probes=new(1,1);
@@ -254,11 +268,17 @@ internal sealed class AmtReadOnly {
         new XAttribute(XNamespace.Xmlns+"w",W.NamespaceName),new XAttribute(XNamespace.Xmlns+"n",N.NamespaceName),
         new XElement(S+"Header",new XElement(A+"To",uri.AbsoluteUri),
             new XElement(A+"ReplyTo",new XElement(A+"Address",A.NamespaceName+"/role/anonymous")),
-            new XElement(A+"Action",new XAttribute(S+"mustUnderstand","true"),N.NamespaceName+"/"+operation),
+            new XElement(A+"Action",new XAttribute(S+"mustUnderstand","true"),(operation==Method?Service:N.NamespaceName)+"/"+operation),
             new XElement(A+"MessageID","uuid:"+Guid.NewGuid()),
-            new XElement(W+"ResourceURI",new XAttribute(S+"mustUnderstand","true"),Resource),
+            new XElement(W+"ResourceURI",new XAttribute(S+"mustUnderstand","true"),operation==Method?Service:Resource),
+            operation==Method?Selectors(("Name","Intel(r) AMT Power Management Service"),("CreationClassName","CIM_PowerManagementService"),("SystemName","Intel(r) AMT"),("SystemCreationClassName","CIM_ComputerSystem")):null,
             new XElement(W+"MaxEnvelopeSize",16384),new XElement(W+"OperationTimeout","PT4S")),
         new XElement(S+"Body",body));
+    static XElement Selectors(params (string Name,string Value)[] keys)=>new(W+"SelectorSet",keys.Select(k=>new XElement(W+"Selector",new XAttribute("Name",k.Name),k.Value)));
+    static XElement Input(int code)=>new(M+(Method+"_INPUT"),new XElement(M+"PowerState",code),
+        new XElement(M+"ManagedElement",new XElement(A+"Address",A.NamespaceName+"/role/anonymous"),
+            new XElement(A+"ReferenceParameters",new XElement(W+"ResourceURI",Cim+"CIM_ComputerSystem"),
+                Selectors(("Name","ManagedSystem"),("CreationClassName","CIM_ComputerSystem")))));
     static async Task<XElement?> Call(HttpClient client,Uri uri,string operation,XElement body,CancellationToken ct){
         using var req=new HttpRequestMessage(HttpMethod.Post,uri){Content=new StringContent(Envelope(uri,operation,body).ToString(SaveOptions.DisableFormatting),Encoding.UTF8,"application/soap+xml")};
         using var response=await client.SendAsync(req,ct);
@@ -268,11 +288,11 @@ internal sealed class AmtReadOnly {
         using var stream=new MemoryStream(bytes);
         using var reader=XmlReader.Create(stream,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=65536});
         var xml=XDocument.Load(reader);
-        if(xml.Root?.Name!=S+"Envelope"||xml.Root.Element(S+"Header")?.Element(A+"Action")?.Value!=N.NamespaceName+"/"+operation+"Response")return null;
+        if(xml.Root?.Name!=S+"Envelope"||xml.Root.Element(S+"Header")?.Element(A+"Action")?.Value!=(operation==Method?Service:N.NamespaceName)+"/"+operation+"Response")return null;
         var bodies=xml.Root.Elements(S+"Body").ToArray();
         if(bodies.Length!=1)return null;
         var elements=bodies[0].Elements().ToArray();
-        return elements.Length==1&&elements[0].Name==N+(operation+"Response")?elements[0]:null;
+        return elements.Length==1&&elements[0].Name==(operation==Method?M+(Method+"_OUTPUT"):N+(operation+"Response"))?elements[0]:null;
     }
     // Require the actual managed host association, not a similarly named resource or an AMT controller.
     static bool RefersTo(XElement? reference,string resource,bool managed){
@@ -280,33 +300,83 @@ internal sealed class AmtReadOnly {
         if(parameters?.Element(W+"ResourceURI")?.Value!=Cim+resource)return false;
         return !managed||parameters.Element(W+"SelectorSet")?.Elements(W+"Selector").Count(x=>(string?)x.Attribute("Name")=="Name"&&x.Value=="ManagedSystem")==1;
     }
-    internal static string Decode(XElement? pull){
-        if(pull?.Name!=N+"PullResponse"||pull.Elements(N+"EndOfSequence").Count()!=1||pull.Elements(N+"Items").Count()!=1)return "unknown";
+    static XElement? ManagedRow(XElement? pull){
+        if(pull?.Name!=N+"PullResponse"||pull.Elements(N+"EndOfSequence").Count()!=1||pull.Elements(N+"Items").Count()!=1)return null;
         var items=pull.Element(N+"Items")!.Elements().ToArray();
-        if(items.Length>8)return "unknown";
+        if(items.Length>8)return null;
         var matches=items.Where(x=>x.Name==P+"CIM_AssociatedPowerManagementService"&&
             RefersTo(x.Element(P+"UserOfService"),"CIM_ComputerSystem",true)&&
             RefersTo(x.Element(P+"ServiceProvided"),"CIM_PowerManagementService",false)).ToArray();
-        if(matches.Length!=1)return "unknown";
-        var states=matches[0].Elements(P+"PowerState").ToArray();
+        return matches.Length==1?matches[0]:null;
+    }
+    internal static string Decode(XElement? pull){
+        var states=ManagedRow(pull)?.Elements(P+"PowerState").ToArray();
+        if(states==null)return "unknown";
         if(states.Length!=1)return "unknown";
         return states[0].Value.Trim() switch{"2"=>"on","3" or "4"=>"sleep","6"=>"off-hard","7"=>"hibernate","8"=>"off-soft",_=>"unknown"};
     }
-    internal async Task<string> Read(string id,CancellationToken ct){
-        if(!targets.TryGetValue(id,out var t))return "not-configured";
-        var password=Environment.GetEnvironmentVariable(t.PasswordEnv);
-        if(!Endpoint(t.Url,out var uri)||password is not {Length:>=8 and <=256}||password.Any(char.IsControl))return "unavailable";
-        if(!await probes.WaitAsync(0,ct))return "busy";
+    static int Code(string action)=>action switch{"amt-on"=>2,"amt-off"=>8,"amt-reset"=>10,_=>0};
+    internal static Snapshot Inspect(XElement? pull,bool allowPower){
+        var state=Decode(pull);var row=ManagedRow(pull);
+        if(!allowPower||row==null)return new(state,[]);
+        // Require the documented service identity before any write, not just its class.
+        var reference=row.Element(P+"ServiceProvided");
+        var parameters=reference?.Element(A+"ReferenceParameters")??reference?.Element(A+"EndpointReference")?.Element(A+"ReferenceParameters");
+        var names=parameters?.Element(W+"SelectorSet")?.Elements(W+"Selector").Where(x=>(string?)x.Attribute("Name")=="Name").ToArray();
+        if(names is not {Length:1}||names[0].Value!="Intel(r) AMT Power Management Service")return new(state,[]);
+        var available=row.Elements(P+"AvailableRequestedPowerStates").ToArray();
+        if(available.Length>20||available.Any(x=>x.HasElements||!ushort.TryParse(x.Value.Trim(),out _)))return new(state,[]);
+        var codes=available.Select(x=>ushort.Parse(x.Value.Trim())).ToHashSet();
+        string[] actions=state switch{"on"=>["amt-off","amt-reset"],"off-soft" or "off-hard" or "sleep" or "hibernate"=>["amt-on"],_=>[]};
+        return new(state,actions.Where(x=>codes.Contains((ushort)Code(x))).ToArray());
+    }
+    static bool Connect(Target t,out Uri uri,out string password){
+        password=Environment.GetEnvironmentVariable(t.PasswordEnv)??"";
+        return Endpoint(t.Url,out uri)&&password.Length is >=8 and <=256&&!password.Any(char.IsControl);
+    }
+    static HttpClient Client(Target t,Uri uri,string password){
+        var credentials=new CredentialCache();credentials.Add(uri,"Digest",new NetworkCredential(t.User,password));
+        return new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false,Credentials=credentials,PreAuthenticate=true}){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=65536};
+    }
+    static async Task<Snapshot> Query(HttpClient client,Uri uri,bool allowPower,CancellationToken ct){
+        var start=await Call(client,uri,"Enumerate",new XElement(N+"Enumerate"),ct);
+        var contexts=start?.Elements(N+"EnumerationContext").ToArray();
+        if(contexts is not {Length:1}||contexts[0].HasElements||contexts[0].Value.Length is <1 or >1024)return new("unknown",[]);
+        var pull=await Call(client,uri,"Pull",new XElement(N+"Pull",new XElement(N+"EnumerationContext",contexts[0].Value),new XElement(N+"MaxElements",8)),ct);
+        return pull==null?new("unavailable",[]):Inspect(pull,allowPower);
+    }
+    internal async Task<Snapshot> Read(string id,CancellationToken ct){
+        if(!targets.TryGetValue(id,out var t))return new("not-configured",[]);
+        if(!Connect(t,out var uri,out var password))return new("unavailable",[]);
+        if(!await probes.WaitAsync(0,ct))return new("busy",[]);
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(9));
-            var credentials=new CredentialCache();credentials.Add(uri,"Digest",new NetworkCredential(t.User,password));
-            using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false,Credentials=credentials,PreAuthenticate=false}){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=65536};
-            var start=await Call(client,uri,"Enumerate",new XElement(N+"Enumerate"),timeout.Token);
-            var contexts=start?.Elements(N+"EnumerationContext").ToArray();
-            if(contexts is not {Length:1}||contexts[0].HasElements||contexts[0].Value.Length is <1 or >1024)return "unknown";
-            var pull=await Call(client,uri,"Pull",new XElement(N+"Pull",new XElement(N+"EnumerationContext",contexts[0].Value),new XElement(N+"MaxElements",8)),timeout.Token);
-            return pull==null?"unavailable":Decode(pull);
-        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or XmlException or IOException or InvalidOperationException){return "unavailable";}
+            using var client=Client(t,uri,password);
+            return await Query(client,uri,t.AllowPower,timeout.Token);
+        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or XmlException or IOException or InvalidOperationException){return new("unavailable",[]);}
+        finally{probes.Release();}
+    }
+    internal static bool Acknowledged(XElement? output){
+        if(output?.Name!=M+(Method+"_OUTPUT"))return false;
+        var values=output.Elements(M+"ReturnValue").ToArray();
+        return values.Length==1&&!values[0].HasElements&&values[0].Value.Trim()=="0";
+    }
+    // A single logical invocation after durable journal write. No application-level retry.
+    internal async Task<string?> Change(string id,string action,Func<bool> persist,CancellationToken ct){
+        if(Code(action)==0||!targets.TryGetValue(id,out var t)||!t.AllowPower||!Connect(t,out var uri,out var password))return null;
+        if(!await probes.WaitAsync(0,ct))return null;
+        bool dispatched=false;
+        try{
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(9));
+            using var client=Client(t,uri,password);
+            var snapshot=await Query(client,uri,true,timeout.Token);
+            if(!snapshot.Actions.Contains(action,StringComparer.Ordinal))return null;
+            timeout.Token.ThrowIfCancellationRequested();
+            if(!persist())return null;
+            dispatched=true;
+            var result=await Call(client,uri,Method,Input(Code(action)),CancellationToken.None);
+            return Acknowledged(result)?"controller-acknowledged":"uncertain";
+        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or XmlException or IOException or InvalidOperationException){return dispatched?"uncertain":null;}
         finally{probes.Release();}
     }
     internal static void SelfTest(){
@@ -315,7 +385,7 @@ internal sealed class AmtReadOnly {
         if(Parse(config).Count!=1||Parse(null).Count!=0||Endpoint("http://192.168.10.3:16992/wsman",out _)||Endpoint("https://8.8.8.8:16993/wsman",out _)||
             Endpoint("https://192.168.10.3:16993/wsman?x=1",out _)||Endpoint("https://localhost:16993/wsman",out _))throw new Exception("AMT endpoint policy");
         XElement Reference(string name,string kind,bool host)=>new(P+name,new XElement(A+"ReferenceParameters",
-            new XElement(W+"ResourceURI",Cim+kind),new XElement(W+"SelectorSet",new XElement(W+"Selector",new XAttribute("Name","Name"),host?"ManagedSystem":"service"))));
+            new XElement(W+"ResourceURI",Cim+kind),new XElement(W+"SelectorSet",new XElement(W+"Selector",new XAttribute("Name","Name"),host?"ManagedSystem":"Intel(r) AMT Power Management Service"))));
         XElement Row(string state,bool host=true)=>new(P+"CIM_AssociatedPowerManagementService",Reference("UserOfService","CIM_ComputerSystem",host),
             Reference("ServiceProvided","CIM_PowerManagementService",false),new XElement(P+"PowerState",state));
         XElement Pull(params XElement[] rows)=>new(N+"PullResponse",new XElement(N+"Items",rows),new XElement(N+"EndOfSequence"));
@@ -323,6 +393,14 @@ internal sealed class AmtReadOnly {
             Decode(Pull(Row("4")))!="sleep"||Decode(Pull(Row("7")))!="hibernate"||Decode(Pull(Row("99")))!="unknown"||
             Decode(Pull(Row("2",false)))!="unknown"||Decode(Pull(Row("2"),Row("8")))!="unknown"||
             Decode(new XElement(N+"PullResponse",new XElement(N+"Items",Row("2"))))!="unknown")throw new Exception("AMT power state decoding");
-        Console.WriteLine("PASS: AMT read-only endpoint and managed host power state policy (no network)");
+        XElement Offered(string state,params int[] codes){var row=Row(state);row.Add(codes.Select(x=>new XElement(P+"AvailableRequestedPowerStates",x)));return Pull(row);}
+        if(Parse(config)[id].AllowPower||Inspect(Offered("2",8,10),false).Actions.Length!=0||
+           !Inspect(Offered("2",2,8,10),true).Actions.SequenceEqual(new[]{"amt-off","amt-reset"})||
+           !Inspect(Offered("8",2,10),true).Actions.SequenceEqual(new[]{"amt-on"})||
+           Inspect(Offered("99",2,8,10),true).Actions.Length!=0||Inspect(Pull(Row("2")),true).Actions.Length!=0||
+           !Acknowledged(new XElement(M+(Method+"_OUTPUT"),new XElement(M+"ReturnValue",0)))||
+           Acknowledged(new XElement(M+(Method+"_OUTPUT"),new XElement(M+"ReturnValue",4096)))||
+           Input(8).Element(M+"PowerState")?.Value!="8"||Code("amt-reset")!=10)throw new Exception("AMT power transition policy");
+        Console.WriteLine("PASS: AMT endpoint, managed host state and opt-in transition policy (no network)");
     }
 }
