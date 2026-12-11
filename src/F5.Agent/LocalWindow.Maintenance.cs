@@ -46,7 +46,9 @@ internal sealed partial class LocalWindow {
 
     async Task DesktopWork(){
         if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;return;}
-        if(active!=null||serviceJob!=null||localBusy||guest.ActionRunning||!DesktopShell.Idle())return;
+        if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle())return;
+        // Desktop mutations must wait for actual conflicting automation, never for a guest login.
+        if(guest.ActionRunning){guest.PauseGuestActions();return;}
         using var response=await Send(HttpMethod.Get,"desktop/work");if((int)response.StatusCode==204||!response.IsSuccessStatusCode)return;
         var job=await response.Content.ReadFromJsonAsync<DesktopTask>();if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow)return;
         if(!DesktopShell.Idle())return;
