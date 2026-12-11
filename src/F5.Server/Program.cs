@@ -16,7 +16,7 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,peripheral:true);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
-if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
@@ -521,20 +521,54 @@ admin.MapPost("/agents/{id}/signal-rgb",(string id,SignalRgbRequest req)=>{
     if(!req.Confirm||!MaintenanceJobs.SignalRgb(kind)||!MaintenanceJobs.Valid(kind,value))return Results.BadRequest();
     return store.Queue(id,kind,value) switch {null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется новый агент, PIN и локальное разрешение RGB"}),var j=>Results.Ok(j)};
 });
-admin.MapPost("/game-updates/plan",(HttpContext ctx,GameUpdatePlanner.Request req)=>{
-    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!GameUpdatePlanner.Valid(req))return Results.BadRequest(new{error="Выберите поддерживаемую игру, 1–100 уникальных ПК и допустимый бюджет загрузки."});
+GameUpdatePlanner.Plan? CalculateGamePlan(GameUpdatePlanner.Request req){
     var all=store.Views();
     var selected=all.Where(a=>req.AgentIds.Contains(a.Id,StringComparer.Ordinal)).ToArray();
-    if(selected.Length!=req.AgentIds.Length)return Results.NotFound();
-    if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return Results.BadRequest(new{error="План может охватывать только один клуб."});
+    if(selected.Length!=req.AgentIds.Length)return null;
+    if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return null;
     var now=DateTimeOffset.UtcNow;
     var inputs=selected.Select(a=>{
         var policy=compatibilityPolicy.Read(a.Id);
         return new GameUpdatePlanner.Input(a.Id,a.Name,a.Club,a.Online,a.ServiceOnline,store.PcBusy(a.Id),store.GameReviewPending(a.Id),policy.Policy.Mode,policy.Maintenance?.Until,analytics.GameActivity(a.Id,now),software.ReadSample(a.Id),releases.Target(a.Id)?.State=="applying",hardware.ReadLatest(a.Id));
     }).ToArray();
     var measured=all.Where(a=>a.Club==selected[0].Club).Select(a=>traffic.Read(a,false)).ToArray();
-    return Results.Ok(GameUpdatePlanner.Build(req,inputs,DateTimeOffset.UtcNow,GameUpdatePlanner.Measure(measured,DateTimeOffset.UtcNow)));
+    return GameUpdatePlanner.Build(req,inputs,DateTimeOffset.UtcNow,GameUpdatePlanner.Measure(measured,DateTimeOffset.UtcNow));
+}
+var gamePlans=new GameUpdateReservations(database);
+string GamePlanActor(HttpContext ctx)=>adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
+admin.MapPost("/game-updates/plan",(HttpContext ctx,GameUpdatePlanner.Request req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!GameUpdatePlanner.Valid(req))return Results.BadRequest(new{error="Выберите поддерживаемую игру, 1–100 уникальных ПК и допустимый бюджет загрузки."});
+    var selected=store.Views().Where(a=>req.AgentIds.Contains(a.Id,StringComparer.Ordinal)).ToArray();
+    if(selected.Length!=req.AgentIds.Length)return Results.NotFound();
+    if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return Results.BadRequest(new{error="План может охватывать только один клуб."});
+    var plan=CalculateGamePlan(req);return plan==null?Results.Conflict(new{error="Состав станций изменился."}):Results.Ok(plan);
+});
+admin.MapGet("/game-updates/plans",()=>Results.Ok(gamePlans.Read(DateTimeOffset.UtcNow)));
+admin.MapPost("/game-updates/plans",(HttpContext ctx,GameUpdateReservations.SaveRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm||!GameUpdatePlanner.Valid(req.Request))return Results.BadRequest(new{error="Подтвердите параметры плана."});
+    var plan=CalculateGamePlan(req.Request);
+    if(plan==null)return Results.Conflict(new{error="Состав станций изменился или охватывает несколько клубов."});
+    var saved=gamePlans.Save(req.Request,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
+    return saved==null?Results.Conflict(new{error="Нет кандидатов или достигнут предел 50 планов."}):Results.Ok(saved);
+});
+admin.MapPost("/game-updates/plans/{id}/reserve",(HttpContext ctx,string id,GameUpdateReservations.ClaimRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm||req.Wave<1)return Results.BadRequest();
+    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
+    var plan=CalculateGamePlan(saved.Request);if(plan==null)return Results.Conflict(new{error="Состав станций изменился."});
+    var reserved=gamePlans.Claim(id,req.Wave,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
+    return reserved==null?Results.Conflict(new{error="Волна изменилась, потеряла допуск или в клубе уже есть резерв."}):Results.Ok(reserved);
+});
+admin.MapPost("/game-updates/plans/{id}/release",(HttpContext ctx,string id,GameUpdateReservations.ReleaseRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm||!Guid.TryParseExact(req.ReservationId,"N",out _))return Results.BadRequest();
+    return gamePlans.Release(id,req.ReservationId,DateTimeOffset.UtcNow)?Results.NoContent():Results.Conflict(new{error="Резерв истёк или изменился."});
+});
+admin.MapDelete("/game-updates/plans/{id}",(HttpContext ctx,string id)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    return gamePlans.Delete(id,DateTimeOffset.UtcNow)?Results.NoContent():Results.Conflict(new{error="План не найден или зарезервирован."});
 });
 admin.MapGet("/agents/{id}/game-maintenance",(string id)=>{
     if(!store.Exists(id))return Results.NotFound();
