@@ -16,7 +16,7 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,peripheral:true);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
-if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
@@ -543,6 +543,38 @@ admin.MapPost("/game-updates/plan",(HttpContext ctx,GameUpdatePlanner.Request re
     if(selected.Length!=req.AgentIds.Length)return Results.NotFound();
     if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return Results.BadRequest(new{error="План может охватывать только один клуб."});
     var plan=CalculateGamePlan(req);return plan==null?Results.Conflict(new{error="Состав станций изменился."}):Results.Ok(plan);
+});
+async Task<IResult> PlanBackup(string id,bool prepare,HttpContext ctx){
+    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);
+    if(saved==null)return Results.NotFound();
+    var appId=ClubStorage.GameBackupApp(saved.Request.Game);
+    var reference=saved.Plan.Stations.SingleOrDefault(x=>x.Id==saved.Request.ReferenceStationId);
+    if(appId==null||reference?.ProductId!=appId||!GameManifestIdentity.SteamNumber(saved.Plan.ReferenceBuild)||reference.BuildVersion!=saved.Plan.ReferenceBuild)
+        return Results.Conflict(new{error="Для NAS нужна сохранённая эталонная сборка поддерживаемой игры Steam."});
+    if(prepare){
+        var current=store.Views().FirstOrDefault(x=>x.Id==reference.Id);
+        var evidence=current==null?null:GameDiagnostics.VersionEvidence(saved.Request.Game,software.ReadSample(reference.Id),DateTimeOffset.UtcNow);
+        if(current==null||!current.Online||!current.ServiceOnline||current.Club!=saved.Club||evidence?.ProductId!=appId||evidence.BuildVersion!=saved.Plan.ReferenceBuild)
+            return Results.Conflict(new{error="Эталон недоступен или его сборка изменилась. Пересчитайте план."});
+    }
+    try{
+        var club=store.RequireClub(saved.Club);
+        if(clubStorage.Revision(club)==null)return Results.Conflict(new{error="NAS клуба не настроен."});
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        return Results.Ok(await clubStorage.GameBackup(club,saved.Request.Game,saved.Plan.ReferenceBuild!,prepare,limit.Token));
+    }catch(InvalidDataException){return Results.BadRequest(new{error="Каталог или настройка SMB не соответствует требованиям."});}
+    catch(UnauthorizedAccessException){return Results.StatusCode(403);}
+    catch(OperationCanceledException){return Results.StatusCode(503);}
+    catch(Exception e) when(e is IOException or System.ComponentModel.Win32Exception or NasRecoveryPending or System.Security.Cryptography.CryptographicException){
+        return Results.Json(new{error="NAS недоступен; проверьте настройки хранилища и права."},statusCode:503);
+    }
+}
+admin.MapGet("/game-updates/plans/{id}/backup",(string id,HttpContext ctx)=>PlanBackup(id,false,ctx));
+admin.MapPost("/game-updates/plans/{id}/backup",(string id,GameRecoveryRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Task.FromResult<IResult>(Results.Unauthorized());
+    if(!req.Confirm)return Task.FromResult<IResult>(Results.BadRequest(new{error="Подтвердите создание каталога NAS."}));
+    return PlanBackup(id,true,ctx);
 });
 admin.MapGet("/game-updates/plans",()=>Results.Ok(gamePlans.Read(DateTimeOffset.UtcNow)));
 admin.MapPost("/game-updates/plans",(HttpContext ctx,GameUpdateReservations.SaveRequest req)=>{
