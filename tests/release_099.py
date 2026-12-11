@@ -22,6 +22,7 @@ for marker in ["New-LocalUser", "Remove-LocalUser", "'Test is not a standard use
     assert marker.strip("'") in t,marker
 entry=(p/'src/F5.Agent/EntryPoint.cs').read_text()
 assert 'if(!first){if(!Tray)signal.Set();return 0;}' in entry and 'Dispatcher.UIThread.Post(window.Reveal)' in entry
+assert 'window.Opened-=HideOnFirstOpen;window.Hide();' in entry, 'Tray startup must hide only once'
 assert 'internal void Reveal()' in (p/'src/F5.Agent/LocalWindow.cs').read_text()
 print('PASS: release version alignment, CI gate, non-destructive Windows service/IPC test contract and single-instance reveal source contract')
 
