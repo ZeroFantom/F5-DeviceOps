@@ -14,6 +14,7 @@ using F5.Shared;
 // Локальные самотесты восстановления и целостности; не запускают реальную службу.
 sealed partial class Updater {
     internal static void RecoverySelfTest(){
+        SessionEvidenceSelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-updater-recovery-"+Guid.NewGuid().ToString("N"));
         const string previous="1.0.0",target="1.1.0";
         var parts=new[]{("service",Path.Combine(root,"live-service")),("agent",Path.Combine(root,"live-agent"))};

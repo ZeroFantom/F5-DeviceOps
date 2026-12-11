@@ -117,7 +117,9 @@ sealed partial class Updater {
     static void RestoreLocal(Transaction t){
         ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
         using var gate=Lock(Path.Combine(Root,"operation.lock"));
+        if(t.RepairId!=null)RequireRepairSessionClear();
         CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements);
+        if(t.RepairId!=null)RequireRepairSessionClear();
         Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements);
         if(Directory.Exists(Agent))AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
         // Commit the local restore before waiting for remote confirmation. A later run

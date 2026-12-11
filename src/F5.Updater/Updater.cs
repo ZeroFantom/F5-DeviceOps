@@ -30,6 +30,7 @@ sealed partial class Updater {
         await Flush();DeleteTree(Stage);Directory.CreateDirectory(Stage);var targetPath=Path.Combine(Stage,"target.json");if(!await Fetch("../release",targetPath,8192))return;var target=Package.ReadTarget(targetPath);var v=target.Version;if(!Package.ValidVersion(v))throw new InvalidDataException("Invalid target version");var previous=Package.ReadText(Current,256).Trim();if(!Package.ValidVersion(previous))throw new InvalidDataException("Invalid installed version");
         async Task Finish(string state,string detail){Save(Result,new Report(v,state,detail.Length>1000?detail[..1000]:detail,target.RepairId));await Flush();}
         if(Version.Parse(v)<Version.Parse(previous)){await Finish("failed","Downgrades are not accepted");return;}var sameVersion=v==previous;var repair=target.RepairId!=null;if(repair&&!sameVersion){await Finish("failed","Repair requires the installed version");return;}if(target.State=="applying")throw new IOException("Interrupted rollout requires review");
+        if(repair&&!RepairSessionClear()){await Send(new(v,"waiting","Interactive user session present or WTS unavailable",target.RepairId));return;}
         if((!sameVersion||repair)&&(target.Busy||AutomationBusy()||(Busy()&&AgentTask()==null))){await Send(new(v,"waiting","Wait for a free PC and a managed Agent",target.RepairId));return;}
         FileStream? gate=null;bool committed=false,pauseRequested=false;try{
             await Send(new(v,"downloading","Downloading signed release",target.RepairId));var mp=Path.Combine(Stage,"manifest.json");var sp=Path.Combine(Stage,"manifest.sig");var zip=Path.Combine(Stage,"bundle.zip");if(!await Fetch(v+"/manifest.json",mp,16384)||!await Fetch(v+"/manifest.sig",sp,1024))throw new IOException("Missing manifest");var m=Package.Verify(File.ReadAllBytes(mp),File.ReadAllBytes(sp),Package.ReadText(Path.Combine(Up,"release-public.xml"),16384),v);
@@ -48,6 +49,7 @@ sealed partial class Updater {
                 await Finish("completed","Already installed; signed core files and service heartbeat confirmed");
                 DeleteTree(Stage);return;
             }
+            if(repair&&!RepairSessionClear()){await Send(new(v,"waiting","Interactive user session present or WTS unavailable",target.RepairId));return;}
             pauseRequested=Busy();if(!await PauseAgent()){await Send(new(v,"waiting","Agent is active, a game or local maintenance is running",target.RepairId));return;}
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy",target.RepairId));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active",target.RepairId));return;}
             foreach(var p in Parts)if(!repair||p.Name!="agent")Package.RequireComponent(p.Live,p.Name,previous);
@@ -56,7 +58,10 @@ sealed partial class Updater {
             if(repair&&originals.SequenceEqual(replacements)){
                 await Finish("failed","No component fingerprint mismatch confirmed; repair not applied");return;
             }
-            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:repair?replacements:null));await Send(new(v,"applying","Replacing binaries",target.RepairId));Service(false);
+            if(repair&&!RepairSessionClear()){await Send(new(v,"waiting","Interactive user session present or WTS unavailable",target.RepairId));return;}
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:repair?replacements:null));await Send(new(v,"applying","Replacing binaries",target.RepairId));
+            if(repair)RequireRepairSessionClear();
+            Service(false);
             CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals,repair?replacements:null);
             foreach(var p in Parts){if(!originals.Single(x=>x.Name==p.Name).Absent)Directory.Move(p.Live,Path.Combine(Backup,p.Name));else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");Directory.Move(Path.Combine(files,p.Name),p.Live);}
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
