@@ -484,7 +484,7 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null){
         long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
         var panels=new Dictionary<long,int>();
@@ -533,9 +533,14 @@ sealed class TelegramClub
                         if(TelegramWidgets.TryQuery(widget,out var viewer,out var messageId,out var request)&&
                             ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==viewer)&&accounts.FindTelegram(viewer)!=null&&
                             panels.TryGetValue(viewer,out var activeMessage)&&activeMessage==messageId){
-                            var rows=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase)
-                                .Select(x=>new TelegramWidgets.Station(x.Name,x.Online,x.ServiceOnline)).ToArray();
-                            response=TelegramWidgets.Reply(request,rows,PersonalNotices(club,viewer));
+                            var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToArray();
+                            if(request=="releases"){
+                                if(releases==null)response=TelegramWidgets.Error("Данные релизов недоступны");
+                                else try{response=releases.WidgetSummary(stations.Select(x=>x.Id));}catch(Exception) when(!ct.IsCancellationRequested){response=TelegramWidgets.Error("Данные релизов недоступны");}
+                            }else{
+                                var rows=stations.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(x=>new TelegramWidgets.Station(x.Name,x.Online,x.ServiceOnline)).ToArray();
+                                response=TelegramWidgets.Reply(request,rows,PersonalNotices(club,viewer));
+                            }
                         }
                         if(!ReferenceEquals(Find(club.Id),club))continue;
                         using var answerTimeout=CancellationTokenSource.CreateLinkedTokenSource(ct);answerTimeout.CancelAfter(TimeSpan.FromSeconds(6));

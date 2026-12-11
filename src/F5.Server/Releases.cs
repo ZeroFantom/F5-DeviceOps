@@ -106,6 +106,12 @@ sealed class Releases {
         if(targets.Any(t=>RepairExpired(t,now)))Commit(targets.Select(t=>RepairExpired(t,now)?
             t with{State="failed",Detail="Repair authorization expired before application",Updated=now}:t).ToList());
     }
+    // Read-only snapshot for Telegram. Expired repair grants are reported as failed without persisting or assigning work.
+    internal string WidgetSummary(IEnumerable<string> clubIds){
+        var ids=clubIds.ToHashSet(StringComparer.Ordinal);string[] states;
+        lock(gate){var now=DateTimeOffset.UtcNow;states=targets.Where(t=>ids.Contains(t.Id)).Select(t=>RepairExpired(t,now)?"failed":t.State).ToArray();}
+        return TelegramWidgets.ReleaseReply(F5.Shared.ReleaseVersion.Current,List(),states);
+    }
     public ReleaseTarget[] Views(){lock(gate){ExpireRepairs();return targets.ToArray();}}
     public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.ServiceCompatible(version)||Version.Parse(version)<new Version(0,5,0))throw new InvalidDataException("Неподдерживаемая версия релиза");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
     internal ReleaseTarget AssignRepair(string id,string version){
