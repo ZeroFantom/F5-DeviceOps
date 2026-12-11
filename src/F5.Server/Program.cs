@@ -16,12 +16,31 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,peripheral:true);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
-if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();LauncherWorkflow.SelfTest();Store.LauncherWorkflowSelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();Store.TargetGameUpdateSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
 if(args is ["--configure-guest-scenario-trust"]){Environment.ExitCode=ServerScenarioTrust.Run();return;}
 if(args is ["--backup-data"] or ["--backup-data","--interactive"]){try{Console.WriteLine("Резервная копия: "+ServerDataSafety.Backup(ServerDataSafety.DataDirectory()));}catch(Exception e){Console.Error.WriteLine("Резервная копия не создана: "+e.Message);Environment.ExitCode=1;}if(args.Length==2&&!Console.IsInputRedirected){Console.WriteLine("Нажмите Enter, чтобы закрыть окно.");Console.ReadLine();}return;}
+if(args is ["--export-encrypted-backup",var exportSource,var exportArchive]){
+    byte[]? backupKey=null;
+    try{backupKey=ServerDataSafety.ReadBackupKey();ServerDataSafety.ExportEncryptedBackup(exportSource,exportArchive,backupKey);Console.WriteLine("Зашифрованный снимок экспортирован и проверен.");}
+    catch(Exception e){Console.Error.WriteLine("Экспорт отклонён: "+e.GetType().Name);Environment.ExitCode=1;}
+    finally{if(backupKey!=null)CryptographicOperations.ZeroMemory(backupKey);}
+    return;
+}
+if(args is ["--verify-encrypted-backup",var verifyArchive]){
+    byte[]? backupKey=null;
+    try{backupKey=ServerDataSafety.ReadBackupKey();ServerDataSafety.VerifyEncryptedBackup(verifyArchive,backupKey);Console.WriteLine("Подлинность относительно ключа и целостность архива подтверждены.");}
+    catch(Exception e){Console.Error.WriteLine("Архив не подтверждён: "+e.GetType().Name);Environment.ExitCode=1;}
+    finally{if(backupKey!=null)CryptographicOperations.ZeroMemory(backupKey);}
+    return;
+}
+if(args is ["--stage-backup",var stageSource, var stageDestination]){
+    try{ServerDataSafety.StageBackup(stageSource,stageDestination);Console.WriteLine("Проверенный снимок подготовлен в отдельном каталоге. Сервер не запущен, действующая база не изменена.");}
+    catch(Exception e){Console.Error.WriteLine("Подготовка снимка отклонена: "+e.GetType().Name);Environment.ExitCode=1;}
+    return;
+}
 if(args is ["--verify-backup"]){try{ServerDataSafety.VerifyBackup(ServerDataSafety.DataDirectory());Console.WriteLine("Целостность резервной копии подтверждена.");}catch(Exception e){Console.Error.WriteLine("Снимок не подтверждён: "+e.GetType().Name);Environment.ExitCode=1;}return;}
 if(args is ["--backup-if-due",var hoursText]){
     try{
@@ -71,7 +90,7 @@ builder.Services.AddHostedService<DatabaseMaintenance>();
 var stationRecovery=OperatingSystem.IsWindows()&&string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_DATA_DIR"))
     ?StationRecoveryLedger.Windows(dataDir):null;
 var store = new Store(database,stationRecovery);
-var compatibilityMonitor=new ClubCompatibilityMonitor();
+var compatibilityMonitor=new ClubCompatibilityMonitor(database);
 var compatibilityPolicy=new ClubCompatibilityPolicy(database);
 var accounts=new AdminAccounts(dataDir,database);
 var adminSessions=new AdminSessions(key!,accounts);
@@ -100,10 +119,43 @@ var assets = new AssetStore(dataDir);
 var releases = new Releases(dataDir);
 var hardware = new HardwareStore(database);
 var analytics=new ClubAnalytics(database);
+string? GameWindow(string id){
+    try{
+        if(!store.PcServiceOnline(id))return null;
+        var policy=compatibilityPolicy.Read(id);
+        if(policy.Policy.Mode!="ordinary"||policy.Maintenance is not {} window||window.Until<=DateTimeOffset.UtcNow)return null;
+        return analytics.GameActivity(id,DateTimeOffset.UtcNow)=="no-known-game"?window.Id:null;
+    }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return null;}
+}
+store.GameMaintenanceWindow=GameWindow;
 var traffic=new NetworkTrafficStore(analytics);
 var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
 var software = new SoftwareStore(database);
+store.TargetGameUpdateAllowed=(id,kind)=>{
+    try{
+        if(!string.Equals(Environment.GetEnvironmentVariable("F5_TARGET_GAME_UPDATE_PILOT_STATION"),id,StringComparison.Ordinal)||
+           releases.Target(id)?.State=="applying")return false;
+        var now=DateTimeOffset.UtcNow;var sample=software.ReadSample(id);
+        if(sample==null||sample.At>now.AddSeconds(5)||now-sample.At>TimeSpan.FromMinutes(3))return false;
+        var key=GameRecovery.UpdateGame(kind);if(key==null)return false;
+        var game=GameDiagnostics.VersionEvidence(key,sample,now);
+        return game!=null&&game.ProductId==GameRecovery.UpdateAppId(kind)&&
+            sample.Games.Count(x=>x.Launcher=="Steam"&&x.ProductId==game.ProductId)==1;
+    }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return false;}
+};
+var launcherMaintenance=new LauncherMaintenance(database,software);
+store.LauncherClientPilotReady=(id,kind)=>{
+    try{
+        if(!string.Equals(Environment.GetEnvironmentVariable("F5_LAUNCHER_CLIENT_PILOT_STATION"),id,StringComparison.Ordinal)||
+           GameWindow(id)==null||store.GameReviewPending(id)||releases.Target(id)?.State=="applying")return false;
+        var product=LauncherWorkflow.FromKind(kind);if(product==null)return false;
+        var sample=software.ReadSample(id);var now=DateTimeOffset.UtcNow;
+        if(sample==null||sample.At>now.AddSeconds(5)||now-sample.At>TimeSpan.FromMinutes(3))return false;
+        var client=(sample.Launchers??[]).Concat(sample.AdditionalLaunchers??[]).SingleOrDefault(x=>x.Key==product.Key);
+        return client!=null&&LauncherLocation.Candidate(client)&&(product.Key!="steam"||client.Evidence=="Steam client manifest");
+    }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return false;}
+};
 var vendorCatalog = new VendorCatalog(initializationGate);
 builder.Services.AddSingleton(vendorCatalog);
 if (!string.Equals(Environment.GetEnvironmentVariable("F5_VENDOR_CATALOG"),"false",StringComparison.OrdinalIgnoreCase)) builder.Services.AddHostedService<VendorCatalog>(sp=>sp.GetRequiredService<VendorCatalog>());
@@ -197,7 +249,10 @@ app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
 admin.MapGet("/station-compatibility",()=>Results.Ok(compatibilityMonitor.Read(store.Views().ToArray(),DateTimeOffset.UtcNow)));
-admin.MapGet("/station-compatibility/{id}/policy",(string id)=>!store.Exists(id)?Results.NotFound():Results.Ok(compatibilityPolicy.Read(id)));
+admin.MapGet("/station-compatibility/{id}/policy",(string id)=>{
+    if(store.Views().FirstOrDefault(s=>s.Id==id) is not {} station)return Results.NotFound();
+    return Results.Ok(compatibilityPolicy.Read(id) with{ReleaseEvidence=ClubCompatibilityPolicy.CheckRelease(station,releases.ObservedTarget(id))});
+});
 admin.MapPost("/station-compatibility/{id}/policy",(HttpContext ctx,string id,ClubCompatibilityPolicy.Change req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!store.Exists(id))return Results.NotFound();
@@ -346,7 +401,7 @@ RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store,
 RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
 RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
@@ -434,7 +489,11 @@ admin.MapPost("/agents/{id}/ssh-candidate/check",async Task<IResult>(string id,S
     if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
     var policy=bootstrap.RemoteDefaults();
     if(!a.ServiceOnline||policy==null||!a.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Нужна онлайн-служба и действующая политика SSH клуба."});
-    return await StationSshTrust.Check(database,dataDir,id,policy.Ssh,ctx.RequestAborted);
+    SshProfile? CurrentPolicy(){
+        var station=store.Views().FirstOrDefault(a=>a.Id==id);var current=bootstrap.RemoteDefaults();
+        return initializationGate.Ready&&station!=null&&station.ServiceOnline&&current!=null&&station.Club.Equals(current.Club,StringComparison.OrdinalIgnoreCase)?current.Ssh:null;
+    }
+    return await StationSshTrust.Check(database,dataDir,id,CurrentPolicy,ctx.RequestAborted);
 });
 admin.MapPost("/agents/{id}/ssh-candidate/recover",async Task<IResult>(string id,StationSshTrust.RecoveryRequest req,HttpContext ctx)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
@@ -512,9 +571,47 @@ admin.MapPost("/agents/{id}/signal-rgb",(string id,SignalRgbRequest req)=>{
     if(!req.Confirm||!MaintenanceJobs.SignalRgb(kind)||!MaintenanceJobs.Valid(kind,value))return Results.BadRequest();
     return store.Queue(id,kind,value) switch {null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется новый агент, PIN и локальное разрешение RGB"}),var j=>Results.Ok(j)};
 });
-admin.MapPost("/agents/{id}/game-recovery/{game}",(string id,string game,GameRecoveryRequest req)=>{
-    var kind="game-recovery-"+game;if(!req.Confirm||GameRecovery.Guide(kind)==null)return Results.BadRequest(new {error="Требуется подтверждение и поддерживаемая игра."});
-    return store.Queue(id,kind) switch {null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется новый агент и настроенный PIN"}),var j=>Results.Ok(j)};
+// Legacy experimental game plans are deliberately not exposed. The external club server owns game images.
+admin.MapMethods("/game-updates/{**path}",["GET","POST","DELETE"],()=>Results.Json(new{error="Обновление игр выполняет внешняя система управления клубом."},statusCode:410));
+admin.MapGet("/agents/{id}/launcher-maintenance/{launcher}",(string id,string launcher)=>{
+    if(!store.Exists(id))return Results.NotFound();
+    if(LauncherWorkflow.Find(launcher)==null)return Results.BadRequest(new{error="Неизвестный лаунчер."});
+    return Results.Ok(new{entry=launcherMaintenance.Read(id,launcher)});
+});
+admin.MapPost("/agents/{id}/launcher-maintenance/{launcher}/{action}",(HttpContext ctx,string id,string launcher,string action,LauncherMaintenance.Request req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!store.Exists(id))return Results.NotFound();
+    if(LauncherWorkflow.Find(launcher)==null||action is not ("start" or "finish" or "cancel")||!req.Confirm)return Results.BadRequest(new{error="Подтвердите допустимое действие."});
+    if(action=="start"&&(GameWindow(id)==null||store.PcBusy(id)||store.GameReviewPending(id)||releases.Target(id)?.State=="applying"))
+        return Results.Conflict(new{error="Требуется свободная станция, окно обслуживания и отсутствие конфликтующих задач."});
+    try{
+        var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
+        return Results.Ok(new{entry=launcherMaintenance.Change(id,launcher,action,req,actor,DateTimeOffset.UtcNow)});
+    }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+});
+admin.MapGet("/agents/{id}/game-maintenance",(string id)=>{
+    if(!store.Exists(id))return Results.NotFound();
+    var policy=compatibilityPolicy.Read(id);
+    var activity=analytics.GameActivity(id,DateTimeOffset.UtcNow);
+    var reviewPending=store.GameReviewPending(id);
+    var ready=!reviewPending&&GameWindow(id)!=null&&!store.PcBusy(id)&&store.PcServiceOnline(id)&&store.Views().Any(a=>a.Id==id&&a.Online&&a.AdminPinReady&&a.Snapshot?.GameRecoveryReady==true);
+    return Results.Ok(new{mode=policy.Policy.Mode,windowUntil=policy.Maintenance?.Until,activity,ready,reviewPending,sessionState=policy.SessionState});
+});
+admin.MapGet("/agents/{id}/game-recovery-jobs",(string id)=>store.GameRecoveryJobs(id) is {} jobs?Results.Ok(jobs):Results.NotFound());
+admin.MapPost("/agents/{id}/game-recovery-jobs/{jobId}/review",(HttpContext ctx,string id,string jobId,GameRecoveryReviewRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!store.Exists(id))return Results.NotFound();
+    if(!GameRecoveryEvidence.Valid(req))return Results.BadRequest(new{error="Подтвердите проверку результата или остановку операции и укажите примечание (1–500 символов)."});
+    var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
+    var result=store.ReviewGameRecovery(id,jobId,req,actor);
+    return result==null?Results.Conflict(new{error="Задание ещё не завершено, уже проверено или не принадлежит станции."}):Results.Ok(result);
+});
+admin.MapPost("/agents/{id}/game-recovery/{game}",(HttpContext ctx,string id,string game,GameRecoveryRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(req.Action is not (null or "repair" or "update"))return Results.BadRequest(new{error="Неизвестная операция."});
+    var kind=(req.Action=="update"?"game-update-":"game-recovery-")+game;
+    if(!req.Confirm||GameRecovery.Guide(kind)==null)return Results.BadRequest(new {error="Требуется подтверждение и поддерживаемая игра."});
+    return store.Queue(id,kind,origin:"admin-api",actor:adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key") switch {null=>Results.NotFound(),{State:"not-ready"}=>Results.Conflict(new{error="Пилот обновления игры не допущен: проверьте новую версию агента и свежий однозначный манифест."}),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Требуется новый агент и настроенный PIN"}),{State:"review-required"}=>Results.Conflict(new {error="Сначала зафиксируйте фактический итог предыдущего восстановления."}),{State:"maintenance-blocked"}=>Results.Conflict(new {error="Требуется действующее окно обслуживания обычной станции и свежий отчёт без обнаруженных игр. Свободную станцию подтверждает сотрудник."}),var j=>Results.Ok(j)};
 });
 admin.MapPost("/agents/{id}/launcher-review/{launcher}",(string id,string launcher)=>{
     var kind="launcher-review-"+launcher;if(!LauncherReview.Valid(kind))return Results.BadRequest(new {error="Неизвестный лаунчер"});
@@ -552,22 +649,28 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(MaintenanceJobs.NetworkFix(req.Kind)&&!req.ConfirmNetwork)return Results.BadRequest(new {error="Требуется явное подтверждение сетевого фикса."});
     if(MaintenanceJobs.NetworkFix(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(MaintenanceJobs.PackageStage(req.Kind)&&!req.ConfirmInstallation)return Results.BadRequest(new {error="Требуется подтверждение подготовки пакета Zapret."});
-    if(req.Kind=="update-steam"&&!req.ConfirmInstallation)return Results.BadRequest(new {error="Требуется явное подтверждение обновления Steam."});
+    if(req.Kind=="update-steam")req=req with{Kind="update-launcher-steam"};
+    if(LauncherWorkflow.FromKind(req.Kind)!=null){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!req.ConfirmInstallation||req.AgentIds.Length!=1)return Results.BadRequest(new{error="Пилот Launcher Manager: выберите один свободный ПК и явно подтвердите обслуживание клиента."});
+    }
     if(req.UrgentRestart&&(!MaintenanceJobs.Restart(req.Kind)||req.AgentIds.Length!=1||string.IsNullOrWhiteSpace(req.RestartReason)||req.RestartReason.Length>200||req.RestartReason.Any(char.IsControl)))return Results.BadRequest(new {error="Срочная перезагрузка: выберите один ПК и укажите причину (1–200 символов)."});
     if(MaintenanceJobs.Restart(req.Kind)&&!req.ConfirmRestart)return Results.BadRequest(new {error="Требуется явное подтверждение перезагрузки."});
     if(MaintenanceJobs.Restart(req.Kind) && req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(req.Kind=="restart-firmware"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для входа в UEFI выберите ровно один ПК."});
     return Results.Ok(store.Batch(req,"admin-api",adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
 });
-admin.MapDelete("/agents/{id}", (string id) => {if(!store.Remove(id))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);compatibilityPolicy.Forget(id);return Results.NoContent();});
+admin.MapDelete("/agents/{id}", (string id) => {if(!guestAccounts.RemoveStation(id,()=>store.Remove(id)))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);compatibilityPolicy.Forget(id);compatibilityMonitor.Forget(id);return Results.NoContent();});
 var agent = app.MapGroup("/api/v1/agent/{id}");
 // Guest endpoints require a live account on the authenticated station. PIN, heartbeat,
 // managed jobs, update traffic and administrative notices are intentionally independent.
 agent.AddEndpointFilter(async (context,next)=>{
     var http=context.HttpContext;
-    if(GuestAccounts.RequiresProfile(http.Request.Path.Value)&&http.Request.RouteValues["id"] is string id&&
-        store.Auth(id,Bearer(http))&&guestSupport.State(id).Enabled&&guestAccounts.Current(id)==null)
-        return Results.Json(new{error="Войдите в профиль гостя."},statusCode:403);
+    if(GuestAccounts.RequiresProfile(http.Request.Path.Value)&&http.Request.RouteValues["id"] is string id&&store.Auth(id,Bearer(http))){
+        if(!guestSupport.State(id).Enabled)return Results.StatusCode(403);
+        var header=http.Request.Headers[LocalTransport.GuestSessionHeader];
+        return await guestAccounts.WithGuestSession(id,header.Count==1?header[0]:null,()=>next(context));
+    }
     return await next(context);
 });
 var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);
@@ -583,7 +686,7 @@ var aiDownloads=new AiDownloadSlots(database);
 var modelCacheReports=new System.Collections.Concurrent.ConcurrentDictionary<string,ModelCacheReport>(StringComparer.Ordinal);
 var modelCacheTransfers=new System.Collections.Concurrent.ConcurrentDictionary<string,byte>(StringComparer.Ordinal);
 var modelCacheJobs=new ModelCacheJobs(database,clubStorage,app.Lifetime.ApplicationStopping);
-guestSupport.Map(admin,agent,store,signals,Bearer);
+guestSupport.Map(admin,agent,store,signals,Bearer,guestAccounts);
 var guestScenarioLibrary=new GuestScenarioLibrary(dataDir);
 guestScenarioLibrary.Map(admin,agent,store,guestSupport,Bearer);
 new GuestGraphLibrary(dataDir).Map(admin,agent,store,guestSupport,Bearer);
@@ -668,10 +771,10 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null || d.Name.Length>512 || d.Class.Length>128 || d.Status.Length>128) || s.Displays is {Length:>16} || s.Displays?.Any(d=>d==null||d.Name==null||d.Name.Length>256||d.Code?.Length>128||d.Width is <1 or >32768||d.Height is <1 or >32768||d.Hertz is <2 or >1000)==true || s.InventoryAt>DateTimeOffset.UtcNow.AddMinutes(2)||!RgbControllers.Valid(s.Rgb,DateTimeOffset.UtcNow)||!AiRuntimePolicy.Valid(s.Ai,DateTimeOffset.UtcNow))) return Results.BadRequest();
     var pause=releases.Target(id)?.State=="applying";Job? job=null;
     if(!store.AgentWrite(id,Bearer(ctx),()=>{
+        if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.Analytics,e);/* Optional analytics must not block heartbeat. */}}
         job=store.Poll(id,req.Snapshot,false,pause:pause,adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools);
         if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
         if(req.AudioStatus is {} audio&&AudioStatusPolicy.Valid(audio,DateTimeOffset.UtcNow)){try{audioStatus.Observe(id,audio,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException){app.Logger.LogWarning("Optional audio status unavailable");}}
-        if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.Analytics,e);/* Optional analytics must not block heartbeat. */}}
     }))return Results.Unauthorized();
     return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(aiTuning.Policy(id,guestSupport.State(id)) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id)));
 });
@@ -679,6 +782,14 @@ agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx
 agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req)=>{
     if(!store.Auth(id,Bearer(ctx)))return Results.Unauthorized();
     store.RevokePin(id,req.Session);return Results.NoContent();
+});
+// Game content is maintained by the club image/snapshot system, never by DeviceOps.
+agent.MapPost("/admin-pin/game-update-pilot",(HttpContext ctx,string id,AdminPinSession req)=>
+    !store.Auth(id,Bearer(ctx))?Results.Unauthorized():Results.StatusCode(410));
+agent.MapPost("/admin-pin/game-update-permit/{jobId}",(HttpContext ctx,string id,string jobId,AdminPinSession req)=>{
+    if(!store.Auth(id,Bearer(ctx)))return Results.Unauthorized();
+    if(!Guid.TryParseExact(jobId,"N",out _))return Results.BadRequest();
+    return store.ConsumeGameUpdatePermit(id,jobId,req.Session)?Results.NoContent():Results.StatusCode(403);
 });
 agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());
@@ -714,7 +825,11 @@ service.MapPost("/jobs/{jobId}/package", async Task<IResult> (HttpContext ctx,st
 service.MapGet("/jobs/{jobId}/scenario/{sha}", (HttpContext ctx,string id,string jobId,string sha) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var kind=store.ActiveInstall(id,jobId);if(kind==null)return Results.NotFound();if(!CentralAssets.HashValid(sha))return Results.BadRequest();var scenario=assets.Scenario(kind,sha);return scenario==null?Results.NotFound():Results.Ok(scenario);
 });
-service.MapPost("/software", (HttpContext ctx,string id,PcSoftware req)=>store.ServiceWrite(id,Bearer(ctx),()=>software.Write(id,req)?Results.NoContent():Results.BadRequest()));
+service.MapPost("/software", (HttpContext ctx,string id,PcSoftware req)=>store.ServiceWrite(id,Bearer(ctx),()=>{
+    if(req.ScanJobId!=null&&(!Guid.TryParseExact(req.ScanJobId,"N",out _)||store.SoftwareScanJob(id,req.ScanJobId)?.State!="delivered"))
+        return Results.BadRequest(new{error="Идентификатор отчёта не соответствует выданному заданию этой станции."});
+    return software.Write(id,req)?Results.NoContent():Results.BadRequest();
+}));
 service.MapPost("/network-traffic",(HttpContext ctx,string id,NetworkSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>!NetworkTrafficStore.Valid(sample)?Results.BadRequest():traffic.Append(id,ctx.Connection.RemoteIpAddress,sample)?Results.NoContent():Results.StatusCode(429)));
 service.MapPost("/peripheral-presence",(HttpContext ctx,string id,PeripheralPresenceSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>{
     return peripheralPresence.Append(id,sample,DateTimeOffset.UtcNow) switch{
@@ -729,7 +844,7 @@ service.MapPost("/hardware", (HttpContext ctx,string id,HardwareSample sample) =
     // Resolve policy outside the Store lock: bootstrap registration takes locks in the opposite order.
     string? sshSource=null;SshProfile? sshPolicy=null;
     if(ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} source&&SshManagement.OnLink(source.MapToIPv4().ToString())&&
-       (sample.PreparationRecheck??sample.Preparation)?.SshHost!=null&&store.Auth(id,Bearer(ctx),true)&&bootstrap.RemoteDefaults() is {} policy&&
+       (sample.PreparationRecheck??sample.Preparation)!=null&&store.Auth(id,Bearer(ctx),true)&&bootstrap.RemoteDefaults() is {} policy&&
        store.Views().Any(a=>a.Id==id&&a.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))){sshSource=source.MapToIPv4().ToString();sshPolicy=policy.Ssh;}
     return store.ServiceWrite(id,Bearer(ctx),()=>{if(!HardwareStore.Valid(sample)||sample.Preparation is {} initial&&(initial.StationId!=id||initial.At>DateTimeOffset.UtcNow.AddMinutes(2))||sample.PreparationRecheck is {} check&&(check.StationId!=id||check.At>DateTimeOffset.UtcNow.AddMinutes(2)||check.WindowsWakeAction!=null))return Results.BadRequest();var health=store.HealthContext(id);if(!hardware.Append(id,sample,health.Inventory,health.Jobs,sshSource,sshPolicy))return Results.StatusCode(429);return Results.NoContent();});
 });

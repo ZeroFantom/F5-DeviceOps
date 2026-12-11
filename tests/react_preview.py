@@ -59,6 +59,10 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/hardware/configuration':{'evaluatedAt':now,'stations':1,'different':0,'matches':0,'insufficient':1,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'insufficient','measuredAt':now,'cohortPeers':0,'fields':[{'key':'power','label':'План электропитания','state':'no-consensus','current':'Balanced','reference':None,'knownPeers':0,'support':0,'eligiblePeers':0}]}]},
                 'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
+                'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'sessionState':'unknown','reviewPending':True},
+                'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
+                'admin/agents/'+pcid+'/software':{'sample':{'at':now,'components':[{'key':'ghub','state':'installed','version':'2026.1.1','evidence':'Реестр Windows'}],'launchers':[{'key':'steam','state':'installed','version':'1234567890'}],'additionalLaunchers':[{'key':'ea-app','state':'installed','version':'1.2.3'},{'key':'ubisoft','state':'unknown'},{'key':'gog','state':'not-detected'}],'antiCheats':[{'key':'vanguard-service','state':'registered'},{'key':'vanguard-driver','state':'unknown'},{'key':'eac-legacy','state':'not-detected'},{'key':'eac-eos','state':'not-detected'},{'key':'battleye-service','state':'not-detected'},{'key':'battleye-driver','state':'not-detected'},{'key':'ea-javelin-service','state':'not-detected'}],'games':[{'name':'Counter-Strike 2','launcher':'Steam','drive':'D:','productId':'730','buildVersion':'123456'},{'name':'Fortnite','launcher':'Epic Games','drive':'C:'}],'notes':['Тестовое наблюдение']},'assessments':[{'key':'ghub','state':'update','label':'Требуется обновление','available':'2026.2.1','source':'catalog','stale':False}],'repairGuides':[{'key':'steam','name':'Steam','steps':'Проверка файлов в Steam','sourceUrl':'https://help.steampowered.com/ru/faqs/view/0C48-FCBD-DA71-93EB'}],'repairPreconditions':'Свободная станция','repairCompletion':'Проверить итог в лаунчере','gameDiagnostics':[{'key':'fortnite','name':'Fortnite','state':'manifest','label':'Обнаружен локальный манифест','evidence':['Epic Games'],'next':'Проверить файлы штатно.'}]},
                 'admin/guest-support/'+pcid:{'enabled':False,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
                 'admin/guest-support/'+pcid+'/ai-profile':{'state':{'profile':{'key':'standard','model':'fixture','context':4096,'input':2048,'output':512},'automatic':True,'autoDownload':False},'recommendation':{'profile':None,'reason':'Нет свежих данных','samples':0},'runtime':None,'history':[]},
                 'admin/agents/'+pcid+'/ssh-candidate':{'state':'not-observed','ip':None,'machine':None,'fingerprint':None,'at':None,'probeState':None,'lastProbe':None,'autoPending':False,'probeOrigin':None},
@@ -160,8 +164,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=plan)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc','update-software-scan')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
+                    if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
                 if path == 'admin/guest-support/config' and method == 'POST':
@@ -268,6 +273,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
             assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
+            page.get_by_text('Игры на подменяемом диске D: обновляет сервер клуба.',exact=False).wait_for()
+            assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
+            assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
+            assert len(commands)==0
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1
@@ -281,6 +290,36 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
+            page.get_by_role('button',name='Программы и игры',exact=True).click()
+            page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()
+            page.get_by_role('heading',name='EA app',exact=True).wait_for()
+            page.get_by_role('heading',name='Ubisoft Connect',exact=True).wait_for()
+            page.get_by_role('heading',name='GOG GALAXY',exact=True).wait_for()
+            page.get_by_role('cell',name='123456',exact=True).wait_for()
+            page.get_by_role('heading',name='Античиты',exact=True).wait_for()
+            page.get_by_role('heading',name='Riot Vanguard · служба',exact=True).wait_for()
+            page.get_by_role('heading',name='Проверка: Steam',exact=True).wait_for()
+            page.get_by_text('Обнаружена запущенная игра',exact=True).wait_for()
+            page.get_by_text('Восстановление заблокировано',exact=True).wait_for()
+            page.get_by_text('Фактический результат не подтверждён',exact=True).wait_for()
+            page.get_by_text('FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.',exact=True).wait_for()
+            page.get_by_text('Новые восстановления заблокированы до проверки результата предыдущего задания.',exact=True).wait_for()
+            assert page.get_by_role('button',name='Зафиксировать итог',exact=True).is_disabled()
+            assert page.get_by_role('button',name='Запросить проверку: PUBG: BATTLEGROUNDS',exact=True).is_disabled()
+            assert page.get_by_role('button',name='Запросить обновление: PUBG: BATTLEGROUNDS',exact=True).is_disabled()
+            assert page.get_by_role('button',name='Запросить обновление: Phasmophobia',exact=True).is_disabled()
+            assert page.get_by_role('link',name='Официальная инструкция',exact=True).get_attribute('href')=='https://help.steampowered.com/ru/faqs/view/0C48-FCBD-DA71-93EB'
+            page.get_by_text('Запись регистрации обнаружена',exact=True).wait_for()
+            page.get_by_text('Не удалось проверить регистрацию',exact=True).wait_for()
+            assert page.get_by_text('Известная запись не обнаружена',exact=True).count()==5
+            page.get_by_text('Требуется обновление',exact=True).wait_for()
+            assert page.get_by_role('button',name='Обслужить клиент · Steam',exact=True).is_disabled()
+            page.get_by_label('Поиск игры').fill('Counter-Strike')
+            page.get_by_role('cell',name='Counter-Strike 2',exact=True).wait_for()
+            assert page.get_by_role('cell',name='Fortnite',exact=True).count()==0
+            page.get_by_role('button',name='Проверить ПО',exact=True).click()
+            page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
+            assert commands[-1]['kind']=='update-software-scan'
             page.get_by_role('button',name='Функции и AI',exact=True).click()
             ai_switch=page.get_by_role('switch',name='AI-чат и виджет',exact=True)
             ai_switch.wait_for()

@@ -74,13 +74,13 @@ internal sealed partial class LocalWindow {
     }
     async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide){
         if(!Unlocked||DateTimeOffset.UtcNow-job.Created>TimeSpan.FromMinutes(10))return new("declined","Сеанс или запрос истёк.");
-        var epoch=lockEpoch;
+        var epoch=lockEpoch;var update=GameRecovery.UpdateGame(job.Kind);
         using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);recoveryAutomation=autoCancel;
         var dialog=new Window{Title="F5 · "+guide.Name,Width=540,Height=440,Background=Canvas,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         recoveryDialog=dialog;
         dialog.Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(ReferenceEquals(recoveryDialog,dialog)&&!dialog.IsActive&&!IsActive&&Unlocked)LockAdmin();});
         var body=new StackPanel{Spacing=12,Margin=new Thickness(20)};
-        body.Children.Add(Label("Восстановление · "+guide.Name,22,Ink));
+        body.Children.Add(Label((update!=null?"Обновление · ":"Восстановление · ")+guide.Name,22,Ink));
         body.Children.Add(Label("Подтвердите, что ПК выделен для обслуживания и игра закрыта. Действия выполняет техник вручную. Не отключайте защиту и не вводите данные клиентов.",14,Muted));
         body.Children.Add(Label(guide.Steps,15,Ink));
         var consent=new CheckBox{Content="ПК свободен, согласен выполнить проверку",Foreground=Ink};body.Children.Add(consent);
@@ -94,12 +94,12 @@ internal sealed partial class LocalWindow {
         fail.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("failed",guide.Name+": техник сообщил, что проблема осталась."));};
         var cancel=new Button{Content="Отменить / не проверено"};cancel.Click+=(_,_)=>dialog.Close(new JobResult("declined","Техник не подтвердил результат."));
         body.Children.Add(open);
-        if(SteamGameVerification.Supports(job.Kind)||LauncherGameVerification.Supports(job.Kind)){
+        if(update!=null||SteamGameVerification.Supports(job.Kind)||LauncherGameVerification.Supports(job.Kind)){
             bool steam=SteamGameVerification.Supports(job.Kind);
-            body.Children.Add(Label(steam?"FlaUI: заранее откройте в Steam свойства нужной игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Muted));
+            body.Children.Add(Label(update!=null?"FlaUI: заранее откройте отдельное окно выбранной игры с кнопкой обновления.":steam?"FlaUI: заранее откройте в Steam свойства нужной игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Muted));
             body.Children.Add(Label("Окно лаунчера должно быть подготовлено до разблокировки агента. Один вызов только при однозначном распознавании игры и элемента. Не переключайтесь в другое приложение до вызова. Завершение проверки подтверждает техник.",13,Muted));
             var automationStatus=Label("Ожидает локального подтверждения.",13,Muted);
-            var verify=new Button{Content="FlaUI · запустить проверку файлов",IsEnabled=false};
+            var verify=new Button{Content=update!=null?"FlaUI · запросить обновление игры":"FlaUI · запустить проверку файлов",IsEnabled=false};
             bool attempted=false;
             consent.IsCheckedChanged+=(_,_)=>{verify.IsEnabled=consent.IsChecked==true&&!attempted;if(attempted&&consent.IsChecked!=true)autoCancel.Cancel();};
             verify.Click+=async(_,_)=>
@@ -112,12 +112,23 @@ internal sealed partial class LocalWindow {
                 deadline.CancelAfter(remaining<TimeSpan.FromSeconds(15)?remaining:TimeSpan.FromSeconds(15));
                 var token=deadline.Token;
                 try{
+                    int guards=0;
+                    bool Ready()=>!token.IsCancellationRequested&&Unlocked&&lockEpoch==epoch&&consent.IsChecked==true&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id&&!guest.HasGuestSession&&serviceJob==null;
                     bool Allowed(){
                         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                        Dispatcher.UIThread.Post(()=>check.TrySetResult(!token.IsCancellationRequested&&Unlocked&&lockEpoch==epoch&&consent.IsChecked==true&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id));
-                        try{return check.Task.WaitAsync(TimeSpan.FromSeconds(1),token).GetAwaiter().GetResult();}catch{return false;}
+                        var count=Interlocked.Increment(ref guards);
+                        Dispatcher.UIThread.Post(async()=>{
+                            try{
+                                if(!Ready()){check.TrySetResult(false);return;}
+                                if(update==null||count==1){check.TrySetResult(true);return;}
+                                if(count!=2){check.TrySetResult(false);return;}
+                                using var permit=await Send(HttpMethod.Post,"admin-pin/game-update-permit/"+job.Id,new AdminPinSession(adminSession!));
+                                check.TrySetResult(permit.StatusCode==System.Net.HttpStatusCode.NoContent&&Ready());
+                            }catch{check.TrySetResult(false);}
+                        });
+                        try{return check.Task.WaitAsync(TimeSpan.FromSeconds(3),token).GetAwaiter().GetResult();}catch{return false;}
                     }
-                    verification=Task.Run(()=>GuestUiaIsolation.VerifyGame(job.Kind,Allowed,token),token);
+                    verification=Task.Run(()=>update!=null?GuestUiaIsolation.UpdatePilot(Allowed,token,update):GuestUiaIsolation.VerifyGame(job.Kind,Allowed,token),token);
                     var outcome=await verification;
                     automationStatus.Text=outcome.Message;
                     if(outcome.Ok&&Unlocked&&lockEpoch==epoch){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}

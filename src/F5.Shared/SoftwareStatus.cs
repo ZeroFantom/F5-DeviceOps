@@ -5,6 +5,7 @@ public record SoftwareReference(string Key,string Version,string Source,DateTime
 public record SoftwareAssessment(string Key,string State,string Label,string? Available,string? Source,string? SourceUrl,bool Stale);
 public static class SoftwareStatus {
     static readonly HashSet<string> LauncherKeys=new(StringComparer.Ordinal){"steam","epic","riot","battlenet","tlauncher"};
+    public static bool IsAdditionalLauncher(string key)=>key is "ea-app" or "ubisoft" or "gog";
     static int? Compare(string? a,string? b){
         if(!Version.TryParse(a,out var x)||!Version.TryParse(b,out var y))return null;
         int[] left=[x.Major,x.Minor,Math.Max(x.Build,0),Math.Max(x.Revision,0)];
@@ -33,7 +34,7 @@ public static class SoftwareStatus {
         var reference=references.Where(x=>x.Key==item.Key&&now-x.CheckedAt<TimeSpan.FromHours(12)&&x.CheckedAt<=now).OrderByDescending(x=>x.CheckedAt).FirstOrDefault();
         var vendor=reference!=null&&!string.IsNullOrWhiteSpace(reference.Version)?reference:null;
         string? available=null,source=null,url=null;int? cmp=null;bool tag=false;
-        if(LauncherKeys.Contains(item.Key)){
+        if(LauncherKeys.Contains(item.Key)||IsAdditionalLauncher(item.Key)){
             if(item.Key=="steam"&&item.Evidence=="Steam client manifest"&&SteamBuild(item.Version)&&SteamBuild(vendor?.Version)){available=vendor!.Version;cmp=string.CompareOrdinal(item.Version,available);}
             if(item.Key=="epic"&&item.Evidence=="Epic Preview registry"&&item.Version?.StartsWith("0.")==true&&vendor?.Version.StartsWith("0.")==true){available=vendor.Version;cmp=Compare(item.Version,available);}
             if(available!=null){source="catalog";url=vendor?.Source;}
@@ -58,6 +59,6 @@ public static class SoftwareStatus {
         var now=DateTimeOffset.UtcNow;var refs=new[]{new SoftwareReference("steam","1234567891","https://example.invalid",now,""),new SoftwareReference("epic","0.1.2","https://example.invalid",now,""),new SoftwareReference("zapret","v1.2","https://example.invalid",now,""),new SoftwareReference("ghub","2026.4.100000","https://example.invalid",now,""),new SoftwareReference("riot","","https://example.invalid",now,"")};
         var baselines=new Dictionary<string,string>{{"msi","2.0.0"}};
         SoftwareAssessment A(string k,string v,string e="",string state="installed",DateTimeOffset? at=null)=>Assess(new(k,state,v,null,null,e),at??now,baselines,refs,now);
-        return MatchesRegistryName("MSI Center","MSI Center")&&!MatchesRegistryName("MSI Center SDK","MSI Center")&&!MatchesRegistryName("NVIDIA App Installer","NVIDIA App")&&MatchesRegistryName("NVIDIA Graphics Driver 580.88","NVIDIA Graphics Driver")&&A("ghub","2026.4.100200").State=="current"&&A("ghub","2026.4.99999").State=="update"&&A("ghub","2026.5.100000").State=="newer"&&A("ghub","2026.4").State=="review"&&A("riot","2.0").State=="review"&&A("riot","2.0").SourceUrl=="https://example.invalid"&&A("steam","1234567890","Steam client manifest").State=="update"&&A("steam","1234567890","exe").State=="review"&&A("epic","0.1.1","Epic Preview registry").State=="update"&&A("epic","0.1.1","Legacy").State=="review"&&A("msi","2.0").State=="current"&&A("msi","1.9").State=="update"&&A("msi","2.0",at:now.AddHours(-2)).State=="stale"&&A("msi","1.0",state:"not-detected").State=="missing"&&A("zapret","v1.2","Flowseal").State=="current"&&A("zapret","v1.2","unknown").State=="review";
+        return MatchesRegistryName("MSI Center","MSI Center")&&!MatchesRegistryName("MSI Center SDK","MSI Center")&&!MatchesRegistryName("NVIDIA App Installer","NVIDIA App")&&MatchesRegistryName("NVIDIA Graphics Driver 580.88","NVIDIA Graphics Driver")&&A("ghub","2026.4.100200").State=="current"&&A("ghub","2026.4.99999").State=="update"&&A("ghub","2026.5.100000").State=="newer"&&A("ghub","2026.4").State=="review"&&A("ea-app","2.0").State=="review"&&A("ubisoft","2.0").State=="review"&&A("gog","2.0").State=="review"&&A("riot","2.0").State=="review"&&A("riot","2.0").SourceUrl=="https://example.invalid"&&A("steam","1234567890","Steam client manifest").State=="update"&&A("steam","1234567890","exe").State=="review"&&A("epic","0.1.1","Epic Preview registry").State=="update"&&A("epic","0.1.1","Legacy").State=="review"&&A("msi","2.0").State=="current"&&A("msi","1.9").State=="update"&&A("msi","2.0",at:now.AddHours(-2)).State=="stale"&&A("msi","1.0",state:"not-detected").State=="missing"&&A("zapret","v1.2","Flowseal").State=="current"&&A("zapret","v1.2","unknown").State=="review";
     }
 }

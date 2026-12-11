@@ -9,11 +9,11 @@ static class InteractiveInstall {
         if(!File.Exists(ready)||DateTime.UtcNow-File.GetLastWriteTimeUtc(ready)>TimeSpan.FromSeconds(15))throw new InvalidOperationException("FlaUI Worker не готов. Запустите FlaUI Worker из Setup Center в интерактивном сеансе администратора.");
     }
     internal static bool IsReady(){try{RequireReady();return true;}catch{return false;}}
-    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress){
+    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null){
         RequireReady();
         var request=Path.Combine(Queue,id+".request.json");var claim=Path.Combine(Queue,id+".claimed.json");var reply=Path.Combine(Queue,id+".reply.json");var status=Path.Combine(Queue,id+".progress.json");
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
-        InstallerProtocol.Write(request,new InstallerRequest(id,kind,sha,deadline));
+        InstallerProtocol.Write(request,new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion));
         progress("Ожидание FlaUI Worker в сеансе администратора");
         var finish=DateTimeOffset.UtcNow.AddMinutes(45);
         while(DateTimeOffset.UtcNow<finish){

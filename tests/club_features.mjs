@@ -22,10 +22,15 @@ async function start(){
     throw Error('server start timeout');
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null||!p.pid)return;const ended=once(p,'exit');p.kill();await ended;}
-async function call(path,method='GET',auth=key,body,expected=200){
-    const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+const guestSessions=new Map();
+async function call(path,method='GET',auth=key,body,expected=200,guestToken=undefined){
+    const [,station,route]=path.split('/');
+    const scoped=path.startsWith('agent/')&&['game-rooms','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
+    const token=guestToken===undefined?(scoped?guestSessions.get(station):undefined):guestToken;
+    const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(token?{'X-F5-Guest-Session':token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
     const raw=await res.text();assert.equal(res.status,expected,method+' '+path+' '+raw.slice(0,500));
     const value=raw&&res.headers.get('content-type')?.includes('json')?JSON.parse(raw):null;
+    if(expected===200&&path.startsWith('agent/')&&/\/guest-account\/(register|login)$/.test(path)&&value?.token)guestSessions.set(station,value.token);
     if(expected===200&&['admin/server-club','admin/station-groups','admin/website-rules','admin/website-rules/status'].includes(path))checkResponse(method.toLowerCase(),'/api/v1/'+path,value);
     return value;
 }
@@ -49,6 +54,20 @@ try{
     assert.equal((await compat()).find(x=>x.id===a.id).protection,'uwf-enabled');
     await service(b,{version:'1.0.0',compatibility:{...compatibility,products:[{product:'unknown',running:true}]}});
     assert.equal((await compat()).find(x=>x.id===b.id).observation,null);
+    const marker=uuid(), replacementMarker=uuid();
+    const markerReport=(value,offset)=>({...compatibility,observedAt:new Date(Date.now()+offset).toISOString(),stationState:{state:'marker-present',marker:value}});
+    await service(a,{version:'1.0.0',compatibility:markerReport(marker,1000)});
+    assert.equal((await compat()).find(x=>x.id===a.id).stationState,'baseline-created');
+    await service(a,{version:'1.0.0',compatibility:markerReport(replacementMarker,2000)});
+    const firstAnomaly=(await compat()).find(x=>x.id===a.id);
+    assert.equal(firstAnomaly.stationState,'changed-marker');
+    assert.equal(firstAnomaly.firstMarkerAnomaly.kind,'changed-marker');
+    assert(Number.isFinite(Date.parse(firstAnomaly.firstMarkerAnomaly.at)));
+    await service(a,{version:'1.0.0',compatibility:markerReport(marker,3000)});
+    assert.equal((await compat()).find(x=>x.id===a.id).stationState,'same-marker');
+    assert.deepEqual((await compat()).find(x=>x.id===a.id).firstMarkerAnomaly,firstAnomaly.firstMarkerAnomaly);
+    assert.equal((await compat()).find(x=>x.id===b.id).firstMarkerAnomaly,null);
+    assert.equal((await compat()).find(x=>x.id===b.id).stationState,'unknown');
     console.log('PASS: authenticated compatibility observation, isolation, unknown and out-of-order evidence');
     const policyPath='admin/station-compatibility/'+a.id;
     await call(policyPath+'/policy','GET',a.token,undefined,401);
@@ -246,11 +265,16 @@ try{
     checkResponse('post','/api/v1/agent/{id}/gaming-profile/issue',firstCode);
     const newCode=await call(issue,'POST',a.token,{profile:gaming,confirmed:true});
     assert.match(newCode.code,/^[A-F0-9]{4}(-[A-F0-9]{4}){5}$/);
-    await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},401);
+    // Valid station credentials do not override the guest policy (403); a wrong station credential is 401.
+    await call(redeem,'POST',a.token,{code:newCode.code,confirmed:true},401);
+    await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id]},204);
     await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403);
     const transferGuest=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'TransferFixture',password:'transfer-fixture-password'});
     try {
+      // A live profile on the station is not sufficient without its own session token.
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403,null);
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403,guestProfile.token);
       await call(redeem,'POST',b.token,{code:firstCode.code,confirmed:true},404);
       await call(redeem,'POST',b.token,{code:newCode.code,confirmed:false},400);
       await call(guestPath(a)+'gaming-profile/redeem','POST',a.token,{code:newCode.code,confirmed:true},404);
@@ -330,9 +354,11 @@ try{
     const noTariff=await call(guestPath(a)+'guest-bonus-estimate','POST',a.token,{kind:'tariff',status:''});
     assert.equal(noTariff.available,false);
     await call('admin/game-rooms','GET',a.token,undefined,401);
-    await call(guestPath(b)+'game-rooms','GET',b.token,undefined,401);
+    await call(guestPath(b)+'game-rooms','GET',b.token,undefined,403);
+    await call(guestPath(b)+'game-rooms','GET',a.token,undefined,401);
     assert.deepEqual(await call(guestPath(a)+'game-rooms','GET',a.token),[]);
-    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,401);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403);
+    await call(guestPath(b)+'game-rooms/lobby','GET',a.token,undefined,401);
     await call(guestPath(a)+'game-rooms/lobby','GET',b.token,undefined,401);
     await call(guestPath(a)+'guest-account/register','POST',a.token,{...guestCredentials,nick:'testplayer'},409);
     await call(guestPath(a)+'guest-account/login','POST',a.token,{...guestCredentials,password:'wrong'},401);
@@ -347,6 +373,8 @@ try{
     assert.equal(signedIn.profile.id,guestProfile.profile.id);
     await call(guestPath(b)+'guest-account/renew','POST',b.token,{token:moved.token},401);
     await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403,moved.token);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403,signedIn.token);
     await call(guestPath(b)+'guest-friends','GET',b.token,undefined,403);
     const friend=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'FriendPlayer',password:'fixture-friend-password'});
     await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'TestPlayer'},400);
@@ -609,9 +637,18 @@ try{
     const nextGuest=await call('agent/'+newPc.id+'/guest-account/login','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
     const replacement=await call(stationGuestPath);
     assert.notEqual(replacement.profile.sessionId,original.profile.sessionId);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403,null);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403,overlayGuest.token);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403,signedIn.token);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,200,nextGuest.token);
     await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},409);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token});
-    console.log('PASS: independent guest profile, exact station turnover and stale session protection');
+    await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
+    assert.equal((await call(stationGuestPath)).profile,null);
+    await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token},401);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403);
+    console.log('PASS: independent guest profile, exact station turnover, stale session protection and support policy revocation');
 
     await call('agent/'+b.id+'/admin-pin/software','POST',b.token,{session:oldGrant.session},403);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);

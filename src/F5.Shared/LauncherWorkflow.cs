@@ -1,0 +1,120 @@
+namespace F5.Shared;
+
+// Fixed product identities; no command or package ID is accepted from a remote request.
+public static class LauncherWorkflow {
+    public sealed record Product(string Key,string Name,string? WingetId,string[] Publishers,string[] ClientFiles,string[] InstallerTitles);
+    public static readonly Product[] Products=[
+        new("steam","Steam","Valve.Steam",["Valve Corp.","Valve Corp","Valve Corporation"],["steam.exe"],["Steam Setup","Steam Installer","Установка Steam"]),
+        new("epic","Epic Games Launcher","EpicGames.EpicGamesLauncher",["Epic Games, Inc.","Epic Games Inc."],["EpicGamesLauncher.exe"],["Epic Games Launcher Setup","Epic Games Launcher"]),
+        new("riot","Riot Client",null,["Riot Games, Inc.","Riot Games Inc."],["RiotClientServices.exe"],["Riot Client","Riot Client Setup"]),
+        new("battlenet","Battle.net","Blizzard.BattleNet",["Blizzard Entertainment, Inc.","Blizzard Entertainment"],["Battle.net.exe"],["Battle.net Setup","Battle.net"]),
+        new("tlauncher","TLauncher",null,["TLauncher Inc.","TLauncher Inc"],["TLauncher.exe"],["TLauncher Setup","TLauncher"]),
+        new("ea-app","EA app","ElectronicArts.EADesktop",["Electronic Arts Inc.","Electronic Arts Inc"],["EADesktop.exe"],["EA app","EA app Installer"]),
+        new("ubisoft","Ubisoft Connect","Ubisoft.Connect",["Ubisoft Entertainment","Ubisoft Entertainment S.A."],["UbisoftConnect.exe"],["Ubisoft Connect Installer","Ubisoft Connect Setup"]),
+        new("gog","GOG GALAXY","GOG.Galaxy",["GOG sp. z o.o.","GOG Sp. z o.o."],["GalaxyClient.exe"],["GOG GALAXY Setup","GOG GALAXY Installer"])
+    ];
+    public static Product? Find(string? key)=>Products.SingleOrDefault(x=>x.Key==key);
+    public static Product? FromKind(string? kind)=>kind?.StartsWith("update-launcher-",StringComparison.Ordinal)==true?Find(kind[16..]):null;
+    public const int UiAttempts=3;
+    // A profile is local, administrator-provisioned approval, not a payload from Web or an account login.
+    public sealed record Profile(string Key,string ClientPath,string PackageSha256,string? TargetVersion,string? WindowTitle,string? UpdateButton,bool AllowCli,bool AllowUi,bool AllowReinstall,string? TargetClientVersion=null,string PackageType="exe");
+    public static bool CanonicalC(string? path){
+        if(string.IsNullOrWhiteSpace(path)||!path.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase)||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||path.Any(char.IsControl))return false;
+        return !path[3..].Split('\\').Any(x=>string.IsNullOrWhiteSpace(x)||x is "." or ".."||x.Contains(':')||x.EndsWith('.')||x.EndsWith(' '));
+    }
+    // Never use generic Update buttons or any authentication controls.
+    public static bool ClientButton(string? text)=>text is "Restart and Update" or "Update client" or "Update launcher" or "Перезапустить и обновить" or "Обновить клиент" or "Обновить лаунчер";
+    public static bool Valid(Profile? p)=>p!=null&&Find(p.Key) is {} product&&CanonicalC(p.ClientPath)&&product.ClientFiles.Contains(p.ClientPath.Split('\\').Last(),StringComparer.OrdinalIgnoreCase)&&CentralAssets.HashValid(p.PackageSha256)&&
+        (!p.AllowCli||(product.WingetId!=null&&GameManifestIdentity.Token(p.TargetVersion,64)))&&
+        (!p.AllowUi||p.WindowTitle is {Length:>0 and <=120}&&p.WindowTitle==product.Name&&ClientButton(p.UpdateButton))&&
+        (p.AllowCli||p.AllowUi||p.AllowReinstall)&&p.PackageType is ("exe" or "msi")&&
+        (p.TargetClientVersion==null||p.TargetClientVersion.Length is >0 and <=128&&!p.TargetClientVersion.Any(char.IsControl));
+    public enum Result { Unavailable, CleanNoChange, Updated, Current, Reinstalled, Uncertain }
+    public static async Task<Result> Execute(Func<Task<Result>> cli,Func<int,Task<Result>> ui,Func<Task<Result>> reinstall,Action<string> progress){
+        progress("CLI: проверка штатного метода");
+        var result=await cli();
+        if(result is Result.Updated or Result.Current or Result.Uncertain)return result;
+        for(int i=1;i<=UiAttempts;i++){
+            progress($"FlaUI: попытка {i}/{UiAttempts}, без авторизации");
+            result=await ui(i);
+            if(result is Result.Updated or Result.Current or Result.Uncertain)return result;
+            if(result==Result.Unavailable)break; // no approved UI adapter; do not pretend to have tried three times
+        }
+        progress("Переустановка: проверенный пакет, без удаления профилей и игр");
+        return await reinstall();
+    }
+    public static string ProfilePath(string root,string key)=>Path.Combine(root,"launcher-profiles",(Find(key)??throw new InvalidDataException("Unknown launcher")).Key+".json");
+    public static (Profile Profile,string Digest) ReadProfile(string root,string key){
+        var path=ProfilePath(root,key);
+        RequireOrdinaryFile(path);
+        using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(f.Length is <=0 or >16384)throw new InvalidDataException("Недопустимый размер профиля лаунчера.");
+        using var ms=new MemoryStream();f.CopyTo(ms);if(ms.Length>16384)throw new InvalidDataException("Profile too large");
+        var data=ms.ToArray();
+        var profile=System.Text.Json.JsonSerializer.Deserialize<Profile>(data,new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true});
+        if(!Valid(profile)||profile!.Key!=key)throw new InvalidDataException("Профиль лаунчера не утверждён или некорректен.");
+        return (profile,Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)));
+    }
+    public static void RequireOrdinaryFile(string path){
+        if(!File.Exists(path)||!string.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Файл не подтверждён.");
+        for(string? p=path;p!=null;p=Path.GetDirectoryName(p))
+            if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылки в пути не допускаются.");
+    }
+    public static string ApprovedPackage(string root,Profile p)=>Path.Combine(root,"launcher-profiles","packages",p.PackageSha256.ToUpperInvariant()+"."+p.PackageType);
+    public static string? VersionOf(Profile profile){
+        RequireOrdinaryFile(profile.ClientPath);
+        if(profile.Key=="steam"){
+            var manifest=Path.Combine(Path.GetDirectoryName(profile.ClientPath)!,"package","steam_client_win32.installed");
+            RequireOrdinaryFile(manifest);
+            if(new FileInfo(manifest).Length>1024*1024)return null;
+            var m=System.Text.RegularExpressions.Regex.Match(File.ReadAllText(manifest),"\"version\"\\s+\"([0-9]{10})\"",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success?m.Groups[1].Value:null;
+        }
+        // TLauncher wrapper metadata is not a verified Java-client version.
+        if(profile.Key=="tlauncher")return null;
+        var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(profile.ClientPath).ProductVersion?.Trim();
+        return version is {Length:>0 and <=256}?version:null;
+    }
+    public sealed record ExecutionResult(string State,string Before,string? After);
+    public static bool TerminalSuccess(string state)=>state is "Updated" or "Current" or "Reinstalled";
+    // Positive means after is newer; null means that ordering is not established.
+    public static int? CompareVersions(string key,string before,string after){
+        if(key=="steam")return before.Length==10&&after.Length==10&&before.All(char.IsAsciiDigit)&&after.All(char.IsAsciiDigit)
+            ?string.CompareOrdinal(after,before):null;
+        return Version.TryParse(before,out var a)&&Version.TryParse(after,out var b)?b.CompareTo(a):null;
+    }
+    public static bool Increased(string key,string before,string after)=>CompareVersions(key,before,after)>0;
+    public static bool MatchesTarget(Profile profile,string version)=>profile.TargetClientVersion==null||
+        string.Equals(profile.TargetClientVersion,version,StringComparison.Ordinal);
+    public static bool ConfirmedIncrease(Profile profile,string before,string after)=>Increased(profile.Key,before,after)&&MatchesTarget(profile,after);
+    public static void SelfTest(){
+        if(Products.Length!=8||Products.Select(x=>x.Key).Distinct().Count()!=8||FromKind("update-launcher-epic")?.Key!="epic"||
+            FromKind("update-launcher-unknown")!=null||ClientButton("Update")||ClientButton("Sign in")||!ClientButton("Restart and Update")||
+            !CanonicalC(@"C:\Program Files\Epic\launcher.exe")||CanonicalC(@"D:\launcher.exe")||CanonicalC(@"C:\a\..\launcher.exe"))throw new Exception("Launcher identity");
+        var profile=new Profile("steam",@"C:\Steam\steam.exe",new string('A',64),null,null,null,false,false,true,"1760000001");
+        if(CompareVersions("steam","1760000000","1760000001") is not >0||
+           CompareVersions("steam","1760000001","1760000000") is not <0||
+           CompareVersions("steam","bad","1760000001")!=null||
+           CompareVersions("epic","1.2.3","1.2.4") is not >0||
+           !ConfirmedIncrease(profile,"1760000000","1760000001")||
+           ConfirmedIncrease(profile,"1760000000","1760000002")||
+           ConfirmedIncrease(profile,"1760000001","1760000000")||
+           !ConfirmedIncrease(profile with{TargetClientVersion=null},"1760000000","1760000002"))
+            throw new Exception("Launcher version ordering or approved target");
+        int attempts=0,reinstalls=0;
+        var result=Execute(()=>Task.FromResult(Result.Unavailable),_=>{attempts++;return Task.FromResult(Result.CleanNoChange);},()=>{reinstalls++;return Task.FromResult(Result.Updated);},_=>{}).GetAwaiter().GetResult();
+        if(result!=Result.Updated||attempts!=3||reinstalls!=1)throw new Exception("Launcher fallback sequence");
+        attempts=0;reinstalls=0;
+        result=Execute(()=>Task.FromResult(Result.Unavailable),_=>{attempts++;return Task.FromResult(Result.Uncertain);},()=>{reinstalls++;return Task.FromResult(Result.Updated);},_=>{}).GetAwaiter().GetResult();
+        if(result!=Result.Uncertain||attempts!=1||reinstalls!=0)throw new Exception("Uncertain operation must stop");
+        attempts=0;reinstalls=0;
+        result=Execute(()=>Task.FromResult(Result.Current),_=>{attempts++;return Task.FromResult(Result.CleanNoChange);},()=>{reinstalls++;return Task.FromResult(Result.Updated);},_=>{}).GetAwaiter().GetResult();
+        if(result!=Result.Current||attempts!=0||reinstalls!=0)throw new Exception("No reinstall for confirmed current client");
+        var sha=new string('A',64);var id=Guid.NewGuid().ToString("N");
+        if(InstallerProtocol.Valid(new(id,"update-launcher-epic",sha,DateTimeOffset.UtcNow))||
+            !InstallerProtocol.Valid(new(id,"update-launcher-epic",sha,DateTimeOffset.UtcNow,sha,"1.2.3"))||
+            !MaintenanceJobs.Valid("update-launcher-gog",null)||MaintenanceJobs.Valid("update-launcher-unknown",null))
+            throw new Exception("Launcher protocol or command validation");
+
+    }
+}

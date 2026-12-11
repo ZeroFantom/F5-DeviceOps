@@ -36,6 +36,12 @@ try{
  const report=JSON.parse(good.result.content[0].text);
  assert.equal(report.offline,true);assert.equal(report.attention,1);assert.equal(report.observed,1);assert.equal(report.unknown,6);assert.equal(report.categories.length,8);
  for(const args of [{findings:[...findings,findings[0]]},{findings:[{key:'KeyW',state:'ok'}]},{findings:[{key:'wheel-up',state:'broken'}]},{findings:[{...findings[0],count:42}]},{findings,stationId:'abc'}])assert.equal((await call(args)).result.isError,true);
+ assert.equal((await rpc('tools/list',{unexpected:true})).error.code,-32602);
+ assert.equal((await rpc('tools/call',{name:'f5_peripheral_assess',arguments:{findings},_meta:42})).error.code,-32602);
+ assert.equal((await rpc('ping',{unexpected:true})).error.code,-32602);
+ assert.equal((await call({findings:[{key:'audio-right',state:null}]})).result.isError,true);
+ assert.equal((await call({findings:[null]})).result.isError,true);
+ assert.ok((await rpc('ping')).result);
  assert.equal((await rpc('tools/call',{name:'f5_scenario_draft',arguments:{}})).error.code,-32602);
  child.stdin.end();assert.equal((await ended)[0],0);assert.deepEqual(await readdir(root),[]);
  console.log('PASS: isolated offline peripheral assessment MCP; bounded categories, unknown state and no database');

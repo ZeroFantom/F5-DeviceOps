@@ -1,13 +1,13 @@
 namespace F5.Shared;
 public record Device(string Class, string Name, string Status);
-public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false, RgbWatch? Rgb = null, AiRuntime? Ai = null, bool PeripheralHealthReady=false);
+public record Snapshot(string Machine, string Os, Device[] Devices, string? InventoryError, string? AgentVersion = null, bool MaintenanceAllowed = false, bool Elevated = false, DisplayMode[]? Displays = null, DateTimeOffset? InventoryAt = null, bool GameRecoveryReady = false, RgbWatch? Rgb = null, AiRuntime? Ai = null, bool PeripheralHealthReady=false,bool TargetGameUpdateReady=false);
 public record Heartbeat(Snapshot? Snapshot, string? AdminSession = null, bool PinProtection = false, bool StationTools = false,UsageSample? Usage=null,AudioEndpointReport? AudioStatus=null);
 public record AdminPinSet(string[] AgentIds, string Pin);
 public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null);
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
 public record DiagnosticFinding(string Key,string State);
@@ -26,8 +26,8 @@ public static class DiagnosticFindings {
     public static bool Valid(string kind,DiagnosticFinding[]? data)=>data==null||data.Length<=Keys(kind).Length&&data.All(x=>x!=null&&Keys(kind).Contains(x.Key)&&x.State is "ok" or "attention" or "unknown")&&data.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==data.Length;
 }
 public record RegisterAgent(string Name, string Club="");
-public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false);
-public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,WebsitePolicyReport? WebsitePolicyReport=null,StationCompatibilityObservation? Compatibility=null,bool RestartConsentReady=false);
+public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool LauncherWorkflowReady=false);
+public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,WebsitePolicyReport? WebsitePolicyReport=null,StationCompatibilityObservation? Compatibility=null,bool RestartConsentReady=false,bool LauncherWorkflowReady=false);
 public static class DeviceTests
 {
     public const string AutoLaunchAgentVersion = "0.3.1";
@@ -65,7 +65,7 @@ public static class MaintenanceJobs {
         "rgb-signal-brightness"=>int.TryParse(color,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var brightness)&&brightness is >=0 and <=100,
         "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),
         "fix-boot-diagnose" or "fix-storage-health" or "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair" or "fix-windows-diagnose" or "fix-apex-warp" or "fix-network-stage-zapret" or "fix-apex-network" or "fix-apex-network-restart" or "fix-browser-privacy" or "fix-apex-diagnose" or "fix-game-network-diagnose" or "inventory" or "device-test" or "device-test-local" or "agent-fullscreen" or "restart-pc" or "restart-firmware" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
-        _ => false
+        _ => LauncherWorkflow.FromKind(kind)!=null&&color is null
     };
 }
 
@@ -93,10 +93,14 @@ public static class LauncherReview {
     public static bool Valid(string kind)=>Url(kind)!=null;
 }
 
-public record GameRecoveryRequest(bool Confirm);
+public record GameRecoveryRequest(bool Confirm,string? Action=null);
 public record GameRecoveryGuide(string Name,string Url,string Steps);
 public static class GameRecovery {
+    public static string? UpdateGame(string? kind)=>kind switch{"game-update-pubg"=>"pubg","game-update-phasmophobia"=>"phasmophobia",_=>null};
+    public static string? UpdateAppId(string? kind)=>UpdateGame(kind) switch{"pubg"=>"578080","phasmophobia"=>"739630",_=>null};
     public static GameRecoveryGuide? Guide(string kind)=>kind switch {
+        "game-update-pubg"=>new("PUBG: BATTLEGROUNDS","https://help.steampowered.com/en/faqs/view/71AB-698D-57EB-178C","Откройте страницу именно PUBG: BATTLEGROUNDS в библиотеке Steam. Обновите игру штатной кнопкой; дождитесь окончания и проверьте запуск."),
+        "game-update-phasmophobia"=>new("Phasmophobia","https://help.steampowered.com/en/faqs/view/71AB-698D-57EB-178C","Откройте страницу именно Phasmophobia в библиотеке Steam. Обновите игру штатной кнопкой; дождитесь окончания и проверьте запуск."),
         "game-recovery-roblox"=>new("Roblox","https://en.help.roblox.com/hc/en-us/articles/203312870-General-Desktop-Roblox-Issues","Закройте Roblox штатно. Проверьте обновление клиента и запуск; переустановка только вручную после согласования."),
         "game-recovery-pubg"=>new("PUBG","https://support.pubg.com/hc/en-us/articles/18408669229465-How-to-verify-the-integrity-of-game-files","Закройте игру. Steam → Библиотека → Свойства PUBG → Установленные файлы → Проверить целостность. После завершения проверьте запуск."),
         "game-recovery-fortnite"=>new("Fortnite","https://www.epicgames.com/help/c-32735058/c-36403860/a17813569?lang=en-US","Закройте игру. Epic Games Launcher → Библиотека → Fortnite → Управление → Проверить. Дождитесь окончания и проверьте запуск."),
@@ -140,3 +144,25 @@ public static class RgbRecoveryPolicy {
 }
 
 public record BrowserRollbackRequest(string BackupId,bool Confirm);
+
+/// <summary>Отдельное свидетельство сотрудника, не автоматический результат лаунчера.</summary>
+public record GameRecoveryReview(string Outcome,string Note,string Actor,DateTimeOffset At);
+public record GameRecoveryReviewRequest(string Outcome,string Note,bool Confirm);
+public static class GameRecoveryEvidence {
+    public static bool NeedsReview(Job job)=>GameRecovery.Guide(job.Kind)!=null&&job.GameReview==null&&
+        (job.GameDeliveredAt!=null||job.GameMaintenanceWindowId!=null&&job.State is ("delivered" or "completed" or "failed" or "expired"));
+    public static bool CanReview(Job job)=>NeedsReview(job)&&job.State is ("completed" or "failed" or "declined" or "expired");
+    public static bool Valid(GameRecoveryReviewRequest? request)=>request!=null&&request.Confirm&&
+        request.Outcome is ("verified-working" or "verified-failed" or "stopped-unverified")&&
+        !string.IsNullOrWhiteSpace(request.Note)&&request.Note.Trim().Length<=500&&!request.Note.Any(char.IsControl);
+    public static void SelfTest(){
+        var now=DateTimeOffset.UtcNow;var j=new Job("fixture","game-recovery-pubg",now,GameMaintenanceWindowId:"window");
+        if(NeedsReview(j)||CanReview(j))throw new InvalidOperationException("Queued recovery must not require review");
+        j=j with{State="delivered",GameDeliveredAt=now};
+        if(!NeedsReview(j)||CanReview(j))throw new InvalidOperationException("Delivered recovery must await terminal state");
+        j=j with{State="completed"};
+        if(!CanReview(j)||!NeedsReview(j with{State="expired"})||NeedsReview(j with{GameReview=new("verified-working","checked","fixture",now)})||
+            !Valid(new("stopped-unverified","Проверка остановлена",true))||Valid(new("verified-working"," ",true))||Valid(new("verified-working","checked",false))||Valid(new("unknown","checked",true)))
+            throw new InvalidOperationException("Recovery review evidence policy failed");
+    }
+}

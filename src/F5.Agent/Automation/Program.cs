@@ -21,7 +21,7 @@ internal static partial class Program {
         Directory.CreateDirectory(Queue);
         FileStream singleton;try{singleton=new FileStream(Path.Combine(Queue,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){return Error("Автоматизация или редактор уже работает.",3);}
         using var lifetime=singleton;
-        File.Delete(Path.Combine(Queue,"ready.json"));
+        File.Delete(Path.Combine(Queue,"ready.json"));File.Delete(Path.Combine(Queue,"launcher-workflow-ready.json"));
         if(File.Exists(Path.Combine(Queue,"studio.claim")))return Error("Есть незавершённая запись. Требуется ручная проверка.",3);
         if(args.Length==1&&args[0]=="--studio")return EntryPoint.RunWindow(()=>new StudioWindow());
         if(args.Length!=0)return 2;
@@ -29,17 +29,17 @@ internal static partial class Program {
     }
 
     static int WorkerLoop(Func<bool> stop,Action<string> display){
-        var ready=Path.Combine(Queue,"ready.json");
+        var ready=Path.Combine(Queue,"ready.json");var launcherReady=Path.Combine(Queue,"launcher-workflow-ready.json");
         ComponentEventSpool.Add(Root,"worker","worker-started");
         try{while(!stop()){
-            if(!DesktopReady()){File.Delete(ready);display("Рабочий стол недоступен. Ожидание.");Thread.Sleep(1000);continue;}
-            InstallerProtocol.Write(ready,DateTimeOffset.UtcNow);display("Готов к заданиям сервера");
-            if(Directory.EnumerateFiles(Queue,"*.claimed.json").Any()){File.Delete(ready);display("Незавершённая установка. Требуется ручная проверка.");ComponentEventSpool.Add(Root,"worker","worker-review");return 3;}
+            if(!DesktopReady()){File.Delete(ready);File.Delete(launcherReady);display("Рабочий стол недоступен. Ожидание.");Thread.Sleep(1000);continue;}
+            InstallerProtocol.Write(ready,DateTimeOffset.UtcNow);InstallerProtocol.Write(launcherReady,DateTimeOffset.UtcNow);display("Готов к заданиям сервера");
+            if(Directory.EnumerateFiles(Queue,"*.claimed.json").Any()){File.Delete(ready);File.Delete(launcherReady);display("Незавершённая установка. Требуется ручная проверка.");ComponentEventSpool.Add(Root,"worker","worker-review");return 3;}
             foreach(var request in Directory.EnumerateFiles(Queue,"*.request.json")){
                 if(stop())break;
                 var id=Path.GetFileName(request).Split('.')[0];if(!Guid.TryParseExact(id,"N",out _))continue;
                 var claim=Path.Combine(Queue,id+".claimed.json");try{File.Move(request,claim);}catch(IOException){continue;}
-                File.Delete(ready);var status=Path.Combine(Queue,id+".progress.json");
+                File.Delete(ready);File.Delete(launcherReady);var status=Path.Combine(Queue,id+".progress.json");
                 void Progress(string s){display(s);InstallerProtocol.Write(status,s);}
                 ComponentEventSpool.Add(Root,"worker","worker-job-started",id);
                 InstallerReply result;bool release=false;
@@ -57,7 +57,7 @@ internal static partial class Program {
                 break;
             }
             Thread.Sleep(1000);
-        }return 0;}finally{File.Delete(ready);ComponentEventSpool.Add(Root,"worker","worker-stopped");}
+        }return 0;}finally{File.Delete(ready);File.Delete(launcherReady);ComponentEventSpool.Add(Root,"worker","worker-stopped");}
     }
     internal static bool DesktopReady(){if((uint)Process.GetCurrentProcess().SessionId!=WTSGetActiveConsoleSessionId())return false;var desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;try{var b=new byte[256];return GetUserObjectInformation(desktop,2,b,b.Length,out _)&&System.Text.Encoding.Unicode.GetString(b).TrimEnd('\0').Equals("Default",StringComparison.OrdinalIgnoreCase);}finally{CloseDesktop(desktop);}}
     [DllImport("kernel32.dll")]static extern uint WTSGetActiveConsoleSessionId();
@@ -65,6 +65,7 @@ internal static partial class Program {
     [DllImport("user32.dll")]static extern bool CloseDesktop(IntPtr h);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern bool GetUserObjectInformation(IntPtr h,int index,byte[] buffer,int length,out int needed);
     static void Verify(string file,InstallerRequest r){
+        if(LauncherWorkflow.FromKind(r.Kind) is {} launcher){VerifyLauncherFile(file,launcher.Publishers,r.Sha256,()=>{});return;}
         var script="$ErrorActionPreference='Stop'; $p=$env:F5_PACKAGE; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -cne $env:F5_SHA){throw 'Hash mismatch'}; $s=Get-AuthenticodeSignature -LiteralPath $p; if($s.Status -ne 'Valid' -or -not $s.SignerCertificate){throw 'Invalid signature'}; $n=$s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false); if($env:F5_VENDOR -eq 'logitech'){if($n -notin @('Logitech Inc','Logitech Inc.','Logitech, Inc.','Logitech Europe S.A.')){throw 'Wrong signer'}}elseif($env:F5_VENDOR -eq 'valve'){if($n -notin @('Valve Corp.','Valve Corp','Valve Corporation')){throw 'Wrong signer'}}elseif($n -ne 'NVIDIA Corporation'){throw 'Wrong signer'}";
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(a);si.Environment["F5_PACKAGE"]=file;si.Environment["F5_SHA"]=r.Sha256;si.Environment["F5_VENDOR"]=r.Kind=="update-ghub"?"logitech":r.Kind=="update-steam"?"valve":"nvidia";
         using var p=Process.Start(si)??throw new IOException("Signature verifier failed");if(!p.WaitForExit(60000)){p.Kill();throw new TimeoutException("Signature verification timeout");}if(p.ExitCode!=0)throw new InvalidDataException("Signature or SHA-256 check failed");

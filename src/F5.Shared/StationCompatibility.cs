@@ -2,7 +2,8 @@ namespace F5.Shared;
 
 /// <summary>Наблюдение службы, не разрешение на обслуживание и не доказательство гостевой сессии.</summary>
 public sealed record ClubSoftwareEvidence(string Product,bool Running);
-public sealed record StationCompatibilityObservation(DateTimeOffset ObservedAt,bool ServiceScanComplete,ClubSoftwareEvidence[] Products,bool? UwfCurrent,bool? UwfNext);
+public sealed record StationStateObservation(string State,string? Marker=null);
+public sealed record StationCompatibilityObservation(DateTimeOffset ObservedAt,bool ServiceScanComplete,ClubSoftwareEvidence[] Products,bool? UwfCurrent,bool? UwfNext,StationStateObservation? StationState=null);
 public static class StationCompatibility {
     public static string? Product(string? serviceName,string? displayName){
         // Names are hints only: never infer a verified installation, billing or session state.
@@ -19,7 +20,10 @@ public static class StationCompatibility {
         value!=null&&value.ObservedAt>=now.AddMinutes(-10)&&value.ObservedAt<=now.AddMinutes(1)&&
         value.Products is {Length:<=3}&&value.Products.All(p=>p!=null&&p.Product is ("langame" or "gizmo" or "ccboot"))&&
         value.Products.Select(p=>p.Product).Distinct(StringComparer.Ordinal).Count()==value.Products.Length&&
-        value.UwfCurrent.HasValue==value.UwfNext.HasValue;
+        value.UwfCurrent.HasValue==value.UwfNext.HasValue&&ValidState(value.StationState);
+    public static bool ValidState(StationStateObservation? value)=>value==null||
+        (value.State=="marker-present"&&Guid.TryParseExact(value.Marker,"N",out var marker)&&value.Marker==marker.ToString("N"))||
+        (value.State is ("not-configured" or "unavailable" or "foreign-marker")&&value.Marker==null);
     public static bool Fresh(StationCompatibilityObservation? value,DateTimeOffset now)=>Valid(value,now)&&value!.ObservedAt>=now.AddMinutes(-3);
     public static string Protection(StationCompatibilityObservation? value,DateTimeOffset now)=>
         !Fresh(value,now)?"unknown":value!.UwfCurrent==true?"uwf-enabled":value.UwfCurrent==false?"uwf-disabled-other-unknown":"unknown";
@@ -29,6 +33,8 @@ public static class StationCompatibility {
         if(!Valid(sample,now)||Protection(sample,now)!="uwf-disabled-other-unknown"||Protection(sample with{UwfCurrent=true},now)!="uwf-enabled"||
             Protection(sample with{ObservedAt=now.AddMinutes(-4)},now)!="unknown"||Valid(sample with{UwfNext=null},now)||
             Valid(sample with{Products=[new("langame",true),new("langame",false)]},now)||Valid(sample with{Products=[new("other",true)]},now)||
+            !Valid(sample with{StationState=new("marker-present",Guid.NewGuid().ToString("N"))},now)||
+            Valid(sample with{StationState=new("marker-present","invalid")},now)||Valid(sample with{StationState=new("unavailable","unexpected")},now)||
             Product("LANGAME Client",null)!="langame"||Product(null,"Gizmo Service")!="gizmo"||Product("CCBootClient",null)!="ccboot"||Product("not-gizmo",null)!=null)
             throw new InvalidOperationException("Station compatibility observation contract");
         Console.WriteLine("PASS: compatibility observations, freshness, classification and unknown protection");

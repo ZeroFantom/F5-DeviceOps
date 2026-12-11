@@ -16,7 +16,11 @@ internal sealed class AutomaticStationSshProbe(Database db,Store store,Bootstrap
                         SshManagement.OnLink(row.Ip));
                     if(next!=null){
                         // No Store or database lock is held during the fixed read-only SSH probe.
-                        await StationSshTrust.Check(db,dataDir,next.Id,policy.Ssh,stoppingToken,automatic:true);
+                        SshProfile? CurrentPolicy(){
+                            var active=bootstrap.RemoteDefaults();
+                            return initializationGate.Ready&&active!=null&&store.Views().Any(a=>a.Id==next.Id&&a.ServiceOnline&&a.Club.Equals(active.Club,StringComparison.OrdinalIgnoreCase))?active.Ssh:null;
+                        }
+                        await StationSshTrust.Check(db,dataDir,next.Id,CurrentPolicy,stoppingToken,automatic:true);
                     }
                 }
             }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}

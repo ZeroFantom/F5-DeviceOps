@@ -17,6 +17,7 @@ static class Operations {
             MaintenanceJobs.PreparationRecheck=>await RecheckPreparation(stationId,progress),
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
+            _ when LauncherWorkflow.FromKind(j.Kind)!=null=>await LauncherClientUpdate.Run(j,progress),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
             MaintenanceJobs.BrowserRollback=>BrowserPolicyRollback.Run(j,Root),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),

@@ -61,10 +61,10 @@ sealed partial class Updater {
             }
             if(repair&&!RepairSessionClear()){await Send(new(v,"waiting","Interactive user session present or WTS unavailable",target.RepairId));return;}
             if(repair&&RepairServiceRunning()!=originalServiceRunning)throw new IOException("Service state changed during preparation");
-            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:repair?replacements:null,OriginalServiceRunning:originalServiceRunning));await Send(new(v,"applying","Replacing binaries",target.RepairId));
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning));await Send(new(v,"applying","Replacing binaries",target.RepairId));
             if(repair)RequireRepairSessionClear();
             Service(false);
-            CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals,repair?replacements:null,repair);
+            CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals,replacements,repair,!repair);
             foreach(var p in Parts){if(!originals.Single(x=>x.Name==p.Name).Absent)Directory.Move(p.Live,Path.Combine(Backup,p.Name));else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");Directory.Move(Path.Combine(files,p.Name),p.Live);}
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
             AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));

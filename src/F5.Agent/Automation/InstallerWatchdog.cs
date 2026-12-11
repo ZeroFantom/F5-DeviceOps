@@ -102,6 +102,10 @@ internal static partial class Program
             // Do not allow a second child for the same claimed ID, even after the first child exits.
             using(var mark=new FileStream(Path.Combine(Queue,id+".execution.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {JsonSerializer.Serialize(mark,new{Id=id,Started=DateTimeOffset.UtcNow});mark.Flush(true);}
+            if(LauncherWorkflow.FromKind(r.Kind)!=null){
+                Pulse();var done=RunLauncherClient(r,Progress,Pulse);
+                Send(new("result",Finished:done));return 0;
+            }
             var file=Path.Combine(Root,"packages",id,"installer.exe");
             Verify(file,r);
             if(r.Expires<DateTimeOffset.UtcNow||!DesktopReady())return 4;

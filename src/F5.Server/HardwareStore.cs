@@ -103,6 +103,11 @@ sealed class HardwareStore(Database database) {
         Database.Put(c,t,"settings",ComponentKey(a.Id),Database.Json(new ComponentBaseline(now,expected,models)));EquipmentHistory.Reset(c,t,a.Id,"components",expected,now);t.Commit();return true;
     }
     /// <summary>Актуальная диагностика станции без чтения 24-часовой истории.</summary>
+    internal HardwareReading? ReadLatest(string id){
+        CheckId(id);using var c=database.Open();
+        using var cmd=Database.Command(c,null,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id));
+        return cmd.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;
+    }
     internal HardwareView ReadRecommendationInput(AgentView a,DateTimeOffset now){
         using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",a.Id));
         var reading=cmd.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;var inv=Inventory(a);

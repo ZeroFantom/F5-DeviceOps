@@ -24,6 +24,7 @@ try{
  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'ci',version:'1'}});
  assert.equal(init.result.protocolVersion,'2025-11-25');
  send({jsonrpc:'2.0',method:'notifications/initialized',params:42});
+ send({jsonrpc:'2.0',method:'notifications/initialized',unexpected:true});
  send({jsonrpc:'2.0',method:'notifications/initialized',params:{unexpected:true}});
  child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized","params":{"_meta":{},"_meta":{}}}\n');
  assert.equal((await rpc('tools/list')).error.code,-32002);
@@ -37,6 +38,14 @@ try{
  assert.equal(tools[1].inputSchema.properties.steps.items.additionalProperties,false);
  assert.equal((await rpc('tools/list',{cursor:'invalid'})).error.code,-32602);
  assert.equal((await rpc('tools/list',{_meta:{}})).result.tools.length,2);
+ const extraEnvelope=++seq;send({jsonrpc:'2.0',id:extraEnvelope,method:'tools/list',params:{},extra:true});
+ const extraReply=await next();assert.equal(extraReply.id,extraEnvelope);assert.equal(extraReply.error.code,-32600);
+ for(const method of ['tools/list','tools/call','ping']){
+   const id=++seq;const params=method==='tools/call'?'"name":"f5_scenario_catalog","arguments":{},':'';
+   child.stdin.write('{"jsonrpc":"2.0","id":'+id+',"method":"'+method+'","params":{'+params+'"_meta":{"key":1,"key":2}}}\n');
+   const reply=await next();assert.equal(reply.id,id);assert.equal(reply.error.code,-32602);
+ }
+ assert.equal((await rpc('ping',{unexpected:true})).error.code,-32602);
  assert.equal((await rpc('tools/call',{name:'f5_scenario_catalog',arguments:{},extra:true})).error.code,-32602);
  assert.equal((await rpc('tools/call',{name:'f5_scenario_catalog',arguments:{},_meta:42})).error.code,-32602);
  send({jsonrpc:'2.0',method:'tools/call',params:{name:'f5_scenario_catalog',arguments:{}}});
@@ -47,6 +56,9 @@ try{
  const args={id:'mcp-draft',name:'Проверка',dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'},{kind:'button',name:'Свойства'}]};
  const good=await call('f5_scenario_draft',args);assert.equal(good.result.isError,false);assert.deepEqual(data(good).draft.steps,args.steps);assert.equal(data(good).draft.signature,undefined);assert.equal(data(good).offline,true);
  for(const bad of [{...args,steps:[...args.steps].reverse()},{...args,steps:[{kind:'button',name:'Применить'}]},{...args,days:91},{...args,dialog:'browser'},{...args,command:'cmd'},{...args,steps:[{kind:'tab',name:'Запись',path:'x'}]}])assert.equal((await call('f5_scenario_draft',bad)).result.isError,true);
+ const duplicateStep=++seq;
+ child.stdin.write('{"jsonrpc":"2.0","id":'+duplicateStep+',"method":"tools/call","params":{"name":"f5_scenario_draft","arguments":{"id":"mcp-draft","name":"Fixture","dialog":"sound","days":7,"steps":[{"kind":"tab","name":"Запись","name":"Воспроизведение"}]}}}\n');
+ const badStep=await next();assert.equal(badStep.id,duplicateStep);assert.equal(badStep.result.isError,true);
  assert.equal((await call('f5_scenario_publish')).error.code,-32602);
  child.stdin.write('{invalid\n');assert.equal((await next()).error.code,-32700);
  child.stdin.write('x'.repeat(33000)+'\n');assert.equal((await next()).error.code,-32600);

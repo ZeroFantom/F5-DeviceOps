@@ -25,7 +25,7 @@ internal static class GuestUiaIsolation
     private static bool ModeAllowed(Mode mode, bool guestDesktop, bool recorderDesktop) =>
         mode == Mode.Recorder ? recorderDesktop : guestDesktop;
     private static bool OperationAllowed(Mode mode, string operation) =>
-        mode == Mode.Recovery ? operation == "verify-game" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
+        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message) : IOException(message);
 
     /// <summary>Сканирует окно в отдельном процессе. При неопределённом результате прерывает весь сценарий.</summary>
@@ -104,6 +104,12 @@ internal static class GuestUiaIsolation
         catch(UncertainException e){return new(false,e.Message);}
     }
 
+    internal static async Task<GuestActionResult> UpdatePilot(Func<bool> allowed,CancellationToken ct,string kind=SteamUpdatePilot.Kind){
+        try{
+            var result=await Exchange(new("update-pilot",0,0,kind),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
+            return result.Result??new(false,"Результат вызова неизвестен. Проверьте Steam вручную.");
+        }catch(UncertainException e){return new(false,e.Message);}
+    }
     private static void Kill(Process process)
     {
         try { if (!process.HasExited) process.Kill(); } catch { }
@@ -135,11 +141,14 @@ internal static class GuestUiaIsolation
             var input = process.StandardInput.BaseStream;
             var output = process.StandardOutput.BaseStream;
             await LocalTransport.Write(input, request, deadline.Token).ConfigureAwait(false);
+            bool permissionGranted = false;
             while (true)
             {
                 var message = await LocalTransport.Read<Message>(output, deadline.Token).ConfigureAwait(false);
                 if (message.Kind == "guard")
                 {
+                    if (message.Snapshot != null || message.Result != null)
+                        throw new InvalidDataException("Unexpected UIA guard payload");
                     deadline.Token.ThrowIfCancellationRequested();
                     bool permit;
                     try { permit = await Task.Run(allowed, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false); }
@@ -148,9 +157,21 @@ internal static class GuestUiaIsolation
                     deadline.Token.ThrowIfCancellationRequested();
                     await LocalTransport.Write(input, new Permit(permit), deadline.Token).ConfigureAwait(false);
                     if (!permit) throw new UncertainException("UIA: разрешение отозвано; результат действия может быть неизвестен. Повтора не было.");
+                    permissionGranted = true;
                     continue;
                 }
-                if (message.Kind != "result") throw new InvalidDataException("Unexpected UIA worker reply");
+                if (message.Kind != "result" || !permissionGranted)
+                    throw new InvalidDataException("Unexpected or unauthorized UIA worker reply");
+                // An inspection may return an empty snapshot; a mutating operation must
+                // return an action result, never a snapshot or an ambiguous payload.
+                if (request.Operation == "inspect")
+                {
+                    if (message.Result != null || message.Snapshot is {} wire &&
+                        (wire.Pid != request.Pid || wire.Kind != request.Kind || wire.Items is not {Length: <= GuestScenarioCatalog.MaxCandidates}))
+                        throw new InvalidDataException("Unexpected UIA inspection payload");
+                }
+                else if (message.Result == null || message.Snapshot != null)
+                    throw new InvalidDataException("Unexpected UIA action payload");
                 await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
                 deadline.Token.ThrowIfCancellationRequested();
                 if (process.ExitCode != 0) throw new IOException("UIA worker failed");
@@ -158,7 +179,7 @@ internal static class GuestUiaIsolation
             }
         }
         catch (UncertainException) { throw; }
-        catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or InvalidOperationException)
         {
             if (ct.IsCancellationRequested)
                 throw new UncertainException("UIA: отменено; результат начатого действия может быть неизвестен. Повтора не было.");
@@ -216,6 +237,22 @@ internal static class GuestUiaIsolation
                 if (!Guard()) return 4;
                 return 9;
             }
+            if (request.Operation == "test-result-without-guard")
+            {
+                LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (request.Operation == "test-invalid-result")
+            {
+                if (!Guard()) return 4;
+                LocalTransport.Write(output, new Message("result"), ct).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (request.Operation == "test-invalid-guard")
+            {
+                LocalTransport.Write(output, new Message("guard", Result: new(true, "test")), ct).GetAwaiter().GetResult();
+                return 0;
+            }
             if (request.Operation == "test-result")
             {
                 if (!Guard()) return 4;
@@ -227,6 +264,12 @@ internal static class GuestUiaIsolation
                 !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
             if(mode==Mode.Recovery)
             {
+                if(request.Operation=="update-pilot"){
+                    if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||!SteamUpdatePilot.Supports(request.Kind))return 4;
+                    var pilot=SteamUpdatePilot.TryInvoke(request.Kind,ct,Guard);
+                    LocalTransport.Write(output,new Message("result",Result:new(pilot.Invoked,pilot.Message)),ct).GetAwaiter().GetResult();
+                    return 0;
+                }
                 if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||
                     (!SteamGameVerification.Supports(request.Kind)&&!LauncherGameVerification.Supports(request.Kind)))return 4;
                 var outcome=SteamGameVerification.Supports(request.Kind)
@@ -265,6 +308,8 @@ internal static class GuestUiaIsolation
             !OperationAllowed(Mode.Recorder,"inspect") || !OperationAllowed(Mode.Recorder,"invoke") ||
             OperationAllowed(Mode.Recorder,"select") || OperationAllowed(Mode.Guest,"execute"))
             throw new InvalidOperationException("UIA mode isolation failed");
+        SteamUpdatePilot.SelfTest();
+        if(!OperationAllowed(Mode.Recovery,"update-pilot")||OperationAllowed(Mode.Guest,"update-pilot")||OperationAllowed(Mode.Recorder,"update-pilot"))throw new InvalidOperationException("Pilot isolation failed");
         if(!OperationAllowed(Mode.Recovery,"verify-game")||OperationAllowed(Mode.Recovery,"inspect")||
             OperationAllowed(Mode.Guest,"verify-game")||OperationAllowed(Mode.Recorder,"verify-game")||
             ModeAllowed(Mode.Recovery,false,true))throw new InvalidOperationException("Recovery mode isolation failed");
@@ -282,6 +327,23 @@ internal static class GuestUiaIsolation
         catch (UncertainException) { }
         var ok = await Exchange(new("test-result", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(8));
         if (ok.Result?.Ok != true) throw new InvalidOperationException("UIA worker IPC failed");
+        // No success without a host grant, even if a worker returns exit code zero.
+        foreach (var mode in new[]{Mode.Guest, Mode.Recorder, Mode.Recovery})
+        {
+            foreach (var (operation, expectedChecks) in new[]{
+                ("test-result-without-guard",0),("test-invalid-result",1),("test-invalid-guard",0)})
+            {
+                int checks = 0;
+                try
+                {
+                    await Exchange(new(operation, 0, 0, ""), () => { checks++; return true; },
+                        CancellationToken.None, TimeSpan.FromSeconds(8), mode);
+                    throw new InvalidOperationException("Invalid UIA protocol accepted: " + operation);
+                }
+                catch (UncertainException) { }
+                if (checks != expectedChecks) throw new InvalidOperationException("Unexpected UIA permission checks: " + operation);
+            }
+        }
         var watch = Stopwatch.StartNew();
         try { await Exchange(new("test-hang", 0, 0, ""), () => true, CancellationToken.None, TimeSpan.FromSeconds(2)); throw new InvalidOperationException("Hanging worker accepted"); }
         catch (UncertainException) { }

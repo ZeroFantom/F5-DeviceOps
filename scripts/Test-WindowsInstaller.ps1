@@ -25,6 +25,53 @@ function Check-Tree([string]$actual) {
         if (-not (Test-Path $other -PathType Leaf) -or (Get-FileHash -LiteralPath $other).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) { throw "Missing or different $relative" }
     }
 }
+# Verify the actual installed license documents, not merely the installer declarations.
+function Assert-LicenseFiles([string]$actual,[switch]$Web,[switch]$Standalone) {
+    $licenses = @{
+        'LICENSE-PolyForm.txt' = 'LICENSE'
+        'LICENSE-MIT.txt' = 'docs/legal/LICENSE-MIT.txt'
+        'COMMERCIAL-LICENSE.md' = 'docs/legal/commercial.md'
+    }
+    foreach ($name in $licenses.Keys) {
+        $source = Join-Path $root $licenses[$name]
+        $destination = Join-Path $actual $name
+        if (-not (Test-Path -LiteralPath $destination -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) {
+            throw "Missing or altered installed license: $name"
+        }
+    }
+    if ($Web) {
+        $relative = 'wwwroot/react/THIRD-PARTY-NOTICES.txt'
+        $source = Join-Path $root ('out/server/'+$relative)
+        $destination = if ($Standalone) { Join-Path $actual $relative } else { Join-Path $actual ('server/'+$relative) }
+        if (-not (Test-Path -LiteralPath $destination -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) {
+            throw 'Missing or altered installed Web notices'
+        }
+        $lock = Get-Content -LiteralPath (Join-Path $root 'src/F5.Web/package-lock.json') -Raw | ConvertFrom-Json -AsHashtable
+        $notice = Get-Content -LiteralPath $destination -Raw
+        foreach ($entry in $lock.packages.GetEnumerator()) {
+            if ($entry.Key -and $entry.Value['dev'] -ne $true) {
+                $label = $entry.Key+' @ '+$entry.Value.version+' ('+$entry.Value.license+')'
+                if (-not $notice.Contains($label)) { throw "Missing runtime license entry: $($entry.Key)" }
+            }
+        }
+    }
+}
+# Compare exact relative file inventories, as well as hashes, for passive client payloads.
+function Assert-ExactPayload([string]$source,[string]$destination) {
+    $sourceFiles = @(Get-ChildItem -LiteralPath $source -File -Recurse -Force)
+    $actualFiles = @(Get-ChildItem -LiteralPath $destination -File -Recurse -Force)
+    if ($sourceFiles.Count -ne $actualFiles.Count) { throw 'Installed payload file count differs' }
+    foreach ($file in $sourceFiles) {
+        $relative = [IO.Path]::GetRelativePath($source,$file.FullName)
+        $other = Join-Path $destination $relative
+        if (-not (Test-Path -LiteralPath $other -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $other -Algorithm SHA256).Hash) {
+            throw "Installed payload differs: $relative"
+        }
+    }
+}
 $script:standaloneKey=$null
 function Test-StandaloneServer([switch]$Restored) {
     $data=Join-Path $logs 'server-data'
@@ -99,6 +146,8 @@ try {
     $p = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\install.log`"") -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }
     Check-Tree $kit
+    Assert-LicenseFiles $kit -Web
+    foreach ($part in @('server','agent','service','updater')) { Assert-ExactPayload (Join-Path $root ('out/'+$part)) (Join-Path $kit $part) }
     if (Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue) { throw 'Unexpected service registration' }
     if (Test-Path $bootstrapDir) { throw 'Bootstrap test requires clean directory' }
     $b = Start-Process -FilePath $bootstrap -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
@@ -110,6 +159,8 @@ try {
             if (-not (Test-Path $other -PathType Leaf) -or (Get-FileHash -LiteralPath $other).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) { throw "Bootstrap differs: $relative" }
         }
     }
+    Assert-LicenseFiles $bootstrapDir
+    foreach ($part in @('agent','service','updater')) { Assert-ExactPayload (Join-Path $root ('out/'+$part)) (Join-Path $bootstrapDir $part) }
     if (Get-Service -Name 'F5DeviceOpsService' -ErrorAction SilentlyContinue) { throw 'Silent bootstrap unexpectedly registered service' }
     if(Test-Path (Join-Path $bootstrapDir 'server')){throw 'Client bootstrap contains server'}
     $s=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\server-install.log`"") -PassThru -Wait
@@ -125,9 +176,12 @@ try {
         $component=Join-Path $serverDir ('deployment-kit/'+$part+'/F5.'+$part+'.exe')
         if(-not (Test-Path $component -PathType Leaf)){throw "Missing deployment payload: $part"}
     }
+    Assert-LicenseFiles $serverDir -Web -Standalone
+    foreach ($part in @('agent','service','updater')) { Assert-ExactPayload (Join-Path $root ('out/'+$part)) (Join-Path $serverDir ('deployment-kit/'+$part)) }
     Test-StandaloneServer
     $upgrade=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -Wait -PassThru
     if($upgrade.ExitCode -ne 0){throw 'In-place server upgrade failed'}
+    Assert-LicenseFiles $serverDir -Web -Standalone
     Test-StandaloneServer -Restored
     # Explicit reinstall with the same isolated data directory. Never use a real club profile.
     $uninstall=Start-Process -FilePath (Join-Path $serverDir 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
@@ -135,6 +189,7 @@ try {
     if(-not (Test-Path (Join-Path $logs 'server-data/deviceops.sqlite3') -PathType Leaf)){throw 'Server database removed'}
     $reinstall=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -Wait -PassThru
     if($reinstall.ExitCode -ne 0){throw 'Standalone reinstall failed'}
+    Assert-LicenseFiles $serverDir -Web -Standalone
     Test-StandaloneServer -Restored
     foreach($file in @($exe,$bootstrap,$serverExe)){
         $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()

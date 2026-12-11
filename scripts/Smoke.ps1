@@ -328,16 +328,13 @@ try {
  $sp="/api/v1/service/$($steamPc.id)"; $ap="/api/v1/agent/$($steamPc.id)"; $admin="/api/v1/admin/agents/$($steamPc.id)"
  $body=@{agentIds=@($steamPc.id);kind='update-steam';confirmInstallation=$true}
  try { Call '/api/v1/admin/jobs/batch' 'POST' $Key @{agentIds=@($steamPc.id);kind='update-steam'};throw 'Steam without approval accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
- Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version='0.8.2';automationReady=$true} | Out-Null
- $r=@(Call '/api/v1/admin/jobs/batch' 'POST' $Key $body); Assert ($r[0].status -eq 'old-service') 'Old service accepted Steam'
- Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version='0.8.3';automationReady=$false} | Out-Null
- $r=@(Call '/api/v1/admin/jobs/batch' 'POST' $Key $body); Assert ($r[0].status -eq 'automation-not-ready') 'Steam accepted without Worker'
- Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version='0.8.3';automationReady=$true} | Out-Null
- $r=@(Call '/api/v1/admin/jobs/batch' 'POST' $Key $body); Assert ($r[0].status -eq 'queued') 'Approved Steam update not queued'
- $poll=Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version='0.8.2';automationReady=$true}; Assert ($null -eq $poll.job) 'Steam delivered to old service'
- $poll=Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version='0.8.3';automationReady=$true}; Assert ($poll.job.kind -eq 'update-steam') 'Steam delivery mismatch'
- try { Call "$sp/jobs/$($poll.job.id)/package" 'POST' $steamPc.serviceToken @{url='https://example.com/SteamSetup.exe'};throw 'Unapproved Steam source accepted' } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
- Call "$sp/jobs/$($poll.job.id)/result" 'POST' $steamPc.serviceToken @{state='completed';summary='Mock only'} | Out-Null
+ foreach($version in @('0.8.2','0.8.3','1.1.0')){
+  Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version=$version;automationReady=$true} | Out-Null
+  $r=@(Call '/api/v1/admin/jobs/batch' 'POST' $Key $body); Assert ($r[0].status -eq 'not-ready' -and -not $r[0].jobId) 'Legacy worker accepted launcher update'
+ }
+ Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version='1.1.0';automationReady=$true;launcherWorkflowReady=$true} | Out-Null
+ $r=@(Call '/api/v1/admin/jobs/batch' 'POST' $Key $body); Assert ($r[0].status -eq 'not-ready' -and -not $r[0].jobId) 'Unconfigured pilot accepted Steam update'
+ $poll=Call "$sp/heartbeat" 'POST' $steamPc.serviceToken @{version='1.1.0';automationReady=$true;launcherWorkflowReady=$true}; Assert ($null -eq $poll.job) 'Blocked Steam job was delivered'
  $s=@{machine='SMOKE-STEAM';os='Windows test';devices=@();agentVersion='0.8.2';maintenanceAllowed=$true}
  Call "$ap/heartbeat" 'POST' $steamPc.token @{snapshot=$s} | Out-Null
  try { Call "$admin/software-review/msi" 'POST';throw 'Old agent accepted MSI review' } catch { if ([int]$_.Exception.Response.StatusCode -ne 409) { throw } }

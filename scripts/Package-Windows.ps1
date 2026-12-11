@@ -22,6 +22,53 @@ function Assert-PE64([string]$path) {
         if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "Not a Windows x64 executable: $path" }
     } finally { $stream.Dispose() }
 }
+# Validate the complete publish inventory before opening binaries or copying files.
+function Assert-PublishInventory([string]$publishRoot) {
+    $rootItem = Get-Item -LiteralPath $publishRoot -Force
+    if (-not $rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Invalid or linked publish root'
+    }
+    $expected = @('server','agent','service','updater')
+    foreach ($item in Get-ChildItem -LiteralPath $publishRoot -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in publish root' }
+        if ($item.PSIsContainer) {
+            if ($item.Name -cnotin $expected) { throw "Unexpected output directory: $($item.Name)" }
+        } elseif ($item.Name -cne 'START-WINDOWS.txt') {
+            throw "Unexpected output file: $($item.Name)"
+        }
+    }
+    foreach ($name in $expected) {
+        $component = Join-Path $publishRoot $name
+        if (-not (Test-Path -LiteralPath $component -PathType Container)) { throw "Missing component: $name" }
+        $unsafe = @(Get-ChildItem -LiteralPath $component -Recurse -Force | Where-Object {
+            ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $_.Name -match '\A(admin\.key|agents\.json|settings\.json|release-private.*|(?:.*[.-])?enrollment\.json|.*\.sqlite3(?:-wal|-shm|-journal)?|.*\.pfx|.*\.key|\.env(?:\..*)?)\z'
+        })
+        if ($unsafe.Count) { throw "Unexpected runtime data or link in $name output" }
+    }
+}
+function Test-PublishInventory {
+    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('f5-package-inventory-'+[Guid]::NewGuid().ToString('N'))
+    try {
+        foreach ($name in @('server','agent','service','updater')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $fixture $name) -Force
+        }
+        [IO.File]::WriteAllText((Join-Path $fixture 'START-WINDOWS.txt'),'fixture')
+        Assert-PublishInventory $fixture
+        foreach ($bad in @('unexpected.txt','agent/F5-enrollment.json','service/deviceops.sqlite3-journal','updater/.env.local','server/settings.json')) {
+            $file = Join-Path $fixture $bad
+            [IO.File]::WriteAllText($file,'fixture')
+            $rejected = $false
+            try { Assert-PublishInventory $fixture } catch { $rejected = $true }
+            if (-not $rejected) { throw "Unsafe publish fixture accepted: $bad" }
+            Remove-Item -LiteralPath $file -Force
+        }
+        Assert-PublishInventory $fixture
+    } finally { Remove-Item -LiteralPath $fixture -Recurse -Force }
+    Write-Host 'PASS: publish inventory rejects unexpected root files and runtime data'
+}
+Test-PublishInventory
+Assert-PublishInventory $out
 foreach ($part in $parts) {
     $dir = Join-Path $out $part.ToLowerInvariant()
     $name = "F5.$part"
@@ -37,6 +84,9 @@ foreach ($part in $parts) {
 foreach ($file in @('index.html','favicon.ico','f5-theme.css','style.css','openapi.json','staff/index.html')) {
     if (-not (Test-Path (Join-Path $out "server/wwwroot/$file") -PathType Leaf)) { throw "Missing web asset: $file" }
 }
+# The Web build emits upstream license texts from the installed, lock-matched runtime packages.
+$webNotice = Join-Path $out 'server/wwwroot/react/THIRD-PARTY-NOTICES.txt'
+if (-not (Test-Path -LiteralPath $webNotice -PathType Leaf) -or (Get-Item -LiteralPath $webNotice).Length -le 0) { throw 'Missing Web runtime third-party notices' }
 if (Test-Path (Join-Path $out 'server/wwwroot/telegram')) { throw 'Retired Telegram Mini App directory shipped' }
 if (-not (Test-Path (Join-Path $out 'server/wwwroot/react/index.html') -PathType Leaf)) { throw 'Missing React entry point' }
 foreach ($old in @('app.js','telegram-admin.js','guest-support.js','guest-scenarios.js','scenario-studio.js','scenario-graph.js','scenario-studio.css','visuals.js','realtime.js')) { if (Test-Path (Join-Path $out "server/wwwroot/$old")) { throw "Retired admin asset shipped: $old" } }
@@ -44,14 +94,6 @@ $reactAssets = Join-Path $out 'server/wwwroot/react/assets'
 if (@(Get-ChildItem $reactAssets -Filter '*.js' -File).Count -lt 1 -or @(Get-ChildItem $reactAssets -Filter '*.css' -File).Count -lt 1) { throw 'Missing React JS/CSS assets' }
 if ((Get-Content (Join-Path $out 'server/wwwroot/openapi.json') -Raw | ConvertFrom-Json).info.version -ne $version) { throw 'OpenAPI version mismatch' }
 if (-not (Select-String -LiteralPath (Join-Path $out 'server/wwwroot/index.html') -SimpleMatch "data-release=`"$version`"" -Quiet)) { throw 'Web release mismatch' }
-# Refuse unexpected content (runtime settings, secrets, nested links, stale component folders).
-$expected = $parts | ForEach-Object { $_.ToLowerInvariant() }
-foreach ($d in Get-ChildItem -LiteralPath $out -Directory) { if ($d.Name -notin $expected) { throw "Unexpected output directory: $($d.Name)" } }
-$unsafe = @(Get-ChildItem -LiteralPath $out -Recurse -Force | Where-Object {
-    ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-    $_.Name -match '^(admin\.key|agents\.json|settings\.json|release-private.*|.*\.enrollment\.json|.*\.sqlite3(-wal|-shm)?|.*\.pfx|.*\.key|\.env)$'
-})
-if ($unsafe.Count) { throw 'Unexpected runtime data or link in output' }
 Write-Host "Validated four x64 self-contained components, version $version"
 if ($VerifyOnly) { return }
 $null = New-Item -ItemType Directory -Force -Path $dist

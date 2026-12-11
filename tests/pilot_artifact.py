@@ -61,6 +61,33 @@ def verify(dist, version):
     return [rows[n] for n in sorted(rows)]
 
 
+
+def verify_download(dist, provenance, expected_sha, expected_run, expected_attempt, expected_ref):
+    """Match downloaded files to independently selected, completed push CI."""
+    require(re.fullmatch(r"[a-f0-9]{40}", expected_sha), "Expected full commit SHA")
+    require(re.fullmatch(r"[1-9][0-9]*", expected_run) and re.fullmatch(r"[1-9][0-9]*", expected_attempt), "Invalid expected CI identity")
+    require(expected_ref.startswith("refs/heads/"), "Expected branch ref")
+    require(regular(provenance) and 0 < provenance.stat().st_size <= 32768, "Invalid provenance file")
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "Duplicate provenance property")
+            result[key] = value
+        return result
+    record = json.loads(provenance.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    require(isinstance(record, dict) and record.get("schema") == 1, "Invalid provenance schema")
+    require(record.get("sourceSha") == expected_sha and record.get("runId") == expected_run and
+            record.get("runAttempt") == expected_attempt and record.get("event") == "push" and
+            record.get("ref") == expected_ref, "Provenance does not match selected push CI")
+    require(isinstance(record.get("version"), str), "Missing release version")
+    files = verify(dist, record["version"])
+    require(record.get("installerFiles") == files, "Installer inventory differs from provenance")
+    require(record.get("manifestSha256") == digest(dist / "SHA256SUMS.txt"), "Manifest differs from provenance")
+    require(record.get("physicalAcceptance") is False and record.get("authenticodeVerified") is False,
+            "Unexpected acceptance/signature claim")
+    return files
+
+
 def self_test():
     with tempfile.TemporaryDirectory() as temp:
         dist = Path(temp)
@@ -76,6 +103,26 @@ def self_test():
         valid = "".join(f"{digest(dist / name)}  {name}\n" for name in names)
         manifest.write_text(valid, encoding="ascii")
         require(len(verify(dist, version)) == 3, "Valid fixture rejected")
+        with tempfile.TemporaryDirectory() as metadata:
+            provenance = Path(metadata) / "pilot-provenance.json"
+            expected_sha = "a" * 40
+            expected_ref = "refs/heads/feat/software-game-manager"
+            record = {"schema": 1, "version": version, "sourceSha": expected_sha,
+                      "runId": "123", "runAttempt": "1", "event": "push", "ref": expected_ref,
+                      "installerFiles": verify(dist, version), "manifestSha256": digest(manifest),
+                      "physicalAcceptance": False, "authenticodeVerified": False}
+            provenance.write_text(json.dumps(record), encoding="utf-8")
+            require(len(verify_download(dist, provenance, expected_sha, "123", "1", expected_ref)) == 3,
+                    "Valid download rejected")
+            for changed in ({"sourceSha": "b" * 40}, {"runAttempt": "2"}, {"event": "pull_request"},
+                            {"ref": "refs/heads/main"}, {"manifestSha256": "0" * 64}, {"physicalAcceptance": True}):
+                provenance.write_text(json.dumps(record | changed), encoding="utf-8")
+                try:
+                    verify_download(dist, provenance, expected_sha, "123", "1", expected_ref)
+                except ValueError:
+                    continue
+                raise AssertionError("Mismatched provenance accepted")
+
         def rejected():
             try:
                 verify(dist, version)
@@ -103,9 +150,21 @@ def main():
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--dist", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--verify-download", type=Path, metavar="PROVENANCE")
+    parser.add_argument("--expected-sha")
+    parser.add_argument("--expected-run")
+    parser.add_argument("--expected-attempt")
+    parser.add_argument("--expected-ref")
+
     args = parser.parse_args()
     if args.self_test:
         self_test()
+        return
+    if args.verify_download is not None:
+        require(args.dist is not None and all((args.expected_sha, args.expected_run, args.expected_attempt, args.expected_ref)),
+                "Expected dist and independently selected CI identity")
+        verify_download(args.dist, args.verify_download, args.expected_sha, args.expected_run, args.expected_attempt, args.expected_ref)
+        print("PASS: downloaded package matches selected CI provenance; verify GitHub CI success independently")
         return
     require(args.dist is not None and args.output is not None, "Expected dist and output")
     root = Path(__file__).resolve().parents[1]
