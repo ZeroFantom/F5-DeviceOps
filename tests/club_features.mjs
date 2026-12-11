@@ -49,7 +49,14 @@ try{
     assert.deepEqual((await call(powerPath)).history,[]);
     assert.deepEqual(power.amtActions,[]);assert.equal(power.amtState,'not-configured');
     assert.equal(power.dashConfigured,false);assert.equal(power.dashState,'not-configured');
-    await call(powerPath,'POST',key,{requestId:uuid(),action:'dash-on',reason:'Isolated test',confirmed:true},400);
+    assert.deepEqual(power.dashActions,[]);
+    for(const action of ['dash-on','dash-off','dash-reset']){
+        const dashRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
+        await call(powerPath,'POST',a.token,dashRequest,401);
+        await call(powerPath,'POST',key,{...dashRequest,confirmed:false},400);
+        await call(powerPath,'POST',key,dashRequest,409);
+    }
+    assert.deepEqual((await call(powerPath)).history,[]);
     for(const action of ['amt-on','amt-off','amt-reset']){
         const amtRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
         await call(powerPath,'POST',a.token,amtRequest,401);
