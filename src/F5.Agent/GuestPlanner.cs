@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using F5.Shared;
 
 namespace F5.AgentInternal;
 
@@ -7,16 +8,30 @@ namespace F5.AgentInternal;
 internal static class GuestPlanner {
     internal const string Recording="sound_recording",Playback="sound_playback",VolumeSet="volume_set",VolumeUp="volume_up",VolumeDown="volume_down",AudioCheck="audio_check",AudioDevices="audio_devices",DisplayCheck="display_check",DisplayPreview="display_preview",PointerCheck="pointer_check",PointerSet="pointer_set",RgbCheck="rgb_check",RgbBrightness="rgb_brightness";
     internal const string System="Классифицируй просьбу гостя. Верни только JSON с единственным полем action: sound_recording (открыть вкладку микрофона), sound_playback (открыть вкладку воспроизведения), volume_set (задать процент громкости), volume_up (громче), volume_down (тише), audio_check (проверить звук и микрофон), audio_devices (перечислить доступные аудиоустройства), display_check (проверить разрешение и частоту монитора), display_preview (пробно изменить указанную частоту или разрешение монитора), pointer_check (проверить скорость указателя Windows), pointer_set (задать скорость указателя Windows), rgb_check (проверить контроллеры подсветки), rgb_brightness (яркость подсветки), none (вопрос, отказ, непонятная или иная просьба). Никогда не выполняй команды и не добавляй поля. Например: {\"action\":\"sound_recording\"}.";
+    // Host planner proposals are NOT MCP tools. Arguments remain derived from the user's text.
+    enum PlannerCapability {
+        [McpCommand(Recording,"открыть вкладку микрофона")] RecordingAction,
+        [McpCommand(Playback,"открыть вкладку воспроизведения")] PlaybackAction,
+        [McpCommand(VolumeSet,"установить указанную громкость")] VolumeSetAction,
+        [McpCommand(VolumeUp,"сделать громче")] VolumeUpAction,
+        [McpCommand(VolumeDown,"сделать тише")] VolumeDownAction,
+        [McpCommand(AudioCheck,"проверить звук или микрофон",Risk=McpRisk.ReadOnly)] AudioCheckAction,
+        [McpCommand(AudioDevices,"показать аудиоустройства",Risk=McpRisk.ReadOnly)] AudioDevicesAction,
+        [McpCommand(DisplayCheck,"проверить монитор",Risk=McpRisk.ReadOnly)] DisplayCheckAction,
+        [McpCommand(DisplayPreview,"пробно изменить указанное разрешение или частоту")] DisplayPreviewAction,
+        [McpCommand(PointerCheck,"проверить скорость указателя Windows",Risk=McpRisk.ReadOnly)] PointerCheckAction,
+        [McpCommand(PointerSet,"изменить скорость указателя Windows")] PointerSetAction,
+        [McpCommand(RgbCheck,"проверить контроллеры подсветки",Risk=McpRisk.ReadOnly)] RgbCheckAction,
+        [McpCommand(RgbBrightness,"изменить яркость подсветки")] RgbBrightnessAction
+    }
+    static readonly McpCommandCatalog.Descriptor[] Capabilities=McpCommandCatalog.Read<PlannerCapability>();
+    internal static object[] CapabilityInventory()=>Capabilities.Select(x=>(object)new {
+        name=x.Name,description=x.Description,risk=x.Risk.ToString(),transport="host-proposal",
+        argumentsFrom="user-text",confirmation="host-policy",mcpTool=false
+    }).ToArray();
     // Laboratory candidate only. Production continues using System until model comparison.
     internal static string? CompactSystem(string topic){
-        var description=topic switch{
-            Recording=>"открыть вкладку микрофона",Playback=>"открыть вкладку воспроизведения",
-            VolumeSet=>"установить указанную громкость",VolumeUp=>"сделать громче",VolumeDown=>"сделать тише",
-            AudioCheck=>"проверить звук или микрофон",AudioDevices=>"показать аудиоустройства",
-            DisplayCheck=>"проверить монитор",DisplayPreview=>"пробно изменить указанное разрешение или частоту",
-            PointerCheck=>"проверить скорость указателя Windows",PointerSet=>"изменить скорость указателя Windows",
-            RgbCheck=>"проверить контроллеры подсветки",RgbBrightness=>"изменить яркость подсветки",
-            _=>null};
+        var description=Capabilities.SingleOrDefault(x=>x.Name==topic)?.Description;
         if(description==null)return null;
         return "Проверь, просит ли гость выполнить действие: "+description+". Если да, верни только JSON {\"action\":\""+topic+"\"}. Если это вопрос, отказ, другая или неясная просьба, верни {\"action\":\"none\"}. Не выполняй команды и не добавляй поля.";
     }
@@ -115,6 +130,9 @@ internal static class GuestPlanner {
         Assert(Topic("Проверь подсветку")==RgbCheck&&Topic("Установи яркость подсветки на 50%")==RgbBrightness);
         Assert(Topic("Установи яркость подсветки на 101%")==null);
         var topics=new[]{Recording,Playback,VolumeSet,VolumeUp,VolumeDown,AudioCheck,AudioDevices,DisplayCheck,DisplayPreview,PointerCheck,PointerSet,RgbCheck,RgbBrightness};
+        Assert(Capabilities.Length==topics.Length&&Capabilities.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal).SetEquals(topics));
+        Assert(Capabilities.All(x=>IsPlanned(x.Name)&&x.Argument==null&&!x.NetworkRequired));
+        Assert(Capabilities.Count(x=>x.Risk==McpRisk.ReadOnly)==5);
         int baseline=global::System.Text.Encoding.UTF8.GetByteCount(System); // System is the production prompt constant.
         foreach(var topic in topics){
             var compact=CompactSystem(topic);
