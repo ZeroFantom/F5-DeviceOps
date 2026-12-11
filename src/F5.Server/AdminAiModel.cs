@@ -90,7 +90,7 @@ internal static class AdminAiModel {
         using var doc=JsonDocument.Parse(buffer.ToArray(),new JsonDocumentOptions{MaxDepth=24});
         return Completion(doc.RootElement);
     }
-    static IResult MemoryUnavailable()=>Results.Json(new{error="Недостаточно доступной RAM сервера или измерение недоступно. Запрос модели не отправлен.",code="AI_MEMORY_UNAVAILABLE"},statusCode:503);
+    static IResult MemoryUnavailable()=>Results.Json(new{error="Недостаточно доступной RAM сервера или измерение недоступно. Дальнейшая генерация не запущена.",code="AI_MEMORY_UNAVAILABLE"},statusCode:503);
     internal static async Task<IResult> Ask(Request req,Source[] sources,Func<bool> authorized,CancellationToken ct){
         if(!Valid(req)||sources.Length is <1 or >3)return Results.BadRequest();
         if(!authorized())return Results.Unauthorized();
