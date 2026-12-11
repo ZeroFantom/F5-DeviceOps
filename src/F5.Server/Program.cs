@@ -561,6 +561,24 @@ admin.MapPost("/game-updates/plans/{id}/reserve",(HttpContext ctx,string id,Game
     var reserved=gamePlans.Claim(id,req.Wave,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
     return reserved==null?Results.Conflict(new{error="Волна изменилась, потеряла допуск или в клубе уже есть резерв."}):Results.Ok(reserved);
 });
+admin.MapPost("/game-updates/plans/{id}/start",(HttpContext ctx,string id,GameUpdateReservations.StartRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm||!Guid.TryParseExact(req.ReservationId,"N",out _))return Results.BadRequest();
+    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
+    var plan=CalculateGamePlan(saved.Request);if(plan==null)return Results.Conflict(new{error="Состав станций изменился."});
+    var started=gamePlans.Start(id,req,plan,GamePlanActor(ctx),DateTimeOffset.UtcNow);
+    return started==null?Results.Conflict(new{error="Требуются действующий резерв, эталон, порог диска, полный учёт нагрузки и повторный допуск."}):Results.Ok(started);
+});
+admin.MapPost("/game-updates/plans/{id}/review",(HttpContext ctx,string id,GameUpdateReservations.ReviewRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!GameUpdateReservations.ValidReview(req))return Results.BadRequest();
+    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);if(saved==null)return Results.NotFound();
+    if(!(saved.Runs??[]).Any(r=>r.Id==req.RunId&&r.Closed==null&&r.StationIds.Contains(req.StationId)))return Results.Conflict(new{error="Станция не входит в активную волну."});
+    var station=store.Views().FirstOrDefault(a=>a.Id==req.StationId);
+    var sample=station==null?null:software.ReadSample(req.StationId);
+    var result=gamePlans.Review(id,req,sample,station?.Club,GamePlanActor(ctx),DateTimeOffset.UtcNow);
+    return result==null?Results.Conflict(new{error="Итог уже зафиксирован или нет свежего подтверждения эталонной сборки после старта."}):Results.Ok(result);
+});
 admin.MapPost("/game-updates/plans/{id}/release",(HttpContext ctx,string id,GameUpdateReservations.ReleaseRequest req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!req.Confirm||!Guid.TryParseExact(req.ReservationId,"N",out _))return Results.BadRequest();
