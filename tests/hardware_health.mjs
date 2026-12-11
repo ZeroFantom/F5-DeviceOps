@@ -58,6 +58,8 @@ try{
  checkResponse('post','/api/v1/admin/game-updates/plan',updatePlan);
  assert.equal(updatePlan.executionSupported,false);assert.equal(updatePlan.waveCapacity,2);assert.equal(updatePlan.eligible,0);assert.equal(updatePlan.blocked,1);
  assert(updatePlan.stations[0].reasons.includes('maintenance-window'));assert.equal(updatePlan.stations[0].wave??null,null);
+ await call(a+'/admin-pin/game-update-pilot','POST',pc.serviceToken,{session:'invalid'},401);
+ await call(a+'/admin-pin/game-update-pilot','POST',pc.token,{session:'invalid'},403);
  const savedPlanPath='admin/game-updates/plans';
  await call(savedPlanPath,'GET',pc.token,undefined,401);
  const savedBefore=await call(savedPlanPath);
