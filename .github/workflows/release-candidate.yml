@@ -78,12 +78,14 @@ jobs:
           root=Path(os.environ['RUNNER_TEMP']); req=json.loads((root/'request.json').read_text(encoding='utf-8'))
           assert isinstance(req,dict) and set(req)=={'tag','notes'}, 'Expected tag and notes only'
           tag=req['tag']; notes=req['notes']
-          assert isinstance(tag,str) and re.fullmatch(r'v\d{1,5}\.\d{1,5}\.\d{1,5}-rc\.[1-9]\d{0,5}',tag), 'Only numbered RC tags supported'
+          assert isinstance(tag,str) and re.fullmatch(r'v\d{1,5}\.\d{1,5}\.\d{1,5}(?:-rc\.[1-9]\d{0,5})?',tag), 'Expected stable or numbered RC tag'
           assert isinstance(notes,str) and 1<=len(notes)<=12000 and '\x00' not in notes, 'Invalid notes'
           version=tag[1:].split('-rc.')[0]
+          prerelease='-rc.' in tag
+          disclaimer='Предварительный релиз. Физический пилот необходим.' if prerelease else 'Стабильный выпуск по решению владельца; физическая приёмка отложена и не подтверждена. Перед массовым развёртыванием необходим пилот.'
           (root/'release-tag').write_text(tag,encoding='ascii')
-          (root/'notes.md').write_text(notes+'\n\nПроверенный коммит: `'+os.environ['SOURCE_SHA']+'`.\nCI: https://github.com/'+os.environ['GH_REPO']+'/actions/runs/'+os.environ['RUN_ID']+'\n\nПредварительный релиз. Физический пилот необходим. Установщики не имеют Authenticode-подписи.\n',encoding='utf-8')
-          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f: f.write('TAG='+tag+'\nBASE=F5-DeviceOps-'+version+'-win-x64\n')
+          (root/'notes.md').write_text(notes+'\n\nПроверенный коммит: `'+os.environ['SOURCE_SHA']+'`.\nCI: https://github.com/'+os.environ['GH_REPO']+'/actions/runs/'+os.environ['RUN_ID']+'\n\n'+disclaimer+' Установщики не имеют Authenticode-подписи.\n',encoding='utf-8')
+          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f: f.write('TAG='+tag+'\nBASE=F5-DeviceOps-'+version+'-win-x64\nPRERELEASE='+str(prerelease).lower()+'\n')
           PY
           tag=$(cat "$RUNNER_TEMP/release-tag")
           # Read all release pages; a network or permission failure must not look like a missing release.
@@ -130,7 +132,7 @@ jobs:
           assert seen==expected, 'Incomplete checksums'
           print('Verified three EXEs and SHA256SUMS.txt')
           PY
-      - name: Publish new RC from current tested main
+      - name: Publish requested release from current tested main
         if: steps.request.outputs.publish == 'true'
         shell: bash
         run: |
@@ -138,6 +140,13 @@ jobs:
           head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
           [[ "$head" == "$SOURCE_SHA" ]] || { echo 'Main advanced; refusing stale build'; exit 1; }
           cd "$RUNNER_TEMP/package"
+          if [[ "$PRERELEASE" == true ]]; then
+            flags=(--prerelease --latest=false)
+          elif [[ "$PRERELEASE" == false ]]; then
+            flags=(--latest=true)
+          else
+            echo 'Invalid release type'; exit 1
+          fi
           gh release create "$TAG" "$BASE-Setup.exe" "$BASE-Updater.exe" "$BASE-Server.exe" SHA256SUMS.txt \
-            --target "$SOURCE_SHA" --title "F5 DeviceOps $TAG" --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
-          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" '.tagName==$tag and .isDraft==false and .isPrerelease==true and ([.assets[].name]|sort)==([$base+"-Setup.exe",$base+"-Updater.exe",$base+"-Server.exe","SHA256SUMS.txt"]|sort)'
+            --target "$SOURCE_SHA" --title "F5 DeviceOps $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" --argjson pre "$PRERELEASE" '.tagName==$tag and .isDraft==false and .isPrerelease==$pre and ([.assets[].name]|sort)==([$base+"-Setup.exe",$base+"-Updater.exe",$base+"-Server.exe","SHA256SUMS.txt"]|sort)'
