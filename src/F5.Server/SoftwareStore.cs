@@ -12,6 +12,11 @@ sealed class SoftwareStore(Database database){
     static void CheckId(string id){if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException("Invalid ID");}
     static bool Text(string? s)=>s==null||s.Length<=256;
     public bool Write(string id,PcSoftware req){CheckId(id);if(!ValidAntiCheats(req.AntiCheats)||!ValidAdditionalLaunchers(req.AdditionalLaunchers)||(req.Launchers!=null&&(req.Launchers.Length!=5||!req.Launchers.All(ValidLauncher)||req.Launchers.Select(x=>x.Key).Distinct().Count()!=5))||req.Components is not {Length:>=6 and <=10}||req.Components.Any(x=>x==null||!Keys.Contains(x.Key)||x.State is not ("installed" or "not-detected" or "unknown")||!Text(x.Version)||!Text(x.Available)||!Text(x.Activity)||!Text(x.Evidence))||req.Components.Select(x=>x.Key).Distinct().Count()!=req.Components.Length||!Keys.Take(6).All(k=>req.Components.Any(x=>x.Key==k))||req.Games is not {Length:<=1000}||req.Games.Any(x=>x==null||!Text(x.Name)||!Text(x.Launcher)||!Text(x.Drive))||req.Notes is not {Length:<=20}||!req.Notes.All(Text))return false;using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"software",id,Database.Json(req with{At=DateTimeOffset.UtcNow}));t.Commit();return true;}
+    internal PcSoftware? ReadSample(string id){
+        CheckId(id);using var c=database.Open();
+        using var cmd=Database.Command(c,null,"SELECT payload FROM software WHERE id=$id",("$id",id));
+        return cmd.ExecuteScalar() is string json?Database.Decode<PcSoftware>(json):null;
+    }
     private (PcSoftware? Sample,Dictionary<string,string> Baselines,SoftwareAssessment[] Assessments)
         ReadVersionInputs(string id,VendorVersion[] catalog,DateTimeOffset now)
     {
