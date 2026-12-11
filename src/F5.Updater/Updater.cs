@@ -52,9 +52,17 @@ sealed partial class Updater {
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy"));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active"));return;}
             foreach(var p in Parts)Package.RequireComponent(p.Live,p.Name,previous);
             var originals=Parts.Select(p=>Fingerprint(p.Live,p.Name)).ToArray();
+            var replacements=Parts.Select(p=>Fingerprint(Path.Combine(files,p.Name),p.Name)).ToArray();
             DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals));await Send(new(v,"applying","Replacing binaries"));Service(false);
             CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals);
-            foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;Service(true);if(!await Health(v))throw new IOException("New heartbeat not confirmed");Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
+            foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}
+            RequireReplacement(Parts,v,replacements,Package.RequireComponent);
+            AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));
+            var startBoundary=DateTimeOffset.UtcNow;
+            gate.Dispose();gate=null;Service(true);
+            if(!await Health(v,startBoundary))throw new IOException("New heartbeat not confirmed after service start");
+            RequireReplacement(Parts,v,replacements,Package.RequireComponent);
+            Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat confirmed"));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
         }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);await ConfirmRollback(t,"Previous binaries restored: "+e.GetType().Name);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();if(pauseRequested||File.Exists(PausePath))ResumeAgent();}
     }
 }

@@ -41,6 +41,13 @@ sealed partial class Updater {
         var expected=originals.Single(x=>x.Name==name);
         if(Fingerprint(path,name)!=expected)throw new InvalidDataException("Original component integrity mismatch: "+name);
     }
+    // Fingerprints are captured from authenticated staging before swapping directories.
+    // Validate all installed replacements before accepting the new version marker.
+    static void RequireReplacement((string Name,string Live)[] parts,string version,ComponentFingerprint[] expected,Action<string,string,string> verify){
+        foreach(var p in parts){
+            CheckTree(p.Live);verify(p.Live,p.Name,version);RequireFingerprint(p.Live,p.Name,expected);
+        }
+    }
     static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
         // Validate ALL original components before removing any live directory.
         foreach(var p in parts){
@@ -86,8 +93,11 @@ sealed partial class Updater {
         ValidateTransaction(t);
         if(!t.Restored)RestoreLocal(t);
         else VerifyRestored(t);
+        // The restored journal can survive a disconnected server; require a new
+        // heartbeat on this attempt without restarting an already running service.
+        var boundary=DateTimeOffset.UtcNow;
         Service(true);
-        if(!await Health(t.Previous))throw new IOException("Previous binaries restored; waiting for server heartbeat, recovery journal retained");
+        if(!await Health(t.Previous,boundary))throw new IOException("Previous binaries restored; waiting for server heartbeat, recovery journal retained");
         Save(Result,new Report(t.Version,"rolled-back",detail));File.Delete(Tx);
     }
 }

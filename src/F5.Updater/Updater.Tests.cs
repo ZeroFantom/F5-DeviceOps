@@ -49,8 +49,19 @@ sealed partial class Updater {
             var persisted=Package.Read<Transaction>(tx);ValidateTransaction(persisted);
             if(!persisted.Restored||persisted.Originals==null||!persisted.Originals.SequenceEqual(originals))throw new Exception("Recovery phase or integrity metadata lost");
             Atomic(tx,JsonSerializer.Serialize(new{version=target,previous},Package.Json));if(Package.Read<Transaction>(tx).Restored)throw new Exception("Legacy transaction incorrectly restored");
+            // The staged replacement must match its fingerprint before commit.
+            var expected=intactParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            RequireReplacement(intactParts,previous,expected,Verify);
+            File.WriteAllText(Path.Combine(intactParts[0].Item2,"payload.bin"),"changed after swap");
+            rejected=false;try{RequireReplacement(intactParts,previous,expected,Verify);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Changed replacement accepted");
+            File.WriteAllText(Path.Combine(intactParts[0].Item2,"payload.bin"),"original");
             var marker=Path.Combine(root,"health.json");var now=DateTimeOffset.UtcNow;
             Save(marker,new{version=previous,utc=now});if(!HealthMarker(previous,now,marker)||HealthMarker(target,now,marker))throw new Exception("Health marker version");
+            Save(marker,new{version=previous,utc=now.AddSeconds(-1)});
+            if(HealthMarker(previous,now,marker,now))throw new Exception("Pre-start heartbeat accepted");
+            Save(marker,new{version=previous,utc=now});
+            if(!HealthMarker(previous,now,marker,now))throw new Exception("Fresh heartbeat rejected");
             Save(marker,new{version=previous,utc=now.AddMinutes(2)});if(HealthMarker(previous,now,marker))throw new Exception("Future health marker accepted");
             Save(marker,new{version=previous});if(HealthMarker(previous,now,marker))throw new Exception("Incomplete health marker accepted");
             File.WriteAllText(marker,new string('x',8193));if(HealthMarker(previous,now,marker))throw new Exception("Oversized health marker accepted");
