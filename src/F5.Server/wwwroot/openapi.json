@@ -16394,6 +16394,24 @@
                 "type": "null"
               }
             ]
+          },
+          "restartConsent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restartReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "jobResult": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

@@ -19,7 +19,7 @@ internal static class RestartEvidencePolicy {
         // A Windows comment is not cryptographic proof. Only a matching delivered/finished server job is shown.
         var j=evidence.JobId==null?null:jobs.FirstOrDefault(x=>x.Id==evidence.JobId&&MaintenanceJobs.Restart(x.Kind)&&(x.State is "delivered" or "completed" or "failed" or "declined")&&
             evidence.At>=x.Created.AddMinutes(-2)&&evidence.At<=x.Created.AddMinutes(5));
-        return new(evidence,j?.Origin,j?.Actor,j?.State);
+        return new(evidence,j?.Origin,j?.Actor,j?.State,j?.RestartConsent,j?.RestartReason,j?.Result);
     }
     internal static void SelfTest(){
         SmartShellIntegration.SelfTest();

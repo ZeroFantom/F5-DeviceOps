@@ -18,7 +18,7 @@ public record WindowsEventGroup(string Key,int? Count24h,int? Count7d,DateTimeOf
 public record WindowsEventHealth(DateTimeOffset At,DateTimeOffset? Oldest,WindowsEventGroup[] Groups,RestartEvidence[]? RestartEvents=null,bool? RestartEventsCapped=null);
 /// <summary>Структурированное свидетельство Windows, не установленная причина инцидента.</summary>
 public record RestartEvidence(long RecordId,DateTimeOffset At,string Provider,int EventId,string? Process=null,string? JobId=null);
-public record RestartEvidenceView(RestartEvidence Evidence,string? Origin=null,string? Actor=null,string? JobState=null);
+public record RestartEvidenceView(RestartEvidence Evidence,string? Origin=null,string? Actor=null,string? JobState=null,string? RestartConsent=null,string? RestartReason=null,string? JobResult=null);
 
 public record PeripheralModel(string Class,string Name);
 public record PeripheralBaseline(DateTimeOffset CapturedAt,DateTimeOffset InventoryAt,PeripheralModel[] Models);

@@ -4,13 +4,13 @@ using System.Text;
 /// <summary>Диалог в физическом сеансе Windows через WTS. Не считает вход Windows доказательством платной сессии.</summary>
 internal static class RestartGuestConsent {
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
-    [DllImport("wtsapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,EntryPoint="WTSQuerySessionInformationW")]
+    [DllImport("wtsapi32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true,EntryPoint="WTSQuerySessionInformationW")]
     [return:MarshalAs(UnmanagedType.Bool)] static extern bool WTSQuerySessionInformation(IntPtr server,uint session,int info,out IntPtr buffer,out uint bytes);
     [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
-    [DllImport("wtsapi32.dll",CharSet=CharSet.Unicode,SetLastError=true,EntryPoint="WTSSendMessageW")]
+    [DllImport("wtsapi32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true,EntryPoint="WTSSendMessageW")]
     [return:MarshalAs(UnmanagedType.Bool)] static extern bool WTSSendMessage(IntPtr server,uint session,string title,uint titleBytes,string message,uint messageBytes,uint style,uint timeout,out uint response,[MarshalAs(UnmanagedType.Bool)]bool wait);
     static string Response(uint response)=>response switch{6=>"accepted",7=>"refused",32000=>"timeout",_=>"unavailable"};
-    internal static bool Allows(string mode,string decision)=>mode=="ask"?decision is "accepted" or "no-user":mode=="urgent"&&decision is "warned" or "warning-unavailable" or "no-user";
+    internal static bool Allows(string mode,string decision)=>mode=="ask"?decision is "accepted" or "no-user":mode=="urgent"&&(decision is "warned" or "warning-unavailable" or "no-user");
     internal static string Label(string? decision)=>decision switch{
         "accepted"=>"Гость подтвердил перезагрузку","refused"=>"Гость отказался","timeout"=>"Гость не ответил",
         "no-user"=>"Пользователь физической консоли не обнаружен","warned"=>"Срочное предупреждение отправлено",
