@@ -113,6 +113,17 @@ var traffic=new NetworkTrafficStore(analytics);
 var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
 var software = new SoftwareStore(database);
+store.SteamClientPilotReady=id=>{
+    try{
+        if(!string.Equals(Environment.GetEnvironmentVariable("F5_STEAM_CLIENT_PILOT_STATION"),id,StringComparison.Ordinal)||
+           GameWindow(id)==null||store.GameReviewPending(id)||releases.Target(id)?.State=="applying")return false;
+        var sample=software.ReadSample(id);var now=DateTimeOffset.UtcNow;
+        if(sample==null||sample.At>now.AddSeconds(5)||now-sample.At>TimeSpan.FromMinutes(3))return false;
+        var steam=sample.Launchers?.SingleOrDefault(x=>x.Key=="steam");
+        return steam!=null&&LauncherLocation.Candidate(steam)&&steam.Evidence=="Steam client manifest"&&
+            steam.Version is {Length:10}&&steam.Version.All(char.IsAsciiDigit);
+    }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return false;}
+};
 var vendorCatalog = new VendorCatalog(initializationGate);
 builder.Services.AddSingleton(vendorCatalog);
 if (!string.Equals(Environment.GetEnvironmentVariable("F5_VENDOR_CATALOG"),"false",StringComparison.OrdinalIgnoreCase)) builder.Services.AddHostedService<VendorCatalog>(sp=>sp.GetRequiredService<VendorCatalog>());
@@ -580,7 +591,7 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(MaintenanceJobs.NetworkFix(req.Kind)&&!req.ConfirmNetwork)return Results.BadRequest(new {error="Требуется явное подтверждение сетевого фикса."});
     if(MaintenanceJobs.NetworkFix(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(MaintenanceJobs.PackageStage(req.Kind)&&!req.ConfirmInstallation)return Results.BadRequest(new {error="Требуется подтверждение подготовки пакета Zapret."});
-    if(req.Kind=="update-steam"&&!req.ConfirmInstallation)return Results.BadRequest(new {error="Требуется явное подтверждение обновления Steam."});
+    if(req.Kind=="update-steam"&&(!req.ConfirmInstallation||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Пилот обновления клиента Steam: выберите один свободный ПК и явно подтвердите обслуживание."});
     if(req.UrgentRestart&&(!MaintenanceJobs.Restart(req.Kind)||req.AgentIds.Length!=1||string.IsNullOrWhiteSpace(req.RestartReason)||req.RestartReason.Length>200||req.RestartReason.Any(char.IsControl)))return Results.BadRequest(new {error="Срочная перезагрузка: выберите один ПК и укажите причину (1–200 символов)."});
     if(MaintenanceJobs.Restart(req.Kind)&&!req.ConfirmRestart)return Results.BadRequest(new {error="Требуется явное подтверждение перезагрузки."});
     if(MaintenanceJobs.Restart(req.Kind) && req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
