@@ -20769,6 +20769,39 @@
                 "type": "null"
               }
             ]
+          },
+          "additionalLaunchers": {
+            "description": "Необязательный расширенный отчёт EA app, Ubisoft Connect, GOG GALAXY. Старый список из пяти лаунчеров сохраняется. Отсутствие поля означает отсутствие наблюдения.",
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/InstalledComponent"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "enum": [
+                            "ea-app",
+                            "ubisoft",
+                            "gog"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
