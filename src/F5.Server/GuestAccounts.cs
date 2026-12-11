@@ -12,6 +12,7 @@ sealed class GuestAccounts(Database db){
     sealed record AdminSessionView(string Id,string StationId,string Station,DateTimeOffset Started,DateTimeOffset Expires,bool StationOnline);
     sealed record AdminProfileView(string Id,string Nick,DateTimeOffset? Created,DateTimeOffset? LastLogin,AdminSessionView? Session);
     sealed record EndSession(string ProfileId,string SessionId,bool Confirmed);
+    sealed record StationSessionView(string ProfileId,string Nick,string SessionId,DateTimeOffset Started,DateTimeOffset Expires);
     sealed record Session(string Station,GuestAccountView Profile,string Hash,DateTimeOffset Expires,DateTimeOffset Until,string Id,DateTimeOffset Started);
     readonly object gate=new();
     readonly Dictionary<string,Session> active=new(StringComparer.Ordinal);
@@ -137,6 +138,14 @@ sealed class GuestAccounts(Database db){
             return rows.OrderBy(x=>x.Nick,StringComparer.OrdinalIgnoreCase).ToArray();
         }
     }
+    // Only the F5 profile lease is known here. Never infer a paid club session.
+    StationSessionView? StationSession(string station){
+        lock(gate){
+            Prune(DateTimeOffset.UtcNow);
+            if(!active.TryGetValue(station,out var session))return null;
+            return new(session.Profile.Id,session.Profile.Nick,session.Id,session.Started,session.Expires);
+        }
+    }
     IResult End(EndSession req){
         if(!req.Confirmed||!Guid.TryParseExact(req.ProfileId,"N",out _)||!Guid.TryParseExact(req.SessionId,"N",out _))return Results.BadRequest();
         lock(gate){
@@ -150,6 +159,10 @@ sealed class GuestAccounts(Database db){
         admin.MapGet("/guest-accounts",()=>{
             var stations=store.Views().ToDictionary(x=>x.Id,x=>(x.Name,x.Online),StringComparer.Ordinal);
             return Results.Ok(List(id=>stations.GetValueOrDefault(id,("ПК недоступен",false))));
+        });
+        admin.MapGet("/guest-accounts/stations/{id}/session",(string id)=>{
+            if(!store.Exists(id))return Results.NotFound();
+            return Results.Ok(new{profile=StationSession(id),clubSession="unknown"});
         });
         admin.MapPost("/guest-accounts/end-session",(HttpContext c,EndSession req)=>AdminSessions.SameOrigin(c)?End(req):Results.Unauthorized());
         bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled;
@@ -177,6 +190,14 @@ sealed class GuestAccounts(Database db){
                 a.End(new(listed.Id,listed.Session.Id,true)) is not IStatusCodeHttpResult{StatusCode:204}||
                 a.Renew("station-b",new(second.Token)) is not IStatusCodeHttpResult{StatusCode:401}||a.Current("station-b")!=null)
                 throw new InvalidOperationException("Guest admin session revoke");
+            if(a.StationSession("station-b")!=null)throw new InvalidOperationException("Ended station profile retained");
+            var replacement=Grant(a.SignIn("station-b",req,false));
+            var current=a.StationSession("station-b")??throw new InvalidOperationException("Missing replacement");
+            if(current.ProfileId!=listed.Id||current.SessionId==listed.Session!.Id||
+                a.End(new(listed.Id,listed.Session.Id,true)) is not IStatusCodeHttpResult{StatusCode:409}||
+                a.Renew("station-b",new(replacement.Token)) is not IValueHttpResult)
+                throw new InvalidOperationException("Stale station turnover revoked new guest");
+            a.Logout("station-b",new(replacement.Token));
             a.Logout("station-b",new(second.Token));
             var restarted=new GuestAccounts(new Database(dir));var third=Grant(restarted.SignIn("station-c",req,false));
             if(third.Profile.Id!=first.Profile.Id||restarted.Current("station-b")!=null)throw new InvalidOperationException("Guest account persistence");
