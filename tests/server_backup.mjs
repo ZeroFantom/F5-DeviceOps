@@ -24,7 +24,7 @@ async function offline(data,...args){const p=spawn(exe,args,{cwd:dirname(exe),en
 const backup=(data=root)=>offline(data,'--backup-data');
 const verify=data=>offline(data,'--verify-backup');
 const due=(data=root,hours='24')=>offline(data,'--backup-if-due',hours);
-async function request(path,method='GET',body,token=key,status=200){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
+async function request(path,method='GET',body,token=key,status=200,guestToken=null){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,...(guestToken?{'X-F5-Guest-Session':guestToken}:{}),'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
 const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
 const uuid=()=>randomUUID().replaceAll('-','');
 try{
@@ -38,7 +38,7 @@ try{
  await call('guest-support/config','POST',{agentIds:[pc.id],enabled:true,confirmed:true},204);
  const guestCredentials={nick:'BackupGuest',password:'Fixture-'+uuid()};
  const guest=await request('agent/'+pc.id+'/guest-account/register','POST',guestCredentials,pc.token);
- const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token);
+ const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token,200,guest.token);
  await call('guest-ideas/'+idea.id,'POST',{state:'planned',confirmed:true},204);
  const draft=await call('guest-scenario-drafts','POST',{key:uuid(),revision:0,dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'}]});
  const graph=await call('guest-scenario-graph-drafts','POST',{key:uuid(),revision:0,dialog:'sound',entry:'check',nodes:[{id:'check',kind:'condition',element:{kind:'tab',name:'Запись'}}],positions:[{nodeId:'check',x:200,y:300}]});
@@ -54,6 +54,23 @@ try{
    assert.deepEqual(await readFile(join(snapshot,name)),await readFile(join(root,name)),name+' copied');
  }
  assert.equal(await verify(snapshot),0,'fresh snapshot failed verification');
+ // Stage a verified backup into a new sibling of the live data directory.
+ const stagingParent=await mkdtemp(join(tmpdir(),'f5-restore-staging-'));
+ try{
+   const staged=join(stagingParent,'staged');
+   assert.equal(await offline(root,'--stage-backup',snapshot,staged),0,'verified snapshot staging failed');
+   assert.equal(await verify(staged),0,'staged snapshot failed verification');
+   assert.deepEqual(await readFile(join(staged,'deviceops.sqlite3')),await readFile(join(snapshot,'deviceops.sqlite3')));
+   assert.notEqual(await offline(root,'--stage-backup',snapshot,staged),0,'existing destination overwritten');
+   assert.notEqual(await offline(root,'--stage-backup',snapshot,join(root,'restore')),0,'live data subtree accepted');
+   const damagedFile=join(snapshot,'admin-accounts.json'),originalBytes=await readFile(damagedFile);
+   await writeFile(damagedFile,Buffer.concat([originalBytes,Buffer.from(' ')]));
+   try{
+     const rejected=join(stagingParent,'rejected');
+     assert.notEqual(await offline(root,'--stage-backup',snapshot,rejected),0,'corrupt snapshot staged');
+     assert(!(await readdir(stagingParent)).includes('rejected'),'invalid staging published');
+   }finally{await writeFile(damagedFile,originalBytes);}
+ }finally{await rm(stagingParent,{recursive:true,force:true});}
  const manifest=JSON.parse(await readFile(join(snapshot,'.backup-complete.json'),'utf8'));
  assert(manifest.files.some(x=>x.Path==='deviceops.sqlite3'&&x.Sha256.length===64));
  const checkedFile=join(snapshot,'admin-accounts.json'),original=await readFile(checkedFile);

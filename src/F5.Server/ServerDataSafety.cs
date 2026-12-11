@@ -32,7 +32,11 @@ internal static class ServerDataSafety {
     internal static DateTimeOffset VerifyBackup(string root){
         var marker=Path.Combine(root,Marker);
         if(!Directory.Exists(root)||!File.Exists(marker))throw new IOException("Нет подтверждённого снимка F5.");
-        using var locked=Lock(root);CheckLink(marker);
+        using var locked=Lock(root);
+        return VerifyLocked(root).utc;
+    }
+    static SnapshotManifest VerifyLocked(string root){
+        var marker=Path.Combine(root,Marker);CheckLink(marker);
         SnapshotManifest manifest;
         using(var input=new FileStream(marker,FileMode.Open,FileAccess.Read,FileShare.Read)){
             if(input.Length<1||input.Length>MaxMarkerBytes)throw new InvalidDataException("Недопустимый размер описи снимка.");
@@ -42,7 +46,73 @@ internal static class ServerDataSafety {
             !manifest.files.Any(x=>x!=null&&x.Path=="deviceops.sqlite3")||
             !manifest.files.SequenceEqual(Inventory(root)))
             throw new InvalidDataException("Целостность снимка не подтверждена: отсутствуют файлы или изменилось содержимое.");
-        return manifest.utc;
+        return manifest;
+    }
+    static void CheckAncestors(string path){
+        for(string? current=Path.GetFullPath(path);current!=null;current=Path.GetDirectoryName(current))
+            CheckLink(current);
+    }
+    static bool Within(string path,string parent){
+        var relative=Path.GetRelativePath(parent,path);
+        return relative=="."||(!Path.IsPathRooted(relative)&&relative!=".."&&!relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal));
+    }
+    // Stage only a pre-existing, verified snapshot. Never replace a live data directory.
+    // SHA-256 inventory is corruption detection, not a signature or authorization to trust a NAS.
+    internal static void StageBackup(string source,string destination){
+        source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+        destination=Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        var active=Path.TrimEndingDirectorySeparator(DataDirectory());
+        if(Within(destination,source)||Within(source,destination)||Within(destination,active)||Within(active,destination))
+            throw new InvalidDataException("Каталог восстановления должен быть отдельным от снимка и действующего каталога данных.");
+        var parent=Path.GetDirectoryName(destination)??throw new InvalidDataException("Укажите отдельный локальный каталог восстановления.");
+        if(!Directory.Exists(parent)||Directory.Exists(destination)||File.Exists(destination))
+            throw new IOException("Родительский каталог должен существовать, а каталог восстановления — отсутствовать.");
+        if(OperatingSystem.IsWindows()&&new DriveInfo(Path.GetPathRoot(destination)!).DriveType!=DriveType.Fixed)
+            throw new InvalidDataException("Восстановление допускается только в локальный фиксированный диск.");
+        CheckAncestors(source);CheckAncestors(parent);
+        using var locked=Lock(source);
+        var manifest=VerifyLocked(source);
+        var stage=Path.Combine(parent,".f5-restore-"+Guid.NewGuid().ToString("N"));
+        if(OperatingSystem.IsWindows()){
+            var user=System.Security.Principal.WindowsIdentity.GetCurrent().User??throw new IOException("Не определена локальная учётная запись.");
+            var acl=new System.Security.AccessControl.DirectorySecurity();
+            acl.SetAccessRuleProtection(true,false);acl.SetOwner(user);
+            foreach(var sid in new[]{user,new System.Security.Principal.SecurityIdentifier("S-1-5-18"),new System.Security.Principal.SecurityIdentifier("S-1-5-32-544")}.Distinct())
+                acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(sid,System.Security.AccessControl.FileSystemRights.FullControl,
+                    System.Security.AccessControl.InheritanceFlags.ContainerInherit|System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                    System.Security.AccessControl.PropagationFlags.None,System.Security.AccessControl.AccessControlType.Allow));
+            new DirectoryInfo(stage).Create(acl);
+        }else Directory.CreateDirectory(stage,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        try{
+            foreach(var entry in manifest.files){
+                // Entries have already matched the independently enumerated inventory.
+                var from=Path.Combine(source,entry.Path.Replace('/',Path.DirectorySeparatorChar));
+                var to=Path.Combine(stage,entry.Path.Replace('/',Path.DirectorySeparatorChar));
+                if(!Within(from,source)||!Within(to,stage))throw new InvalidDataException("Недопустимый путь снимка.");
+                CheckAncestors(from);
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                using var input=new FileStream(from,FileMode.Open,FileAccess.Read,FileShare.Read);
+                using var output=new FileStream(to,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                input.CopyTo(output);output.Flush(true);
+            }
+            File.Copy(Path.Combine(source,Marker),Path.Combine(stage,Marker),false);
+            using(var stageLock=Lock(stage)){
+                var copied=VerifyLocked(stage);
+                if(copied.utc!=manifest.utc||copied.version!=manifest.version||!copied.files.SequenceEqual(manifest.files))
+                    throw new InvalidDataException("Снимок изменился во время переноса.");
+                using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(stage,"deviceops.sqlite3"),Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+                db.Open();using var check=db.CreateCommand();check.CommandText="PRAGMA quick_check";
+                using var rows=check.ExecuteReader();
+                if(!rows.Read()||rows.GetString(0)!="ok"||rows.Read())throw new InvalidDataException("SQLite снимка повреждена.");
+                // Read-only SQLite may create sidecars; require the staged inventory to remain exact.
+                rows.Close();db.Close();VerifyLocked(stage);
+            }
+            File.Delete(Path.Combine(stage,LockName));
+            Directory.Move(stage,destination); // no overwrite; only publish fully verified local directory
+        }finally{
+            // Never delete source or destination. Incomplete staging is private and not published.
+            if(Directory.Exists(stage))try{Directory.Delete(stage,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
     }
     static void CheckLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылки в каталоге данных не поддерживаются для резервной копии.");}
     internal static FileStream Lock(string root){
