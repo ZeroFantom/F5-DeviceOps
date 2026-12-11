@@ -36,19 +36,24 @@ sealed class LauncherMaintenance(Database database,SoftwareStore software){
                     var sample=software.ReadSample(id);var client=Client(sample,launcher);
                     if(!Fresh(sample,now)||sample!.At<=previous.Started||string.IsNullOrEmpty(sample.ScanJobId)||sample.ScanJobId==previous.BeforeScanJobId||!Eligible(client))
                         throw new InvalidDataException("Запросите новую проверку ПО после обслуживания. Нужен свежий отчёт с ID задания и клиентом на C:.");
-                    next=previous with{State=Outcome(previous.BeforeVersion,client!.Version!),AfterVersion=client.Version,Finished=now,FinishedBy=actor,Note=request.Note?.Trim(),AfterScanJobId=sample.ScanJobId};
+                    next=previous with{State=Outcome(launcher,previous.BeforeVersion,client!.Version!),AfterVersion=client.Version,Finished=now,FinishedBy=actor,Note=request.Note?.Trim(),AfterScanJobId=sample.ScanJobId};
                 }else throw new InvalidDataException("Неизвестная операция.");
             }
             using var t=c.BeginTransaction();Database.Put(c,t,"settings",key,Database.Json(next));t.Commit();return next;
         }
     }
-    internal static string Outcome(string before,string after){
+    internal static string Outcome(string launcher,string before,string after){
         if(string.Equals(before,after,StringComparison.Ordinal))return "unchanged";
-        if(!Version.TryParse(before,out var a)||!Version.TryParse(after,out var b))return "changed-unclassified";
-        return b>a?"version-increased":b<a?"version-decreased":"changed-unclassified";
+        return LauncherWorkflow.CompareVersions(launcher,before,after) switch{
+            >0=>"version-increased",
+            <0=>"version-decreased",
+            _=>"changed-unclassified"
+        };
     }
     internal static void SelfTest(){
-        if(Outcome("1.2.3","1.2.4")!="version-increased"||Outcome("1.2.4","1.2.3")!="version-decreased"||
-           Outcome("1.2","1.2")!="unchanged"||Outcome("build-a","build-b")!="changed-unclassified")throw new Exception("Launcher maintenance version comparison");
+        if(Outcome("epic","1.2.3","1.2.4")!="version-increased"||Outcome("epic","1.2.4","1.2.3")!="version-decreased"||
+           Outcome("epic","1.2","1.2")!="unchanged"||Outcome("epic","build-a","build-b")!="changed-unclassified"||
+           Outcome("steam","1760000000","1760000001")!="version-increased"||Outcome("steam","1760000001","1760000000")!="version-decreased"||
+           Outcome("steam","unknown","1760000001")!="changed-unclassified")throw new Exception("Launcher maintenance version comparison");
     }
 }
