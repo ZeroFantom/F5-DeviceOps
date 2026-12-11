@@ -571,9 +571,11 @@ var agent = app.MapGroup("/api/v1/agent/{id}");
 // managed jobs, update traffic and administrative notices are intentionally independent.
 agent.AddEndpointFilter(async (context,next)=>{
     var http=context.HttpContext;
-    if(GuestAccounts.RequiresProfile(http.Request.Path.Value)&&http.Request.RouteValues["id"] is string id&&
-        store.Auth(id,Bearer(http))&&guestSupport.State(id).Enabled&&guestAccounts.Current(id)==null)
-        return Results.Json(new{error="Войдите в профиль гостя."},statusCode:403);
+    if(GuestAccounts.RequiresProfile(http.Request.Path.Value)&&http.Request.RouteValues["id"] is string id&&store.Auth(id,Bearer(http))){
+        if(!guestSupport.State(id).Enabled)return Results.StatusCode(403);
+        var header=http.Request.Headers[LocalTransport.GuestSessionHeader];
+        return await guestAccounts.WithGuestSession(id,header.Count==1?header[0]:null,()=>next(context));
+    }
     return await next(context);
 });
 var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);

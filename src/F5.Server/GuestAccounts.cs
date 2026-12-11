@@ -14,6 +14,8 @@ sealed class GuestAccounts(Database db){
     sealed record EndSession(string ProfileId,string SessionId,bool Confirmed);
     sealed record StationSessionView(string ProfileId,string Nick,string SessionId,DateTimeOffset Started,DateTimeOffset Expires);
     sealed record Session(string Station,GuestAccountView Profile,string Hash,DateTimeOffset Expires,DateTimeOffset Until,string Id,DateTimeOffset Started);
+    sealed record RequestScope(string Station,string Token);
+    readonly AsyncLocal<RequestScope?> requestScope=new();
     readonly object gate=new();
     readonly Dictionary<string,Session> active=new(StringComparer.Ordinal);
     readonly Dictionary<string,(DateTimeOffset At,int Count)> attempts=new(StringComparer.Ordinal);
@@ -116,25 +118,32 @@ sealed class GuestAccounts(Database db){
     IResult Logout(string station,GuestAccountSession req){
         lock(gate){if(ValidSession(station,req.Token,DateTimeOffset.UtcNow,out _))active.Remove(station);return Results.NoContent();}
     }
+    internal async ValueTask<object?> WithGuestSession(string station,string? token,Func<ValueTask<object?>> next){
+        lock(gate)if(!ValidSession(station,token,DateTimeOffset.UtcNow,out _))
+            return Results.Json(new{error="Войдите в профиль гостя заново."},statusCode:403);
+        var previous=requestScope.Value;requestScope.Value=new(station,token!);
+        try{return await next();}finally{requestScope.Value=previous;}
+    }
+    bool ScopeAllows(string station,DateTimeOffset now)=>requestScope.Value is not {} scope||scope.Station!=station||ValidSession(station,scope.Token,now,out _);
     internal GuestAccountView? Current(string station){
-        lock(gate){Prune(DateTimeOffset.UtcNow);return active.GetValueOrDefault(station)?.Profile;}
+        lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return ScopeAllows(station,now)?active.GetValueOrDefault(station)?.Profile:null;}
     }
     // A login has its own generation, even when the same person logs in again.
     internal Dictionary<string,string> Presence(){
-        lock(gate){Prune(DateTimeOffset.UtcNow);return active.ToDictionary(x=>x.Key,x=>x.Value.Hash,StringComparer.Ordinal);}
+        lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return active.Where(x=>ScopeAllows(x.Key,now)).ToDictionary(x=>x.Key,x=>x.Value.Hash,StringComparer.Ordinal);}
     }
     internal static bool RequiresProfile(string? path){
         if(path==null)return false;
         var parts=path.Split('/',StringSplitOptions.RemoveEmptyEntries);
         if(parts.Length<5||!parts[0].Equals("api",StringComparison.OrdinalIgnoreCase)||!parts[1].Equals("v1",StringComparison.OrdinalIgnoreCase)||!parts[2].Equals("agent",StringComparison.OrdinalIgnoreCase))return false;
-        return parts[4].ToLowerInvariant() is "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library" or "guest-friends" or "gaming-profile";
+        return LocalTransport.RequiresGuestSession(parts[4]);
     }
     internal GuestAccountView? FindNick(string? nick){
         var normalized=NickKey(nick);if(normalized==null)return null;
         lock(gate){using var c=db.Open();var account=Find(c,null,Key(normalized));return account==null?null:new(account.Id,account.Nick);}
     }
     internal Dictionary<string,GuestAccountView> ActiveProfiles(){
-        lock(gate){Prune(DateTimeOffset.UtcNow);return active.ToDictionary(x=>x.Key,x=>x.Value.Profile,StringComparer.Ordinal);}
+        lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return active.Where(x=>ScopeAllows(x.Key,now)).ToDictionary(x=>x.Key,x=>x.Value.Profile,StringComparer.Ordinal);}
     }
     internal string Display(string station,string name){var p=Current(station);return p==null?name:p.Nick+" · "+name;}
     AdminProfileView[] List(Func<string,(string Name,bool Online)> station){
@@ -214,6 +223,15 @@ sealed class GuestAccounts(Database db){
                 a.End(new(listed.Id,listed.Session.Id,true)) is not IStatusCodeHttpResult{StatusCode:409}||
                 a.Renew("station-b",new(replacement.Token)) is not IValueHttpResult)
                 throw new InvalidOperationException("Stale station turnover revoked new guest");
+            var accepted=a.WithGuestSession("station-b",replacement.Token,()=>ValueTask.FromResult<object?>(a.Current("station-b"))).AsTask().GetAwaiter().GetResult();
+            var rejected=a.WithGuestSession("station-b",second.Token,()=>throw new Exception("Stale guest scope executed")).AsTask().GetAwaiter().GetResult();
+            if(accepted is not GuestAccountView profile||profile.Id!=listed.Id||rejected is not IStatusCodeHttpResult{StatusCode:403})
+                throw new InvalidOperationException("Guest request token scope");
+            var during=a.WithGuestSession("station-b",replacement.Token,()=>{
+                a.Logout("station-b",new(replacement.Token));
+                return ValueTask.FromResult<object?>(a.Current("station-b"));
+            }).AsTask().GetAwaiter().GetResult();
+            if(during!=null)throw new InvalidOperationException("Revoked request scope retained profile");
             bool supportEnabled=true;
             a.ApplySupportPolicy(["station-b"],false,()=>supportEnabled=false);
             a.ApplySupportPolicy(["station-b"],true,()=>supportEnabled=true);

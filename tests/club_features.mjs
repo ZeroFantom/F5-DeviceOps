@@ -22,10 +22,15 @@ async function start(){
     throw Error('server start timeout');
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null||!p.pid)return;const ended=once(p,'exit');p.kill();await ended;}
-async function call(path,method='GET',auth=key,body,expected=200){
-    const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+const guestSessions=new Map();
+async function call(path,method='GET',auth=key,body,expected=200,guestToken=undefined){
+    const [,station,route]=path.split('/');
+    const scoped=path.startsWith('agent/')&&['game-rooms','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
+    const token=guestToken===undefined?(scoped?guestSessions.get(station):undefined):guestToken;
+    const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(token?{'X-F5-Guest-Session':token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
     const raw=await res.text();assert.equal(res.status,expected,method+' '+path+' '+raw.slice(0,500));
     const value=raw&&res.headers.get('content-type')?.includes('json')?JSON.parse(raw):null;
+    if(expected===200&&path.startsWith('agent/')&&/\/guest-account\/(register|login)$/.test(path)&&value?.token)guestSessions.set(station,value.token);
     if(expected===200&&['admin/server-club','admin/station-groups','admin/website-rules','admin/website-rules/status'].includes(path))checkResponse(method.toLowerCase(),'/api/v1/'+path,value);
     return value;
 }
@@ -623,6 +628,10 @@ try{
     const nextGuest=await call('agent/'+newPc.id+'/guest-account/login','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
     const replacement=await call(stationGuestPath);
     assert.notEqual(replacement.profile.sessionId,original.profile.sessionId);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403,null);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403,overlayGuest.token);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403,signedIn.token);
+    await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,200,nextGuest.token);
     await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},409);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token});
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);

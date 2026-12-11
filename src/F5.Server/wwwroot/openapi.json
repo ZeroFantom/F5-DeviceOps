@@ -5520,6 +5520,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -5937,6 +5943,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -6290,6 +6302,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -9083,6 +9101,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9173,6 +9197,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -9275,6 +9305,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -9440,6 +9476,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9475,6 +9517,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -9545,6 +9593,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -9646,6 +9700,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -9757,6 +9817,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9822,6 +9888,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9882,6 +9954,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -9955,6 +10033,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9990,6 +10074,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -10487,6 +10577,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -13836,6 +13932,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13872,6 +13974,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13907,6 +14015,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -13974,6 +14088,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -14050,6 +14170,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -14119,6 +14245,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -14195,6 +14327,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -14243,6 +14381,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -14579,6 +14723,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",
@@ -15679,6 +15829,12 @@
         ],
         "parameters": [
           {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -15753,6 +15909,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {"type":"string","pattern":"^[a-fA-F0-9]{64}$"}
+          },
           {
             "name": "id",
             "in": "path",

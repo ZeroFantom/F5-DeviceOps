@@ -55,10 +55,10 @@ internal sealed partial class GuestExperience {
     DateTimeOffset lastGameSeen=DateTimeOffset.UtcNow;
     bool enabled,expanded,manualPaused,working,preparing,attempted,unloading,stopping,adminMode;
     DateTimeOffset checkedKnowledge;
-    public GuestExperience(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,string folder,Func<bool> canAct,Func<string,int,string,CancellationToken,Task> receiveModelPart){
+    public GuestExperience(Func<HttpMethod,string,object?,string?,Task<HttpResponseMessage>> send,string folder,Func<bool> canAct,Func<string,int,string,CancellationToken,Task> receiveModelPart){
         this.receiveModelPart=receiveModelPart;
         this.canAct=canAct;
-        this.send=send;cache=Path.Combine(folder,"guest-knowledge.json");desktopTimer.Tick+=(_,_)=>DesktopTick();
+        this.send=(method,path,body)=>send(method,path,body,LocalTransport.RequiresGuestSession(path)?guestAccount?.Token:null);cache=Path.Combine(folder,"guest-knowledge.json");desktopTimer.Tick+=(_,_)=>DesktopTick();
         toastWatcher.Tick+=(_,_)=>{if(notice==null||noticeCentral){toastWatcher.Stop();return;}if(!DesktopForeground())notice.Close();};
         try{if(File.Exists(cache))knowledge=JsonSerializer.Deserialize<GuestKnowledge>(File.ReadAllText(cache),new JsonSerializerOptions(JsonSerializerDefaults.Web))??new([]);}catch{}
     }
