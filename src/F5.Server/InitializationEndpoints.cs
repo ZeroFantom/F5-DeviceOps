@@ -17,7 +17,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
     internal sealed record OwnerRequest(string Login,string Password,string? Name,string? RepeatPassword,bool Existing,bool Confirm);
     internal sealed record PinRequest(string Pin,string RepeatPin,bool Confirm);
     internal sealed record ConfirmRequest(bool Confirm);
-    internal sealed record BotRequest(string? Token,bool RemoveWebhook,bool Confirm);
+    internal sealed record BotRequest(string? Token,bool RemoveWebhook,bool Confirm,TelegramClub.ProxySettings? Proxy=null);
     internal sealed record LinkRequest(string? Target);
     internal sealed record LinkConfirm(string ChallengeId,long UserId,bool Confirm);
     internal sealed record NasRequest(string Root,string User,string Password,bool Confirm);
@@ -80,6 +80,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
         setup.MapPost("/owner",(HttpContext ctx,OwnerRequest req)=>Run(ctx,true,_=>{
             if(!req.Confirm||string.IsNullOrEmpty(req.Password)||(!req.Existing&&req.Password!=req.RepeatPassword))
                 return Task.FromResult(Error("Подтвердите выбор аккаунта и повтор пароля."));
+            if(req.Password.Length is <12 or >128)return Task.FromResult(Error("Пароль должен содержать от 12 до 128 символов."));
             if(!accounts.AllowAttempt(ctx))return Task.FromResult<IResult>(Results.StatusCode(429));
             var selected=owner.Select(new(req.Login,req.Password,req.Name),req.Existing);
             return Task.FromResult<IResult>(selected==null?Error("Аккаунт не создан или реквизиты существующего владельца не подтверждены.",409):Results.Ok(selected));
@@ -103,7 +104,8 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
         setup.MapPost("/telegram",(HttpContext ctx,BotRequest req)=>Run(ctx,true,async ct=>{
             if(!req.Confirm)return Error("Подтвердите подключение бота.");
             binding.Revoke();
-            return Results.Ok(await telegram.Configure(new(store.RequireClub(),req.Token??"",null,[],req.RemoveWebhook),ct));
+            try{return Results.Ok(await telegram.Configure(new(store.RequireClub(),req.Token??"",null,[],req.RemoveWebhook,req.Proxy),ct));}
+            catch(InvalidDataException e){return Error(e.Message,409);}
         }));
         setup.MapPost("/telegram/link",(HttpContext ctx,LinkRequest req)=>Run(ctx,true,async ct=>{
             var challenge=await telegram.BeginOwnerLink(binding,req.Target,ct);
@@ -208,6 +210,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                 if(init.Read()!=null)throw new Exception("Incomplete setup published a receipt");
                 await Call("club",HttpMethod.Post,200,new{name="CI",confirm=true});
                 await Call("owner",HttpMethod.Post,400,new{login="owner",password="Fixture-password-123",name="Owner",repeatPassword="wrong",existing=false,confirm=true});
+                await Call("owner",HttpMethod.Post,400,new{login="owner",password="short",name="Owner",repeatPassword="short",existing=false,confirm=true});
                 var selected=await Call("owner",HttpMethod.Post,200,new{login="owner",password="Fixture-password-123",name="Owner",repeatPassword="Fixture-password-123",existing=false,confirm=true});
                 await Call("pin",HttpMethod.Post,400,new{pin="123456",repeatPin="654321",confirm=true});
                 await Call("pin",HttpMethod.Post,204,new{pin="123456",repeatPin="123456",confirm=true});
