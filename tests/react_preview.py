@@ -73,6 +73,8 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/releases':{'versions':[],'targets':[]},
                 'admin/operations':[{'id':'op','kind':'fixture','status':'completed','stage':'Готово','updated':now,'percent':100}],
                 'admin/guest-tickets':[],
+                'admin/incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':1,'at':now,'provider':'User32','eventId':1074,'process':'shutdown.exe','jobId':'b'*32},'origin':'telegram','actor':'fixture','jobState':'completed'}}],'total':1,'limit':50,'offset':0,'from':now},
+                'admin/integrations/smartshell':{'state':'read-ok','at':now,'stations':[{'externalId':'42','displayName':'VIP-01'}]},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
                 'admin/telegram':[],
                 'admin/accounts':[],
@@ -140,7 +142,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
-            assert page.locator('nav a').count() == 17
+            assert page.locator('nav a').count() == 19
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             page.get_by_role('textbox',name='Поиск ПК',exact=True).first.fill('missing')
@@ -169,6 +171,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='Файлы NAS').wait_for()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
+            page.get_by_role('link',name='Инциденты',exact=True).click()
+            page.get_by_text('shutdown.exe',exact=False).wait_for()
+            page.get_by_text('fixture',exact=True).wait_for()
+            page.get_by_role('link',name='Интеграции',exact=True).click()
+            page.get_by_role('button',name='Проверить подключение').click()
+            page.get_by_text('VIP-01',exact=True).wait_for()
             # Visit all authenticated routes without requiring real hardware.
             for link in ['Мониторинг','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
@@ -223,4 +231,4 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         server.shutdown()
         server.server_close()
-print('PASS: React RC5 hashed assets, CSP, session, SignalR, 17 routes, batch request, NAS discovery, mobile and logout')
+print('PASS: React RC5 hashed assets, CSP, session, SignalR, 19 routes, incident and SmartShell fixtures, batch request, NAS discovery, mobile and logout')
