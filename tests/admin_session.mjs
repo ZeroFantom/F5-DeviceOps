@@ -20,6 +20,18 @@ assert.match(aiResponse.headers.get('cache-control'),/no-store/);
 const aiContext=await aiResponse.json();
 checkResponse('get','/api/v1/admin/diagnostics/ai-context',aiContext);
 const aiHeaders={Cookie:jar,Authorization:'Bearer '+s.token};
+async function aiAsk(body,headers,status){
+ const r=await fetch(base+'/diagnostics/ai-ask',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ assert.equal(r.status,status,'Admin AI request boundary');return r;
+}
+await aiAsk({question:'Проверить парк',confirmLocal:true},{},401);
+await aiAsk({question:'Проверить парк',confirmLocal:true},{...aiHeaders,Origin:'https://invalid.example'},401);
+await aiAsk({question:'Проверить парк'},aiHeaders,400);
+await aiAsk({question:'x'.repeat(601),confirmLocal:true},aiHeaders,400);
+await aiAsk({question:'Проверить парк',gameKey:'cs2',confirmLocal:true},aiHeaders,400);
+await aiAsk({question:'Проверить ПК',stationId:'invalid',confirmLocal:true},aiHeaders,400);
+await aiAsk({question:'Проверить ПК',stationId:'0'.repeat(32),confirmLocal:true},aiHeaders,404);
+
 await req('/diagnostics/ai-station/'+'0'.repeat(32),'GET',{},401);
 await req('/diagnostics/ai-station/invalid','GET',aiHeaders,400);
 await req('/diagnostics/ai-station/'+'A'.repeat(32),'GET',aiHeaders,400);
