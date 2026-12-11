@@ -441,7 +441,7 @@ admin.MapPost("/releases/repair/{id}",async Task<IResult>(string id,ReleaseRepai
     if(policy==null)return Results.Conflict(new{error="Требуется зарегистрированная станция без активных заданий, известная версия Service, согласованная версия Agent и явное подтверждение офлайн-режима при недоступности компонентов."});
     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(30));
     try{
-        if(await Task.Run(()=>releases.ReadExecutableReference(req.Version,policy.ReleasePublicKey,timeout.Token),timeout.Token)==null||
+        if(await Task.Run(()=>releases.ReadExecutableReference(req.Version,policy.ReleasePublicKey!,timeout.Token),timeout.Token)==null||
            Eligible()!=policy)return Results.Conflict(new{error="Подписанный выпуск или состояние станции не подтверждены."});
         ctx.RequestAborted.ThrowIfCancellationRequested();
         return Results.Ok(releases.AssignRepair(id,req.Version));
@@ -531,7 +531,7 @@ admin.MapPost("/agents/{id}/ssh-candidate/diagnose",async Task<IResult>(string i
     StationSshTrust.ReleaseContext? ReferenceContext(){
         var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
         if(station==null||!station.ServiceOnline||policy==null||!station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))return null;
-        return new(station.Online?station.Snapshot?.AgentVersion:null,station.ServiceVersion,policy.ReleasePublicKey);
+        return policy.ReleasePublicKey is {} key?new(station.Online?station.Snapshot?.AgentVersion:null,station.ServiceVersion,key):null;
     }
     return await StationSshTrust.Diagnose(database,dataDir,id,req,CurrentPolicy,releases,ReferenceContext,ctx.RequestAborted);
 });

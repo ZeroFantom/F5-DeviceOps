@@ -17,16 +17,16 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     static bool User(string? s)=>s!=null&&Regex.IsMatch(s,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z");
     static BootstrapDefaults Validate(BootstrapDefaults d){
         if(string.IsNullOrWhiteSpace(d.Club)||d.Club.Length>80||!User(d.AgentUser)||d.Ssh==null||d.AgentUser.Equals(d.Ssh.AdminUser,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Укажите клуб и разные существующие учётные записи гостя и администратора.");
-        return d with{Club=d.Club.Trim(),ReleasePublicKey=ReleaseTrust.PublicKey(d.ReleasePublicKey),Ssh=SshManagement.Validate(d.Ssh)};
+        return d with{Club=d.Club.Trim(),ReleasePublicKey=d.ReleasePublicKey==null?null:ReleaseTrust.PublicKey(d.ReleasePublicKey),Ssh=SshManagement.Validate(d.Ssh)};
     }
     static BootstrapDefaults? Load(Database db){using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",Settings));return cmd.ExecuteScalar() is string json?Validate(Database.Decode<BootstrapDefaults>(json)):null;}
-    IResult Configure(BootstrapDefaults d){try{d=Validate(d with{Club=store.RequireClub(d.Club)});lock(gate){using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, RSA ключ выпуска и публичный Ed25519 SSH."});}}
+    IResult Configure(BootstrapDefaults d){try{lock(gate){d=Validate(d with{Club=store.RequireClub(d.Club),ReleasePublicKey=d.ReleasePublicKey??defaults?.ReleasePublicKey});using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, публичный Ed25519 SSH и RSA ключ выпуска, если он указан."});}}
     internal string? NetworkOrigin=>origin?.GetLeftPart(UriPartial.Authority);
     internal string? TlsPin=>tlsPin;
-    bool Ready=>origin!=null&&defaults!=null;
+    bool Ready=>origin!=null&&defaults?.ReleasePublicKey!=null;
     // Release trust is independent of SSH client provisioning: updater authenticates with its existing registration.
-    internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults;}
-    internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(!Ready||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults! with{Ssh=defaults!.Ssh with{PublicKey=key}};}}
+    internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults?.ReleasePublicKey!=null?defaults:null;}
+    internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(origin==null||defaults==null||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults with{Ssh=defaults.Ssh with{PublicKey=key}};}}
     string? Remote(HttpContext c){
         if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;
         var ip=a.MapToIPv4().ToString();return SshManagement.OnLink(ip)?ip:null;
@@ -42,7 +42,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     IResult Approve(BootstrapApproval req){
         if(!BootstrapPairing.CodeValid(req.Code)||!BootstrapPairing.IdValid(req.Id)||!string.Equals(BootstrapPairing.Id(req.Code),req.Id,StringComparison.OrdinalIgnoreCase))return Results.BadRequest(new{error="Код не соответствует запросу."});
         lock(gate){Prune();if(!Ready||!pending.TryGetValue(req.Id,out var e)||e.View.State!="pending")return Results.Conflict();var d=defaults!;
-            try{var pc=store.CreateBatch([new(e.View.Machine,e.View.Machine,d.Club)])[0];var grant=new BootstrapGrant(origin!.AbsoluteUri,e.View.Machine,pc.Id,pc.ServiceToken,pc.Token,d.AgentUser,d.ReleasePublicKey,d.Ssh);
+            try{var pc=store.CreateBatch([new(e.View.Machine,e.View.Machine,d.Club)])[0];var grant=new BootstrapGrant(origin!.AbsoluteUri,e.View.Machine,pc.Id,pc.ServiceToken,pc.Token,d.AgentUser,d.ReleasePublicKey!,d.Ssh);
                 pending[req.Id]=e with{View=e.View with{State="approved"},Envelope=BootstrapPairing.Seal(req.Code,grant)};return Results.NoContent();
             }catch(InvalidDataException ex){return Results.Conflict(new{error=ex.Message});}
         }
@@ -56,7 +56,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         return new{agentUser=User(agent)?agent:"USER",adminUser=User(admin)?admin:null,releasePublicKey,sshPublicKey=SshDeployment.SuggestedPublicKey()};
     }
     internal void Map(WebApplication app,RouteGroupBuilder admin){
-        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,automaticSshReady=RemoteDefaults()!=null,tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
+        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,automaticSshReady=RemoteDefaults()!=null,sshPublicKey=SshDeployment.SuggestedPublicKey(),tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));

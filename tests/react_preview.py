@@ -173,6 +173,11 @@ with tempfile.TemporaryDirectory() as temp:
                     assert route.request.post_data_json == {'agentIds':[pcid],'enabled':True,'confirmed':True}
                     fixtures['admin/guest-support/'+pcid]['enabled']=True
                     return route.fulfill(status=204)
+                if path == 'admin/bootstrap/defaults' and method == 'POST':
+                    payload = route.request.post_data_json
+                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False}}, payload
+                    fixtures['admin/bootstrap'].update(defaults=payload,automaticSshReady=True,suggestions=None)
+                    return route.fulfill(status=204)
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
                     assert route.request.post_data_json == {'confirm':True}
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
@@ -336,10 +341,15 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^Только Service')).click()
             page.get_by_text('Показано 12 из 13',exact=False).wait_for()
             assert page.locator('.fleet-tile[data-connection="service"]').count()==12
+            # Cards in one row must share action baselines; partial pages retain the same width.
+            first_width=page.locator('.fleet-tile').first.bounding_box()['width']
+            assert page.locator('.fleet-tile').evaluate_all("""nodes=>{const rows=new Map();for(const n of nodes){const top=Math.round(n.getBoundingClientRect().top);const y=n.querySelector('.fleet-tile-actions').getBoundingClientRect().top;if(rows.has(top)&&Math.abs(rows.get(top)-y)>2)return false;rows.set(top,y);}return true;}""")
+            assert page.locator('.fleet-filters').evaluate("""el=>{const items=el.querySelectorAll('input,select');return Array.from(items).every(n=>Math.abs(n.getBoundingClientRect().bottom-items[0].getBoundingClientRect().bottom)<2)}""")
             page.get_by_role('button',name=re.compile('^Все станции')).click()
             pager.get_by_text('1–12 из 13',exact=True).wait_for()
             pager.get_by_role('button',name='Следующая страница').click()
             page.get_by_role('button',name=re.compile('^LAB-13')).wait_for()
+            assert abs(page.locator('.fleet-tile').first.bounding_box()['width']-first_width)<3, 'Single card stretched on final page'
             fixtures['admin/agents']=[station]
             page.screenshot(path=str(root/'react-preview.png'),full_page=True)
             page.get_by_role('link',name='Центр операций').click()
@@ -440,7 +450,15 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='Первое подключение через Updater').wait_for()
             page.get_by_role('button',name='Скачать Updater клуба').wait_for()
             assert page.get_by_role('button',name='Скачать Updater клуба').is_disabled()
-            assert page.get_by_role('button',name='Подготовить SSH-ключ').count()==0
+            assert page.get_by_role('button',name='Настроить политику SSH').is_disabled()
+            fixtures['admin/bootstrap'].update(sshPublicKey='ssh-ed25519 fixture-public',sshSetup={'client':'ready','identity':'available','hostTrust':'empty','reason':None})
+            page.get_by_role('button',name='Настроить политику SSH').click(timeout=15000)
+            page.get_by_label('Обычный пользователь агента').fill('USER')
+            page.get_by_label('Отдельный администратор SSH').fill('USER')
+            assert page.get_by_role('button',name='Сохранить политику').is_disabled()
+            page.get_by_label('Отдельный администратор SSH').fill('operator')
+            page.get_by_role('button',name='Сохранить политику').click()
+            page.get_by_text('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.').wait_for()
             assert page.get_by_label('Код с экрана Updater').count()==0
             page.get_by_role('button',name=re.compile('Удалённая установка')).click()
             page.get_by_role('heading',name='Найдите компьютер',exact=True).wait_for()

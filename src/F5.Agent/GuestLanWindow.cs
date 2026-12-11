@@ -64,7 +64,7 @@ internal sealed class GuestLanWindow : Window {
     static void Field(StackPanel panel,string title,Control control){panel.Children.Add(Label(title));panel.Children.Add(control);}
     Button Button(string title,Func<Task> run){
         var primary=title is "Опубликовать комнату" or "Подключиться" or "Пригласить друзей";
-        var b=new Button{Content=title,CornerRadius=new CornerRadius(14),Padding=new Thickness(15,10),Margin=new Thickness(0,0,6,6),Background=Brush.Parse(primary?"#BCAEFF":"#302A40"),Foreground=Brush.Parse(primary?"#15121D":"#F4F1FF")};
+        var b=Ui.ActionButton(title,primary,wrap:true);
         b.Click+=async(_,_)=>{if(busy)return;busy=true;b.IsEnabled=false;try{if(!allowed()){status.Text="Гостевой режим отключён или нет свежей связи.";return;}await run();}catch{status.Text="Операция не подтверждена. Проверьте связь и параметры.";}finally{busy=false;b.IsEnabled=true;RefreshPeerSelection();}};
         return b;
     }
@@ -73,7 +73,7 @@ internal sealed class GuestLanWindow : Window {
     public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null,bool launchOnAccept=false,Action? openAccount=null,Func<string>? accountLabel=null){
         this.accountLabel=accountLabel;
         pendingInvitation=invitation;pendingAutoJoin=launchOnAccept;
-        this.send=send;this.allowed=allowed;Title="F5 · Играть вместе";Width=940;Height=740;MinWidth=650;MinHeight=500;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Brush.Parse("#171622");
+        this.send=send;this.allowed=allowed;Title="F5 · Играть вместе";Width=940;Height=740;MinWidth=480;MinHeight=360;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Brush.Parse("#171622");
         var root=new StackPanel{Spacing=14,Margin=new Thickness(22)};
         var header=new StackPanel{Spacing=7,Children={Label("F5  /  LAN PLAY",12),Label("Играй вместе",32),Label("Комнаты и друзья в локальной сети клуба"),connection,counts,guestIdentity}};
         if(openAccount!=null){var account=Button("Мой профиль",()=>{openAccount();return Task.CompletedTask;});header.Children.Add(account);}
@@ -131,10 +131,11 @@ internal sealed class GuestLanWindow : Window {
         tabs.Items.Add(new TabItem{Header="Друзья",Content=Card(new StackPanel{Spacing=12,Children={Label("Мои друзья",24),Label("Ник остаётся с гостем при переходе на другой компьютер."),friendNick,Button("Добавить в друзья",RequestFriend),friendStatus,new ScrollViewer{Content=friendCards,MaxHeight=410}}})});
         tabs.SelectionChanged+=(_,_)=>{if((tabs.SelectedIndex==3||tabs.SelectedIndex==4)&&!busy)_=RefreshLive();};
         root.Children.Add(tabs);root.Children.Add(status);
-        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
+        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
+        SizeChanged+=(_,_)=>{var compact=Bounds.Width<620;root.Margin=new Thickness(compact?12:22);gameGrid.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*,*");gameGrid.RowDefinitions=new RowDefinitions(compact?"Auto,Auto,Auto":"Auto");gameGrid.RowSpacing=6;int i=0;foreach(var card in gameCards.Values){Grid.SetColumn(card,compact?0:i);Grid.SetRow(card,compact?i:0);i++;}};
         Closed+=(_,_)=>{closed=true;refreshTimer.Stop();password.Text="";joinPassword.Text="";presetText.Text="";guide.Text="";hostGuide.Text="";receivedJoin=null;copyValue=null;attendanceReceipt=null;chatInput.Text="";ClearChat();};
         refreshTimer.Tick+=async(_,_)=>await RefreshLive();
-        Opened+=async(_,_)=>{refreshTimer.Start();await RefreshLive();};
+        Opened+=async(_,_)=>{Ui.FitWindow(this);refreshTimer.Start();await RefreshLive();};
     }
     static int Number(TextBox b)=>int.TryParse(b.Text,out var n)?n:throw new InvalidDataException("Проверьте число.");
     GuestGamePreset Preset(){

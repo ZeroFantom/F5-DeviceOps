@@ -20,7 +20,7 @@ internal static class EntryPoint {
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
-        if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();return 0;}
+        if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();Ui.LayoutSelfTest();return 0;}
         if(args is ["--guest-ai-capabilities"]){GuestCapabilityInventory.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-fixtures"]){GuestAiAudit.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])
@@ -60,7 +60,7 @@ public sealed class AgentApplication : Avalonia.Application {
     RegisteredWaitHandle? revealWait;
     public override void Initialize(){RequestedThemeVariant=ThemeVariant.Dark;Styles.Add(new FluentTheme());}
     public override void OnFrameworkInitializationCompleted(){
-        if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){if(EntryPoint.WindowFactory!=null){desktop.MainWindow=EntryPoint.WindowFactory();}else{var window=new LocalWindow(desktop);desktop.MainWindow=window;window.InitTray();if(EntryPoint.RevealSignal is {} signal){revealWait=ThreadPool.RegisterWaitForSingleObject(signal,(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(window.Reveal),null,Timeout.Infinite,false);desktop.Exit+=(_,_)=>revealWait?.Unregister(null);}if(EntryPoint.Tray&&window.HasTray)window.Opened+=(_,_)=>window.Hide();}}
+        if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){if(EntryPoint.WindowFactory!=null){desktop.MainWindow=EntryPoint.WindowFactory();}else{var window=new LocalWindow(desktop);desktop.MainWindow=window;window.InitTray();if(EntryPoint.RevealSignal is {} signal){revealWait=ThreadPool.RegisterWaitForSingleObject(signal,(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(window.Reveal),null,Timeout.Infinite,false);desktop.Exit+=(_,_)=>revealWait?.Unregister(null);}if(EntryPoint.Tray&&window.HasTray){void HideOnFirstOpen(object? sender,EventArgs args){window.Opened-=HideOnFirstOpen;window.Hide();}window.Opened+=HideOnFirstOpen;}}}
         base.OnFrameworkInitializationCompleted();
     }
 }

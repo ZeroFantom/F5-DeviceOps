@@ -75,7 +75,7 @@ internal static class FirstRun {
         var releaseKey=grant.ReleasePublicKey==null?null:ReleaseTrust.PublicKey(grant.ReleasePublicKey);
         var ssh=grant.Ssh==null?null:SshManagement.Validate(grant.Ssh);
         if(ssh!=null&&string.Equals(ssh.AdminUser,user,StringComparison.OrdinalIgnoreCase)){Console.Error.WriteLine("Администратор SSH должен отличаться от пользователя агента.");return 5;}
-        Console.WriteLine(ssh==null?"Политика SSH не передана: канал не будет автоматически подготовлен. Проверьте конфигурацию клуба.":"Получен публичный ключ SSH клуба. Существующий OpenSSH не перезаписывается.");
+        Console.WriteLine(ssh==null?"Регистрация и Agent/Service продолжатся без SSH. Для автоматической подготовки SSH задайте отдельные учётные записи в F5 → Развёртывание → Первое подключение → Политика SSH. Не перерегистрируйте уже подключённый ПК.":"Получен публичный ключ SSH клуба. Существующий OpenSSH не перезаписывается.");
         var root=ProtectedStage();
         try{
             var archive=Path.Combine(root,"kit.zip");var extracted=Path.Combine(root,"kit");bool downloaded=false;

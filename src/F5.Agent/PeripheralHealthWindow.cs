@@ -51,7 +51,7 @@ internal sealed class PeripheralHealthWindow:Window {
     readonly TextBlock hold=Label("Проверка удержания: не начата.");
     int up,down,left,right,moves;
     static TextBlock Label(string s)=>new(){Text=s,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#F4F1FF")};
-    static Button Btn(string s,Action click){var b=new Button{Content=s,CornerRadius=new CornerRadius(10),Padding=new Thickness(10)};b.Click+=(_,_)=>click();return b;}
+    static Button Btn(string s,Action click){var b=Ui.ActionButton(s,wrap:true);b.Click+=(_,_)=>click();return b;}
     public PeripheralHealthWindow(Func<bool> allowed,bool remote=false){
         this.allowed=allowed;Title="F5 · Peripheral Health";Width=820;Height=690;MinWidth=480;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
         var root=new StackPanel{Spacing=12,Margin=new Thickness(20)};
@@ -95,7 +95,8 @@ internal sealed class PeripheralHealthWindow:Window {
             Stop();
             Close(new JobResult("completed",assessment.SelectedIndex==1?DiagnosticFindings.PeripheralNoIssue:DiagnosticFindings.PeripheralIssue,findings));
         }));
-        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
+        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
+        Opened+=(_,_)=>Ui.FitWindow(this);SizeChanged+=(_,_)=>root.Margin=new Thickness(Bounds.Width<600?12:20);
         timer.Tick+=(_,_)=>{if(!allowed()){Close();return;}coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". На сервер отправляются только категории и итоговые статусы, без перечня клавиш и счётчиков.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
         Deactivated+=(_,_)=>{lastChannel=null;Stop();Dispatcher.UIThread.Post(()=>{if(!IsActive&&!allowed())Close();});};
         Closed+=(_,_)=>{closed=true;timer.Stop();Stop();};timer.Start();
