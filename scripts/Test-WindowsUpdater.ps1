@@ -91,7 +91,27 @@ function Publish-Fixture([string]$base,[bool]$broken){
     [IO.File]::WriteAllBytes((Join-Path $release 'manifest.json'),$bytes)
     [IO.File]::WriteAllBytes((Join-Path $release 'manifest.sig'),$rsa.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1))
 }
-function Run-Updater([string]$label,[string]$expected){
+function Start-FixtureServer {
+    $proc=Start-Process -FilePath (Join-Path $root 'out/server/F5.Server.exe') -WorkingDirectory (Join-Path $root 'out/server') -ArgumentList '--urls',$url -PassThru -RedirectStandardOutput (Join-Path $logs ('server-'+[guid]::NewGuid().ToString('N')+'.log')) -RedirectStandardError (Join-Path $logs ('server-error-'+[guid]::NewGuid().ToString('N')+'.log'))
+    try{
+        for($i=0;$i -lt 30;$i++){try{if((Invoke-RestMethod "$url/api/health" -TimeoutSec 2).status -eq 'ok'){return $proc}}catch{};if($proc.HasExited){throw 'Server exited'};Start-Sleep -Seconds 1}
+        throw 'Local server not ready'
+    }catch{if(-not $proc.HasExited){Stop-Process -Id $proc.Id -Force;$proc.WaitForExit()};$proc.Dispose();throw}
+}
+function Seed-RepairFixture {
+    # Only the disposable fixture store is modified, with the server stopped.
+    # This exercises the real service release endpoints and updater, not admin eligibility.
+    if($null -ne $script:server){if(-not $script:server.HasExited){Stop-Process -Id $script:server.Id -Force;$script:server.WaitForExit()};$script:server.Dispose();$script:server=$null}
+    $id=[guid]::NewGuid().ToString('N')
+    $record=@{id=$a.id;version=$target;state='queued';detail='CI isolated repair fixture';updated=[DateTimeOffset]::UtcNow.ToString('o');repairId=$id}
+    [IO.File]::WriteAllText((Join-Path $data 'rollout.json'),(ConvertTo-Json -InputObject @($record) -Depth 5 -Compress))
+    $script:server=Start-FixtureServer
+    Wait-Heartbeat $target
+    $state=@((Admin 'releases').targets | Where-Object id -eq $a.id)
+    Require ($state.Count -eq 1 -and $state[0].repairId -eq $id -and $state[0].state -eq 'queued') 'Repair fixture not loaded'
+    return $id
+}
+function Run-Updater([string]$label,[string]$expected,[string]$repairId=''){
     $updater=Join-Path $root 'out/updater/F5.Updater.exe'
     for($attempt=0;$attempt -lt 6;$attempt++){
         $p=Start-Process -FilePath $updater -WorkingDirectory (Split-Path $updater) -PassThru -RedirectStandardOutput (Join-Path $logs "$label-$attempt.log") -RedirectStandardError (Join-Path $logs "$label-$attempt-error.log")
@@ -101,8 +121,9 @@ function Run-Updater([string]$label,[string]$expected){
         }finally{$p.Dispose()}
         $state=@((Admin 'releases').targets | Where-Object id -eq $a.id)
         Require ($state.Count -eq 1) 'Release assignment missing'
+        if($repairId){Require ($state[0].repairId -eq $repairId) 'Repair correlation lost'}
         if($state[0].state -eq $expected){
-            Require (($expected -eq 'completed' -and $exit -eq 0) -or ($expected -eq 'rolled-back' -and $exit -ne 0)) 'Unexpected updater exit status'
+            Require (($expected -in @('completed','failed') -and $exit -eq 0) -or ($expected -eq 'rolled-back' -and $exit -ne 0)) 'Unexpected updater exit status'
             return
         }
         if($state[0].state -ne 'waiting' -or $exit -ne 0){throw "Unexpected updater state: $($state[0].state); exit $exit"}
@@ -116,10 +137,7 @@ try{
     $env:F5_DATA_DIR=$data
     $env:F5_ADMIN_KEY=[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')
     $env:F5_VENDOR_CATALOG='false';$env:F5_LAN_DISCOVERY='false'
-    $server=Start-Process -FilePath (Join-Path $root 'out/server/F5.Server.exe') -WorkingDirectory (Join-Path $root 'out/server') -ArgumentList '--urls',$url -PassThru -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server-error.log')
-    $ready=$false
-    for($i=0;$i -lt 30;$i++){try{if((Invoke-RestMethod "$url/api/health" -TimeoutSec 2).status -eq 'ok'){$ready=$true;break}}catch{};if($server.HasExited){throw 'Server exited'};Start-Sleep -Seconds 1}
-    Require $ready 'Local server not ready'
+    $server=Start-FixtureServer
     $null=Admin 'server-club' 'POST' @{name='CI-UPDATER';confirm=$true}
     $a=Admin 'agents' 'POST' @{name='CI-UPDATER';club='CI-UPDATER'}
     $null=New-Item -ItemType Directory -Path $serviceRoot;$ownedService=$true
@@ -161,9 +179,49 @@ try{
     Require ([Reflection.AssemblyName]::GetAssemblyName((Join-Path $agentRoot 'F5.Agent.dll')).Version.ToString(3) -eq $target) 'Agent version mismatch'
     Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Upgrade transaction not cleared'
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during upgrade'
+    Admin 'releases/assign' 'POST' @{version=$target;agentIds=@($a.id)} | Out-Null
     Run-Updater 'idempotent' 'completed'
     Wait-Heartbeat $target
-    Write-Host "PASS: signed $previous to $target upgrade, real SCM heartbeat, preserved settings and no-op retry"
+    Write-Host "PASS: signed $previous to $target upgrade, real SCM heartbeat, preserved settings and verified same-version retry"
+
+    # Change an inactive Agent launcher only, leaving assembly identity and rollback structure intact.
+    $goodAgent=(Get-FileHash -LiteralPath $liveAgent).Hash
+    $goodService=(Get-FileHash -LiteralPath $liveExe).Hash
+    $stream=[IO.File]::Open($liveAgent,[IO.FileMode]::Append,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{$stream.Write([byte[]]@(1,2,3,4),0,4)}finally{$stream.Dispose()}
+    $damaged=(Get-FileHash -LiteralPath $liveAgent).Hash
+    Require ($damaged -ne $goodAgent) 'Fixture did not change Agent hash'
+    Admin 'releases/assign' 'POST' @{version=$target;agentIds=@($a.id)} | Out-Null
+    Run-Updater 'same-version-mismatch' 'failed'
+    Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $damaged) 'Verification unexpectedly modified Agent'
+    Wait-Heartbeat $target
+
+    # Same-version repair with a signed but unlaunchable service must roll back
+    # to the exact original bytes, including the damaged Agent; not claim integrity.
+    Publish-Fixture $new $true
+    $repair=Seed-RepairFixture
+    $poll="$url/api/v1/service/$($a.id)/release"
+    $headers=@{Authorization="Bearer $($a.serviceToken)"}
+    $oldPoll=Invoke-WebRequest -Uri $poll -Headers $headers -TimeoutSec 10
+    Require ($oldPoll.StatusCode -eq 204) 'Legacy updater received repair assignment'
+    $stale=Invoke-WebRequest -Uri "$poll/report" -Method POST -Headers $headers -ContentType 'application/json' -Body (ConvertTo-Json @{version=$target;state='completed';detail='stale fixture report'} -Compress) -SkipHttpErrorCheck -TimeoutSec 10
+    Require ($stale.StatusCode -eq 409) 'Uncorrelated report confirmed repair'
+    Run-Updater 'repair-rollback' 'rolled-back' $repair
+    Wait-Heartbeat $target
+    Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $damaged -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'Repair rollback did not preserve original bytes'
+    Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Repair rollback journal not cleared'
+    Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during repair rollback'
+
+    Publish-Fixture $new $false
+    $repair=Seed-RepairFixture
+    Run-Updater 'repair-success' 'completed' $repair
+    Wait-Heartbeat $target
+    Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $goodAgent -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'Repair did not restore trusted hashes'
+    Require ((Get-Content -LiteralPath (Join-Path $up 'version.txt') -Raw).Trim() -eq $target) 'Repair changed installed version'
+    Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Repair transaction not cleared'
+    Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during repair'
+    Require (@(Admin 'agents' | Where-Object id -eq $a.id).Count -eq 1) 'Registered station identity not preserved'
+    Write-Host 'PASS: same-version mismatch, legacy protocol rejection, correlated rollback and repair, preserved registration'
 }finally{
     try{
         if($created){
