@@ -1,1 +1,1 @@
-<Project><PropertyGroup><Version>1.1.0</Version><NuGetAudit>true</NuGetAudit><NuGetAuditMode>all</NuGetAuditMode><NuGetAuditLevel>low</NuGetAuditLevel><WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904;NU1900;NU1905</WarningsAsErrors></PropertyGroup></Project>
+<Project><PropertyGroup><Version>1.1.1</Version><NuGetAudit>true</NuGetAudit><NuGetAuditMode>all</NuGetAuditMode><NuGetAuditLevel>low</NuGetAuditLevel><WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904;NU1900;NU1905</WarningsAsErrors></PropertyGroup></Project>

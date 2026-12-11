@@ -329,8 +329,7 @@ admin.MapPost("/accounts/{id}/enable",(HttpContext ctx,string id)=>{
 admin.MapPost("/accounts",(HttpContext ctx,AdminAccounts.Credentials req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!CanManageStaff(ctx))return Results.StatusCode(403);
-    // The legacy endpoint cannot create an unlinked active account on an initialized server.
-    if(initialization.RequiresManagedStaff)return Results.Conflict(new{error="Создание сотрудника требует подтверждённого Telegram-приглашения."});
+    // Local accounts do not require Telegram; only the personal owner may create them.
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
     var account=accounts.Create(req);
     if(account==null)return Results.BadRequest(new{error="Проверьте имя, уникальный логин (3–48 латинских символов), пароль от 12 символов."});
@@ -366,6 +365,22 @@ TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events
 // Invitations use only a current personal owner session, not a server key or local station PIN.
 string? StaffActor(HttpContext ctx)=>adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
 bool StaffOwner(HttpContext ctx)=>initialization.IsOwner(StaffActor(ctx));
+admin.MapPost("/telegram/owner/link",async Task<IResult>(HttpContext ctx,InitializationEndpoints.LinkRequest req)=>{
+    if(!AdminSessions.SameOrigin(ctx)||!StaffOwner(ctx))return Results.StatusCode(403);
+    try{var challenge=await telegram.BeginOwnerLink(initializationTelegram,req.Target,ctx.RequestAborted);
+        return challenge==null?Results.Conflict(new{error="Проверьте бота и Telegram ID или @username."}):Results.Ok(challenge);}
+    catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+});
+admin.MapGet("/telegram/owner/link",(HttpContext ctx)=>{
+    if(!StaffOwner(ctx))return Results.StatusCode(403);
+    return telegram.OwnerLinkStatus(initializationTelegram) is {} status?Results.Ok(status):Results.NoContent();
+});
+admin.MapPost("/telegram/owner/confirm",async Task<IResult>(HttpContext ctx,InitializationEndpoints.LinkConfirm req)=>{
+    if(!AdminSessions.SameOrigin(ctx)||!StaffOwner(ctx))return Results.StatusCode(403);
+    if(!req.Confirm)return Results.BadRequest();
+    return await telegram.ConfirmOwnerLink(initializationTelegram,req.ChallengeId,req.UserId,ctx.RequestAborted)
+        ?Results.NoContent():Results.Conflict(new{error="Не подтверждена доставка или код истёк."});
+});
 admin.MapGet("/accounts/invitations",(HttpContext ctx)=>{
     if(!StaffOwner(ctx))return Results.StatusCode(403);
     return Results.Ok(staffInvitations.List(StaffActor(ctx),telegram.StaffBotId())??[]);

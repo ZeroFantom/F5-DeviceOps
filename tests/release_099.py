@@ -6,7 +6,7 @@ p=Path(__file__).resolve().parents[1]
 v=ET.parse(p/'Directory.Build.props').findtext('./PropertyGroup/Version')
 assert json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['info']['version']==v
 assert f'data-release="{v}"' in (p/'src/F5.Server/wwwroot/index.html').read_text()
-assert 'or "0.9.9" or "1.0.0" || v==ReleaseVersion.Current' in (p/'src/F5.Agent/Setup/Upgrade.cs').read_text()
+assert 'or "0.9.9" or "1.0.0" or "1.1.0" || v==ReleaseVersion.Current' in (p/'src/F5.Agent/Setup/Upgrade.cs').read_text()
 ci=(p/'.github/workflows/ci.yml').read_text()
 order=['./scripts/Build.ps1 -SelfContained','./scripts/Smoke.ps1','./scripts/Test-WindowsService.ps1','./scripts/Package-Windows.ps1','./scripts/Test-WindowsInstaller.ps1','name: F5-DeviceOps-win-x64']
 assert all(ci.index(a)<ci.index(b) for a,b in zip(order,order[1:]))
@@ -25,11 +25,11 @@ assert 'internal void Reveal()' in (p/'src/F5.Agent/LocalWindow.cs').read_text()
 print('PASS: release version alignment, CI gate, non-destructive Windows service/IPC test contract and single-instance reveal source contract')
 
 # Explicit version compatibility; do not broaden to unreviewed future versions.
-assert 'v is "1.0.0" or "1.1.0"' in (p/'src/F5.Shared/Contracts.cs').read_text()
-assert "'1.1.0'" in (p/'src/F5.Server/wwwroot/app.js').read_text()
+assert 'v is "1.0.0" or "1.1.0" or "1.1.1"' in (p/'src/F5.Shared/Contracts.cs').read_text()
+assert "'1.1.1'" in (p/'src/F5.Server/wwwroot/app.js').read_text()
 # Legacy source is retained for history only; must not be a publish asset or API contract.
 assert 'Content Remove="wwwroot/telegram/**"' in (p/'src/F5.Server/F5.Server.csproj').read_text()
 assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.ps1').read_text()
 assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
 assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
-assert "$previous='1.0.0';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
+assert "$previous='1.1.0';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
