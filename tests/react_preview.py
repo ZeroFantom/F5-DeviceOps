@@ -124,6 +124,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path == 'admin/diagnostics/ai-readiness' and method == 'GET':
+                    assert fixtures['admin/diagnostics/ai-settings']['enabled']
+                    return route.fulfill(json={'state':'model-listed','at':now,'modelListed':True})
                 if path == 'admin/diagnostics/ai-settings' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload=={'revision':fixtures[path]['revision'],'enabled':not fixtures[path]['enabled'],'confirm':True}
@@ -229,6 +232,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
             page.get_by_role('switch',name='Разрешить Admin AI').click()
             page.get_by_text('Режим разрешён.',exact=True).wait_for()
+            page.get_by_role('button',name='Проверить локальную модель',exact=True).click()
+            page.get_by_text(re.compile('Модель найдена в списке API')).wait_for()
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
             page.get_by_role('heading',name='Локальный помощник').wait_for()
             page.get_by_label('Рабочая станция').select_option(pcid)
