@@ -19,6 +19,7 @@ sealed class TelegramClub
         new{command="status",description="Краткая сводка состояния ПК"},
         new{command="notifications",description="Мои уведомления и проверка доставки"},
         new{command="tickets",description="Открытые обращения и подтверждение действий"},
+        new{command="wake",description="Запрос включения ПК через Wake-on-LAN"},
         new{command="help",description="Помощь и кнопки управления"}}};
     static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=NoticesButton}},new[]{new{text=TicketsButton},new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
     internal static AgentView? PowerStation(IEnumerable<AgentView> stations,string club,string name){
@@ -47,10 +48,10 @@ sealed class TelegramClub
             if(!first[(at+1)..].Equals(botUsername,StringComparison.OrdinalIgnoreCase))return "";
             first=first[..at];
         }
-        return first is "/start" or "/help" or "/status" or "/panel" or "/power" or "/notifications" or "/tickets" or "/ticket_confirm"?first:"";
+        return first is "/start" or "/help" or "/status" or "/panel" or "/power" or "/notifications" or "/tickets" or "/ticket_confirm" or "/wake" or "/wake_confirm"?first:"";
     }
     internal static void MenuSelfTest(){
-        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),(NoticesButton,"/notifications"),(TicketsButton,"/tickets"),("/ticket_confirm ABC","/ticket_confirm"),("/ticket_confirm@other_bot ABC",""),("/notifications@F5_Test_Bot","/notifications"),("/notifications@other_bot",""),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
+        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),(NoticesButton,"/notifications"),(TicketsButton,"/tickets"),("/ticket_confirm ABC","/ticket_confirm"),("/wake PC-1","/wake"),("/wake_confirm ABC","/wake_confirm"),("/wake@other_bot PC-1",""),("/ticket_confirm@other_bot ABC",""),("/notifications@F5_Test_Bot","/notifications"),("/notifications@other_bot",""),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
             if(ChatCommand(pair.Item1,"f5_test_bot")!=pair.Item2)throw new InvalidOperationException("Telegram menu command routing");
         }
         using var keyboard=JsonDocument.Parse(JsonSerializer.Serialize(ReplyMenu(),Json));
@@ -58,9 +59,9 @@ sealed class TelegramClub
         if(!root.GetProperty("is_persistent").GetBoolean()||root.GetProperty("keyboard").EnumerateArray().SelectMany(r=>r.EnumerateArray()).Count()!=5)
             throw new InvalidOperationException("Telegram persistent keyboard contract");
         using var commands=JsonDocument.Parse(JsonSerializer.Serialize(CommandMenu(),Json));
-        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=6)throw new InvalidOperationException("Telegram command menu contract");
+        if(commands.RootElement.GetProperty("commands").GetArrayLength()!=7)throw new InvalidOperationException("Telegram command menu contract");
         if(NotificationState(0)!="выключены"||NotificationState(1)!="не назначены вам"||NotificationState(2)!="включены для вас")throw new InvalidOperationException("Telegram notification status contract");
-        TelegramTicketConfirmation.SelfTest();
+        TelegramTicketConfirmation.SelfTest();TelegramWakeConfirmation.SelfTest();
         Console.WriteLine("PASS: Telegram persistent keyboard and command menu routing");
     }
     static string NotificationState(int code)=>code switch{0=>"выключены",1=>"не назначены вам",2=>"включены для вас",_=>"неизвестно"};
@@ -74,7 +75,7 @@ sealed class TelegramClub
     }
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
-    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
+    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","wake-pc","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
     static Employee Administrator(long id,string name="")=>new(id,name,"admin",AllPermissions);
     static Employee[] Employees(Saved s)=>(s.Employees??s.UserIds.Select(id=>Administrator(id)).ToArray()).Select(e=>Administrator(e.UserId,e.Name)).ToArray();
     static bool Allowed(Employee e,string permission)=>e.Role=="admin"&&AllPermissions.Contains(permission,StringComparer.Ordinal);
@@ -490,12 +491,12 @@ sealed class TelegramClub
     public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null){
         long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
-        var panels=new Dictionary<long,int>();var ticketGrants=new TelegramTicketConfirmation();
+        var panels=new Dictionary<long,int>();var ticketGrants=new TelegramTicketConfirmation();var wakeGrants=new TelegramWakeConfirmation();
         while(!ct.IsCancellationRequested){
             if(blocked?.Invoke()==true){await Task.Delay(Timeout.Infinite,ct);return;}
             Saved? club;lock(gate)club=records.Length==1?records[0]:null;
             if(club==null){await Task.Delay(3000,ct);continue;}
-            if(bot!=club.BotId){bot=club.BotId;offset=0;panels.Clear();ticketGrants.Clear();menuBot=0;menuRetry=DateTimeOffset.MinValue;}
+            if(bot!=club.BotId){bot=club.BotId;offset=0;panels.Clear();ticketGrants.Clear();wakeGrants.Clear();menuBot=0;menuRetry=DateTimeOffset.MinValue;}
             try{
                 var setupOnly=operational?.Invoke()==false;
                 var token=protector.Unprotect(club.TokenCipher);
@@ -612,6 +613,39 @@ sealed class TelegramClub
                                 reply=PowerStatusText(station.Name,view);
                             }
                         }
+                    }else if(command is "/wake" or "/wake_confirm"){
+                        var scope=new TelegramTicketConfirmation.Scope(club.BotId,club.Id,user,account.Id);
+                        if(powerControl==null||!Employees(club).Any(e=>e.UserId==user&&Allowed(e,"wake-pc")))reply="F5: Wake-on-LAN недоступен.";
+                        else if(command=="/wake"){
+                            var raw=text.GetString()??"";var parts=raw.Trim().Split(' ',2,StringSplitOptions.TrimEntries);var name=parts.Length==2?parts[1]:"";
+                            var station=PowerStation(store.Views(),club.Club,name);
+                            if(station==null)reply="F5: укажите однозначное имя ПК текущего клуба: /wake <имя ПК>.";
+                            else if(station.Online||station.ServiceOnline)reply="F5: станция уже на связи. Включение не требуется.";
+                            else if(!powerControl.WakeReady(station.Id))reply="F5: нет настроенного локального маршрута Wake-on-LAN.";
+                            else{
+                                var grant=wakeGrants.Issue(scope,station.Id,station.Name,DateTimeOffset.UtcNow);
+                                reply=$"F5 · Запрос Wake-on-LAN: {GuestTickets.CleanName(station.Name)}. Отсутствие связи не доказывает выключение. Для отправки одного пакета в течение 2 минут отправьте /wake_confirm {grant.Code}.";
+                            }
+                        }else{
+                            var now=DateTimeOffset.UtcNow;var age=now.ToUnixTimeSeconds()-date.GetInt64();
+                            if(age<0||age>120)reply="F5: сообщение устарело. Повторите /wake.";
+                            else if(wakeGrants.Take(scope,TelegramTicketConfirmation.Code(text.GetString()),now) is not {} grant)reply="F5: код неверен, истёк или уже использован.";
+                            else{
+                                await writes.WaitAsync(ct);
+                                try{
+                                    bool AllowedNow(){
+                                        if(!ReferenceEquals(Find(club.Id),club)||operational?.Invoke()==false||blocked?.Invoke()==true||
+                                           accounts.FindTelegram(user)?.Id!=account.Id||!Employees(club).Any(e=>e.UserId==user&&Allowed(e,"wake-pc"))||grant.Until<=DateTimeOffset.UtcNow)return false;
+                                        return PowerStation(store.Views(),club.Club,grant.Name) is {} target&&target.Id==grant.StationId&&!target.Online&&!target.ServiceOnline;
+                                    }
+                                    if(!AllowedNow())reply="F5: состояние станции или права изменились. Запрос отменён.";
+                                    else{
+                                        var result=await powerControl.Execute(grant.StationId,new(grant.RequestId,"wake","Подтверждённое включение через Telegram",true),"telegram-chat",account.Id,ct,AllowedNow);
+                                        reply=TelegramWakeConfirmation.Outcome(result);
+                                    }
+                                }finally{writes.Release();}
+                            }
+                        }
                     }else if(command is "/tickets" or "/ticket_confirm"){
                         var scope=new TelegramTicketConfirmation.Scope(club.BotId,club.Id,user,account.Id);
                         if(tickets==null||!Employees(club).Any(e=>e.UserId==user&&Allowed(e,"guest-tickets")))reply="F5: обращения недоступны.";
@@ -635,7 +669,7 @@ sealed class TelegramClub
                             }
                         }
                     }else if(command=="/notifications")reply=NotificationStatus(current,user);
-                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. «Обращения» — список и одноразовые команды подтверждения. /power <имя ПК> — только чтение состояния питания.";
+                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. «Обращения» — список и одноразовые команды подтверждения. /power <имя ПК> — только чтение состояния питания. /wake <имя ПК> — подтверждённый Wake-on-LAN.";
                     if(ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==user)&& (account==null||accounts.FindTelegram(user)!=null)){
                         try{
                             await Call(token,"sendMessage",new{chat_id=user,text=reply,reply_markup=account!=null?ReplyMenu():new{remove_keyboard=true}},ct);
