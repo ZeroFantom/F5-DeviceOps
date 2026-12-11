@@ -218,7 +218,10 @@ sealed class TelegramClub
         const string token="123456:TEST_TOKEN_EXAMPLE_1234567890";
         const string init="auth_date=1800000000&query_id=AAExample&user=%7B%22id%22%3A123456789%2C%22first_name%22%3A%22Test%22%7D&hash=3196ccaa40d972b5c35db7447d8a6fb29c3de139c3fd058999d6d031e3e64cca";
         var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
-        return HealthAlerts.SelfTest() && MaintenanceJobs.SupportsFullscreen("0.9.2") && !MaintenanceJobs.SupportsFullscreen("0.9.1") && !MaintenanceJobs.Privileged("agent-fullscreen") && ValidEmployees([Administrator(123)]) && AllPermissions.All(p=>Allowed(Administrator(123),p)) && !Allowed(Administrator(123),"unknown") && ProcessLeaseId("club",123,"a")!=ProcessLeaseId("club",124,"a") && !ValidEmployees([Administrator(123),Administrator(123)]) && Validate(init,token,now)==123456789 && Validate(init,token+"x",now)==null && Validate(init.Replace("123456789","987654321"),token,now)==null && Validate(init+"&auth_date=1800000000",token,now)==null && Validate(init,token,now.AddHours(2))==null && Validate(init,token,now.AddMinutes(6),TimeSpan.FromMinutes(5))==null;
+        var power=new PowerControl.View(true,true,true,"off",false,[],true,"on",["amt-reset"]);
+        var summary=PowerStatusText("VIP-07",power);
+        return summary.Contains("Intel AMT: включён",StringComparison.Ordinal)&&summary.Contains("Windows: нет связи",StringComparison.Ordinal)&&
+            !summary.Contains("amt-reset",StringComparison.Ordinal)&&HealthAlerts.SelfTest() && MaintenanceJobs.SupportsFullscreen("0.9.2") && !MaintenanceJobs.SupportsFullscreen("0.9.1") && !MaintenanceJobs.Privileged("agent-fullscreen") && ValidEmployees([Administrator(123)]) && AllPermissions.All(p=>Allowed(Administrator(123),p)) && !Allowed(Administrator(123),"unknown") && ProcessLeaseId("club",123,"a")!=ProcessLeaseId("club",124,"a") && !ValidEmployees([Administrator(123),Administrator(123)]) && Validate(init,token,now)==123456789 && Validate(init,token+"x",now)==null && Validate(init.Replace("123456789","987654321"),token,now)==null && Validate(init+"&auth_date=1800000000",token,now)==null && Validate(init,token,now.AddHours(2))==null && Validate(init,token,now.AddMinutes(6),TimeSpan.FromMinutes(5))==null;
     }
     internal async Task<IResult> BindLocalAccount(string clubId,string id,LocalBinding req,EventStore events,CancellationToken ct){
         if(!req.Confirm||req.TelegramId is <=0 or >4503599627370495)return Results.BadRequest(new{error="Подтвердите проверенный Telegram ID."});
@@ -231,9 +234,23 @@ sealed class TelegramClub
             return Results.NoContent();
         }finally{writes.Release();}
     }
+    // Exact, club-scoped station lookup. Duplicate names are deliberately ambiguous.
+    internal static AgentView? PowerStation(IEnumerable<AgentView> stations,string club,string name){
+        if(string.IsNullOrWhiteSpace(name)||name.Length>128||name.Any(char.IsControl))return null;
+        var matches=stations.Where(x=>string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)&&
+            string.Equals(x.Name,name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length==1?matches[0]:null;
+    }
+    internal static string PowerStatusText(string name,PowerControl.View view){
+        var atx=view.AtxState switch{"on"=>"включён","off"=>"выключен","busy"=>"занят","not-configured"=>"не настроен",_=>"неизвестно"};
+        var amt=view.AmtState switch{"on"=>"включён","sleep"=>"сон","hibernate"=>"гибернация","off-hard" or "off-soft"=>"выключен","busy"=>"опрос занят","not-configured"=>"не настроен",_=>"неизвестно"};
+        var wol=view.WolReady?"маршрут настроен (не подтверждает включение)":view.WolConfigured?"нет локального маршрута":"не настроен";
+        var safe=new string(name.Where(c=>!char.IsControl(c)).Take(128).ToArray());
+        return $"F5 · {safe}\nWindows: {(view.WindowsOnline?"на связи":"нет связи")}\nWoL: {wol}\nATX: {atx}\nIntel AMT: {amt}\nНет связи с Windows не доказывает выключение. Только чтение; команды питания в локальной веб-панели.";
+    }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct){
-        long bot=0,offset=0;
+    public async Task PollLocalBot(Store store,PowerControl powerControl,CancellationToken ct){
+        long bot=0,offset=0;var nextPower=DateTimeOffset.MinValue;
         while(!ct.IsCancellationRequested){
             Saved? club;lock(gate)club=records.Length==1&&string.IsNullOrEmpty(records[0].BaseUrl)?records[0]:null;
             if(club==null){await Task.Delay(3000,ct);continue;}
@@ -249,15 +266,31 @@ sealed class TelegramClub
                     if(chat.GetProperty("id").GetInt64()!=user||!message.TryGetProperty("date",out var date)||DateTimeOffset.UtcNow.ToUnixTimeSeconds()-date.GetInt64()>300)continue;
                     var current=Find(club.Id);
                     if(current==null||!ReferenceEquals(current,club)||!Employees(current).Any(e=>e.UserId==user))continue;
-                    var command=(text.GetString()??"").Split(' ',2)[0].ToLowerInvariant();
-                    if(command is not ("/start" or "/help" or "/status"))continue;
+                    var raw=text.GetString()??"";
+                    if(raw.Length>160)continue;
+                    var parts=raw.Split(' ',2,StringSplitOptions.TrimEntries);var command=parts[0].ToLowerInvariant();
+                    if(command is not ("/start" or "/help" or "/status" or "/power"))continue;
                     var account=accounts.FindTelegram(user);
                     string reply;
                     if(account==null)reply="F5: попросите администратора клуба привязать ваш Telegram ID к активному аккаунту в локальной панели.";
                     else if(command=="/status"){
                         var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToArray();
                         reply=$"F5 · {club.Club}\nПК онлайн: {stations.Count(x=>x.Online)} / {stations.Length}\nСлужбы онлайн: {stations.Count(x=>x.ServiceOnline)}";
-                    }else reply="F5: уведомления клуба и команды /status, /help. Управление ПК доступно в локальной веб-панели.";
+                    }else if(command=="/power"){
+                        if(!Employees(current).Any(e=>e.UserId==user&&Allowed(e,"power-control")))continue;
+                        var name=parts.Length==2?parts[1]:"";
+                        if(name.Length==0)reply="F5: /power <точное имя ПК>. Только просмотр состояния.";
+                        else if(DateTimeOffset.UtcNow<nextPower)reply="F5: опрос питания ограничен. Повторите через 10 секунд.";
+                        else if(PowerStation(store.Views(),club.Club,name) is not {} station)reply="F5: ПК не найден однозначно в текущем клубе.";
+                        else{
+                            nextPower=DateTimeOffset.UtcNow.AddSeconds(10);
+                            var view=await powerControl.Read(station,ct);
+                            if(!ReferenceEquals(Find(club.Id),club)||accounts.FindTelegram(user)==null||
+                                !Employees(club).Any(e=>e.UserId==user&&Allowed(e,"power-control"))||
+                                PowerStation(store.Views(),club.Club,name)?.Id!=station.Id)continue;
+                            reply=PowerStatusText(station.Name,view);
+                        }
+                    }else reply="F5: уведомления клуба и команды /status, /power <имя ПК>, /help. Управление ПК доступно в локальной веб-панели.";
                     if(ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==user)&& (account==null||accounts.FindTelegram(user)!=null))
                         await Call(token,"sendMessage",new{chat_id=user,text=reply},ct);
                 }
