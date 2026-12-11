@@ -24,6 +24,12 @@ try{
  send({jsonrpc:'2.0',method:'notifications/initialized'});
  const tools=(await rpc('tools/list')).result.tools;
  assert.deepEqual(tools.map(t=>t.name),['f5_peripheral_assess']);
+ assert.equal(tools[0].annotations.readOnlyHint,true);
+ assert.equal(tools[0].annotations.destructiveHint,false);
+ assert.deepEqual(tools[0].inputSchema.required,['findings']);
+ assert.equal(tools[0].inputSchema.additionalProperties,false);
+ assert.equal(tools[0].inputSchema.properties.findings.maxItems,8);
+ assert.equal(tools[0].inputSchema.properties.findings.items.additionalProperties,false);
  const call=args=>rpc('tools/call',{name:'f5_peripheral_assess',arguments:args});
  const findings=[{key:'audio-right',state:'attention'},{key:'wheel-up',state:'ok'}];
  const good=await call({findings});assert.equal(good.result.isError,false);
