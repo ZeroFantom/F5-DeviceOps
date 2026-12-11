@@ -105,6 +105,8 @@ internal static class FirstRun {
             Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":"Установка не подтверждена. Код "+p.ExitCode);
             var preparation=StationPreparation.Read(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),grant.Id);
             if(StationPreparation.ManualGuidance(preparation) is {} guidance)Console.WriteLine("После установки: "+guidance);
+            if(preparation?.WindowsWakeAction=="configured-pending")Console.WriteLine("Magic Packet настроен в драйвере без перезапуска адаптера. Проверьте применение в окно обслуживания.");
+            else if(preparation?.WindowsWakeAction=="uncertain")Console.WriteLine("Результат настройки Magic Packet не подтверждён. Автоматический повтор не выполняется.");
             if(preparation?.SshPolicy=="failed")Console.Error.WriteLine("Подготовка OpenSSH не подтверждена. Проверьте отчёт станции в веб-панели.");
             return p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}

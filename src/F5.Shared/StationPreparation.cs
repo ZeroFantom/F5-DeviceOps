@@ -6,17 +6,18 @@ namespace F5.Shared;
 
 // Initial preparation evidence, not proof of end-to-end SSH or wake capability.
 // Only the initial installer invokes the probe. Telemetry reads the immutable result.
-public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null);
+public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null);
 public record PreparationNic(string Name,string Description,string MagicPacket,string WakePattern);
 public static class StationPreparation {
-    const string Name="first-preparation.json",RecheckName="preparation-recheck.json";
+    const string Name="first-preparation.json",RecheckName="preparation-recheck.json",AttemptName="first-wake-attempt.marker";
     const int MaxReportBytes=65536,MaxOutputChars=65536;
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null);
+    sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null);
     const string Script="""
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
-$r=@{sshService='unknown';board=$null;bios=$null;firmwareProfile='unknown';wakeOnLan='unknown';windowsWakeAdapters=$null}
+$r=@{sshService='unknown';board=$null;bios=$null;firmwareProfile='unknown';wakeOnLan='unknown';windowsWakeAdapters=$null;windowsWakeAction=$null}
+if($f5Prepare){$r.windowsWakeAction='skipped'}
 try{
     $s=@(Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop)
     if($s.Count -eq 0){$r.sshService='not-detected'}
@@ -43,7 +44,8 @@ try{
     }
 }catch{}
 # Windows driver settings only. Strictly physical Ethernet (802.3); no fallback to
-# wireless/virtual or unspecified media, no driver restart or registry changes.
+# wireless/virtual or unspecified media. Only the initial installer can opt into a
+# single explicit Magic Packet change with NoRestart. No direct registry changes.
 function WakeState($v){
     if($null -eq $v){return 'unknown'}
     switch([string]$v){'0'{'unsupported'} '1'{'disabled'} '2'{'enabled'} default{'unknown'}}
@@ -52,6 +54,40 @@ try{
     $adapters=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapter -ErrorAction Stop |
         Where-Object {$_.HardwareInterface -eq $true -and $_.Virtual -eq $false -and $_.NdisPhysicalMedium -eq 14})
     $settings=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapterPowerManagementSettingData -ErrorAction Stop)
+    if($f5Prepare -and $adapters.Count -eq 1){
+        $a=$adapters[0]
+        $name=[string]$a.Name;$desc=[string]$a.InterfaceDescription
+        $matches=@($settings|Where-Object {$_.Name -ieq $name -and $_.InterfaceDescription -ieq $desc})
+        # Select one stable, explicit interface only. Reject wildcard-like names and
+        # empty identifiers; never address by a wildcard or by a driver name alone.
+        if($name -and $desc -and $name.Length -le 128 -and $desc.Length -le 256 -and
+           $name -notmatch '[\x00-\x1f\x7f*?\[\]]' -and $desc -notmatch '[\x00-\x1f\x7f]' -and
+           $a.InterfaceGuid -and $matches.Count -eq 1 -and $matches[0].InstanceID){
+            $before=WakeState $matches[0].WakeOnMagicPacket
+            if($before -eq 'enabled'){$r.windowsWakeAction='already-enabled'}
+            elseif($before -eq 'disabled'){
+                # Fresh read and identity check before changing exactly one property.
+                $guid=[string]$a.InterfaceGuid;$instance=[string]$matches[0].InstanceID
+                $fresh=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapter -ErrorAction Stop |
+                    Where-Object {$_.HardwareInterface -eq $true -and $_.Virtual -eq $false -and $_.NdisPhysicalMedium -eq 14})
+                $settings=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapterPowerManagementSettingData -ErrorAction Stop)
+                $current=@($settings|Where-Object {$_.Name -ieq $name -and $_.InterfaceDescription -ieq $desc -and $_.InstanceID -eq $instance})
+                if($fresh.Count -eq 1 -and [string]$fresh[0].InterfaceGuid -eq $guid -and $fresh[0].Name -ieq $name -and
+                   $fresh[0].InterfaceDescription -ieq $desc -and $current.Count -eq 1 -and (WakeState $current[0].WakeOnMagicPacket) -eq 'disabled'){
+                    $r.windowsWakeAction='uncertain'
+                    try{
+                        NetAdapter\Set-NetAdapterPowerManagement -InputObject $current[0] -WakeOnMagicPacket Enabled -NoRestart -Confirm:$false -ErrorAction Stop | Out-Null
+                        $settings=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapterPowerManagementSettingData -ErrorAction Stop)
+                        $after=@($settings|Where-Object {$_.Name -ieq $name -and $_.InterfaceDescription -ieq $desc -and $_.InstanceID -eq $instance})
+                        if($after.Count -eq 1 -and (WakeState $after[0].WakeOnMagicPacket) -eq 'enabled'){$r.windowsWakeAction='configured-pending'}
+                    }catch{
+                        # No retry or restart. Refresh observation only, never report stale values.
+                        $settings=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapterPowerManagementSettingData -ErrorAction Stop)
+                    }
+                }
+            }
+        }
+    }
     if($adapters.Count -le 16){
         $rows=@(foreach($a in $adapters){
             $name=[string]$a.Name;$desc=[string]$a.InterfaceDescription
@@ -102,6 +138,11 @@ $r|ConvertTo-Json -Compress -Depth 4
     }
     static bool Text(string? s)=>s==null||s.Length<=256&&!s.Any(char.IsControl);
     static bool WakeSetting(string? value)=>value is ("unknown" or "unsupported" or "disabled" or "enabled");
+    static bool ValidWakeAction(StationPreparationReport r)=>r.WindowsWakeAction switch{
+        null or "skipped" or "uncertain"=>true,
+        "already-enabled" or "configured-pending"=>r.WindowsWakeAdapters is {Length:1} rows&&rows[0]?.MagicPacket=="enabled",
+        _=>false
+    };
     static bool ValidAdapters(PreparationNic[]? rows)=>rows==null||rows.Length<=16&&
         rows.All(n=>n!=null&&n.Name is {Length:>0 and <=128}&&n.Description is {Length:>0 and <=256}&&
             !string.IsNullOrWhiteSpace(n.Name)&&!string.IsNullOrWhiteSpace(n.Description)&&Text(n.Name)&&Text(n.Description)&&WakeSetting(n.MagicPacket)&&WakeSetting(n.WakePattern))&&
@@ -109,7 +150,7 @@ $r|ConvertTo-Json -Compress -Depth 4
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
         r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
-        Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
+        Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&ValidWakeAction(r)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
         (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required"))||
         (r.WakeOnLan=="manual-review"&&MsiProfile(r.Board,r.Bios) is {} profile&&r.FirmwareProfile==profile));
     static string? Clean(string? s)=>string.IsNullOrWhiteSpace(s)?null:new string(s.Where(c=>!char.IsControl(c)).Take(256).ToArray());
@@ -133,12 +174,12 @@ $r|ConvertTo-Json -Compress -Depth 4
             else text.Append(buffer,0,count);
         }
     }
-    static async Task<Observation> Probe(CancellationToken ct){
+    static async Task<Observation> Probe(CancellationToken ct,bool prepare=false){
         var unknown=new Observation("unknown",null,null,"unknown","unknown");
         if(!OperatingSystem.IsWindows())return unknown;
         var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
         var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Script))})start.ArgumentList.Add(a);
+        foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes((prepare?"$f5Prepare=$true\n":"$f5Prepare=$false\n")+Script))})start.ArgumentList.Add(a);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var p=Process.Start(start)??throw new IOException("Preparation probe unavailable");
         try{
@@ -152,14 +193,23 @@ $r|ConvertTo-Json -Compress -Depth 4
             return result;
         }finally{try{if(!p.HasExited)p.Kill(true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}
     }
+    // Claim before any driver write; a crash or interrupted install cannot replay it.
+    static bool ClaimWakeAttempt(string root){
+        try{
+            using var f=new FileStream(Path.Combine(root,AttemptName),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            f.WriteByte(1);f.Flush(true);return true;
+        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+    }
     public static async Task<StationPreparationReport?> CaptureInitial(string root,string stationId,string sshPolicy,CancellationToken ct){
         var path=Path.Combine(root,Name);
         if(File.Exists(path))return Read(root,stationId);
+        bool prepare=OperatingSystem.IsWindows()&&ClaimWakeAttempt(root);
         Observation o;
-        try{o=await Probe(ct);}catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception){
+        try{o=await Probe(ct,prepare);}catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception){
             o=new("unknown",null,null,"unknown","unknown");
         }
-        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters);
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,prepare?o.WindowsWakeAction??"uncertain":File.Exists(Path.Combine(root,AttemptName))?"uncertain":"skipped");
+        if(!Valid(report))report=report with{WindowsWakeAction="uncertain"};
         if(!Valid(report))report=report with{SshService="unknown",FirmwareProfile="unknown",WakeOnLan="unknown",WindowsWakeAdapters=null};
         if(!Valid(report))return null;
         var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
@@ -206,8 +256,14 @@ $r|ConvertTo-Json -Compress -Depth 4
             Valid(r with{WindowsWakeAdapters=[nic with{Name=""}]})||
             Valid(r with{WindowsWakeAdapters=Enumerable.Range(0,17).Select(i=>nic with{Name="Ethernet "+i}).ToArray()}))
             throw new Exception("Windows wake driver observation validation");
+        if(!Valid(r with{WindowsWakeAdapters=[nic],WindowsWakeAction="configured-pending"})||
+           !Valid(r with{WindowsWakeAction="uncertain"})||
+           Valid(r with{WindowsWakeAction="configured-pending"})||
+           Valid(r with{WindowsWakeAdapters=[nic with{MagicPacket="disabled"}],WindowsWakeAction="configured-pending"})||
+           Valid(r with{WindowsWakeAdapters=[nic],WindowsWakeAction="ready"}))throw new Exception("Windows wake action evidence");
         var dir=Path.Combine(Path.GetTempPath(),"f5-preparation-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try{
+            if(!ClaimWakeAttempt(dir)||ClaimWakeAttempt(dir))throw new Exception("Initial wake attempt must not repeat");
             File.WriteAllText(Path.Combine(dir,Name),JsonSerializer.Serialize(r,Json));
             if(Read(dir,id)!=r||Read(dir,new string('b',32))!=null||CaptureInitial(dir,id,"failed",CancellationToken.None).GetAwaiter().GetResult()!=r||Read(dir,id,true)!=null)throw new Exception("Station preparation one-time evidence");
             var newer=r with{At=r.At.AddSeconds(5),WakeOnLan="enabled"};

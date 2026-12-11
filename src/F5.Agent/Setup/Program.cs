@@ -98,9 +98,11 @@ sealed partial class SetupForm : F5Dialog {
         try{if(sshProfile!=null){sshPolicy="failed";report?.Invoke("Настройка OpenSSH");await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);sshPolicy="configured";}}
         finally{
             try{
-                report?.Invoke("Одноразовая проверка подготовки SSH и BIOS");
+                report?.Invoke("Одноразовая подготовка SSH, Windows Wake-on-LAN и проверка BIOS");
                 var readiness=await StationPreparation.CaptureInitial(Root,c.Id,sshPolicy,CancellationToken.None);
                 if(StationPreparation.ManualGuidance(readiness) is {} guidance)report?.Invoke(guidance);
+                if(readiness?.WindowsWakeAction=="configured-pending")report?.Invoke("Magic Packet настроен в драйвере. Перезапуск адаптера не выполнялся; требуется проверка при обслуживании.");
+                else if(readiness?.WindowsWakeAction=="uncertain")report?.Invoke("Результат настройки Magic Packet не подтверждён; повторная автоматическая запись запрещена.");
                 if(readiness==null)report?.Invoke("Не удалось сохранить отчёт подготовки.");
             }catch(Exception){report?.Invoke("Отчёт подготовки недоступен; BIOS не изменён.");}
         }

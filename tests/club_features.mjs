@@ -102,7 +102,9 @@ try{
         const modern={...msi,board:'MSI MAG B760 TOMAHAWK WIFI DDR4 (MS-7D96)',firmwareProfile:'msi-mag-b760-tomahawk-wifi-ddr4',windowsWakeAdapters:[{name:'Ethernet',description:'Test NIC',magicPacket:'disabled',wakePattern:'unsupported'}]};
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,firmwareProfile:'msi-mag-b760-tomahawk-wifi'}},400);
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAdapters:[{...modern.windowsWakeAdapters[0],magicPacket:'ready'}]}},400);
-        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:modern},204);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAction:'configured-pending'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparationRecheck:{...modern,windowsWakeAction:'uncertain'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAction:'skipped'}},204);
         const hardware=await call('admin/agents/'+pc.id+'/hardware');
         assert.equal(hardware.latest.sample.preparation.stationId,pc.id);
         assert.equal(hardware.latest.sample.preparation.wakeOnLan,'manual-review');

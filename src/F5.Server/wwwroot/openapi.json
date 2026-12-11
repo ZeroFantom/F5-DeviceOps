@@ -18902,6 +18902,20 @@
                 "wakePattern"
               ]
             }
+          },
+          "windowsWakeAction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "skipped",
+              "uncertain",
+              "already-enabled",
+              "configured-pending",
+              null
+            ],
+            "description": "Initial installer only; configured-pending means driver readback enabled without adapter restart, not physical wake proof. Recheck has null."
           }
         },
         "required": [
