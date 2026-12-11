@@ -56,6 +56,13 @@ try{
  assert.equal(steamBlocked.status,'not-ready');assert.equal(steamBlocked.jobId??null,null);
  const [steamLocalBlocked]=await call(s+'/local-job','POST',pc.serviceToken,{kind:'update-steam'});
  assert.equal(steamLocalBlocked.status,'not-ready');
+ for(const launcher of ['steam','epic','riot','battlenet','tlauncher','ea-app','ubisoft','gog']){
+   const req={agentIds:[pc.id],kind:'update-launcher-'+launcher,confirmInstallation:true};
+   await call('admin/jobs/batch','POST',key,{...req,confirmInstallation:false},400);
+   const [blocked]=await call('admin/jobs/batch','POST',key,req);assert.equal(blocked.status,'not-ready');assert.equal(blocked.jobId??null,null);
+   const [localBlocked]=await call(s+'/local-job','POST',pc.serviceToken,{kind:req.kind});assert.equal(localBlocked.status,'not-ready');
+ }
+
 
  const planPath='admin/game-updates/plan',planRequest={game:'pubg',agentIds:[pc.id],maxParallel:3,budgetMbps:200,perStationMbps:90};
  await call(planPath,'POST',pc.token,planRequest,401);
