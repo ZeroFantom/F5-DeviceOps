@@ -39,10 +39,10 @@
 - [x] `src/F5.Updater/Program.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
 - [x] `src/F5.Updater/Updater.Recovery.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
 - [x] `src/F5.Updater/Updater.Tests.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
-- [ ] `src/F5.Web/src/HardwarePanel.tsx`
-- [ ] `src/F5.Web/src/StationsPanel.tsx`
-- [ ] `src/F5.Web/src/TelemetryUi.tsx`
-- [ ] `src/F5.Web/src/main.tsx`
+- [x] `src/F5.Web/src/HardwarePanel.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
+- [x] `src/F5.Web/src/StationsPanel.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
+- [x] `src/F5.Web/src/TelemetryUi.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
+- [x] `src/F5.Web/src/main.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
 - [ ] `tests/admin_pin.mjs`
 - [ ] `tests/admin_session.mjs`
 - [ ] `tests/club_features.mjs`

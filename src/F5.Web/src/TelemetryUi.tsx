@@ -18,7 +18,7 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
   function schedule(){if(controller.signal.aborted||document.hidden)return;if(pending){dirty=true;return;}if(delayed!==undefined)return;
    delayed=window.setTimeout(()=>{delayed=undefined;void load();},Math.max(0,2000-(Date.now()-last)));
   }
-  const route=path.split('?')[0];const events=route==='/events'||route.endsWith('/events');
+  const route=path.split('?')[0];const events=route==='/events'||route.endsWith('/events')||route==='/incidents';
   const fleet=route==='/lan'||route==='/agents'||route.startsWith('/agents/')||route==='/guest-tickets'||route==='/releases'||route==='/operations';
   const unsubscribe=subscribe(hint=>{if(events&&hint==='EventsChanged'||fleet&&hint==='FleetChanged')schedule();});
   const visible=()=>{if(!document.hidden)schedule();};document.addEventListener('visibilitychange',visible);
