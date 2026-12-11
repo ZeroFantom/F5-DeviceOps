@@ -252,6 +252,13 @@ jobs:
         shell: pwsh
         timeout-minutes: 20
         run: ./scripts/Test-WindowsUpdater.ps1
+      - name: Upload updater scenario coverage
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: F5-updater-coverage
+          path: ${{ runner.temp }}/f5-kit-*/updater/updater-coverage.json
+          if-no-files-found: warn
       - name: Ensure installer compiler is available
         shell: pwsh
         run: |
