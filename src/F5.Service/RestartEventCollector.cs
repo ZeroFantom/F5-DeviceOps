@@ -36,7 +36,7 @@ internal static class RestartEventCollector {
             if(record.RecordId is not {} id||id<=0||record.TimeCreated is not {} time||record.ProviderName is not {} provider)continue;
             var at=new DateTimeOffset(time.ToUniversalTime());
             try{list.Add(Decode(id,at,provider,record.Id,record.ToXml()));}
-            catch(System.Xml.XmlException){list.Add(new(id,at,provider,record.Id));}
+            catch(Exception e) when(e is System.Xml.XmlException or EventLogException){list.Add(new(id,at,provider,record.Id));}
         }
         return list.ToArray();
     }
@@ -60,6 +60,7 @@ internal static class RestartEventCollector {
     }
     internal static async Task Run(string station,string folder,Func<string,object,Task<HttpResponseMessage>> post,ILogger log,CancellationToken ct){
         if(!Guid.TryParseExact(station,"N",out _))return;
+        await Task.Yield(); // Do not block heartbeat startup on Windows Event Log I/O.
         var path=Path.Combine(folder,"restart-events-"+station+".json");
         RestartEvidence[] pending=[];var sent=new HashSet<(string,int,long,DateTimeOffset)>();
         try{pending=Merge([],Load(path),DateTimeOffset.UtcNow);}catch(Exception e){log.LogWarning("Restart evidence spool read: {Type}",e.GetType().Name);}
@@ -79,6 +80,8 @@ internal static class RestartEventCollector {
                     if(!pending.SequenceEqual(next)){pending=next;try{Save(path,pending);}catch(Exception e){log.LogWarning("Restart evidence spool write: {Type}",e.GetType().Name);}}
                 }catch(Exception e) when(!ct.IsCancellationRequested){log.LogWarning("Restart event read: {Type}",e.GetType().Name);}
                 try{
+                    var fresh=Merge([],pending,DateTimeOffset.UtcNow);
+                    if(!pending.SequenceEqual(fresh)){pending=fresh;try{Save(path,pending);}catch(Exception e){log.LogWarning("Restart evidence expiry spool: {Type}",e.GetType().Name);}}
                     if(pending.Length>0){
                         var batch=pending.Take(100).ToArray();
                         using var reply=await post("restart-evidence",new RestartEvidenceBatch(DateTimeOffset.UtcNow,batch));

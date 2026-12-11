@@ -3,7 +3,7 @@ internal static class EventHealthPolicy {
     internal static readonly string[] Keys=["whea","display","storage","controller","restart"];
     internal static bool Valid(WindowsEventHealth? e,DateTimeOffset now){
         if(e==null)return true;
-        if(e.At>now.AddMinutes(2)||e.Oldest>e.At.AddMinutes(2)||e.Groups is not {Length:5}||e.Groups.Any(g=>g==null||!Keys.Contains(g.Key)))return false;
+        if(e.At<now.AddDays(-8)||e.At>now.AddMinutes(2)||e.Oldest>e.At.AddMinutes(2)||e.Groups is not {Length:5}||e.Groups.Any(g=>g==null||!Keys.Contains(g.Key)))return false;
         if(e.Groups.Select(g=>g.Key).Distinct().Count()!=Keys.Length)return false;
         foreach(var g in e.Groups){
             if(g.Count24h is <0 or >201||g.Count7d is <0 or >201||g.Count24h>g.Count7d||g.Latest>e.At.AddMinutes(2)||g.Latest<e.At.AddDays(-7).AddMinutes(-2))return false;
