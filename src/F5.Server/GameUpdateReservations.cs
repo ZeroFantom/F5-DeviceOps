@@ -74,7 +74,8 @@ internal sealed class GameUpdateReservations(Database db){
         if(run==null||run.Id!=req.RunId||!run.StationIds.Contains(req.StationId)||run.Reviews.Any(v=>v.StationId==req.StationId))return null;
         var original=p.Plan.Stations.Single(r=>r.Id==req.StationId);
         var evidence=sample!=null&&sample.At>run.Started&&sample.At<=now&&now-sample.At<=TimeSpan.FromMinutes(3)&&currentClub!=null&&SameClub(currentClub,p.Club)?GameDiagnostics.VersionEvidence(p.Request.Game,sample,now):null;
-        if(req.Outcome=="matches-reference"&&(evidence==null||evidence.ProductId!=original.ProductId||evidence.BuildVersion!=p.Plan.ReferenceBuild||!string.Equals(evidence.Drive,original.InstallDrive,StringComparison.OrdinalIgnoreCase)))return null;
+        if(req.Outcome=="matches-reference"&&(evidence==null||evidence.ProductId!=original.ProductId||evidence.BuildVersion!=p.Plan.ReferenceBuild||!string.Equals(evidence.Drive,original.InstallDrive,StringComparison.OrdinalIgnoreCase)||
+            sample!.Games.Any(g=>g.Launcher==evidence.Launcher&&g.ProductId==evidence.ProductId&&!string.Equals(g.Drive,original.InstallDrive,StringComparison.OrdinalIgnoreCase))))return null;
         var review=new StationReview(req.StationId,req.Outcome,req.Note.Trim(),actor,now,evidence?.BuildVersion,evidence==null?null:sample!.At);
         var reviews=run.Reviews.Append(review).ToArray();
         var updated=run with{Reviews=reviews,Closed=reviews.Length==run.StationIds.Length?now:null};
