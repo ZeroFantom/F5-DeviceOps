@@ -6,7 +6,7 @@ import {writeAdmin} from './api';
 
 interface Component {key:string;state:string;version?:string|null;activity?:string|null;evidence?:string|null}
 interface Assessment {key:string;state:string;label:string;available?:string|null;source?:string|null;sourceUrl?:string|null;stale:boolean}
-interface Game {name:string;launcher:string;drive?:string|null}
+interface Game {name:string;launcher:string;drive?:string|null;productId?:string|null;buildVersion?:string|null}
 interface GameDiagnostic {key:string;name:string;state:string;label:string;evidence:string[];next:string}
 interface AntiCheat {key:string;state:string}
 interface GameMaintenance {mode:string;windowUntil?:string|null;activity:string;ready:boolean;sessionState:string;reviewPending?:boolean}
@@ -47,7 +47,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const fresh=!!sample&&Number.isFinite(stamp)&&stamp<=Date.now()+60000&&Date.now()-stamp<=3600000;
  const components=sample?.components||[],launchers=[...(sample?.launchers||[]),...(sample?.additionalLaunchers||[])],games=sample?.games||[];
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
- const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
+ const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
  async function scan(){
   if(!pc.serviceOnline||m.busy||!window.confirm('Запросить инвентаризацию ПО на '+pc.name+'? Проверка не устанавливает обновления.'))return;
@@ -98,7 +98,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <h3>Штатная проверка и восстановление</h3>
  {view.repairGuides?.length?<><p>{view.repairPreconditions}</p><p>Инструкции для сотрудника; открытие справки не отправляет команду на ПК.</p><div className="settings-columns">{view.repairGuides.map(g=><article className="settings-card" key={g.key}><h4>Проверка: {g.name}</h4><p>{g.steps}</p><a href={g.sourceUrl} target="_blank" rel="noopener noreferrer">Официальная инструкция</a></article>)}</div><p>{view.repairCompletion}</p></>:<p>Каталог процедур недоступен на этой версии сервера.</p>}
  <h3>Каталог обнаруженных игр</h3><div className="toolbar"><input aria-label="Поиск игры" placeholder="Название игры" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/><label>Источник<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="all">Все источники</option>{[...new Set(games.map(g=>g.launcher))].sort().map(l=><option key={l}>{l}</option>)}</select></label></div>
- {!filtered.length?<p>Нет подходящих записей.</p>:<div className="table-scroll"><table><thead><tr><th>Игра</th><th>Источник обнаружения</th><th>Диск</th></tr></thead><tbody>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td></tr>)}</tbody></table></div>}
+ {!filtered.length?<p>Нет подходящих записей.</p>:<div className="table-scroll"><table><thead><tr><th>Игра</th><th>Источник обнаружения</th><th>Диск</th><th>ID лаунчера</th><th>Локальная сборка</th></tr></thead><tbody>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td><td>{g.productId||'—'}</td><td>{g.buildVersion||'Не определена'}</td></tr>)}</tbody></table></div>}
  <Pagination total={filtered.length} page={current} size={size} onPage={setPage} label="Страницы каталога игр"/>
  {sample.notes.length>0&&<details><summary>Ограничения инвентаризации</summary>{sample.notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
  </>}</div>;
