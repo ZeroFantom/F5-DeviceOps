@@ -43,7 +43,7 @@ internal sealed class PeripheralHealthWindow:Window {
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     readonly TextBlock stats=Label(""),audio=Label(""),hint=Label("Нажмите «Начать», затем проверяйте клавиши и кнопки в тестовой области.");
     readonly Border surface;
-    bool testing,reading,closed;
+    bool testing,reading,closed,readingHardware;
     long holdStarted=-1;bool holdArmed;const string HoldControl="Мышь: левая";
     readonly TextBlock hold=Label("Проверка удержания: не начата.");
     int up,down,left,right,moves;
@@ -55,6 +55,8 @@ internal sealed class PeripheralHealthWindow:Window {
         root.Children.Add(new TextBlock{Text="Локальный тест периферии",FontSize=25,Foreground=Brush.Parse("#F4F1FF")});
         root.Children.Add(Label(remote?"Тест только для администратора. На сервер отправится лишь подтверждённая итоговая оценка, без перечня клавиш и событий ввода. Проверяйте одно устройство каждого типа.":"Локальный тест: результаты отдельных нажатий не сохраняются и не отправляются. Проверяйте одно устройство каждого типа."));
         root.Children.Add(hint);
+        root.Children.Add(Label("Аппаратные сведения · HID / OpenRGB"));var hardware=Label("Не проверено.");
+        root.Children.Add(Btn("Прочитать дескрипторы",()=>_ = ReadHardware(hardware)));root.Children.Add(hardware);
         surface=new Border{Focusable=true,Background=Brush.Parse("#34304A"),CornerRadius=new CornerRadius(14),MinHeight=150,Padding=new Thickness(20),Child=Label("Тестовая область: нажимайте клавиши, кнопки мыши, вращайте колесо, двигайте мышью. Для проверки удержания удерживайте кнопку и наблюдайте счётчик отпусканий.")};
         bool Active()=>testing&&!closed&&IsActive&&allowed()&&surface.IsFocused;
         surface.KeyDown+=(_,e)=>{if(!Active())return;if(e.Key==Key.Escape){Stop();e.Handled=true;return;}counters.Press("Клавиша "+e.Key,clock.ElapsedMilliseconds);e.Handled=true;};
@@ -85,6 +87,36 @@ internal sealed class PeripheralHealthWindow:Window {
     }
     void CancelHold(){if(holdArmed){hold.Text="Тест удержания прерван; повторите в тестовой области.";holdArmed=false;holdStarted=-1;}}
     void Stop(){testing=false;CancelHold();counters.ResetHeld();hint.Text="Тест остановлен. Нажмите «Начать» для продолжения.";}
+    async Task ReadHardware(TextBlock target){
+        if(readingHardware||closed||!allowed()||!IsActive)return;Stop();readingHardware=true;
+        target.Text="Чтение дескрипторов без изменения устройства…";
+        try{
+            var data=await Task.Run(PeripheralDescriptorProbe.Read);
+            if(closed||!allowed()||!IsActive)return;
+            var lines=new List<string>();
+            foreach(var d in data.Items){
+                var count=d.SerialCandidate==null?0:data.Items.Count(x=>x.SerialCandidate==d.SerialCandidate);
+                lines.Add((d.Kind=="mouse"?"Мышь":"Клавиатура")+" · VID "+d.Vendor.ToString("X4")+" / PID "+d.Product.ToString("X4")+" · ревизия "+d.Revision.ToString("X4")+
+                    " · серийный признак "+(count==1?d.SerialCandidate![..12]+" (кандидат)":count>1?"повторяется":"недоступен"));
+            }
+            if(data.Incomplete)lines.Add("Часть HID-коллекций недоступна; отсутствие записи не доказывает отсутствие устройства.");
+            if(data.Items.Length==0)lines.Add("Поддерживаемые HID-коллекции не подтверждены.");
+            if(RgbLocal.OpenRgbExclusive()){
+                try{
+                    var sdk=await OpenRgbSdk.List();
+                    if(closed||!allowed()||!IsActive)return;
+                    foreach(var d in sdk.Where(x=>x.Public.Type is 5 or 6 or 8)){
+                        var serial=d.SerialCandidate;bool unique=serial!=null&&sdk.Count(x=>x.SerialCandidate==serial)==1;
+                        lines.Add("OpenRGB · "+d.Public.Vendor+" "+d.Public.Name+" · версия "+(string.IsNullOrWhiteSpace(d.Firmware)?"неизвестна":d.Firmware)+
+                            " · серийный признак "+(unique?serial![..12]+" (кандидат)":serial==null?"недоступен":"повторяется"));
+                    }
+                }catch{lines.Add("OpenRGB: сведения недоступны.");}
+            }else lines.Add("OpenRGB: нет эксклюзивного контроллера; SDK не опрашивается этим тестом.");
+            lines.Add("Это коллекции и кандидаты идентификаторов, не доказанная физическая уникальность. Счётчики ресурса, аппаратный Mute, DPI и polling rate этим методом не читаются. Данные не отправляются.");
+            target.Text=string.Join("\n",lines);
+        }catch{if(!closed&&allowed())target.Text="Аппаратные сведения не подтверждены.";}
+        finally{readingHardware=false;}
+    }
     async Task ReadAudio(){
         if(reading||closed||!allowed())return;reading=true;
         try{
