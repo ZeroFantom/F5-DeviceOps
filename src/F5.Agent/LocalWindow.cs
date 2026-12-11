@@ -62,14 +62,14 @@ internal sealed partial class LocalWindow : Window {
     readonly PagedInspector<LiveProcess> processesList=new(x=>x.Name,x=>$"{x.Name} · PID {x.Pid} · {x.MemoryBytes/1048576d:F0} МиБ"+(x.CanClose?" · можно закрыть":""),x=>x.CanClose?"Доступные окна":"Остальные процессы",x=>$"{x.Name} {x.Pid}",x=>x.MemoryBytes,"Память");
     readonly CheckBox confirmClose=new(){Content="Подтверждаю закрытие выбранного окна"};
     CancellationTokenSource adminActions=new();readonly ResultRetry resultRetry=new();
-    readonly GuestExperience guest; readonly EventJournal journal; Settings? cfg; Snapshot? snapshot, sent; DateTimeOffset sentAt,lastScan; bool sentRgb,delta,busy,localBusy,connected,exiting,wake,testing; Job? active,serviceJob; JobResult? pending; Task<JobResult>? work; Task<Snapshot>? scanWork; TrayIcon? tray; Border shell=null!; string? localStage; int? localPercent; WindowState beforeFull;
+    readonly GuestExperience guest; readonly EventJournal journal; Settings? cfg; Snapshot? snapshot, sent; DateTimeOffset sentAt,lastScan; bool sentRgb,delta,busy,localBusy,connected,exiting,wake,testing,remoteJobPending; Job? active,serviceJob; JobResult? pending; Task<JobResult>? work; Task<Snapshot>? scanWork; TrayIcon? tray; Border shell=null!; string? localStage; int? localPercent; WindowState beforeFull;
     readonly Button submit,decline;
     TransferPanel? transfers;
     readonly Grid adminBody; readonly Border pinOverlay; readonly TextBox pinBox=new(){PasswordChar='●',MaxLength=10,Watermark="6–10 цифр"}; readonly TextBlock pinHint=Label("Единый PIN клуба задаётся в F5 Server.",13,Muted); readonly TextBlock pinConnection=Label("● Ожидание подключения",12,Muted);
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1060;Height=740;MinWidth=790;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
-        Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(Send,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
+        Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(Send,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&!remoteJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
         guest.OpenAdministrator=Reveal;
         var root=new Grid{RowDefinitions=new RowDefinitions("52,*,54")};shell=new Border{Background=Canvas,CornerRadius=new CornerRadius(18),BorderBrush=Line,BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Margin=new Thickness(10,0,10,0),Background=Brushes.Transparent};
