@@ -58,6 +58,7 @@ sealed partial class Updater {
             InvalidOperationException or ArgumentException or OverflowException){return SessionEvidence.Unknown;}
         finally{if(sessions!=IntPtr.Zero)WtsFree(sessions);}
     }
+    internal static int SessionEvidenceExitCode()=>LocalSessions() switch{SessionEvidence.NoUserObserved=>0,SessionEvidence.Present=>4,_=>5};
     static bool RepairSessionClear()=>LocalSessions()==SessionEvidence.NoUserObserved;
     static void RequireRepairSessionClear(){
         if(!RepairSessionClear())throw new IOException("Repair requires no observed interactive users; WTS present or unknown");

@@ -121,7 +121,7 @@ sealed class Releases {
     }
     public ReleaseTarget? Target(string id){lock(gate){ExpireRepairs();return targets.Find(x=>x.Id==id);}}
     public bool Cancel(string id){lock(gate){var t=Target(id);if(t==null||t.State=="applying")return false;var next=targets.ToList();next.Remove(t);Commit(next);return true;}}
-    public bool Report(string id,ReleaseReport report){lock(gate){ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
+    public bool Report(string id,ReleaseReport report){lock(gate){ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
 
     /// <summary>Проверяет устойчивость назначений к ошибке записи и повторное чтение с диска.</summary>
     internal static void SelfTest(){
@@ -167,7 +167,7 @@ sealed class Releases {
             if(repair.RepairExpires==null||!RepairExpired(repair,repair.RepairExpires.Value)||
                RepairExpired(repair with{State="applying"},repair.RepairExpires.Value)||RepairExpired(repair,repair.Updated))
                 throw new Exception("Repair expiration policy");
-            if(repair.RepairId==null||rollout.Report(id,new(version,"completed","stale"))||
+            if(repair.RepairId==null||rollout.Report(id,new(version,"completed","premature",repair.RepairId))||rollout.Report(id,new(version,"completed","stale"))||
                rollout.Report(id,new(version,"completed","wrong",Guid.NewGuid().ToString("N")))||
                !rollout.Report(id,new(version,"downloading","repair",repair.RepairId))||
                !rollout.Report(id,new(version,"applying","repair",repair.RepairId))||rollout.Cancel(id)||

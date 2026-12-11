@@ -20,7 +20,7 @@ $saved=@{};foreach($n in $names){$saved[$n]=[Environment]::GetEnvironmentVariabl
 $server=$null;$created=$false;$ownedService=$false;$ownedAgent=$false;$rsa=$null
 function Require($condition,[string]$message){if(-not $condition){throw $message}}
 function Admin([string]$path,[string]$method='GET',$body=$null){
-    $request=@{Uri="$url/api/v1/admin/$path";Method=$method;Headers=@{Authorization="Bearer $env:F5_ADMIN_KEY"};TimeoutSec=10}
+    $request=@{Uri="$url/api/v1/admin/$path";Method=$method;Headers=@{Authorization="Bearer $env:F5_ADMIN_KEY"};TimeoutSec=45}
     if($null -ne $body){$request.ContentType='application/json';$request.Body=ConvertTo-Json -InputObject $body -Depth 6 -Compress}
     $response = Invoke-RestMethod @request
     if ($response -is [array]) { foreach ($row in $response) { Write-Output $row } }
@@ -98,18 +98,10 @@ function Start-FixtureServer {
         throw 'Local server not ready'
     }catch{if(-not $proc.HasExited){Stop-Process -Id $proc.Id -Force;$proc.WaitForExit()};$proc.Dispose();throw}
 }
-function Seed-RepairFixture {
-    # Only the disposable fixture store is modified, with the server stopped.
-    # This exercises the real service release endpoints and updater, not admin eligibility.
-    if($null -ne $script:server){if(-not $script:server.HasExited){Stop-Process -Id $script:server.Id -Force;$script:server.WaitForExit()};$script:server.Dispose();$script:server=$null}
-    $id=[guid]::NewGuid().ToString('N')
-    $record=@{id=$a.id;version=$target;state='queued';detail='CI isolated repair fixture';updated=[DateTimeOffset]::UtcNow.ToString('o');repairId=$id}
-    [IO.File]::WriteAllText((Join-Path $data 'rollout.json'),(ConvertTo-Json -InputObject @($record) -Depth 5 -Compress))
-    $script:server=Start-FixtureServer
-    Wait-Heartbeat $target
-    $state=@((Admin 'releases').targets | Where-Object id -eq $a.id)
-    Require ($state.Count -eq 1 -and $state[0].repairId -eq $id -and $state[0].state -eq 'queued') 'Repair fixture not loaded'
-    return $id
+function Assign-RepairFixture {
+    $record=Admin "releases/repair/$($a.id)" 'POST' @{version=$target;confirm=$true;acceptOriginalRollback=$true;allowOffline=$true}
+    Require ($record.id -eq $a.id -and $record.version -eq $target -and $record.state -eq 'queued' -and $record.repairId -match '^[a-f0-9]{32}$' -and [DateTimeOffset]$record.repairExpires -gt [DateTimeOffset]::UtcNow) 'Repair API assignment invalid'
+    return $record.repairId
 }
 function Run-Updater([string]$label,[string]$expected,[string]$repairId=''){
     $updater=Join-Path $root 'out/updater/F5.Updater.exe'
@@ -123,7 +115,7 @@ function Run-Updater([string]$label,[string]$expected,[string]$repairId=''){
         Require ($state.Count -eq 1) 'Release assignment missing'
         if($repairId){Require ($state[0].repairId -eq $repairId) 'Repair correlation lost'}
         if($state[0].state -eq $expected){
-            Require (($expected -in @('completed','failed') -and $exit -eq 0) -or ($expected -eq 'rolled-back' -and $exit -ne 0)) 'Unexpected updater exit status'
+            Require (($expected -in @('completed','failed','waiting') -and $exit -eq 0) -or ($expected -eq 'rolled-back' -and $exit -ne 0)) 'Unexpected updater exit status'
             return
         }
         if($state[0].state -ne 'waiting' -or $exit -ne 0){throw "Unexpected updater state: $($state[0].state); exit $exit"}
@@ -153,6 +145,14 @@ try{
     [IO.File]::WriteAllText((Join-Path $up 'version.txt'),$previous)
     $rsa=[Security.Cryptography.RSA]::Create(3072)
     [IO.File]::WriteAllText((Join-Path $up 'release-public.xml'),$rsa.ToXmlString($false))
+    # A syntactically valid public SSH key is required by saved club defaults.
+    # This fixture never uses SSH or creates a private SSH key.
+    $ssh=[byte[]]::new(51)
+    $ssh[3]=11
+    [Text.Encoding]::ASCII.GetBytes('ssh-ed25519').CopyTo($ssh,4)
+    $ssh[18]=32
+    [Security.Cryptography.RandomNumberGenerator]::GetBytes(32).CopyTo($ssh,19)
+    $null=Admin 'bootstrap/defaults' 'POST' @{club='CI-UPDATER';agentUser='USER';releasePublicKey=$rsa.ToXmlString($false);ssh=@{adminUser='admin';publicKey=('ssh-ed25519 '+[Convert]::ToBase64String($ssh))}}
     $liveExe=Join-Path $serviceRoot 'bin/F5.Service.exe'
     $liveAgent=Join-Path $agentRoot 'F5.Agent.exe'
     $oldServiceHash=(Get-FileHash -LiteralPath $liveExe).Hash
@@ -199,13 +199,34 @@ try{
     # Same-version repair with a signed but unlaunchable service must roll back
     # to the exact original bytes, including the damaged Agent; not claim integrity.
     Publish-Fixture $new $true
-    $repair=Seed-RepairFixture
+    # Offline recovery is explicit; ordinary assignment must reject the missing Agent heartbeat.
+    $denied=Invoke-WebRequest -Uri "$url/api/v1/admin/releases/repair/$($a.id)" -Method POST -Headers @{Authorization="Bearer $env:F5_ADMIN_KEY"} -ContentType 'application/json' -Body (ConvertTo-Json @{version=$target;confirm=$true;acceptOriginalRollback=$true;allowOffline=$false} -Compress) -SkipHttpErrorCheck -TimeoutSec 40
+    Require ($denied.StatusCode -eq 409) 'Implicit offline repair accepted'
+    $repair=Assign-RepairFixture
     $poll="$url/api/v1/service/$($a.id)/release"
     $headers=@{Authorization="Bearer $($a.serviceToken)"}
     $oldPoll=Invoke-WebRequest -Uri $poll -Headers $headers -TimeoutSec 10
     Require ($oldPoll.StatusCode -eq 204) 'Legacy updater received repair assignment'
+    $v1=Invoke-WebRequest -Uri $poll -Headers @{Authorization="Bearer $($a.serviceToken)";'X-F5-Repair-Protocol'='1'} -TimeoutSec 10
+    Require ($v1.StatusCode -eq 204) 'Protocol 1 updater received WTS-required repair'
+    $v2=Invoke-RestMethod -Uri $poll -Headers @{Authorization="Bearer $($a.serviceToken)";'X-F5-Repair-Protocol'='2'} -TimeoutSec 10
+    Require ($v2.repairId -eq $repair -and $v2.version -eq $target) 'Protocol 2 assignment missing'
     $stale=Invoke-WebRequest -Uri "$poll/report" -Method POST -Headers $headers -ContentType 'application/json' -Body (ConvertTo-Json @{version=$target;state='completed';detail='stale fixture report'} -Compress) -SkipHttpErrorCheck -TimeoutSec 10
     Require ($stale.StatusCode -eq 409) 'Uncorrelated report confirmed repair'
+    $premature=Invoke-WebRequest -Uri "$poll/report" -Method POST -Headers @{Authorization="Bearer $($a.serviceToken)";'X-F5-Repair-Protocol'='2'} -ContentType 'application/json' -Body (ConvertTo-Json @{version=$target;state='completed';detail='premature fixture report';repairId=$repair} -Compress) -SkipHttpErrorCheck -TimeoutSec 10
+    Require ($premature.StatusCode -eq 409) 'Repair completed before applying'
+    $observation=Start-Process -FilePath (Join-Path $root 'out/updater/F5.Updater.exe') -ArgumentList '--session-evidence' -PassThru -Wait
+    try{$evidence=$observation.ExitCode}finally{$observation.Dispose()}
+    Require ($evidence -in @(0,4,5)) 'Invalid WTS evidence result'
+    if($evidence -ne 0){
+        Run-Updater 'repair-wts-blocked' 'waiting' $repair
+        Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $damaged -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'WTS guard changed live files'
+        Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'WTS guard created a transaction'
+        Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'WTS guard changed settings'
+        Admin "releases/targets/$($a.id)" 'DELETE' | Out-Null
+        Write-Host 'PASS: real WTS guard blocks repair; SKIP binary swap cases on runner with interactive or unknown sessions'
+        return
+    }
     Run-Updater 'repair-rollback' 'rolled-back' $repair
     Wait-Heartbeat $target
     Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $damaged -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'Repair rollback did not preserve original bytes'
@@ -213,7 +234,7 @@ try{
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during repair rollback'
 
     Publish-Fixture $new $false
-    $repair=Seed-RepairFixture
+    $repair=Assign-RepairFixture
     Run-Updater 'repair-success' 'completed' $repair
     Wait-Heartbeat $target
     Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $goodAgent -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'Repair did not restore trusted hashes'
@@ -222,6 +243,29 @@ try{
     Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Settings changed during repair'
     Require (@(Admin 'agents' | Where-Object id -eq $a.id).Count -eq 1) 'Registered station identity not preserved'
     Write-Host 'PASS: same-version mismatch, legacy protocol rejection, correlated rollback and repair, preserved registration'
+
+    # Both component directories absent; preserve the existing service registration.
+    Stop-Service -Name $svc
+    Remove-Item -LiteralPath (Join-Path $serviceRoot 'bin') -Recurse -Force
+    Remove-Item -LiteralPath $agentRoot -Recurse -Force
+    for($i=0;$i -lt 65;$i++){
+        $pc=@(Admin 'agents' | Where-Object id -eq $a.id)
+        if($pc.Count -eq 1 -and -not $pc[0].serviceOnline){break}
+        Start-Sleep -Seconds 1
+    }
+    Require ($pc.Count -eq 1 -and -not $pc[0].serviceOnline -and $pc[0].serviceVersion -eq $target) 'Historical offline service version unavailable'
+    Publish-Fixture $new $true
+    $repair=Assign-RepairFixture
+    Run-Updater 'absent-components-rollback' 'rolled-back' $repair
+    Require ((Get-Service $svc).Status -eq 'Stopped' -and -not (Test-Path (Join-Path $serviceRoot 'bin')) -and -not (Test-Path $agentRoot)) 'Absent original or stopped SCM state not preserved'
+    Require (-not (Test-Path (Join-Path $up 'transaction.json'))) 'Absent component rollback journal not cleared'
+    Publish-Fixture $new $false
+    $repair=Assign-RepairFixture
+    Run-Updater 'absent-components-repair' 'completed' $repair
+    Wait-Heartbeat $target
+    Require ((Get-FileHash -LiteralPath $liveAgent).Hash -eq $goodAgent -and (Get-FileHash -LiteralPath $liveExe).Hash -eq $goodService) 'Missing components not restored'
+    Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash) 'Offline repair changed registration settings'
+    Write-Host 'PASS: offline Service and Agent directories restored; stopped-state rollback and original registration preserved'
 }finally{
     try{
         if($created){

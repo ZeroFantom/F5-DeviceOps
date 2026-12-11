@@ -14,6 +14,7 @@ using F5.Shared;
 internal static class Program {
     static async Task<int> Main(string[] args) {
         if(args.SequenceEqual(new[]{"--self-test"})) { Package.SelfTest(); Updater.RecoverySelfTest(); ReleaseTrust.SelfTest(); BootstrapPairing.SelfTest(); Console.WriteLine("Updater self-test OK"); return 0; }
+        if(args.SequenceEqual(new[]{"--session-evidence"}))return Updater.SessionEvidenceExitCode();
         if(args.Length!=0)return 2;
         using var id=WindowsIdentity.GetCurrent();
         if(!new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator))return 3;
