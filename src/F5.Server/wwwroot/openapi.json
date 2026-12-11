@@ -996,6 +996,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-F5-Repair-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Обязательно для получения назначения восстановления и его файлов."
           }
         ],
         "security": [
@@ -1073,6 +1085,18 @@
                 "bundle.zip"
               ]
             }
+          },
+          {
+            "name": "X-F5-Repair-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Обязательно для получения назначения восстановления и его файлов."
           }
         ],
         "security": [
@@ -1123,7 +1147,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Для восстановления требуется совпадающий repairId; отчёты обычного обновления не могут подтвердить восстановление."
       }
     },
     "/api/v1/admin/agents/{id}/hardware/component-baseline": {
@@ -13698,6 +13723,62 @@
           }
         }
       }
+    },
+    "/api/v1/admin/releases/repair/{id}": {
+      "post": {
+        "summary": "Явное назначение восстановления текущей версии",
+        "responses": {
+          "200": {
+            "description": "Назначение записано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseTarget"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректная версия, список станций или неизвестная станция"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRepairRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Свободная онлайн-станция с совпадающими версиями Agent/Service, проверенный подписанный выпуск, подтверждённый риск возврата исходных файлов. Не подтверждает выполнение."
+      }
     }
   },
   "components": {
@@ -17978,6 +18059,14 @@
           "updated": {
             "type": "string",
             "format": "date-time"
+          },
+          "repairId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Уникальный идентификатор восстановления; null или отсутствует для обычного обновления."
           }
         },
         "required": [
@@ -18050,6 +18139,14 @@
           },
           "busy": {
             "type": "boolean"
+          },
+          "repairId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Уникальный идентификатор восстановления; null или отсутствует для обычного обновления."
           }
         },
         "required": [
@@ -18079,6 +18176,14 @@
           "detail": {
             "type": "string",
             "maxLength": 1000
+          },
+          "repairId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Уникальный идентификатор восстановления; null или отсутствует для обычного обновления."
           }
         },
         "required": [
@@ -19741,6 +19846,28 @@
           "sshService",
           "firmwareProfile",
           "wakeOnLan"
+        ]
+      },
+      "ReleaseRepairRequest": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          },
+          "acceptOriginalRollback": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "version",
+          "confirm",
+          "acceptOriginalRollback"
         ]
       }
     }
