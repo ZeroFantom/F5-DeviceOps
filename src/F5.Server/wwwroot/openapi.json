@@ -11427,6 +11427,96 @@
         }
       }
     },
+    "/api/v1/admin/guest-accounts/stations/{id}/session": {
+      "get": {
+        "summary": "Действующий F5-профиль конкретного ПК",
+        "description": "Только текущий гостевой F5-сеанс, без пароля и токена. Не подтверждает оплаченный сеанс LANGAME/Gizmo. Для завершения используйте profileId и sessionId в guest-accounts/end-session.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Текущий F5-профиль или null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "profile",
+                    "clubSession"
+                  ],
+                  "properties": {
+                    "profile": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "profileId",
+                            "nick",
+                            "sessionId",
+                            "started",
+                            "expires"
+                          ],
+                          "properties": {
+                            "profileId": {
+                              "type": "string"
+                            },
+                            "nick": {
+                              "type": "string"
+                            },
+                            "sessionId": {
+                              "type": "string"
+                            },
+                            "started": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "expires": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "clubSession": {
+                      "type": "string",
+                      "enum": [
+                        "unknown"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
     "/api/v1/admin/guest-accounts": {
       "get": {
         "summary": "Список профилей гостей и активных сеансов",
