@@ -2,7 +2,8 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Server/SshDeployment.cs') -Raw
-$m=[regex]::Match($source,'(?s)const string Bridge="""\r?\n(.*?)\r?\n""";')
+foreach($bridge in @('Bridge','ProbeBridge','DiagnosticBridge')){
+$m=[regex]::Match($source,('(?s)const string '+$bridge+'="""\r?\n(.*?)\r?\n""";'))
 if(-not $m.Success){throw 'SSH bridge source missing'}
 $script=$m.Groups[1].Value
 $tokens=$null;$errors=$null
@@ -22,4 +23,5 @@ try{
     if(-not $p.WaitForExit(15000)){$p.Kill();throw 'SSH bridge did not reject malformed metadata'}
     if($p.ExitCode -ne 1 -or $p.StandardOutput.ReadToEnd().Contains('F5:IDENTITY')){throw 'Malformed metadata accepted'}
 }finally{$p.Dispose()}
-Write-Host 'PASS: fixed SSH PowerShell bridge parses and rejects malformed metadata before side effects'
+Write-Host "PASS: $bridge parses and rejects malformed metadata before side effects"
+}

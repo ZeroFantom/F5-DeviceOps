@@ -1,9 +1,13 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using F5.Shared;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 record ReleaseAssignment(string Version,string[] AgentIds);
-record ReleaseReport(string Version,string State,string Detail);
-record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated);
+record ReleaseReport(string Version,string State,string Detail,string? RepairId=null);
+record ReleaseRepairRequest(string Version,bool Confirm,bool AcceptOriginalRollback,bool AllowOffline=false);
+record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null,DateTimeOffset? RepairExpires=null);
 sealed class Releases {
     readonly string root, statePath; readonly object gate=new(); List<ReleaseTarget> targets;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
@@ -26,11 +30,98 @@ sealed class Releases {
             try{File.Delete(tmp);}catch{/* Cleanup must not mask the original failure. */}
         }
     }
-    public ReleaseTarget[] Views(){lock(gate)return targets.ToArray();}
-    public void Assign(string version,string[] ids){lock(gate){if(!F5.Shared.ReleaseVersion.ServiceCompatible(version)||Version.Parse(version)<new Version(0,5,0))throw new InvalidDataException("Неподдерживаемая версия релиза");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&x.State=="applying")))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
-    public ReleaseTarget? Target(string id){lock(gate)return targets.Find(x=>x.Id==id);}
+    internal record ExecutableReference(string Version,string AgentSha256,string ServiceSha256);
+    sealed record SignedReferenceManifest(int Schema,string Version,string Architecture,long Size,string Sha256,string[] Components);
+    static FileStream OpenReference(string path,long max){
+        for(string? p=Path.GetFullPath(path);p!=null;p=Path.GetDirectoryName(p))
+            if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked release path");
+        var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(stream.Length<1||stream.Length>max){stream.Dispose();throw new InvalidDataException("Invalid release file size");}
+        return stream;
+    }
+    static byte[] ReferenceBytes(string path,int max){
+        using var input=OpenReference(path,max);var bytes=new byte[(int)input.Length];input.ReadExactly(bytes);return bytes;
+    }
+    // Read the same archive handle for the signed digest and ZIP entries. Never extract or execute.
+    internal ExecutableReference? ReadExecutableReference(string? version,string? publicKey,CancellationToken ct=default){
+        if(!ValidVersion(version)||!ReleaseVersion.UpdateCompatible(version)||string.IsNullOrEmpty(publicKey))return null;
+        try{
+            var folder=Dir(version!);
+            var manifest=ReferenceBytes(Path.Combine(folder,"manifest.json"),16384);
+            var sig=ReferenceBytes(Path.Combine(folder,"manifest.sig"),1024);
+            using var rsa=RSA.Create();rsa.FromXmlString(ReleaseTrust.PublicKey(publicKey));
+            if(!rsa.VerifyData(manifest,sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))return null;
+            var m=JsonSerializer.Deserialize<SignedReferenceManifest>(manifest,json);
+            if(m==null||m.Schema!=1||m.Version!=version||m.Architecture!="win-x64"||m.Size is <=0 or >1073741824||
+               m.Sha256 is not {Length:64}||!m.Sha256.All(Uri.IsHexDigit)||m.Components==null||!m.Components.SequenceEqual(new[]{"agent","service"}))return null;
+            using var archive=OpenReference(Path.Combine(folder,"bundle.zip"),1073741824);
+            if(archive.Length!=m.Size||!Digest(archive,1073741824,ct).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))return null;
+            archive.Position=0;using var zip=new ZipArchive(archive,ZipArchiveMode.Read,true);
+            if(zip.Entries.Count>30000)return null;
+            string Entry(string expected){
+                var entries=zip.Entries.Where(e=>string.Equals(e.FullName.Replace('\\','/'),expected,StringComparison.OrdinalIgnoreCase)).ToArray();
+                if(entries.Length!=1||entries[0].FullName!=expected||entries[0].Length is <=0 or >268435456||
+                   ((entries[0].ExternalAttributes>>16)&0xF000)==0xA000||(entries[0].ExternalAttributes&0x400)!=0)
+                    throw new InvalidDataException("Missing, ambiguous or linked executable");
+                using var input=entries[0].Open();return Digest(input,268435456,ct);
+            }
+            return new(version!,Entry("agent/F5.Agent.exe"),Entry("service/F5.Service.exe"));
+        }catch(OperationCanceledException){throw;}catch{return null;}
+    }
+    internal record UpdaterReference(int Schema,string Purpose,string Version,string Architecture,string Sha256);
+    internal UpdaterReference? ReadUpdaterReference(string? version,string? publicKey){
+        if(!ValidVersion(version)||!ReleaseVersion.UpdateCompatible(version)||string.IsNullOrEmpty(publicKey))return null;
+        try{
+            var folder=Dir(version!);
+            var manifest=ReferenceBytes(Path.Combine(folder,"updater-reference.json"),16384);
+            var sig=ReferenceBytes(Path.Combine(folder,"updater-reference.sig"),1024);
+            using var rsa=RSA.Create();rsa.FromXmlString(ReleaseTrust.PublicKey(publicKey));
+            if(!rsa.VerifyData(manifest,sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))return null;
+            var m=JsonSerializer.Deserialize<UpdaterReference>(manifest,json);
+            return m is {Schema:1,Purpose:"f5-updater-exe-reference",Architecture:"win-x64",Sha256:{Length:64}}&&m.Version==version&&
+                Regex.IsMatch(m.Sha256,@"\A[A-F0-9]{64}\z")?m:null;
+        }catch{return null;}
+    }
+    static string Digest(Stream input,long max,CancellationToken ct){
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer=new byte[65536];long length=0;int n;
+        while((n=input.Read(buffer,0,buffer.Length))>0){
+            ct.ThrowIfCancellationRequested();length+=n;if(length>max)throw new InvalidDataException("Digest input exceeds limit");hash.AppendData(buffer,0,n);
+        }
+        ct.ThrowIfCancellationRequested();return Convert.ToHexString(hash.GetHashAndReset());
+    }
+    internal static string CompareExecutable(string? observed,string? expected){
+        if(observed is "missing" or "unsafe" or "unavailable")return observed;
+        if(observed==null||expected==null||!Regex.IsMatch(observed,@"\A[A-F0-9]{64}\z")||!Regex.IsMatch(expected,@"\A[A-F0-9]{64}\z"))return "unknown";
+        return string.Equals(observed,expected,StringComparison.Ordinal)?"match":"mismatch";
+    }
+    internal static bool RepairAdmission(string version,bool agentOnline,bool serviceOnline,string? agentVersion,string? serviceVersion,bool allowOffline)=>
+        ReleaseVersion.UpdateCompatible(version)&&serviceVersion==version&&
+        (!agentOnline&&allowOffline?(agentVersion==null||agentVersion==version):agentVersion==version)&&
+        (agentOnline&&serviceOnline||allowOffline);
+    static bool RepairExpired(ReleaseTarget t,DateTimeOffset now)=>t.RepairId!=null&&
+        t.State is ("queued" or "waiting" or "downloading")&&(t.RepairExpires==null||t.RepairExpires<=now);
+    void ExpireRepairs(){
+        var now=DateTimeOffset.UtcNow;
+        if(targets.Any(t=>RepairExpired(t,now)))Commit(targets.Select(t=>RepairExpired(t,now)?
+            t with{State="failed",Detail="Repair authorization expired before application",Updated=now}:t).ToList());
+    }
+    public ReleaseTarget[] Views(){lock(gate){ExpireRepairs();return targets.ToArray();}}
+    public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.ServiceCompatible(version)||Version.Parse(version)<new Version(0,5,0))throw new InvalidDataException("Неподдерживаемая версия релиза");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
+    internal ReleaseTarget AssignRepair(string id,string version){
+        lock(gate){
+            ExpireRepairs();
+            if(!Guid.TryParseExact(id,"N",out _)||!ReleaseVersion.UpdateCompatible(version)||!Exists(version))throw new InvalidDataException("Нет совместимого опубликованного выпуска.");
+            if(targets.Any(x=>x.Id==id&&x.State is ("queued" or "waiting" or "downloading" or "applying")))throw new InvalidDataException("У станции уже есть активное назначение.");
+            var next=targets.Where(x=>x.Id!=id).ToList();
+            var now=DateTimeOffset.UtcNow;
+            var target=new ReleaseTarget(id,version,"queued","Explicit same-version repair",now,Guid.NewGuid().ToString("N"),now.AddMinutes(30));
+            next.Add(target);Commit(next);return target;
+        }
+    }
+    public ReleaseTarget? Target(string id){lock(gate){ExpireRepairs();return targets.Find(x=>x.Id==id);}}
     public bool Cancel(string id){lock(gate){var t=Target(id);if(t==null||t.State=="applying")return false;var next=targets.ToList();next.Remove(t);Commit(next);return true;}}
-    public bool Report(string id,ReleaseReport report){lock(gate){var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
+    public bool Report(string id,ReleaseReport report){lock(gate){ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
 
     /// <summary>Проверяет устойчивость назначений к ошибке записи и повторное чтение с диска.</summary>
     internal static void SelfTest(){
@@ -65,7 +156,53 @@ sealed class Releases {
                !rollout.Report(id,new(version,"completed","fixture"))||
                !new Releases(data).Views().SequenceEqual(rollout.Views()))
                 throw new InvalidOperationException("Rollout transition or persistence failed");
-            Console.WriteLine("PASS: rollout write failure isolation and durable state transitions");
+            if(!RepairAdmission(version,true,true,version,version,false)||
+               RepairAdmission(version,false,true,version,version,false)||
+               !RepairAdmission(version,false,false,null,version,true)||
+               RepairAdmission(version,true,false,null,version,true)||
+               RepairAdmission(version,false,false,version,null,true)||
+               RepairAdmission(version,false,false,"0.1.0",version,true))
+                throw new Exception("Offline repair admission");
+            var repair=rollout.AssignRepair(id,version);
+            if(repair.RepairExpires==null||!RepairExpired(repair,repair.RepairExpires.Value)||
+               RepairExpired(repair with{State="applying"},repair.RepairExpires.Value)||RepairExpired(repair,repair.Updated))
+                throw new Exception("Repair expiration policy");
+            if(repair.RepairId==null||rollout.Report(id,new(version,"completed","premature",repair.RepairId))||rollout.Report(id,new(version,"completed","stale"))||
+               rollout.Report(id,new(version,"completed","wrong",Guid.NewGuid().ToString("N")))||
+               !rollout.Report(id,new(version,"downloading","repair",repair.RepairId))||
+               !rollout.Report(id,new(version,"applying","repair",repair.RepairId))||rollout.Cancel(id)||
+               !rollout.Report(id,new(version,"rolled-back","originals restored",repair.RepairId)))
+                throw new Exception("Repair assignment correlation failed");
+            // A signed synthetic archive: no real program is executed.
+            var bundle=Path.Combine(folder,"bundle.zip");File.Delete(bundle);
+            var agentBytes=new byte[]{1,2,3};var serviceBytes=new byte[]{4,5,6};
+            using(var zip=ZipFile.Open(bundle,ZipArchiveMode.Create)){
+                using(var entry=zip.CreateEntry("agent/F5.Agent.exe").Open())entry.Write(agentBytes);
+                using(var entry=zip.CreateEntry("service/F5.Service.exe").Open())entry.Write(serviceBytes);
+            }
+            using var signer=RSA.Create(3072);
+            var key=signer.ToXmlString(false);var archiveBytes=File.ReadAllBytes(bundle);
+            var signed=JsonSerializer.SerializeToUtf8Bytes(new SignedReferenceManifest(1,version,"win-x64",archiveBytes.Length,Convert.ToHexString(SHA256.HashData(archiveBytes)),["agent","service"]),json);
+            File.WriteAllBytes(Path.Combine(folder,"manifest.json"),signed);
+            File.WriteAllBytes(Path.Combine(folder,"manifest.sig"),signer.SignData(signed,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1));
+            var reference=rollout.ReadExecutableReference(version,key);
+            if(reference==null||reference.AgentSha256!=Convert.ToHexString(SHA256.HashData(agentBytes))||
+               reference.ServiceSha256!=Convert.ToHexString(SHA256.HashData(serviceBytes))||
+               CompareExecutable(reference.AgentSha256,reference.AgentSha256)!="match"||
+               CompareExecutable(reference.AgentSha256,reference.ServiceSha256)!="mismatch"||
+               CompareExecutable(reference.AgentSha256,null)!="unknown"||CompareExecutable("missing",null)!="missing")
+                throw new Exception("Signed executable reference failed");
+            var updater=new UpdaterReference(1,"f5-updater-exe-reference",version,"win-x64",Convert.ToHexString(SHA256.HashData(new byte[]{7,8,9})));
+            var updaterManifest=JsonSerializer.SerializeToUtf8Bytes(updater,json);
+            File.WriteAllBytes(Path.Combine(folder,"updater-reference.json"),updaterManifest);
+            var updaterSig=signer.SignData(updaterManifest,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+            File.WriteAllBytes(Path.Combine(folder,"updater-reference.sig"),updaterSig);
+            if(rollout.ReadUpdaterReference(version,key)!=updater||rollout.ReadUpdaterReference(version,null)!=null)throw new Exception("Updater reference verification failed");
+            updaterSig[0]^=1;File.WriteAllBytes(Path.Combine(folder,"updater-reference.sig"),updaterSig);
+            if(rollout.ReadUpdaterReference(version,key)!=null)throw new Exception("Tampered updater reference accepted");
+            archiveBytes[0]^=1;File.WriteAllBytes(bundle,archiveBytes);
+            if(rollout.ReadExecutableReference(version,key)!=null)throw new Exception("Tampered archive accepted");
+            Console.WriteLine("PASS: rollout write failure isolation and durable state transitions; signed executable reference");
         }finally{Directory.Delete(data,true);}
     }
 }

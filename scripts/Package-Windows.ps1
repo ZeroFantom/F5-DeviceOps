@@ -1,6 +1,8 @@
 # Engineering/CI only. Operators receive the graphical EXE installers.
-param([switch]$VerifyOnly)
+param([switch]$VerifyOnly,[string]$ReleasePrivateKeyFile,[string]$UpdaterReferenceOutputDirectory)
 $ErrorActionPreference = 'Stop'
+if([bool]$ReleasePrivateKeyFile -ne [bool]$UpdaterReferenceOutputDirectory){throw 'Provide both signing key path and reference output directory, or neither'}
+if($VerifyOnly -and $ReleasePrivateKeyFile){throw 'VerifyOnly never signs'}
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
 $version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
@@ -78,4 +80,7 @@ foreach ($path in @($exe,$bootstrap,$server)) {
     if ((Get-Item -LiteralPath $path).Length -le 0) { throw "Empty installer: $path" }
 }
 @($exe,$bootstrap,$server) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+if($ReleasePrivateKeyFile){
+    & (Join-Path $PSScriptRoot 'New-UpdaterReference.ps1') -PrivateKeyFile $ReleasePrivateKeyFile -OutputDirectory $UpdaterReferenceOutputDirectory -Version $version
+}
 Write-Host "Release artifacts ready in $dist (unsigned EXE, verify provenance)."

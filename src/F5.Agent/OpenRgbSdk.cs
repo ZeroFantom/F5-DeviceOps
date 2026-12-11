@@ -9,7 +9,7 @@ internal static class OpenRgbSdk {
     const uint Protocol=4;
     static readonly byte[] SessionKey=RandomNumberGenerator.GetBytes(32);
     internal static string Target(string identity)=>Convert.ToHexString(HMACSHA256.HashData(SessionKey,Encoding.UTF8.GetBytes(identity)));
-    internal sealed record Device(int Index,string Identity,OpenRgbDevice Public,uint[] Colors);
+    internal sealed record Device(int Index,string Identity,OpenRgbDevice Public,uint[] Colors,string? Firmware=null,string? SerialCandidate=null);
     static string Safe(string s)=>new string(s.Where(c=>!char.IsControl(c)).Take(160).ToArray());
     static uint U32(byte[] a,int i=0)=>BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(i,4));
     static byte[] Word(uint n){var b=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(b,n);return b;}
@@ -38,7 +38,7 @@ internal static class OpenRgbSdk {
     internal static Device Parse(int index,byte[] data){
         using var r=new BinaryReader(new MemoryStream(data));
         if(r.ReadUInt32()!=data.Length)throw new InvalidDataException("OpenRGB: размер описания");
-        int type=r.ReadInt32();string name=Str(r),vendor=Str(r);_=Str(r);_=Str(r);string serial=Str(r),location=Str(r);
+        int type=r.ReadInt32();string name=Str(r),vendor=Str(r);_=Str(r);string firmware=Str(r);string serial=Str(r),location=Str(r);
         int modes=Count(r,128),active=r.ReadInt32();string mode="";bool direct=false;
         for(int i=0;i<modes;i++){
             string m=Str(r);_=r.ReadUInt32();uint flags=r.ReadUInt32();Skip(r,36);uint colorMode=r.ReadUInt32();Skip(r,4*Count(r,4096));
@@ -50,7 +50,7 @@ internal static class OpenRgbSdk {
         if(r.BaseStream.Position!=r.BaseStream.Length)throw new InvalidDataException("OpenRGB: неожиданный формат описания");
         // Identity is local only; include stable SDK identifiers but never send them to F5 Server.
         var id=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new{type,name,vendor,serial,location,leds}))));
-        return new(index,id,new(Safe(name),Safe(vendor),type,leds,Safe(mode),zoneNames,direct&&leds>0&&leds==colors),values);
+        return new(index,id,new(Safe(name),Safe(vendor),type,leds,Safe(mode),zoneNames,direct&&leds>0&&leds==colors),values,Safe(firmware),PeripheralDescriptorProbe.Fingerprint("openrgb",vendor,name,serial));
     }
     internal static async Task<string> ApplyRemote(string? payload,Func<bool> permitted){
         if(!OpenRgbCommand.Decode(payload,out var target,out var color)||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: требуется актуальное разрешение и отсутствие конфликтов");

@@ -43,6 +43,20 @@ internal static class DisplayInventory {
         return (a.Name,monitors[0].Id);
     }
     static Mode? Current(string name){var m=new Mode{Size=(ushort)Marshal.SizeOf<Mode>()};return Settings(name,-1,ref m)?m:null;}
+    internal static F5.AgentInternal.GuestDisplayPreview.Mode? SavedGuestMode(){
+        if(Single() is not {} screen)return null;
+        var m=new Mode{Size=(ushort)Marshal.SizeOf<Mode>()};
+        return Settings(screen.Name,-2,ref m)&&m.Frequency>1&&F5.AgentInternal.GuestDisplayPreview.Valid((int)m.Width,(int)m.Height,(int)m.Frequency)?new((int)m.Width,(int)m.Height,(int)m.Frequency):null;
+    }
+    internal static F5.AgentInternal.GuestDisplayPreview.Mode[] SupportedGuestModes(){
+        if(Single() is not {} screen||Current(screen.Name) is not {} current)return [];
+        var list=new HashSet<F5.AgentInternal.GuestDisplayPreview.Mode>();
+        for(int i=0;i<4096;i++){
+            var m=new Mode{Size=(ushort)Marshal.SizeOf<Mode>()};if(!Settings(screen.Name,i,ref m))break;
+            if(m.Bits==current.Bits&&m.Flags==current.Flags&&m.Orientation==current.Orientation&&m.Frequency>1&&F5.AgentInternal.GuestDisplayPreview.Valid((int)m.Width,(int)m.Height,(int)m.Frequency))list.Add(new((int)m.Width,(int)m.Height,(int)m.Frequency));
+        }
+        return list.OrderBy(x=>x.Width).ThenBy(x=>x.Height).ThenByDescending(x=>x.Hz).Take(512).ToArray();
+    }
     static bool Same(Mode a,Mode b)=>a.Width==b.Width&&a.Height==b.Height&&a.Frequency==b.Frequency&&a.Bits==b.Bits&&a.Flags==b.Flags&&a.Orientation==b.Orientation&&a.X==b.X&&a.Y==b.Y;
     static Mode ChangeFields(Mode mode){mode.Fields=0x00040000u|0x00080000u|0x00100000u|0x00200000u|0x00400000u;return mode;}
     // CDS_TEST = 2, flag 0 = temporary/dynamic mode, no registry update.
@@ -50,7 +64,7 @@ internal static class DisplayInventory {
         var identity=Single();if(identity==null||!allowed())return "unsupported";
         var screen=identity.Value;var previous=Current(screen.Name);if(previous is not {} old||old.Frequency<=1)return "unsupported";
         uint w=width==0?old.Width:(uint)width,h=height==0?old.Height:(uint)height,f=hz==0?old.Frequency:(uint)hz;
-        if(!F5.AgentInternal.GuestDisplayPreview.Valid((int)w,(int)h,(int)f)||w<1280||h<720)return "unsupported";
+        if(!F5.AgentInternal.GuestDisplayPreview.Valid((int)w,(int)h,(int)f)||w<1024||h<720)return "unsupported";
         if(w==old.Width&&h==old.Height&&f==old.Frequency)return "unchanged";
         Mode? selected=null;
         for(int i=0;i<4096;i++){

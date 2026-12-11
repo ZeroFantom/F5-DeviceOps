@@ -3,7 +3,7 @@ using System.Text.Json;
 using F5.Shared;
 
 /// <summary>Изолированный MCP JSON-RPC транспорт создания неподписанных черновиков; не подключает сервер, БД или учётные данные.</summary>
-internal sealed class ScenarioMcp {
+internal sealed class ScenarioMcp(bool peripheral=false) {
     const string Protocol="2025-11-25";
     const int MaxLine=32768;
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -11,7 +11,7 @@ internal sealed class ScenarioMcp {
     static object Schema(Dictionary<string,object> properties,string[] required)=>new{type="object",properties,required,additionalProperties=false};
     static object TextField(int max)=>new{type="string",maxLength=max};
     static object EnumField(params string[] values)=>new{type="string",@enum=values};
-    static object[] Tools()=>[
+    object[] Tools()=>peripheral?[new{name="f5_peripheral_assess",description="Interpret supplied local diagnostic category statuses offline. No station access, credentials, execution or input events. Unknown does not mean healthy.",inputSchema=Schema(new(){["findings"]=new{type="array",maxItems=8,items=Schema(new(){["key"]=EnumField(DiagnosticFindings.Keys("device-test-local")),["state"]=EnumField("ok","attention","unknown")},["key","state"]) }},["findings"])}]:[
         new{name="f5_scenario_catalog",description="Read the built-in permitted FlaUI navigation actions. No station or account data.",inputSchema=Schema(new(),[])},
         new{name="f5_scenario_draft",description="Build a validated unsigned scenario draft for import into Scenario Studio. Does not sign, publish, execute, reserve an ID or contact a station.",inputSchema=Schema(new(){
             ["id"]=new{type="string",pattern="^[a-z0-9][a-z0-9-]{2,47}$"},
@@ -23,10 +23,20 @@ internal sealed class ScenarioMcp {
     static object Error(JsonElement? id,int code,string message)=>new{jsonrpc="2.0",id,error=new{code,message}};
     static object ToolResult(JsonElement? id,object data,bool failed=false)=>Result(id,new{content=new[]{new{type="text",text=JsonSerializer.Serialize(data,Json)}},isError=failed});
     static bool Exact(JsonElement element,params string[] names)=>element.ValueKind==JsonValueKind.Object&&element.EnumerateObject().Count()==names.Length&&names.All(n=>element.TryGetProperty(n,out _));
-    static object? Call(JsonElement? id,JsonElement parameters){
+    object? Call(JsonElement? id,JsonElement parameters){
         if(parameters.EnumerateObject().Any(p=>p.Name is not ("name" or "arguments" or "_meta"))||!parameters.TryGetProperty("name",out var tool)||tool.ValueKind!=JsonValueKind.String)return Error(id,-32602,"Invalid tool name");
         if(parameters.TryGetProperty("_meta",out var meta)&&meta.ValueKind!=JsonValueKind.Object)return Error(id,-32602,"Invalid metadata");
         if(!parameters.TryGetProperty("arguments",out var args))args=JsonSerializer.SerializeToElement(new{});
+        if(peripheral){
+            if(tool.GetString()!="f5_peripheral_assess")return Error(id,-32602,"Unknown tool");
+            if(!Exact(args,"findings")||args.GetProperty("findings").ValueKind!=JsonValueKind.Array||
+                args.GetProperty("findings").GetArrayLength()>8||args.GetProperty("findings").EnumerateArray().Any(x=>!Exact(x,"key","state")))return ToolResult(id,new{error="Invalid diagnostic categories"},true);
+            try{
+                var findings=args.GetProperty("findings").Deserialize<DiagnosticFinding[]>(Json);
+                if(findings==null||!DiagnosticFindings.Valid("device-test-local",findings))return ToolResult(id,new{error="Invalid or duplicate diagnostic categories"},true);
+                return ToolResult(id,PeripheralAssessment.Assess(findings));
+            }catch(JsonException){return ToolResult(id,new{error="Invalid diagnostic values"},true);}
+        }
         switch(tool.GetString()){
             case "f5_scenario_catalog":
                 if(!Exact(args))return Error(id,-32602,"No arguments expected");
@@ -56,7 +66,7 @@ internal sealed class ScenarioMcp {
         if(m=="initialize"){
             if(initialized)return Error(id,-32600,"Already initialized");
             if(!root.TryGetProperty("params",out var pars)||pars.ValueKind!=JsonValueKind.Object||!pars.TryGetProperty("protocolVersion",out var v)||v.ValueKind!=JsonValueKind.String)return Error(id,-32602,"Protocol version required");
-            initialized=true;return Result(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="F5 Scenario Authoring",version="1.1.0"},instructions="Offline authoring only. No signing, publishing, station access or execution."});
+            initialized=true;return Result(id,new{protocolVersion=Protocol,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name=peripheral?"F5 Peripheral Assessment":"F5 Scenario Authoring",version="1.1.0"},instructions=peripheral?"Offline assessment of explicitly supplied diagnostic categories only. No station access or execution.":"Offline authoring only. No signing, publishing, station access or execution."});
         }
         if(!ready)return Error(id,-32002,"Initialize first");
         if(m=="tools/list"){
@@ -70,8 +80,8 @@ internal sealed class ScenarioMcp {
         return Call(id,args);
     }
     /// <summary>Читает ограниченные JSON-RPC сообщения по строкам и возвращает только ответы протокола.</summary>
-    internal static async Task Run(TextReader input,TextWriter output){
-        var server=new ScenarioMcp();var line=new StringBuilder();bool overflow=false;var chunk=new char[4096];int read;
+    internal static async Task Run(TextReader input,TextWriter output,bool peripheral=false){
+        var server=new ScenarioMcp(peripheral);var line=new StringBuilder();bool overflow=false;var chunk=new char[4096];int read;
         while((read=await input.ReadAsync(chunk.AsMemory()))>0){
             for(int i=0;i<read;i++){
                 var ch=chunk[i];if(ch!='\n'){if(!overflow){if(line.Length>=MaxLine){overflow=true;line.Clear();}else line.Append(ch);}continue;}

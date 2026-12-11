@@ -1,0 +1,56 @@
+# Интеграционный кандидат RC7 — рабочая ветка, не выпуск
+
+База RC7: cdf43558513f0c0c98115bf0a42d92d6378b4d85
+
+Входящая ревизия DeviceOps: 0fb0a3e7883b8c947e0ef4c15b81e017e0d4a1d4
+
+Общий предок: 121a36e920927f4fdcecb2e168a049acaf86fd77
+
+Перенесены 70 непересекающихся путей с исходными Git blob SHA, без механической замены изменённых в обеих ветках файлов. Запрос публикации перенесён в pending. Исходные PR и main не изменяются. Ветка неполная, не предназначена для установки; только после смыслового согласования конфликтов и полного CI может стать кандидатом.
+
+## Пересечения, требующие согласования (37)
+
+- [ ] `.github/workflows/ci.yml`
+- [ ] `scripts/Test-WindowsUpdater.ps1`
+- [ ] `src/F5.Agent/GuestExperience.cs`
+- [ ] `src/F5.Agent/LocalWindow.Polling.cs`
+- [ ] `src/F5.Agent/LocalWindow.Security.cs`
+- [ ] `src/F5.Agent/LocalWindow.cs`
+- [ ] `src/F5.Agent/Setup/Program.cs`
+- [ ] `src/F5.Agent/Setup/Upgrade.cs`
+- [ ] `src/F5.Server/BootstrapEnrollment.cs`
+- [ ] `src/F5.Server/HardwareStore.cs`
+- [ ] `src/F5.Server/Program.cs`
+- [ ] `src/F5.Server/RemoteDeployment.cs`
+- [ ] `src/F5.Server/SshDeployment.cs`
+- [ ] `src/F5.Server/Store.cs`
+- [ ] `src/F5.Server/TelegramClub.cs`
+- [ ] `src/F5.Server/TelemetryEndpoints.cs`
+- [ ] `src/F5.Server/wwwroot/openapi.json`
+- [ ] `src/F5.Service/HardwareMonitor.cs`
+- [ ] `src/F5.Service/Program.cs`
+- [ ] `src/F5.Service/Worker.cs`
+- [ ] `src/F5.Shared/BootstrapPairing.cs`
+- [ ] `src/F5.Shared/Contracts.cs`
+- [ ] `src/F5.Shared/Hardware.cs`
+- [ ] `src/F5.Shared/LocalTransport.cs`
+- [ ] `src/F5.Updater/FirstRun.cs`
+- [ ] `src/F5.Updater/Package.cs`
+- [ ] `src/F5.Updater/Program.cs`
+- [ ] `src/F5.Updater/Updater.Recovery.cs`
+- [ ] `src/F5.Updater/Updater.Tests.cs`
+- [ ] `src/F5.Web/src/HardwarePanel.tsx`
+- [ ] `src/F5.Web/src/StationsPanel.tsx`
+- [ ] `src/F5.Web/src/TelemetryUi.tsx`
+- [ ] `src/F5.Web/src/main.tsx`
+- [ ] `tests/admin_pin.mjs`
+- [ ] `tests/admin_session.mjs`
+- [ ] `tests/club_features.mjs`
+- [ ] `tests/react_preview.py`
+
+## Намеренно не перенесены
+
+- `src/F5.Server/wwwroot/telegram/index.html` — устаревшие ресурсы Telegram WebApp, не должны возвращать отключённый маршрут; поддерживается Telegram Widget.
+- `src/F5.Server/wwwroot/telegram/mini.js` — устаревшие ресурсы Telegram WebApp, не должны возвращать отключённый маршрут; поддерживается Telegram Widget.
+
+Пока остаются пересечения, нельзя считать обе ветки объединёнными. Не отмечать вторую ветку merge-parent до согласования всех изменений и явных исключений.

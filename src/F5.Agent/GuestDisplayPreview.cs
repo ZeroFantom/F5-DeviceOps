@@ -6,7 +6,7 @@ namespace F5.AgentInternal;
 // It owns the rollback even if the main UI disappears. No registry persistence or administrative action.
 internal static class GuestDisplayPreview {
     internal record Mode(int Width,int Height,int Hz);
-    internal static bool Valid(int w,int h,int hz)=>(w==0&&h==0||w is >=1280 and <=7680&&h is >=720 and <=4320)&&(hz==0||hz is >=50 and <=500)&&(w!=0||hz!=0);
+    internal static bool Valid(int w,int h,int hz)=>(w==0&&h==0||w is >=1024 and <=7680&&h is >=720 and <=4320)&&(hz==0||hz is >=50 and <=500)&&(w!=0||hz!=0);
     internal static Mode? Parse(string? value){
         if(value==null||value.Length>24)return null;var p=value.Split(',');
         return p.Length==3&&int.TryParse(p[0],NumberStyles.None,CultureInfo.InvariantCulture,out int w)&&int.TryParse(p[1],NumberStyles.None,CultureInfo.InvariantCulture,out int h)&&int.TryParse(p[2],NumberStyles.None,CultureInfo.InvariantCulture,out int f)&&Valid(w,h,f)?new(w,h,f):null;
@@ -63,7 +63,7 @@ internal static class GuestDisplayPreview {
         return new(false,"Не удалось подтвердить итоговый режим или откат. Проверьте настройки Windows или обратитесь к администратору.");
     }
     internal static void SelfTest(){
-        if(Parse("0,0,240")!=new Mode(0,0,240)||Parse("1920,1080,0")!=new Mode(1920,1080,0)||Parse("0,0,0")!=null||Parse("0,1080,60")!=null||Parse("1920,1080,999")!=null||Parse("800,600,0")!=null||Parse("1920,1080,60,1")!=null)throw new InvalidOperationException("Guest display preview validation failed");
+        if(Parse("0,0,240")!=new Mode(0,0,240)||Parse("1920,1080,0")!=new Mode(1920,1080,0)||Parse("0,0,0")!=null||Parse("0,1080,60")!=null||Parse("1920,1080,999")!=null||Parse("800,600,0")!=null||Parse("1024,768,0")!=new Mode(1024,768,0)||Parse("1080,1080,0")!=new Mode(1080,1080,0)||Parse("1920,1080,60,1")!=null)throw new InvalidOperationException("Guest display preview validation failed");
         global::DisplayInventory.PreviewSelfTest();
         Console.WriteLine("PASS: bounded guest display preview dimensions and refresh");
     }
