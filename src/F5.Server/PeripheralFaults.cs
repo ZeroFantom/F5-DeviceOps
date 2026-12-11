@@ -3,10 +3,10 @@ using F5.Shared;
 /// <summary>Подтверждённое повторным наблюдением состояние PnP и оценка оператора. Не диагноз физического дефекта.</summary>
 internal static class PeripheralFaults {
     internal record Active(string Instance,int Code,DateTimeOffset First,bool Confirmed);
-    internal record Fault(DateTimeOffset At,string Kind,string? Device,int? ErrorCode,string? JobId);
+    internal record Fault(DateTimeOffset At,string Kind,string? Device,int? ErrorCode,string? JobId,DiagnosticFinding[]? Findings=null);
     internal record Row(string StationId,string StationName,Fault Evidence);
     internal record Report(Row[] Rows,int Total,int Limit,int Offset,DateTimeOffset From);
-    const string OperatorIssue="Локальный тест периферии: оператор отметил замечания. Требуется проверка. Нажатия и аудио не сохранены.";
+    const string OperatorIssue=DiagnosticFindings.PeripheralIssue;
     internal static (Active[] Active,Fault[] History) Observe(PeripheralPresenceStore.Saved? old,PeripheralPresenceSample sample,DateTimeOffset now){
         var history=(old?.Faults??[]).Where(x=>x.At>=now.AddDays(-7)).ToList();
         var active=new List<Active>();
@@ -40,7 +40,7 @@ internal static class PeripheralFaults {
         t.Commit();
         foreach(var a in stations)
             foreach(var j in a.Jobs.Where(j=>j.Kind=="device-test-local"&&j.State=="completed"&&j.Result==OperatorIssue&&j.Updated>=from&&j.Updated<=until))
-                rows.Add(new(a.Id,a.Name,new(j.Updated!.Value,"operator-issue",null,null,j.Id)));
+                rows.Add(new(a.Id,a.Name,new(j.Updated!.Value,"operator-issue",null,null,j.Id,j.Findings)));
         return rows.OrderByDescending(x=>x.Evidence.At).ThenBy(x=>x.StationId,StringComparer.Ordinal).ToArray();
     }
     internal static Report Read(Database db,AgentView[] stations,int days,int limit,int offset,DateTimeOffset now){

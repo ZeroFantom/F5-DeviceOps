@@ -18043,6 +18043,21 @@
               "string",
               "null"
             ]
+          },
+          "findings": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticFinding"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Только фиксированные категории завершённого локального теста; не события ввода."
           }
         },
         "required": [

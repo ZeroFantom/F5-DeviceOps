@@ -13,6 +13,7 @@ public record JobResult(string State, string Summary, DiagnosticFinding[]? Findi
 public record DiagnosticFinding(string Key,string State);
 public static class DiagnosticFindings {
     public static string[] Keys(string kind)=>kind switch {
+        "device-test-local"=>["keyboard-input","mouse-buttons","button-hold","wheel-up","wheel-down","pointer-movement","audio-left","audio-right"],
         "fix-boot-diagnose"=>["boot-bcd","boot-efi","boot-winre"],
         "fix-windows-diagnose"=>["filesystem","update-services","profile-markers","tpm","secure-boot","vbs","hvci"],
         "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore"=>["component-store"],
@@ -20,6 +21,8 @@ public static class DiagnosticFindings {
         "fix-windows-chkdsk-read"=>["chkdsk"],
         _=>[]
     };
+    public const string PeripheralIssue="Локальный тест периферии: оператор отметил замечания. Требуется проверка. Нажатия и аудио не сохранены.";
+    public const string PeripheralNoIssue="Локальный тест периферии: оператор не отметил замечаний.";
     public static bool Valid(string kind,DiagnosticFinding[]? data)=>data==null||data.Length<=Keys(kind).Length&&data.All(x=>x!=null&&Keys(kind).Contains(x.Key)&&x.State is "ok" or "attention" or "unknown")&&data.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==data.Length;
 }
 public record RegisterAgent(string Name, string Club="");
