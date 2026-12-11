@@ -20413,6 +20413,30 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "pilot": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "stationId": {
+                                          "type": "string",
+                                          "pattern": "^[a-f0-9]{32}$"
+                                        },
+                                        "at": {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        }
+                                      },
+                                      "required": [
+                                        "stationId",
+                                        "at"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -20972,6 +20996,30 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "pilot": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "stationId": {
+                                        "type": "string",
+                                        "pattern": "^[a-f0-9]{32}$"
+                                      },
+                                      "at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      }
+                                    },
+                                    "required": [
+                                      "stationId",
+                                      "at"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -21482,6 +21530,30 @@
                                 "type": [
                                   "string",
                                   "null"
+                                ]
+                              },
+                              "pilot": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "stationId": {
+                                        "type": "string",
+                                        "pattern": "^[a-f0-9]{32}$"
+                                      },
+                                      "at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      }
+                                    },
+                                    "required": [
+                                      "stationId",
+                                      "at"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               }
                             },
@@ -22099,6 +22171,30 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "pilot": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "stationId": {
+                                        "type": "string",
+                                        "pattern": "^[a-f0-9]{32}$"
+                                      },
+                                      "at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      }
+                                    },
+                                    "required": [
+                                      "stationId",
+                                      "at"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -22629,6 +22725,30 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "pilot": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "stationId": {
+                                        "type": "string",
+                                        "pattern": "^[a-f0-9]{32}$"
+                                      },
+                                      "at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      }
+                                    },
+                                    "required": [
+                                      "stationId",
+                                      "at"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -22751,6 +22871,52 @@
             "description": "Непредвиденная ошибка сервера"
           }
         }
+      }
+    },
+    "/api/v1/agent/{id}/admin-pin/game-update-pilot": {
+      "post": {
+        "summary": "Однократное разрешение локального пилота Steam",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPinSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Разрешение расходовано"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "403": {
+            "description": "Пилот недоступен или разрешение уже расходовано"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        },
+        "description": "Отключено по умолчанию. Только настроенная станция, PIN и активная одиночная волна Phasmophobia. Не подтверждает выполнение.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     }
   },
