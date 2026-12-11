@@ -11,6 +11,7 @@ internal sealed partial class GuestExperience {
     Window? accountWindow;
     DateTimeOffset nextAccountRenew;
     bool accountBusy;
+    int accountEpoch;
     bool GuestSignedIn=>guestAccount is {} current&&current.Expires>DateTimeOffset.UtcNow;
     bool openLanAfterLogin;
     string AccountLabel()=>!GuestSignedIn?"Гость · войти или зарегистрироваться":guestAccount!.Profile.Nick+" · мой профиль";
@@ -33,13 +34,18 @@ internal sealed partial class GuestExperience {
     }
     sealed record AccountExpiry(DateTimeOffset Expires);
     void ClearGuestAccount(){
-        guestAccount=null;CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();ClearAction();
+        accountEpoch++;guestAccount=null;CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
+        lastUiResult=null;lastUiResultAt=default;if(history!=null)history.Text="";if(question!=null)question.Text="";
         animationEpoch++;chatAnimating=false;if(widget!=null){Render(false);PlaceChat();}
         _=Suspend();
     }
     async Task LeaveGuestAccount(){
         var old=guestAccount;ClearGuestAccount();
         if(old!=null)try{using var response=await send(HttpMethod.Post,"guest-account/logout",new GuestAccountSession(old.Token));}catch{}
+    }
+    internal void RevokeGuestAccess(){
+        accountWindow?.Close();openLanAfterLogin=false;_ = LeaveGuestAccount();
+        animationEpoch++;chatAnimating=false;expanded=false;widget?.Hide();
     }
     void OpenGuestAccount()=>ShowGuestAccount(false);
     internal void ShowGuestAccount(bool enterLan){
@@ -64,12 +70,17 @@ internal sealed partial class GuestExperience {
             var secret=password.Text??"";password.Text="";
             var value=(nick.Text??"").Trim();
             if(value.Length<2||secret.Length<4){status.Text="Введите ник и пароль (не менее 4 символов).";return;}
-            accountBusy=true;Refresh();
+            var epoch=accountEpoch;accountBusy=true;Refresh();
             try{
                 using var response=await send(HttpMethod.Post,create?"guest-account/register":"guest-account/login",new GuestAccountCredentials(value,secret));
                 if(!response.IsSuccessStatusCode){status.Text=(int)response.StatusCode switch{409=>"Ник уже занят. Войдите или выберите другой.",401=>"Неверный ник или пароль.",429=>"Слишком много попыток. Попробуйте позже.",_=>"Проверьте ник и пароль."};return;}
                 var grant=await response.Content.ReadFromJsonAsync<GuestAccountGrant>();
-                if(grant==null||!GuestEntryAvailable){status.Text="Вход не подтверждён.";return;}
+                if(grant==null){status.Text="Вход не подтверждён.";return;}
+                if(epoch!=accountEpoch||!ReferenceEquals(accountWindow,w)||!GuestEntryAvailable){
+                    // A late response must not recreate a guest lease after a role switch.
+                    try{using var revoked=await send(HttpMethod.Post,"guest-account/logout",new GuestAccountSession(grant.Token));}catch{}
+                    status.Text="Вход отменён: режим станции изменился.";return;
+                }
                 guestAccount=grant;nextAccountRenew=DateTimeOffset.UtcNow.AddSeconds(25);status.Text=create?"Профиль создан.":"Вы вошли в профиль.";
                 if(openLanAfterLogin){openLanAfterLogin=false;w.Close();OpenLan();}
             }catch{status.Text="Сервер недоступен. Повторите попытку.";}
