@@ -101,18 +101,35 @@ internal static partial class ServerDataSafety {
                 var copied=VerifyLocked(stage);
                 if(copied.utc!=manifest.utc||copied.version!=manifest.version||!copied.files.SequenceEqual(manifest.files))
                     throw new InvalidDataException("Снимок изменился во время переноса.");
-                using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(stage,"deviceops.sqlite3"),Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
-                db.Open();using var check=db.CreateCommand();check.CommandText="PRAGMA quick_check";
-                using var rows=check.ExecuteReader();
-                if(!rows.Read()||rows.GetString(0)!="ok"||rows.Read())throw new InvalidDataException("SQLite снимка повреждена.");
-                // Read-only SQLite may create sidecars; require the staged inventory to remain exact.
-                rows.Close();db.Close();VerifyLocked(stage);
+                // SQLite can create or change WAL/SHM sidecars even on a read-only connection.
+                // Run the integrity check against an isolated copy, never the verified staging tree.
+                CheckStagedDatabase(stage,manifest);
+                VerifyLocked(stage);
             }
             File.Delete(Path.Combine(stage,LockName));
             Directory.Move(stage,destination); // no overwrite; only publish fully verified local directory
         }finally{
             // Never delete source or destination. Incomplete staging is private and not published.
             if(Directory.Exists(stage))try{Directory.Delete(stage,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+    static void CheckStagedDatabase(string stage,SnapshotManifest manifest){
+        // This directory inherits the private staging ACL/mode. It is removed before publication.
+        var scratch=Path.Combine(stage,".f5-sqlite-check-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try{
+            var databaseFiles=new[]{"deviceops.sqlite3","deviceops.sqlite3-wal","deviceops.sqlite3-shm","deviceops.sqlite3-journal"};
+            foreach(var entry in manifest.files.Where(x=>databaseFiles.Contains(x.Path,StringComparer.OrdinalIgnoreCase))){
+                File.Copy(Path.Combine(stage,entry.Path),Path.Combine(scratch,entry.Path),false);
+            }
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{
+                DataSource=Path.Combine(scratch,"deviceops.sqlite3"),Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+            db.Open();using var check=db.CreateCommand();check.CommandText="PRAGMA quick_check";
+            using var rows=check.ExecuteReader();
+            if(!rows.Read()||rows.GetString(0)!="ok"||rows.Read())throw new InvalidDataException("SQLite снимка повреждена.");
+        }finally{
+            // Cleanup failure also blocks publication; the outer finally removes incomplete staging.
+            Directory.Delete(scratch,true);
         }
     }
     static void CheckLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылки в каталоге данных не поддерживаются для резервной копии.");}
