@@ -16,5 +16,5 @@ record Config(string Server,string Id,string Token,bool AllowInsecureLab,string?
 record Target(string Version,string State,bool Busy,string? RepairId=null);
 record Manifest(int Schema,string Version,string Architecture,long Size,string Sha256,string[] Components);
 record ComponentFingerprint(string Name,int Files,long Bytes,string Sha256,bool Absent=false);
-record Transaction(string Version,string Previous,bool Restored=false,ComponentFingerprint[]? Originals=null,string? RepairId=null,ComponentFingerprint[]? Replacements=null);
+record Transaction(string Version,string Previous,bool Restored=false,ComponentFingerprint[]? Originals=null,string? RepairId=null,ComponentFingerprint[]? Replacements=null,bool? OriginalServiceRunning=null);
 record Report(string Version,string State,string Detail,string? RepairId=null);

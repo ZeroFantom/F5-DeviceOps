@@ -84,11 +84,27 @@ sealed partial class Updater {
             RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);
             RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);
             if(!PathAbsent(missingParts[1].Item2))throw new Exception("Absent original not restored");
+            DeleteTree(missingBackup);Directory.CreateDirectory(missingBackup);
             Directory.CreateDirectory(missingParts[1].Item2);
             var emptyOriginals=missingParts.Select(p=>RepairOriginal(p.Item2,p.Item1)).ToArray();
             Directory.Move(missingParts[1].Item2,Path.Combine(missingBackup,"agent"));Fixture(missingParts[1].Item2,previous);
             RestoreComponents(missingParts,missingBackup,previous,Verify,emptyOriginals,replacement);
             if(RepairOriginal(missingParts[1].Item2,"agent")!=empty)throw new Exception("Empty original not restored");
+            var serviceMissingRoot=Path.Combine(root,"missing-service");Directory.CreateDirectory(serviceMissingRoot);
+            var serviceMissingParts=new[]{("service",Path.Combine(serviceMissingRoot,"service")),("agent",Path.Combine(serviceMissingRoot,"agent"))};
+            var serviceMissingBackup=Path.Combine(serviceMissingRoot,"backup");Directory.CreateDirectory(serviceMissingBackup);
+            Fixture(serviceMissingParts[1].Item2,previous);
+            var serviceMissingOriginals=serviceMissingParts.Select(p=>RepairOriginal(p.Item2,p.Item1)).ToArray();
+            Fixture(serviceMissingParts[0].Item2,previous);
+            var serviceReplacement=serviceMissingParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            var serviceTx=new Transaction(previous,previous,Originals:serviceMissingOriginals,RepairId:repairId,Replacements:serviceReplacement,OriginalServiceRunning:false);
+            ValidateTransaction(serviceTx);
+            rejected=false;try{ValidateTransaction(serviceTx with{OriginalServiceRunning=null});}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Missing service allowed without original SCM state");
+            RestoreComponents(serviceMissingParts,serviceMissingBackup,previous,Verify,serviceMissingOriginals,serviceReplacement,true);
+            RestoreComponents(serviceMissingParts,serviceMissingBackup,previous,Verify,serviceMissingOriginals,serviceReplacement,true);
+            if(!PathAbsent(serviceMissingParts[0].Item2)||!Directory.Exists(Path.Combine(serviceMissingBackup,"replacement-service")))
+                throw new Exception("Absent service rollback or quarantine failed");
             var marker=Path.Combine(root,"health.json");var now=DateTimeOffset.UtcNow;
             Save(marker,new{version=previous,utc=now});if(!HealthMarker(previous,now,marker)||HealthMarker(target,now,marker))throw new Exception("Health marker version");
             Save(marker,new{version=previous,utc=now.AddSeconds(-1)});

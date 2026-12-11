@@ -24,6 +24,19 @@ sealed partial class Updater {
         for(int i=0;i<30;i++){await Task.Delay(2000);if(!Busy())return true;if(AutomationBusy())return false;}
         return false;
     }
+    // Never recreate or rewrite SCM registration from a repair package.
+    static bool RepairServiceRunning(){
+        using var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\F5DeviceOpsService",false)
+            ??throw new IOException("Registered F5 service required");
+        var expected=Path.Combine(Root,"bin","F5.Service.exe");
+        var image=key.GetValue("ImagePath",null,Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        if(!string.Equals(image,expected,StringComparison.OrdinalIgnoreCase)&&!string.Equals(image,"\""+expected+"\"",StringComparison.OrdinalIgnoreCase)||
+           !string.Equals(key.GetValue("ObjectName") as string,"LocalSystem",StringComparison.OrdinalIgnoreCase)||
+           key.GetValue("Type") is not int type||type!=16||key.GetValue("Start") is not int start||start is not (2 or 3))
+            throw new IOException("Unexpected F5 service registration; manual review required");
+        using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();
+        return sc.Status switch{ServiceControllerStatus.Running=>true,ServiceControllerStatus.Stopped=>false,_=>throw new IOException("F5 service transition in progress")};
+    }
     static void Service(bool start){
         using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();var desired=start?ServiceControllerStatus.Running:ServiceControllerStatus.Stopped;
         if(sc.Status==desired)return;
