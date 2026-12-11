@@ -10,6 +10,39 @@ interface StationReview {stationId:string;outcome:string;note:string;actor:strin
 interface WaveRun {id:string;wave:number;stationIds:string[];started:string;actor:string;reviews:StationReview[];closed?:string|null;pilot?:{stationId:string;at:string}|null}
 interface SavedPlan {id:string;club:string;created:string;actor:string;plan:Plan;active?:{id:string;wave:number;stationIds:string[];budgetMbps:number;until:string;actor:string}|null;runs?:WaveRun[]|null}
 interface GameBackup {game:string;appId:string;build:string;relativePath:string;state:string;files:number;directories:number;bytes:number;at:string;complete:boolean}
+interface IntegrityCheck {at:string;state:string;files:number;bytes:number}
+interface IntegrityStatus {state:string;baselineAt?:string|null;files?:number|null;bytes?:number|null;history:IntegrityCheck[]}
+const integrityLabels:Record<string,string>={'no-baseline':'Эталон ещё не создан','baseline-recorded':'Эталон записан; повторной проверки нет','matches-baseline':'Совпадение с эталоном','mismatch':'Обнаружено расхождение','configuration-changed':'Настройки NAS изменились; эталон недействителен'};
+function GameBackupIntegrityPanel({saved,...props}:PageProps&{saved:SavedPlan}){
+ const m=useMutation(props),[status,setStatus]=useState<IntegrityStatus|null>(null),[operation,setOperation]=useState<'status'|'capture'|'verify'|null>(null);
+ async function execute(action:'status'|'capture'|'verify'){
+  if(m.busy)return;
+  if(action==='capture'&&!window.confirm('Создать неизменяемую эталонную опись? Подтвердите завершение резервного копирования Steam и отсутствие изменений файлов на NAS. Опись не доказывает полноту копии.'))return;
+  if(action==='verify'&&!window.confirm('Повторно прочитать и сравнить все файлы копии? Это создаёт нагрузку на NAS. Исключите внешние изменения во время проверки.'))return;
+  await m.run(async()=>{
+   setOperation(action);setStatus(null);
+   try{
+    const path='/game-updates/plans/'+encodeURIComponent(saved.id)+'/backup/integrity';
+    setStatus(action==='status'?await readAdmin<IntegrityStatus>(path,props.session):await writeAdmin<IntegrityStatus>(path+'/'+action,props.session,{confirm:true}));
+   }finally{setOperation(null);}
+  });
+ }
+ return <div className="settings-card" aria-busy={m.busy}><h5>Целостность резервной копии · SHA-256</h5>
+ <p>Проверка сравнивает содержимое с сохранённой описью, а не с официальными файлами Steam. Эталон не заменяется автоматически.</p>
+ <div className="toolbar">
+ <button type="button" className="secondary" disabled={m.busy} onClick={()=>void execute('status')}>Статус описи</button>
+ <button type="button" disabled={m.busy||status?.state!=='no-baseline'} onClick={()=>void execute('capture')}>Создать эталон</button>
+ <button type="button" disabled={m.busy||!status||!['baseline-recorded','matches-baseline','mismatch'].includes(status.state)} onClick={()=>void execute('verify')}>Проверить SHA-256</button>
+ </div>
+ {operation&&<p role="status">{operation==='status'?'Чтение сохранённого состояния…':'Чтение файлов NAS… Может занять до 15 минут; точный прогресс пока недоступен. Не закрывайте страницу.'}</p>}
+ <Feedback error={m.error} notice={m.notice}/>
+ {m.error&&<p>Текущий результат не подтверждён. Получите статус описи повторно; ранее сохранённая история не означает успешную последнюю проверку.</p>}
+ {status&&<><p><strong>{integrityLabels[status.state]??'Неизвестное состояние'}</strong></p>
+ {status.baselineAt&&<p>Эталон от {date(status.baselineAt)} · {status.files??0} файлов · {bytes(status.bytes??0)}</p>}
+ {status.history.length>0&&<details><summary>История завершённых проверок ({status.history.length})</summary>{[...status.history].reverse().map((entry,index)=><p key={entry.at+':'+index}>{date(entry.at)} · {integrityLabels[entry.state]??'Неизвестное состояние'} · {entry.files} файлов · {bytes(entry.bytes)}</p>)}</details>}
+ <p>Состояние историческое: файлы могли измениться после последней проверки.</p></>}
+ </div>;
+}
 function GameBackupPanel({saved,...props}:PageProps&{saved:SavedPlan}){
  const m=useMutation(props),[backup,setBackup]=useState<GameBackup|null>(null);
  async function inspect(prepare:boolean){
@@ -25,6 +58,7 @@ function GameBackupPanel({saved,...props}:PageProps&{saved:SavedPlan}){
  <div className="toolbar"><button type="button" className="secondary" disabled={m.busy} onClick={()=>void inspect(false)}>Проверить каталог NAS</button><button type="button" disabled={m.busy} onClick={()=>void inspect(true)}>Подготовить каталог NAS</button></div>
  <Feedback error={m.error} notice={m.notice}/>
  {backup&&<><p>{backup.state==='missing'?'Каталог отсутствует':backup.state==='empty'?'Нет файлов':backup.state==='present-unverified'?'Файлы обнаружены; целостность не проверена':'Осмотр неполный'} · {date(backup.at)}</p><p>Относительный путь на настроенном SMB-ресурсе: <code>{backup.relativePath}</code></p><p>{backup.files} файлов · {backup.directories} папок · {bytes(backup.bytes)}{backup.complete?'':' (частичный подсчёт)'}</p></>}
+ <GameBackupIntegrityPanel key={saved.id+':'+saved.plan.referenceBuild} saved={saved} {...props}/>
  <p>Наличие файлов не доказывает готовность копии. Восстановление только через Steam и последующую сверку. Для обычных обновлений доступна штатная передача файлов между клиентами Steam по LAN; NAS сам по себе не является Steam-клиентом.</p>
  <p><a href="https://help.steampowered.com/ru/faqs/view/4593-5CB7-DC3C-64F0" target="_blank" rel="noreferrer">Справка Steam: резервное копирование</a> · <a href="https://help.steampowered.com/ru/faqs/view/46BD-6BA8-B012-CE43" target="_blank" rel="noreferrer">Передача игр по локальной сети</a></p></section>;
 }
