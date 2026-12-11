@@ -12497,6 +12497,57 @@
         ],
         "description": "По умолчанию выключено. При выключении последний снимок удаляется."
       }
+    },
+    "/api/v1/admin/peripheral-assets/maintenance": {
+      "post": {
+        "summary": "Внести подтверждённое ручное показание или обслуживание физического устройства",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Только административный ввод абсолютного счётчика конкретного свитча. Не собирает события ввода. Снижение или изменение источника отклоняется; замена свитча начинает новое поколение с неизвестным счётчиком.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeripheralMaintenanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Паспорта периферии",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralAsset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Снимок изменился или недоступен"
+          },
+          "429": {
+            "description": "Лимит реестра"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17415,6 +17466,26 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "wear": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/PeripheralSwitchReading"
+            }
+          },
+          "maintenance": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PeripheralMaintenanceEntry"
+            }
           }
         },
         "required": [
@@ -17705,6 +17776,163 @@
         "required": [
           "enabled",
           "state"
+        ]
+      },
+      "PeripheralSwitchReading": {
+        "type": "object",
+        "properties": {
+          "control": {
+            "type": "string"
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "control",
+          "at",
+          "generation"
+        ]
+      },
+      "PeripheralMaintenanceEntry": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "switch-replaced",
+              "inspection",
+              "cleaning",
+              "repair"
+            ]
+          },
+          "control": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generation": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "at",
+          "action"
+        ]
+      },
+      "PeripheralMaintenanceRequest": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "switch-replaced",
+              "inspection",
+              "cleaning",
+              "repair"
+            ]
+          },
+          "control": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "tag",
+          "revision",
+          "action",
+          "confirmed"
         ]
       }
     }

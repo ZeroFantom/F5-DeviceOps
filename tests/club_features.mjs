@@ -97,6 +97,18 @@ try{
     const transfer=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:4,stationId:b.id});
     assert.equal(transfer.instance,null);
     assert.equal(transfer.history.length,4);
+    const maintenance={tag:physical.tag,revision:5,action:'reading',control:'left',count:12000000,source:'Test hardware counter',confirmed:true};
+    await call('admin/peripheral-assets/maintenance','POST',a.token,maintenance,401);
+    const wear=await call('admin/peripheral-assets/maintenance','POST',key,maintenance);
+    checkResponse('post','/api/v1/admin/peripheral-assets/maintenance',wear);
+    assert.equal(wear.wear[0].count,12000000);
+    await call('admin/peripheral-assets/maintenance','POST',key,{...maintenance,revision:6,count:1},409);
+    const back=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:6});
+    assert.equal(back.wear[0].count,12000000);
+    const reset=await call('admin/peripheral-assets/maintenance','POST',key,{tag:physical.tag,revision:7,action:'switch-replaced',control:'left',note:'Test replacement',confirmed:true});
+    assert.equal(reset.wear[0].count,null);assert.equal(reset.wear[0].generation,1);assert.equal(reset.maintenance.at(-1).previousCount,12000000);
+    const latest=await call('admin/peripheral-assets/maintenance','POST',key,{...maintenance,revision:8,count:25});
+    assert.equal(latest.wear[0].count,25);
 
     }
     const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};
