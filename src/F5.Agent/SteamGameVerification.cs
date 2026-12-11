@@ -22,7 +22,8 @@ internal static class SteamGameVerification {
     }.Contains(name.Trim(),StringComparer.OrdinalIgnoreCase);
     internal static int? Percent(double min,double max,double value){
         if(!double.IsFinite(min)||!double.IsFinite(max)||!double.IsFinite(value)||max<=min||value<min||value>max)return null;
-        var fraction=(value-min)/(max-min);
+        var span=max-min;if(!double.IsFinite(span))return null;
+        var fraction=(value-min)/span;
         return double.IsFinite(fraction)&&fraction is >=0 and <=1?(int)Math.Floor(100*fraction):null;
     }
     static AutomationElement[] VerificationBars(AutomationElement window,int pid)=>window.FindAllDescendants(cf=>cf.ByControlType(ControlType.ProgressBar))
@@ -80,7 +81,7 @@ internal static class SteamGameVerification {
         if(!VerificationProgressName("Verifying integrity of game files")||!VerificationProgressName("Проверка целостности файлов игры")||
             VerificationProgressName("Download")||VerificationProgressName("All files successfully validated")||
             Percent(0,100,42)!=42||Percent(10,30,20)!=50||Percent(0,100,100)!=100||
-            Percent(0,0,0)!=null||Percent(0,100,101)!=null||Percent(0,100,double.NaN)!=null)
+            Percent(0,0,0)!=null||Percent(0,100,101)!=null||Percent(0,100,double.NaN)!=null||Percent(-double.MaxValue,double.MaxValue,0)!=null)
             throw new InvalidOperationException("Steam verification readback selector or range policy failed");
         Console.WriteLine("PASS: fixed Steam verification game and selector policy; experimental progress observation");
     }
