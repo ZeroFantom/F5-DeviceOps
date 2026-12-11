@@ -124,25 +124,28 @@ internal sealed class GameUpdateReservations(Database db){
             if(store.Claim(b.Id,1,plan,"fixture",now)==null||store.Find(b.Id,now.AddMinutes(5))?.Active!=null||!store.Delete(b.Id,now.AddMinutes(5)))throw new Exception("Reservation expiry");
             now=now.AddMinutes(6);plan=plan with{At=now};
             var refId=Guid.NewGuid().ToString("N");var nextId=Guid.NewGuid().ToString("N");
-            var strict=req with{AgentIds=[id,refId,nextId],ReferenceStationId=refId,MinFreeGiB=50,UseObservedLoad=true};
-            var nextRow=row with{Id=nextId,Name="PC-02",Wave=2};
-            var reference=row with{Id=refId,State="blocked",Wave=null,BuildVersion="124"};
-            var strictPlan=plan with{ReferenceStationId=refId,ReferenceBuild="124",Eligible=2,Blocked=1,Stations=[row with{StorageState="meets-threshold"},nextRow with{StorageState="meets-threshold"},reference]};
+            var strict=req with{Game="phasmophobia",AgentIds=[id,refId,nextId],ReferenceStationId=refId,MinFreeGiB=50,UseObservedLoad=true};
+            var pilotRow=row with{ProductId="739630"};
+            var nextRow=pilotRow with{Id=nextId,Name="PC-02",Wave=2};
+            var reference=pilotRow with{Id=refId,State="blocked",Wave=null,BuildVersion="124"};
+            var strictPlan=plan with{Game="phasmophobia",ReferenceStationId=refId,ReferenceBuild="124",Eligible=2,Blocked=1,Stations=[pilotRow with{StorageState="meets-threshold"},nextRow with{StorageState="meets-threshold"},reference]};
             var strictSaved=store.Save(strict,strictPlan,"fixture",now)??throw new Exception("Save strict plan");
             if(store.Claim(strictSaved.Id,2,strictPlan,"fixture",now)!=null)throw new Exception("Skipped wave accepted");
             var reservation=store.Claim(strictSaved.Id,1,strictPlan,"fixture",now)?.Active??throw new Exception("Reserve strict wave");
             var started=store.Start(strictSaved.Id,new(reservation.Id,true),strictPlan,"fixture",now)??throw new Exception("Start strict wave");
             var run=started.Runs!.Single();
+            if(store.ClaimPilot(strictSaved.Id,"wrong",id,strictPlan,now)||store.ClaimPilot(strictSaved.Id,run.Id,nextId,strictPlan,now)||!store.ClaimPilot(strictSaved.Id,run.Id,id,strictPlan,now))throw new Exception("Pilot permit scope");
             store=new GameUpdateReservations(new Database(root));
+            if(store.ClaimPilot(strictSaved.Id,run.Id,id,strictPlan,now)||store.Find(strictSaved.Id,now)?.Runs?.Single().Pilot?.StationId!=id)throw new Exception("Pilot replay or persistence");
             var later=now.AddMinutes(6);var freshPlan=strictPlan with{At=later};
             if(store.Claim(a.Id,1,plan with{At=later},"fixture",later)!=null||store.Delete(strictSaved.Id,later)||store.Find(strictSaved.Id,later)?.Runs?.Single().Closed!=null)throw new Exception("Active wave lost");
             var reqReview=new ReviewRequest(run.Id,id,"matches-reference","Launcher stopped; tested launch",true);
             var scan=new Job(Guid.NewGuid().ToString("N"),"update-software-scan",now.AddMinutes(1),"completed");
-            var fresh=new PcSoftware(later,[],[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","124")],[],ScanJobId:scan.Id);
+            var fresh=new PcSoftware(later,[],[new("Phasmophobia","Steam","D:","739630","124")],[],ScanJobId:scan.Id);
             if(store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later)!=null||
                store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later,scan with{State="delivered"})!=null)throw new Exception("Uncorrelated scan accepted");
             if(store.Review(strictSaved.Id,reqReview,fresh with{At=now},"LAB","fixture",later,scan)!=null||
-               store.Review(strictSaved.Id,reqReview,fresh with{Games=[new("PUBG: BATTLEGROUNDS","Steam","D:","578080","123")]},"LAB","fixture",later,scan)!=null||
+               store.Review(strictSaved.Id,reqReview,fresh with{Games=[new("Phasmophobia","Steam","D:","739630","123")]},"LAB","fixture",later,scan)!=null||
                store.Review(strictSaved.Id,reqReview,fresh,"OTHER","fixture",later,scan)!=null)throw new Exception("Invalid readback accepted");
             var reviewed=store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later,scan);
             if(reviewed?.Runs?.Single().Closed==null||store.Review(strictSaved.Id,reqReview,fresh,"LAB","fixture",later,scan)!=null||
