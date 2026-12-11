@@ -12506,7 +12506,7 @@
                         "enum": [
                           "unknown"
                         ]
-                      },
+                      },"stationState":{"type":"string","enum":["unknown","not-configured","unavailable","foreign-marker","baseline-created","same-marker","changed-marker"]},
                       "observation": {
                         "allOf": [
                           {
@@ -21895,7 +21895,7 @@
           "uwfNext": {
             "type": "boolean",
             "nullable": true
-          }
+          },"stationState":{"type":["object","null"],"properties":{"state":{"type":"string","enum":["marker-present","not-configured","unavailable","foreign-marker"]},"marker":{"type":["string","null"],"pattern":"^[a-f0-9]{32}$"}},"required":["state"]}
         }
       },
       "DailyUsage": {

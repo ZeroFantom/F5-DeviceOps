@@ -49,6 +49,15 @@ try{
     assert.equal((await compat()).find(x=>x.id===a.id).protection,'uwf-enabled');
     await service(b,{version:'1.0.0',compatibility:{...compatibility,products:[{product:'unknown',running:true}]}});
     assert.equal((await compat()).find(x=>x.id===b.id).observation,null);
+    const marker=uuid(), replacement=uuid();
+    const markerReport=(value,offset)=>({...compatibility,observedAt:new Date(Date.now()+offset).toISOString(),stationState:{state:'marker-present',marker:value}});
+    await service(a,{version:'1.0.0',compatibility:markerReport(marker,1000)});
+    assert.equal((await compat()).find(x=>x.id===a.id).stationState,'baseline-created');
+    await service(a,{version:'1.0.0',compatibility:markerReport(replacement,2000)});
+    assert.equal((await compat()).find(x=>x.id===a.id).stationState,'changed-marker');
+    await service(a,{version:'1.0.0',compatibility:markerReport(marker,3000)});
+    assert.equal((await compat()).find(x=>x.id===a.id).stationState,'same-marker');
+    assert.equal((await compat()).find(x=>x.id===b.id).stationState,'unknown');
     console.log('PASS: authenticated compatibility observation, isolation, unknown and out-of-order evidence');
     const policyPath='admin/station-compatibility/'+a.id;
     await call(policyPath+'/policy','GET',a.token,undefined,401);
