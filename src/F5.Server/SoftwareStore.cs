@@ -41,6 +41,6 @@ sealed class SoftwareStore(Database database){
         using var c=database.Open();
         using var h=Database.Command(c,null,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id));
         HardwareReading? hw=h.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;
-        return new {sample,baselines,catalog,assessments,gameDiagnostics=GameDiagnostics.Assess(sample,now),rgbRecommendations=RgbRecommendation.Assess(sample,snapshot,hw,now)};
+        return new {sample,baselines,catalog,assessments,repairGuides=GameRepairCatalog.Read(),repairPreconditions=GameRepairCatalog.Preconditions,repairCompletion=GameRepairCatalog.Completion,gameDiagnostics=GameDiagnostics.Assess(sample,now),rgbRecommendations=RgbRecommendation.Assess(sample,snapshot,hw,now)};
     }
 }
