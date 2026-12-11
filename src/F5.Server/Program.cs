@@ -252,18 +252,19 @@ admin.MapPost("/releases/assign", (ReleaseAssignment req) => {
 });
 admin.MapPost("/releases/repair/{id}",async Task<IResult>(string id,ReleaseRepairRequest req,HttpContext ctx)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(!req.Confirm||!req.AcceptOriginalRollback||!Releases.ValidVersion(req.Version))return Results.BadRequest();
-    bool Eligible(){
-        var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
-        return station!=null&&station.Online&&station.ServiceOnline&&station.ServiceVersion==req.Version&&station.Snapshot?.AgentVersion==req.Version&&
-            policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)&&!store.PcBusy(id);
+    if(!req.Confirm||!req.AcceptOriginalRollback||!Guid.TryParseExact(id,"N",out _)||!Releases.ValidVersion(req.Version))return Results.BadRequest();
+    BootstrapDefaults? Eligible(){
+        var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.ReleaseDefaults();
+        return station!=null&&policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)&&
+            Releases.RepairAdmission(req.Version,station.Online,station.ServiceOnline,station.Snapshot?.AgentVersion,station.ServiceVersion,req.AllowOffline)&&
+            !store.PcBusy(id)?policy:null;
     }
-    var key=bootstrap.RemoteDefaults()?.ReleasePublicKey;
-    if(!Eligible()||key==null)return Results.Conflict(new{error="Требуется свободная онлайн-станция с совпадающими версиями Agent и Service."});
+    var policy=Eligible();
+    if(policy==null)return Results.Conflict(new{error="Требуется зарегистрированная станция без активных заданий, известная версия Service, согласованная версия Agent и явное подтверждение офлайн-режима при недоступности компонентов."});
     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(30));
     try{
-        if(await Task.Run(()=>releases.ReadExecutableReference(req.Version,key,timeout.Token),timeout.Token)==null||
-           !Eligible()||bootstrap.RemoteDefaults()?.ReleasePublicKey!=key)return Results.Conflict(new{error="Подписанный выпуск или состояние станции не подтверждены."});
+        if(await Task.Run(()=>releases.ReadExecutableReference(req.Version,policy.ReleasePublicKey,timeout.Token),timeout.Token)==null||
+           Eligible()!=policy)return Results.Conflict(new{error="Подписанный выпуск или состояние станции не подтверждены."});
         ctx.RequestAborted.ThrowIfCancellationRequested();
         return Results.Ok(releases.AssignRepair(id,req.Version));
     }catch(OperationCanceledException) when(!ctx.RequestAborted.IsCancellationRequested){return Results.Conflict(new{error="Истекло время проверки выпуска."});}
@@ -551,14 +552,14 @@ service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>s
 }));
 service.MapGet("/release", (HttpContext ctx,string id) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
-    if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="1")return Results.NoContent();
-    return Results.Ok(new {target.Version,target.State,busy=store.PcBusy(id),target.RepairId});
+    if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.NoContent();
+    return Results.Ok(new {target.Version,target.State,busy=store.PcBusy(id),target.RepairId,target.RepairExpires});
 });
 service.MapGet("/release/{version}/{name}", (HttpContext ctx,string id,string version,string name)=>{
-    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var t=releases.Target(id);if(t==null||t.Version!=version||t.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="1"||t.State is "completed" or "failed" or "rolled-back")return Results.NotFound();var path=releases.FilePath(version,name);return path==null?Results.NotFound():Results.File(path,"application/octet-stream",enableRangeProcessing:true);
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var t=releases.Target(id);if(t==null||t.Version!=version||t.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2"||t.State is "completed" or "failed" or "rolled-back")return Results.NotFound();var path=releases.FilePath(version,name);return path==null?Results.NotFound():Results.File(path,"application/octet-stream",enableRangeProcessing:true);
 });
 service.MapPost("/release/report", (HttpContext ctx,string id,ReleaseReport report)=>{
-    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();if(report.State=="applying"&&store.PcBusy(id))return Results.Conflict();return releases.Report(id,report)?Results.NoContent():Results.Conflict();
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();if(report.RepairId!=null&&report.State is ("waiting" or "downloading" or "applying")&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.Conflict();if(report.State=="applying"&&store.PcBusy(id))return Results.Conflict();return releases.Report(id,report)?Results.NoContent():Results.Conflict();
 });
 service.MapPost("/jobs/{jobId}/package", async Task<IResult> (HttpContext ctx,string id,string jobId,PackageRequest req) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();

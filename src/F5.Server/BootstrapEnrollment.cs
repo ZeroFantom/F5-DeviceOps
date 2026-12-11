@@ -24,6 +24,8 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     internal string? NetworkOrigin=>origin?.GetLeftPart(UriPartial.Authority);
     internal string? TlsPin=>tlsPin;
     bool Ready=>origin!=null&&defaults!=null;
+    // Release trust is independent of SSH client provisioning: updater authenticates with its existing registration.
+    internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults;}
     internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(!Ready||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults! with{Ssh=defaults!.Ssh with{PublicKey=key}};}}
     string? Remote(HttpContext c){
         if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;

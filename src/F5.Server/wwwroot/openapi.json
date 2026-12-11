@@ -1004,10 +1004,10 @@
             "schema": {
               "type": "string",
               "enum": [
-                "1"
+                "2"
               ]
             },
-            "description": "Обязательно для получения назначения восстановления и его файлов."
+            "description": "Протокол WTS-защищённого восстановления, обязателен для получения repair."
           }
         ],
         "security": [
@@ -1093,10 +1093,10 @@
             "schema": {
               "type": "string",
               "enum": [
-                "1"
+                "2"
               ]
             },
-            "description": "Обязательно для получения назначения восстановления и его файлов."
+            "description": "Протокол WTS-защищённого восстановления, обязателен для получения repair."
           }
         ],
         "security": [
@@ -1131,6 +1131,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-F5-Repair-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ]
+            },
+            "description": "Обязательно для нетерминального repair отчёта."
           }
         ],
         "requestBody": {
@@ -13787,7 +13799,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Свободная онлайн-станция с совпадающими версиями Agent/Service, проверенный подписанный выпуск, подтверждённый риск возврата исходных файлов. Не подтверждает выполнение."
+        "description": "Явное назначение на 30 минут, зарегистрированная станция, последняя известная версия Service, согласованная версия Agent, нет активных заданий; offline допускается только при allowOffline. Исполняется существующим Updater с протоколом 2."
       }
     }
   },
@@ -18077,6 +18089,14 @@
             ],
             "pattern": "^[a-fA-F0-9]{32}$",
             "description": "Уникальный идентификатор восстановления; null или отсутствует для обычного обновления."
+          },
+          "repairExpires": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Срок начала восстановления; не прерывает applying."
           }
         },
         "required": [
@@ -18157,6 +18177,14 @@
             ],
             "pattern": "^[a-fA-F0-9]{32}$",
             "description": "Уникальный идентификатор восстановления; null или отсутствует для обычного обновления."
+          },
+          "repairExpires": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Срок начала восстановления; не прерывает applying."
           }
         },
         "required": [
@@ -19872,6 +19900,11 @@
           "acceptOriginalRollback": {
             "type": "boolean",
             "const": true
+          },
+          "allowOffline": {
+            "type": "boolean",
+            "default": false,
+            "description": "Явный допуск недоступного Agent/Service по последней известной версии; локальная WTS-проверка обязательна."
           }
         },
         "required": [
