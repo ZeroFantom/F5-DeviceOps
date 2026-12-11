@@ -103,6 +103,17 @@ sealed class HardwareStore(Database database) {
         t.Commit();
         return new(rows.OrderByDescending(x=>x.Detail.Evidence.At).ThenBy(x=>x.StationId,StringComparer.Ordinal).ThenByDescending(x=>x.Detail.Evidence.RecordId).Skip(offset).Take(limit).ToArray(),rows.Count,limit,offset,from);
     }
+    /// <summary>Сохраняет отдельный пакет событий вне цикла телеметрии; одинаковые записи не дублируются.</summary>
+    internal bool AppendRestartEvidence(string id,RestartEvidenceBatch batch){
+        CheckId(id);var now=DateTimeOffset.UtcNow;
+        using var c=database.Open();using var t=c.BeginTransaction();
+        using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return false;
+        var key=RestartEvidencePolicy.Key(id);
+        var prior=EquipmentHistory.Read<RestartEvidence[]>(c,t,key)??[];
+        var merged=RestartEvidencePolicy.Merge(prior,batch.Events,now);
+        if(!prior.SequenceEqual(merged))Database.Put(c,t,"settings",key,Database.Json(merged));
+        t.Commit();return true;
+    }
     RestartEvidenceView[] ReadRestartHistory(AgentView a,DateTimeOffset now){
         using var c=database.Open();
         var rows=EquipmentHistory.Read<RestartEvidence[]>(c,null,RestartEvidencePolicy.Key(a.Id))??[];

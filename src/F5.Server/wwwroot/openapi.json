@@ -11986,6 +11986,55 @@
           }
         }
       }
+    },
+    "/api/v1/service/{id}/restart-evidence": {
+      "post": {
+        "summary": "Доставка свидетельств перезагрузки Windows",
+        "description": "Только служба станции; идемпотентное сохранение в SQLite, окно семь дней.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartEvidenceBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "События сохранены или уже известны"
+          },
+          "400": {
+            "description": "Некорректный пакет"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция отсутствует"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16350,6 +16399,15 @@
                 "type": "null"
               }
             ]
+          },
+          "bugCheckCode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "Kernel-Power 41 BugcheckCode; 0 не доказывает отсутствие BSOD."
           }
         },
         "required": [
@@ -16524,6 +16582,27 @@
         "required": [
           "state",
           "at"
+        ]
+      },
+      "RestartEvidenceBatch": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/RestartEvidence"
+            }
+          }
+        },
+        "required": [
+          "at",
+          "events"
         ]
       }
     }
