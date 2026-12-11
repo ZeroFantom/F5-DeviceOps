@@ -323,7 +323,9 @@ sealed partial class ClubAnalytics {
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
             var db=new Database(dir);var a=new ClubAnalytics(db);var now=new DateTimeOffset(2026,1,1,12,0,0,TimeSpan.Zero);var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
             var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
+            if(a.GameActivity(id,now)!="unknown")throw new Exception("Missing game activity evidence");
             a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false,Cs2Map:new("de_mirage","competitive","live")),now);
+            if(a.GameActivity(id,now)!="game-observed"||a.GameActivity(id,now.AddSeconds(26))!="unknown"||a.GameActivity(id,now.AddSeconds(-1))!="unknown")throw new Exception("Game activity freshness gate");
             a.Observe(id,new(run,2,["cs2","chrome"],"cs2",false,[new("cs2",25,1024L*1024*1024,72,2048L*1024*1024,512L*1024*1024)],new("de_mirage","competitive","live")),now.AddSeconds(10));
             a.Observe(id,new(run,2,["cs2"],"cs2",false),now.AddSeconds(11));
             a.Observe(id,new(run,3,["cs2"],null,true),now.AddSeconds(20));
@@ -356,6 +358,7 @@ sealed partial class ClubAnalytics {
                 hourly[1].PeakRamBytes!=200||a.ReadHourly([],"steam",false,24,boundary).Length!=0)
                 throw new Exception("Hourly boundary, duplicate, gap or station filtering");
             a.Observe(id,new(otherRun,4,[],null,true),boundary.AddMinutes(2).AddSeconds(10));
+            if(a.GameActivity(id,boundary.AddMinutes(2).AddSeconds(10))!="no-known-game")throw new Exception("Known game absence evidence");
             var steamSessions=a.ReadSessions([station],"steam",false,7,0,boundary.AddMinutes(3));
             if(steamSessions.Rows.Length!=2||steamSessions.Rows[0].State!="not-observed"||steamSessions.Rows[1].RunningSeconds!=10||
                 steamSessions.Rows[1].State!="gap"||steamSessions.Rows[1].Cpu.Samples!=1)throw new Exception("Session closure or duplicate accounting");
