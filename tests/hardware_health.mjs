@@ -82,6 +82,16 @@ try{
  await call(s+'/software','POST',pc.serviceToken,legacySoftware,204);
  let sw=await call(softwarePath);checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
  assert.equal(sw.sample.launchers.length,5);assert.equal(sw.sample.additionalLaunchers??null,null);
+ const located={...legacySoftware,launchers:legacySoftware.launchers.map(x=>({...x,installDrive:x.key==='steam'?'C:':x.key==='epic'?'D:':x.key==='riot'?'ambiguous':'unknown'}))};
+ await call(s+'/software','POST',pc.serviceToken,located,204);
+ sw=await call(softwarePath);checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
+ assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installDrive,'C:');
+ assert.equal(sw.sample.launchers.find(x=>x.key==='epic').installDrive,'D:');
+ assert.equal(sw.sample.launchers.find(x=>x.key==='riot').installDrive,'ambiguous');
+ await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installDrive:'E:'}:x)},400);
+ await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,state:'not-detected'}:x)},400);
+ await call(s+'/software','POST',pc.serviceToken,{...legacySoftware,components:legacySoftware.components.map(x=>({...x,installDrive:'C:'}))},400);
+
  const manifestGames=[{name:'PUBG: BATTLEGROUNDS',launcher:'Steam',drive:'D:',productId:'578080',buildVersion:'123'},{name:'Fortnite',launcher:'Epic Games',productId:'ns:item:Fortnite',buildVersion:'++Fortnite+Release-1.0'}];
  await call(s+'/software','POST',pc.serviceToken,{...legacySoftware,games:manifestGames},204);
  sw=await call(softwarePath);assert.equal(sw.sample.games[0].buildVersion,'123');assert.equal(sw.sample.games[1].productId,'ns:item:Fortnite');checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
