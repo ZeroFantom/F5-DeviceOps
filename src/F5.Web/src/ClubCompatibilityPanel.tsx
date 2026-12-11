@@ -14,6 +14,14 @@ export function ClubCompatibilityPanel(props:PageProps&{pcId:string}){
  const path='/station-compatibility/'+encodeURIComponent(props.pcId);
  const settings=useResource<{policy:{revision:number;mode:string};maintenance:{id:string;until:string}|null;sessionState:string}>(path+'/policy',props,15000);
  const m=useMutation(props);
+ const session=useResource<{profile:{profileId:string;nick:string;sessionId:string;started:string;expires:string}|null;clubSession:string}>('/guest-accounts/stations/'+encodeURIComponent(props.pcId)+'/session',props,5000);
+ const profile=session.error?null:session.data?.profile;
+ async function endGuest(){
+   const current=profile;
+   if(!current||!window.confirm('Завершить F5-профиль '+current.nick+' на этом ПК? Это не завершает оплаченный сеанс LANGAME/Gizmo и не закрывает игру.'))return;
+   await m.run(async()=>{try{await writeAdmin('/guest-accounts/end-session',props.session,{profileId:current.profileId,sessionId:current.sessionId,confirmed:true});m.setNotice('Гостевой F5-сеанс завершён.');}finally{session.refresh();}});
+ }
+
  const [mode,setMode]=useState(''),[minutes,setMinutes]=useState(15);
  const saved=settings.error?null:settings.data,policy=saved?.policy,windowState=saved?.maintenance;
  const modes:Record<string,string>={unknown:'Неизвестно',ordinary:'Обычный диск',frozen:'Замороженный образ',diskless:'Бездисковый образ'};
@@ -26,6 +34,9 @@ export function ClubCompatibilityPanel(props:PageProps&{pcId:string}){
  <dl><dt>Защита диска</dt><dd>{protection[row?.protection||'unknown']||'Неизвестно'}</dd><dt>Клубный сеанс</dt><dd>Не подтверждён</dd><dt>UWF сейчас</dt><dd>{state(obs?.uwfCurrent)}</dd><dt>UWF после перезагрузки</dt><dd>{state(obs?.uwfNext)}</dd><dt>Последнее наблюдение</dt><dd>{date(obs?.observedAt)}</dd></dl>
  <h4>Признаки клубного ПО</h4>{obs?.products.length?<div className="account-list">{obs.products.map(p=><article key={p.product} className="diagnostic-row"><strong>{names[p.product]||p.product}</strong><p>{p.running?'Обнаружена работающая служба':'Найдена служба, работа не подтверждена'}</p></article>)}</div>:<p>{obs?.serviceScanComplete?'Службы с распознаваемыми именами не найдены.':'Нет полного свежего наблюдения служб.'}</p>}
  <p>Наличие службы не подтверждает технический режим, платную сессию или отсутствие другого фильтра заморозки.</p>
+ <h4>Гостевой профиль F5</h4>
+ {session.error?<p role="alert">{session.error}</p>:session.loading&&!session.data?<p role="status">Получаем гостевой сеанс…</p>:profile?<div className="settings-card"><strong>{profile.nick}</strong><p>Вход: {date(profile.started)} · аренда токена до {date(profile.expires)}</p><button className="secondary" disabled={m.busy||session.loading} onClick={()=>void endGuest()}>Завершить гостевой F5-сеанс</button></div>:<p>Нет активного F5-профиля. Это не означает, что ПК свободен.</p>}
+ <p>Временный вход администратора по PIN не завершает этот профиль. Завершайте его при фактической смене гостя, если клубное ПО не сообщает границу сеанса.</p>
  <h4>Настройки станции</h4>
  {settings.error?<p role="alert">{settings.error}</p>:!policy?<p>Получаем политику…</p>:<>
  <p>Подтверждённый режим: {modes[policy.mode]||'Неизвестно'}</p>
