@@ -22,7 +22,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
  async function maintain(){
   if(!asset||!ready||busy)return;
   const n=operation==='reading'?Number(counter):null;
-  if(operation==='reading'&&(!counter.trim()||!Number.isSafeInteger(n)||n!<0||n!>1000000000000||!counterSource.trim())||operation!=='reading'&&!note.trim()){setError('Заполните показание и источник либо описание обслуживания.');return;}
+  if(operation==='reading'&&(!counter.trim()||n===null||!Number.isSafeInteger(n)||n<0||n>1000000000000||!counterSource.trim())||operation!=='reading'&&!note.trim()){setError('Заполните показание и источник либо описание обслуживания.');return;}
   if(!window.confirm(actions[operation]+' · '+asset.tag+'? Проверьте физическое устройство и показание.'))return;
   setBusy(true);setError('');try{
    await writeAdmin<Asset>('/peripheral-assets/maintenance',props.session,{tag:asset.tag,revision:asset.revision,action:operation,control:individual?control:null,count:n,source:operation==='reading'?counterSource.trim():null,note:note.trim()||null,confirmed:true});
@@ -46,7 +46,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
   finally{setBusy(false);}
  }
  return <section className="panel"><h3>Паспорта физической периферии</h3><p>Ручная привязка по инвентарной наклейке F5. Это назначение, а не доказательство текущего USB-подключения. Одинаковые модели не объединяются.</p>
- {list.error&&<p role="alert">{list.error}</p>}{list.data?.map(x=><div className="diagnostic-row" key={x.tag}><strong>{x.tag} · {labels[x.kind]} · {x.model}</strong><p>Назначено: {date(x.updatedAt)} · ресурс свитча: {number(x.nominalPerSwitch)} · свитчей с внесённым показанием: {x.wear?.filter(w=>w.count!==null).length||0}</p>{x.instance&&<p>Ручная связь с экземпляром Windows: {x.instance.slice(0,12)} · {fresh?(observation.data?.devices.some(d=>d.instance===x.instance)?'экземпляр наблюдается':'экземпляр не наблюдается'):'нет свежего наблюдения'}</p>}<button className="secondary" disabled={busy} onClick={()=>{setTag(x.tag);setLookup(x.tag);}}>Открыть паспорт</button></div>)}
+ {list.error&&<p role="alert">{list.error}</p>}{list.data?.map(x=><div className="diagnostic-row" key={x.tag}><strong>{x.tag} · {labels[x.kind]} · {x.model}</strong><p>Обновлён: {date(x.updatedAt)} · ресурс свитча: {number(x.nominalPerSwitch)} · свитчей с внесённым показанием: {x.wear?.filter(w=>w.count!==null).length||0}</p>{x.instance&&<p>Ручная связь с экземпляром Windows: {x.instance.slice(0,12)} · {fresh?(observation.data?.devices.some(d=>d.instance===x.instance)?'экземпляр наблюдается':'экземпляр не наблюдается'):'нет свежего наблюдения'}</p>}<button className="secondary" disabled={busy} onClick={()=>{setTag(x.tag);setLookup(x.tag);}}>Открыть паспорт</button></div>)}
  {!list.loading&&!list.data?.length&&<p>Нет назначенных паспортов.</p>}
  <div className="toolbar"><label>Инвентарный ID <input value={tag} maxLength={48} onChange={e=>setTag(e.target.value)}/></label><button className="secondary" disabled={busy||!/^[A-Z0-9][A-Z0-9_-]{0,47}$/.test(tag.trim().toUpperCase())} onClick={()=>{const k=tag.trim().toUpperCase();if(k===lookup)found.refresh();else setLookup(k);}}>Найти / зарегистрировать</button></div>
  {found.error&&<p role="alert">{found.error}</p>}{error&&<p role="alert">{error}</p>}

@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
                 'admin/agents/'+pcid+'/audio-status':{'enabled':True,'state':'observed','at':now,'output':{'muted':True,'volume':40},'microphone':{'muted':False,'volume':70}},
                 'admin/agents/'+pcid+'/peripheral-presence':{'at':now,'state':'observed','devices':[{'instance':'a'*64,'kind':'mouse','name':'PnP fixture mouse','errorCode':0}],'changes':[]},
-                'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}]}],
+                'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}],'wear':[{'control':'left','count':12000000,'source':'Fixture counter','at':now,'generation':0}],'maintenance':[{'at':now,'action':'reading','control':'left','previousCount':None,'count':12000000,'source':'Fixture counter','note':None,'generation':0}]}],
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
                 'admin/website-rules':{'revision':0,'categories':[]},
                 'admin/website-rules/status':[],
@@ -185,6 +185,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Активная сессия · 12',exact=True).wait_for()
             page.get_by_role('link',name='Мониторинг',exact=True).click()
             page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
+            page.get_by_role('button',name='Открыть паспорт',exact=True).click()
+            page.get_by_text('ЛКМ · поколение 1',exact=True).wait_for()
+            page.get_by_text('60.0% от указанного номинала',exact=False).wait_for()
+            page.get_by_text('История обслуживания (1)',exact=True).wait_for()
             page.get_by_text('Мышь · PnP fixture mouse',exact=True).wait_for()
             page.get_by_text('Mute включён · 40%',exact=True).wait_for()
             # Visit all authenticated routes without requiring real hardware.
