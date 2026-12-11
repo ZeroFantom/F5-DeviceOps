@@ -374,6 +374,7 @@ try{
     // be deliverable even while the station has a signed-in guest and no PIN grant.
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
     const overlayGuest=await call('agent/'+newPc.id+'/guest-account/register','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
+    await agent(newPc,{pinProtection:true}); // inventory requires a recent Agent heartbeat
     await call('admin/agents/'+newPc.id+'/jobs/inventory','POST',key);
     const guestPoll=await agent(newPc,{pinProtection:true});
     assert.equal(guestPoll.job.kind,'inventory');
