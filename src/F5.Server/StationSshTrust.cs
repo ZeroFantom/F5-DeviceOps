@@ -172,24 +172,25 @@ internal static class StationSshTrust {
             if(result==null||Target()!=row)return Results.Conflict(new{error="Диагностика не подтверждена или привязка изменилась."});
             var checkedAt=DateTimeOffset.UtcNow;
             Releases.ExecutableReference? agent=null,service=null;
+            Releases.UpdaterReference? updater=null;
             if(context!=null&&referenceContext()==context){
                 using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 try{
-                    (agent,service)=await Task.Run(()=>{
+                    (agent,service,updater)=await Task.Run(()=>{
                         var a=releases.ReadExecutableReference(context.AgentVersion,context.PublicKey,timeout.Token);
                         var b=context.ServiceVersion==context.AgentVersion?a:releases.ReadExecutableReference(context.ServiceVersion,context.PublicKey,timeout.Token);
-                        return (a,b);
+                        return (a,b,releases.ReadUpdaterReference(result.UpdaterVersion,context.PublicKey));
                     },timeout.Token);
-                }catch(OperationCanceledException) when(!ct.IsCancellationRequested){agent=null;service=null;}
+                }catch(OperationCanceledException) when(!ct.IsCancellationRequested){agent=null;service=null;updater=null;}
             }
             ct.ThrowIfCancellationRequested();
             if(Target()!=row)return Results.Conflict(new{error="Привязка изменилась во время сверки."});
-            if(referenceContext()!=context){agent=null;service=null;context=null;}
+            if(referenceContext()!=context){agent=null;service=null;updater=null;context=null;}
             return Results.Ok(new{checkedAt,result.Service,result.AgentFiles,result.ServiceFiles,result.AgentSha256,result.ServiceSha256,result.UpdaterSha256,
-                agentReferenceVersion=agent?.Version,serviceReferenceVersion=service?.Version,
+                agentReferenceVersion=agent?.Version,serviceReferenceVersion=service?.Version,updaterReferenceVersion=updater?.Version,updaterObservedVersion=result.UpdaterVersion,
                 agentIntegrity=Releases.CompareExecutable(result.AgentSha256,agent?.AgentSha256),
                 serviceIntegrity=Releases.CompareExecutable(result.ServiceSha256,service?.ServiceSha256),
-                updaterIntegrity=Releases.CompareExecutable(result.UpdaterSha256,null)});
+                updaterIntegrity=Releases.CompareExecutable(result.UpdaterSha256,updater?.Sha256)});
         }finally{Probes.Release();}
     }
     internal static object View(Database db,string id){

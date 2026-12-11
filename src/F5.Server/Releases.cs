@@ -67,6 +67,20 @@ sealed class Releases {
             return new(version!,Entry("agent/F5.Agent.exe"),Entry("service/F5.Service.exe"));
         }catch(OperationCanceledException){throw;}catch{return null;}
     }
+    internal record UpdaterReference(int Schema,string Purpose,string Version,string Architecture,string Sha256);
+    internal UpdaterReference? ReadUpdaterReference(string? version,string? publicKey){
+        if(!ValidVersion(version)||!ReleaseVersion.UpdateCompatible(version)||string.IsNullOrEmpty(publicKey))return null;
+        try{
+            var folder=Dir(version!);
+            var manifest=ReferenceBytes(Path.Combine(folder,"updater-reference.json"),16384);
+            var sig=ReferenceBytes(Path.Combine(folder,"updater-reference.sig"),1024);
+            using var rsa=RSA.Create();rsa.FromXmlString(ReleaseTrust.PublicKey(publicKey));
+            if(!rsa.VerifyData(manifest,sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))return null;
+            var m=JsonSerializer.Deserialize<UpdaterReference>(manifest,json);
+            return m is {Schema:1,Purpose:"f5-updater-exe-reference",Architecture:"win-x64",Sha256:{Length:64}}&&m.Version==version&&
+                Regex.IsMatch(m.Sha256,@"\A[A-F0-9]{64}\z")?m:null;
+        }catch{return null;}
+    }
     static string Digest(Stream input,long max,CancellationToken ct){
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer=new byte[65536];long length=0;int n;
@@ -138,6 +152,14 @@ sealed class Releases {
                CompareExecutable(reference.AgentSha256,reference.ServiceSha256)!="mismatch"||
                CompareExecutable(reference.AgentSha256,null)!="unknown"||CompareExecutable("missing",null)!="missing")
                 throw new Exception("Signed executable reference failed");
+            var updater=new UpdaterReference(1,"f5-updater-exe-reference",version,"win-x64",Convert.ToHexString(SHA256.HashData(new byte[]{7,8,9})));
+            var updaterManifest=JsonSerializer.SerializeToUtf8Bytes(updater,json);
+            File.WriteAllBytes(Path.Combine(folder,"updater-reference.json"),updaterManifest);
+            var updaterSig=signer.SignData(updaterManifest,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+            File.WriteAllBytes(Path.Combine(folder,"updater-reference.sig"),updaterSig);
+            if(rollout.ReadUpdaterReference(version,key)!=updater||rollout.ReadUpdaterReference(version,null)!=null)throw new Exception("Updater reference verification failed");
+            updaterSig[0]^=1;File.WriteAllBytes(Path.Combine(folder,"updater-reference.sig"),updaterSig);
+            if(rollout.ReadUpdaterReference(version,key)!=null)throw new Exception("Tampered updater reference accepted");
             archiveBytes[0]^=1;File.WriteAllBytes(bundle,archiveBytes);
             if(rollout.ReadExecutableReference(version,key)!=null)throw new Exception("Tampered archive accepted");
             Console.WriteLine("PASS: rollout write failure isolation and durable state transitions; signed executable reference");

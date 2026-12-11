@@ -91,15 +91,15 @@ sealed class SshDeployment {
             else text.Append(b,0,n);
         }
     }
-    internal record ComponentDiagnostic(string Service,string AgentFiles,string ServiceFiles,string? AgentSha256=null,string? ServiceSha256=null,string? UpdaterSha256=null);
+    internal record ComponentDiagnostic(string Service,string AgentFiles,string ServiceFiles,string? AgentSha256=null,string? ServiceSha256=null,string? UpdaterSha256=null,string? UpdaterVersion=null);
     static bool HashEvidence(string value)=>value is "missing" or "unsafe" or "unavailable"||Regex.IsMatch(value,@"\A[A-F0-9]{64}\z");
     internal static ComponentDiagnostic? ParseDiagnostic(string? raw){
         var parts=raw?.Trim().Split('|');
-        if(parts==null||parts.Length!=7||parts[0]!="F5:DIAGNOSTIC"||
+        if(parts==null||parts.Length!=8||parts[0]!="F5:DIAGNOSTIC"||
            parts[1] is not ("running" or "stopped" or "missing" or "other")||
            parts[2] is not ("present" or "missing" or "unsafe")||
-           parts[3] is not ("present" or "missing" or "unsafe")||!HashEvidence(parts[4])||!HashEvidence(parts[5])||!HashEvidence(parts[6]))return null;
-        return new(parts[1],parts[2],parts[3],parts[4],parts[5],parts[6]);
+           parts[3] is not ("present" or "missing" or "unsafe")||!HashEvidence(parts[4])||!HashEvidence(parts[5])||!HashEvidence(parts[6])||parts[7]!="unknown"&&!Releases.ValidVersion(parts[7]))return null;
+        return new(parts[1],parts[2],parts[3],parts[4],parts[5],parts[6],parts[7]=="unknown"?null:parts[7]);
     }
     internal static async Task<ComponentDiagnostic?> DiagnoseCandidate(string dataDir,StationSshTrust.Candidate row,CancellationToken ct){
         if(!SshManagement.OnLink(row.Ip)||!Guid.TryParseExact(row.Id,"N",out _)||
@@ -191,9 +191,9 @@ sealed class SshDeployment {
            CandidateCompatible(ip,key,["@revoked "+ip+" "+key])||CandidateCompatible(ip,key,["|1|hash|hash "+key])||
            CandidateCompatible(ip,key,[ip+" ssh-ed25519 "+Convert.ToBase64String(b)])||
            CandidateCompatible(ip,key,["* "+key]))throw new Exception("Candidate must respect existing trust policy");
-        if(ParseDiagnostic("F5:DIAGNOSTIC|running|present|present|"+new string('A',64)+"|missing|unsafe") is not {Service:"running",AgentFiles:"present",ServiceFiles:"present",ServiceSha256:"missing",UpdaterSha256:"unsafe"}||
+        if(ParseDiagnostic("F5:DIAGNOSTIC|running|present|present|"+new string('A',64)+"|missing|unsafe|unknown") is not {Service:"running",AgentFiles:"present",ServiceFiles:"present",ServiceSha256:"missing",UpdaterSha256:"unsafe"}||
            ParseDiagnostic("F5:DIAGNOSTIC|running|present|arbitrary")!=null||
-           ParseDiagnostic("F5:DIAGNOSTIC|running|present|present|bad|missing|unsafe")!=null||
+           ParseDiagnostic("F5:DIAGNOSTIC|running|present|present|bad|missing|unsafe|unknown")!=null||
            ParseDiagnostic("F5:VERIFIED-STATION")!=null)throw new Exception("Invalid diagnostic response accepted");
         Console.WriteLine("PASS: SSH exact host key pinning, noninteractive fixed deployment command");
     }
@@ -267,9 +267,25 @@ try{
                     return 'unavailable'
                 }catch{return 'unavailable'}
             }
+            function UpdaterVersion{
+                try{
+                    $current=$env:ProgramFiles
+                    foreach($segment in @('F5-DeviceOps-Service','updater','bin','F5.Updater.dll')){
+                        $current=Join-Path $current $segment
+                        $item=Get-Item -LiteralPath $current -Force -ErrorAction Stop
+                        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unknown'}
+                    }
+                    if($item.PSIsContainer -or $item.Length -lt 1 -or $item.Length -gt 67108864){return 'unknown'}
+                    $assembly=[Reflection.AssemblyName]::GetAssemblyName($current)
+                    if($assembly.Name -cne 'F5.Updater'){return 'unknown'}
+                    $v=$assembly.Version.ToString(3)
+                    if($v -cmatch '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$'){return $v}
+                }catch{}
+                return 'unknown'
+            }
             $svc=Get-Service -Name F5DeviceOpsService -ErrorAction SilentlyContinue
             $state=if($null -eq $svc){'missing'}elseif($svc.Status -eq 'Running'){'running'}elseif($svc.Status -eq 'Stopped'){'stopped'}else{'other'}
-            [Console]::WriteLine(('F5:DIAGNOSTIC|'+$state+'|'+(FolderState 'F5-DeviceOps-Agent')+'|'+(FolderState 'F5-DeviceOps-Service')+'|'+(ExeHash @('F5-DeviceOps-Agent','F5.Agent.exe'))+'|'+(ExeHash @('F5-DeviceOps-Service','bin','F5.Service.exe'))+'|'+(ExeHash @('F5-DeviceOps-Service','updater','bin','F5.Updater.exe'))))
+            [Console]::WriteLine(('F5:DIAGNOSTIC|'+$state+'|'+(FolderState 'F5-DeviceOps-Agent')+'|'+(FolderState 'F5-DeviceOps-Service')+'|'+(ExeHash @('F5-DeviceOps-Agent','F5.Agent.exe'))+'|'+(ExeHash @('F5-DeviceOps-Service','bin','F5.Service.exe'))+'|'+(ExeHash @('F5-DeviceOps-Service','updater','bin','F5.Updater.exe'))+'|'+(UpdaterVersion)))
         }else{exit 1}
     }else{[Console]::WriteLine('F5:READ-ONLY')}
     exit 0

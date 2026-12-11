@@ -13645,6 +13645,20 @@
                         "unavailable"
                       ],
                       "description": "Executable hash comparison only, not a maintenance authorization."
+                    },
+                    "updaterReferenceVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Updater signed reference version or observed assembly version; null if unavailable."
+                    },
+                    "updaterObservedVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Updater signed reference version or observed assembly version; null if unavailable."
                     }
                   },
                   "required": [
@@ -13659,7 +13673,9 @@
                     "serviceReferenceVersion",
                     "agentIntegrity",
                     "serviceIntegrity",
-                    "updaterIntegrity"
+                    "updaterIntegrity",
+                    "updaterReferenceVersion",
+                    "updaterObservedVersion"
                   ]
                 }
               }
