@@ -88,6 +88,23 @@ internal static class GuestAudio {
             return new(true,"Вывод: "+FormatDevices(render)+". Запись: "+FormatDevices(capture)+". Показано до 16 активных устройств каждого типа. Устройство не изменено; для выбора попросите открыть вкладку вывода или записи.");
         }catch(OperationCanceledException){throw;}catch{return new(false,"Не удалось получить список аудиоустройств.");}
     }
+    internal record MeterReading(bool Muted,int Volume,float? Peak);
+    [ComImport,Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMeter { [PreserveSig]int GetPeakValue(out float peak); }
+    // Read endpoint controls and meter only: no capture stream or PCM samples.
+    internal static MeterReading? Meter(bool capture){
+        IDeviceEnumerator? en=null;IDevice? device=null;IVolume? volume=null;IMeter? meter=null;
+        try{
+            en=(IDeviceEnumerator)(Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"),true)!)??throw new InvalidOperationException());
+            Check(en.GetDefaultAudioEndpoint(capture?1:0,capture?2:0,out var endpoint));device=endpoint;
+            var iid=typeof(IVolume).GUID;Check(device.Activate(ref iid,23,IntPtr.Zero,out var raw));volume=(IVolume)raw;
+            Check(volume.GetMute(out var mute));Check(volume.GetMasterVolumeLevelScalar(out var scalar));
+            if(!float.IsFinite(scalar)||scalar<0||scalar>1)return null;
+            float? peak=null;
+            try{iid=typeof(IMeter).GUID;Check(device.Activate(ref iid,23,IntPtr.Zero,out var m));meter=(IMeter)m;Check(meter.GetPeakValue(out var p));if(float.IsFinite(p)&&p>=0&&p<=1)peak=p;}catch{}
+            return new(mute,(int)Math.Round(scalar*100),peak);
+        }catch{return null;}finally{Release(meter);Release(volume);Release(device);Release(en);}
+    }
     [StructLayout(LayoutKind.Sequential)]struct PropertyKey{public Guid Format;public uint Id;}
     // PROPVARIANT has a 16-byte union on x64; reserve full native size on both supported architectures.
     [StructLayout(LayoutKind.Explicit,Size=24)]struct PropVariant{[FieldOffset(0)]public ushort Type;[FieldOffset(8)]public IntPtr Pointer;}
