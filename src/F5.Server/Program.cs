@@ -524,15 +524,17 @@ admin.MapPost("/agents/{id}/signal-rgb",(string id,SignalRgbRequest req)=>{
 admin.MapPost("/game-updates/plan",(HttpContext ctx,GameUpdatePlanner.Request req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!GameUpdatePlanner.Valid(req))return Results.BadRequest(new{error="Выберите поддерживаемую игру, 1–100 уникальных ПК и допустимый бюджет загрузки."});
-    var selected=store.Views().Where(a=>req.AgentIds.Contains(a.Id,StringComparer.Ordinal)).ToArray();
+    var all=store.Views();
+    var selected=all.Where(a=>req.AgentIds.Contains(a.Id,StringComparer.Ordinal)).ToArray();
     if(selected.Length!=req.AgentIds.Length)return Results.NotFound();
     if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return Results.BadRequest(new{error="План может охватывать только один клуб."});
     var now=DateTimeOffset.UtcNow;
     var inputs=selected.Select(a=>{
         var policy=compatibilityPolicy.Read(a.Id);
-        return new GameUpdatePlanner.Input(a.Id,a.Name,a.Club,a.Online,a.ServiceOnline,store.PcBusy(a.Id),store.GameReviewPending(a.Id),policy.Policy.Mode,policy.Maintenance?.Until,analytics.GameActivity(a.Id,now),software.ReadSample(a.Id),releases.Target(a.Id)?.State=="applying");
+        return new GameUpdatePlanner.Input(a.Id,a.Name,a.Club,a.Online,a.ServiceOnline,store.PcBusy(a.Id),store.GameReviewPending(a.Id),policy.Policy.Mode,policy.Maintenance?.Until,analytics.GameActivity(a.Id,now),software.ReadSample(a.Id),releases.Target(a.Id)?.State=="applying",hardware.ReadLatest(a.Id));
     }).ToArray();
-    return Results.Ok(GameUpdatePlanner.Build(req,inputs,now));
+    var measured=all.Where(a=>a.Club==selected[0].Club).Select(a=>traffic.Read(a,false)).ToArray();
+    return Results.Ok(GameUpdatePlanner.Build(req,inputs,DateTimeOffset.UtcNow,GameUpdatePlanner.Measure(measured,DateTimeOffset.UtcNow)));
 });
 admin.MapGet("/agents/{id}/game-maintenance",(string id)=>{
     if(!store.Exists(id))return Results.NotFound();
