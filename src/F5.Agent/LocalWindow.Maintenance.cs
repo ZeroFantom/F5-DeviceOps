@@ -45,11 +45,13 @@ internal sealed partial class LocalWindow {
     }
 
     async Task DesktopWork(){
+        if(exiting)return;
         if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;return;}
         if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle()){desktopJobPending=false;return;}
         using var response=await Send(HttpMethod.Get,"desktop/work");
         if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
-        var job=await response.Content.ReadFromJsonAsync<DesktopTask>();
+        var job=await response.Content.ReadFromJsonAsync<DesktopTask>(cancellationToken:lifetime.Token);
+        if(exiting)return;
         if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow){desktopJobPending=false;return;}
         desktopJobPending=true;
         // Preempt only on a real delivered job. The server repeats delivered jobs until result or expiry.
