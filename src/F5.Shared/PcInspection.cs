@@ -1,7 +1,7 @@
 namespace F5.Shared;
 public record InstalledComponent(string Key,string State,string? Version,string? Available,string? Activity,string? Evidence);
 public record InstalledGame(string Name,string Launcher,string? Drive=null);
-public record PcSoftware(DateTimeOffset At,InstalledComponent[] Components,InstalledGame[] Games,string[] Notes,InstalledComponent[]? Launchers=null);
+public record PcSoftware(DateTimeOffset At,InstalledComponent[] Components,InstalledGame[] Games,string[] Notes,InstalledComponent[]? Launchers=null,InstalledComponent[]? AdditionalLaunchers=null);
 public record LiveProcess(int Pid,string Name,string StartedUtcTicks,long MemoryBytes,bool CanClose);
 public record ProcessClose(string RequestId,int Pid,string StartedUtcTicks);
 public record ProcessLease(string Id,ProcessClose? Close);
