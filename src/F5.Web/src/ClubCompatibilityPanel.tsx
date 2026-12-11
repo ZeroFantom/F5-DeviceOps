@@ -1,3 +1,6 @@
+import {useState} from 'react';
+import {writeAdmin,deleteAdmin} from './api';
+import {useMutation,Feedback} from './AdminUi';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 interface Observation {observedAt:string;serviceScanComplete:boolean;products:{product:string;running:boolean}[];uwfCurrent:boolean|null;uwfNext:boolean|null}
@@ -8,9 +11,26 @@ const state=(v:boolean|null|undefined)=>v===true?'Включён':v===false?'В�
 export function ClubCompatibilityPanel(props:PageProps&{pcId:string}){
  const resource=useResource<Compatibility[]>('/station-compatibility',props,15000);
  const row=resource.error?null:resource.data?.find(x=>x.id===props.pcId),obs=row?.observation;
+ const path='/station-compatibility/'+encodeURIComponent(props.pcId);
+ const settings=useResource<{policy:{revision:number;mode:string};maintenance:{id:string;until:string}|null;sessionState:string}>(path+'/policy',props,15000);
+ const m=useMutation(props);
+ const [mode,setMode]=useState(''),[minutes,setMinutes]=useState(15);
+ const saved=settings.error?null:settings.data,policy=saved?.policy,windowState=saved?.maintenance;
+ const modes:Record<string,string>={unknown:'Неизвестно',ordinary:'Обычный диск',frozen:'Замороженный образ',diskless:'Бездисковый образ'};
+ async function save(){if(!policy||!mode||!window.confirm('Подтвердите режим диска этой станции. Существующее окно обслуживания будет закрыто.'))return;await m.run(async()=>{await writeAdmin(path+'/policy',props.session,{revision:policy.revision,mode,confirm:true});setMode('');settings.refresh();m.setNotice('Режим сохранён.');});}
+ async function begin(){if(!policy||!window.confirm('Подтвердите, что станция подготовлена к обслуживанию. Это не отключает защиту и не подтверждает технический режим автоматически.'))return;await m.run(async()=>{await writeAdmin(path+'/maintenance',props.session,{revision:policy.revision,minutes,confirm:true});settings.refresh();m.setNotice('Окно объявлено.');});}
+ async function end(){if(!windowState)return;await m.run(async()=>{await deleteAdmin(path+'/maintenance/'+encodeURIComponent(windowState.id),props.session);settings.refresh();m.setNotice('Окно закрыто.');});}
+
  return <section className="settings-card"><div className="section-heading"><div><h3>Совместимость с клубным ПО</h3><p>Наблюдения F5 Service, без изменения конфигурации.</p></div><button className="secondary" onClick={resource.refresh} disabled={resource.loading}>Обновить</button></div>
  {resource.error?<p role="alert">Не удалось получить свежие данные: {resource.error}</p>:resource.loading&&!row?<p role="status">Получаем наблюдения…</p>:null}
  <dl><dt>Защита диска</dt><dd>{protection[row?.protection||'unknown']||'Неизвестно'}</dd><dt>Клубный сеанс</dt><dd>Не подтверждён</dd><dt>UWF сейчас</dt><dd>{state(obs?.uwfCurrent)}</dd><dt>UWF после перезагрузки</dt><dd>{state(obs?.uwfNext)}</dd><dt>Последнее наблюдение</dt><dd>{date(obs?.observedAt)}</dd></dl>
  <h4>Признаки клубного ПО</h4>{obs?.products.length?<div className="account-list">{obs.products.map(p=><article key={p.product} className="diagnostic-row"><strong>{names[p.product]||p.product}</strong><p>{p.running?'Обнаружена работающая служба':'Найдена служба, работа не подтверждена'}</p></article>)}</div>:<p>{obs?.serviceScanComplete?'Службы с распознаваемыми именами не найдены.':'Нет полного свежего наблюдения служб.'}</p>}
- <p>Наличие службы не подтверждает технический режим, платную сессию или отсутствие другого фильтра заморозки.</p></section>;
+ <p>Наличие службы не подтверждает технический режим, платную сессию или отсутствие другого фильтра заморозки.</p>
+ <h4>Настройки станции</h4>
+ {settings.error?<p role="alert">{settings.error}</p>:!policy?<p>Получаем политику…</p>:<>
+ <p>Подтверждённый режим: {modes[policy.mode]||'Неизвестно'}</p>
+ <div className="toolbar"><label>Режим диска<select value={mode||policy.mode} disabled={m.busy||settings.loading} onChange={e=>setMode(e.target.value)}>{Object.entries(modes).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><button disabled={m.busy||settings.loading||!mode||mode===policy.mode} onClick={()=>void save()}>Подтвердить режим</button></div>
+ <h4>Окно обслуживания</h4>{windowState?<div className="toolbar"><p>Объявлено до {date(windowState.until)}</p><button className="secondary" disabled={m.busy} onClick={()=>void end()}>Закрыть окно</button></div>:<div className="toolbar"><label>Длительность<select value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[5,15,30,60].map(n=><option key={n} value={n}>{n} мин.</option>)}</select></label><button disabled={m.busy||settings.loading||policy.mode==='unknown'||!row?.serviceOnline} onClick={()=>void begin()}>Объявить окно</button></div>}
+ <p>Окно — отметка администратора, а не разрешение на произвольное вмешательство. Закрывается при перезапуске или смене режима диска.</p></>}
+ <Feedback mutation={m}/></section>;
 }
