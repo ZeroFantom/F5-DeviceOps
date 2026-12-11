@@ -25,7 +25,7 @@ internal static class GuestUiaIsolation
     private static bool ModeAllowed(Mode mode, bool guestDesktop, bool recorderDesktop) =>
         mode == Mode.Recorder ? recorderDesktop : guestDesktop;
     private static bool OperationAllowed(Mode mode, string operation) =>
-        mode == Mode.Recovery ? operation == "verify-game" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
+        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message) : IOException(message);
 
     /// <summary>Сканирует окно в отдельном процессе. При неопределённом результате прерывает весь сценарий.</summary>
@@ -104,6 +104,12 @@ internal static class GuestUiaIsolation
         catch(UncertainException e){return new(false,e.Message);}
     }
 
+    internal static async Task<GuestActionResult> UpdatePilot(Func<bool> allowed,CancellationToken ct){
+        try{
+            var result=await Exchange(new("update-pilot",0,0,SteamUpdatePilot.Kind),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
+            return result.Result??new(false,"Результат вызова неизвестен. Проверьте Steam вручную.");
+        }catch(UncertainException e){return new(false,e.Message);}
+    }
     private static void Kill(Process process)
     {
         try { if (!process.HasExited) process.Kill(); } catch { }
@@ -227,6 +233,12 @@ internal static class GuestUiaIsolation
                 !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
             if(mode==Mode.Recovery)
             {
+                if(request.Operation=="update-pilot"){
+                    if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||request.Kind!=SteamUpdatePilot.Kind)return 4;
+                    var pilot=SteamUpdatePilot.TryInvoke(ct,Guard);
+                    LocalTransport.Write(output,new Message("result",Result:new(pilot.Invoked,pilot.Message)),ct).GetAwaiter().GetResult();
+                    return 0;
+                }
                 if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||
                     (!SteamGameVerification.Supports(request.Kind)&&!LauncherGameVerification.Supports(request.Kind)))return 4;
                 var outcome=SteamGameVerification.Supports(request.Kind)
@@ -265,6 +277,8 @@ internal static class GuestUiaIsolation
             !OperationAllowed(Mode.Recorder,"inspect") || !OperationAllowed(Mode.Recorder,"invoke") ||
             OperationAllowed(Mode.Recorder,"select") || OperationAllowed(Mode.Guest,"execute"))
             throw new InvalidOperationException("UIA mode isolation failed");
+        SteamUpdatePilot.SelfTest();
+        if(!OperationAllowed(Mode.Recovery,"update-pilot")||OperationAllowed(Mode.Guest,"update-pilot")||OperationAllowed(Mode.Recorder,"update-pilot"))throw new InvalidOperationException("Pilot isolation failed");
         if(!OperationAllowed(Mode.Recovery,"verify-game")||OperationAllowed(Mode.Recovery,"inspect")||
             OperationAllowed(Mode.Guest,"verify-game")||OperationAllowed(Mode.Recorder,"verify-game")||
             ModeAllowed(Mode.Recovery,false,true))throw new InvalidOperationException("Recovery mode isolation failed");
