@@ -54,9 +54,14 @@ try{
     await service(a,{version:'1.0.0',compatibility:markerReport(marker,1000)});
     assert.equal((await compat()).find(x=>x.id===a.id).stationState,'baseline-created');
     await service(a,{version:'1.0.0',compatibility:markerReport(replacementMarker,2000)});
-    assert.equal((await compat()).find(x=>x.id===a.id).stationState,'changed-marker');
+    const firstAnomaly=(await compat()).find(x=>x.id===a.id);
+    assert.equal(firstAnomaly.stationState,'changed-marker');
+    assert.equal(firstAnomaly.firstMarkerAnomaly.kind,'changed-marker');
+    assert(Number.isFinite(Date.parse(firstAnomaly.firstMarkerAnomaly.at)));
     await service(a,{version:'1.0.0',compatibility:markerReport(marker,3000)});
     assert.equal((await compat()).find(x=>x.id===a.id).stationState,'same-marker');
+    assert.deepEqual((await compat()).find(x=>x.id===a.id).firstMarkerAnomaly,firstAnomaly.firstMarkerAnomaly);
+    assert.equal((await compat()).find(x=>x.id===b.id).firstMarkerAnomaly,null);
     assert.equal((await compat()).find(x=>x.id===b.id).stationState,'unknown');
     console.log('PASS: authenticated compatibility observation, isolation, unknown and out-of-order evidence');
     const policyPath='admin/station-compatibility/'+a.id;

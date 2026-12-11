@@ -12506,7 +12506,7 @@
                         "enum": [
                           "unknown"
                         ]
-                      },"stationState":{"type":"string","enum":["unknown","not-configured","unavailable","foreign-marker","baseline-created","same-marker","changed-marker"]},
+                      },"stationState":{"type":"string","enum":["unknown","not-configured","unavailable","foreign-marker","baseline-created","same-marker","changed-marker"]},"firstMarkerAnomaly":{"type":["object","null"],"properties":{"kind":{"type":"string","enum":["changed-marker","foreign-marker"]},"at":{"type":"string","format":"date-time"}},"required":["kind","at"]},
                       "observation": {
                         "allOf": [
                           {
