@@ -91,7 +91,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     if(Interlocked.Exchange(ref progress,message)==message)return;
                     var now=Environment.TickCount64;var last=Interlocked.Read(ref lastProgressWake);
                     if(now-last>=2000&&Interlocked.CompareExchange(ref lastProgressWake,now,last)==last)Wake();
-                },RefreshSoftware,cfg.Id);if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){Volatile.Write(ref progress,"Обновление инвентаризации после установки");try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}}return result;});_=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);}
+                },()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken,j.Kind=="update-software-scan"?j.Id:null),cfg.Id);if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){Volatile.Write(ref progress,"Обновление инвентаризации после установки");try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}}return result;});_=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);}
             }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception e){
                 if(heartbeatPending)journal.Add(ConnectionRetry.HeartbeatFailure(e,false));
