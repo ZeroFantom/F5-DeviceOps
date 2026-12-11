@@ -369,6 +369,17 @@ sealed class Store {
         }
         var j=Queue(id,req.Kind,req.Color,origin,actor,req.UrgentRestart,req.RestartReason); return (object)new {id,status=j?.State??"not-found",jobId=j?.State=="queued"?j.Id:null};
     }).ToArray(); } }
+    internal Job? SoftwareScanJob(string id,string jobId){
+        lock(gate){var a=records.Find(x=>x.Id==id);return a==null?null:ExpiredCopy(a).Jobs.FirstOrDefault(j=>j.Id==jobId&&j.Kind=="update-software-scan");}
+    }
+    internal Job? QueueSoftwareScan(string id){
+        lock(gate){
+            var a=records.Find(x=>x.Id==id);if(a==null)return null;
+            if(!ServiceOnline(a)||!MaintenanceJobs.SupportsSoftwareRefresh(a.ServiceVersion)||!ReleaseVersion.ServiceCompatible(a.ServiceVersion))
+                return new("","update-software-scan",DateTimeOffset.UtcNow,"old-service");
+            return Queue(id,"update-software-scan");
+        }
+    }
     /// <summary>Проверяет последний успешный фикс браузера перед постановкой его отката.</summary>
     /// <param name="id">ID станции.</param>
     /// <param name="backup">ID задания, создавшего резервную копию.</param>
