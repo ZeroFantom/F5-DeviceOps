@@ -43,8 +43,8 @@
 - [x] `src/F5.Web/src/StationsPanel.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
 - [x] `src/F5.Web/src/TelemetryUi.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
 - [x] `src/F5.Web/src/main.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
-- [ ] `tests/admin_pin.mjs`
-- [ ] `tests/admin_session.mjs`
+- [x] `tests/admin_pin.mjs` — reconciled both test contracts.
+- [x] `tests/admin_session.mjs` — reconciled both test contracts.
 - [ ] `tests/club_features.mjs`
 - [ ] `tests/react_preview.py`
 
