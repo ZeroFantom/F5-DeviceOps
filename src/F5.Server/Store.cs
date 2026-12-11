@@ -26,6 +26,37 @@ sealed class Store {
             a.Jobs[index]=j;Save(a);Changed?.Invoke();return j;
         }
     }
+    internal static void GameRecoveryReviewSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-game-review-"+Guid.NewGuid().ToString("N"));
+        try{
+            var store=new Store(new Database(root));store.ConfigureClub("TEST");
+            var station=store.CreateBatch([new("PC-01","PC-01","TEST")])[0];
+            var other=store.CreateBatch([new("PC-02","PC-02","TEST")])[0];
+            store.SetClubPin("222222");
+            var session=(store.VerifyPin(station.Id,"222222") as IValueHttpResult)?.Value is AdminPinGrant grant?grant.Session:throw new Exception("Missing fixture PIN grant");
+            var snapshot=new Snapshot("PC-01","Windows",[],null,"1.1.0",GameRecoveryReady:true);
+            store.GameMaintenanceWindow=_=>"fixture-window";
+            store.Poll(station.Id,snapshot,false,adminSession:session,pinProtection:true);
+            var job=store.Queue(station.Id,"game-recovery-pubg")??throw new Exception("Missing fixture job");
+            var delivered=store.Poll(station.Id,snapshot,false,adminSession:session,pinProtection:true);
+            var review=new GameRecoveryReviewRequest("verified-working","Checked launcher and game start",true);
+            if(job.State!="queued"||delivered?.Id!=job.Id||delivered.GameDeliveredAt==null||!store.GameReviewPending(station.Id)||store.ReviewGameRecovery(station.Id,job.Id,review,"fixture")!=null)
+                throw new Exception("Recovery dispatch evidence");
+            if(!store.Complete(station.Id,job.Id,new("completed","Command invoked; game not verified"),false))throw new Exception("Fixture command completion");
+            var reopened=new Store(new Database(root));
+            if(!reopened.GameReviewPending(station.Id)||reopened.Queue(station.Id,"game-recovery-phasmophobia")?.State!="review-required"||reopened.ReviewGameRecovery(other.Id,job.Id,review,"fixture")!=null)
+                throw new Exception("Pending review not persisted or cross-station review");
+            var pending=reopened.GameRecoveryJobs(station.Id)!.Single();
+            var history=Enumerable.Range(0,100).Select(i=>new Job(i.ToString(),"inventory",DateTimeOffset.UtcNow,"completed")).ToList();
+            history.Insert(0,pending);TrimJobs(history);
+            if(history.Count!=100||!history.Contains(pending))throw new Exception("Unreviewed operation lost during history pruning");
+            var result=reopened.ReviewGameRecovery(station.Id,job.Id,review,"fixture");
+            if(result?.GameReview?.Outcome!="verified-working"||result.State!="completed"||reopened.GameReviewPending(station.Id)||reopened.ReviewGameRecovery(station.Id,job.Id,review,"fixture")!=null)
+                throw new Exception("Recovery review terminal state or duplicate");
+            if(new Store(new Database(root)).GameRecoveryJobs(station.Id)!.Single().GameReview?.Actor!="fixture")
+                throw new Exception("Review not persisted");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
     static void TrimJobs(List<Job> jobs){
         while(jobs.Count>100){
             var index=jobs.FindIndex(j=>j.State is not ("queued" or "delivered")&&!GameRecoveryEvidence.NeedsReview(j));
