@@ -57,7 +57,7 @@ internal sealed class InitializationTelegram(ServerInitialization initialization
             pending=p with{Candidate=candidate};return candidate;
         }
     }
-    static bool PrivateMessage(JsonElement m,out long user,out string? username,out DateTimeOffset sent,out string text){
+    internal static bool PrivateMessage(JsonElement m,out long user,out string? username,out DateTimeOffset sent,out string text){
         user=0;username=null;sent=default;text="";
         if(m.ValueKind!=JsonValueKind.Object||!m.TryGetProperty("chat",out var chat)||chat.ValueKind!=JsonValueKind.Object||
             !chat.TryGetProperty("type",out var type)||type.ValueKind!=JsonValueKind.String||type.GetString()!="private"||
