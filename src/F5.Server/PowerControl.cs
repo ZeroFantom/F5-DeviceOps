@@ -12,15 +12,16 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null);
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured");
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly AmtReadOnly dash;
+    readonly RedfishReadOnly redfish;
     readonly Dictionary<string,Target> targets;
     readonly SemaphoreSlim operations=new(1,1);
     static readonly JsonSerializerOptions ConfigJson=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
     public PowerControl(Database db,ILogger log){
-        this.db=db;amt=new AmtReadOnly(log);dash=new AmtReadOnly(log,true);
+        this.db=db;amt=new AmtReadOnly(log);dash=new AmtReadOnly(log,true);redfish=new RedfishReadOnly(log);
         try{targets=Parse(Environment.GetEnvironmentVariable("F5_POWER_TARGETS"));}
         catch(Exception e) when(e is JsonException or InvalidDataException){targets=new(StringComparer.Ordinal);log.LogWarning("Invalid F5_POWER_TARGETS; hardware power control disabled.");}
     }
@@ -129,9 +130,9 @@ internal sealed class PowerControl {
     }
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
-        var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);
+        var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);var redfishTask=redfish.Read(a.Id,ct);
         var snapshot=await amtTask;var dashSnapshot=await dashTask;
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions);
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),await redfishTask);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
         r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
@@ -210,7 +211,7 @@ internal sealed class PowerControl {
             Broadcast("192.168.10.2","255.255.255.0","192.168.11.255")||
             Broadcast("10.0.0.2","0.0.0.0","255.255.255.255")||
             Broadcast("2001:db8::1","255.255.255.0","192.168.10.255"))throw new Exception("WOL directed broadcast");
-        AmtReadOnly.SelfTest();
+        AmtReadOnly.SelfTest();RedfishReadOnly.SelfTest();
         Console.WriteLine("PASS: WOL magic packet, directed broadcast, bounded configured targets, ATX state and explicit requests (no network)");
     }
 }
@@ -460,5 +461,107 @@ internal sealed class AmtReadOnly {
            InspectDash(Pull(dashRow),active with{AllowPower=false}).Actions.Length!=0||
            Input(8,"OEM-host").Descendants(W+"Selector").First().Value!="OEM-host")throw new Exception("DASH exact transition policy");
         Console.WriteLine("PASS: AMT/DASH endpoint, managed host state and opt-in transition policy (no network)");
+    }
+}
+
+
+// Redfish first stage: one preconfigured ComputerSystem GET, never an action or discovery scan.
+internal sealed class RedfishReadOnly {
+    internal record Target(string Url,string SystemUuid,string User,string PasswordEnv);
+    static readonly JsonSerializerOptions Config=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
+    readonly Dictionary<string,Target> targets;
+    readonly SemaphoreSlim probes=new(1,1);
+    internal RedfishReadOnly(ILogger log){
+        try{targets=Parse(Environment.GetEnvironmentVariable("F5_REDFISH_TARGETS"));}
+        catch(Exception e) when(e is JsonException or InvalidDataException){targets=new(StringComparer.Ordinal);log.LogWarning("Invalid F5_REDFISH_TARGETS; Redfish disabled.");}
+    }
+    const string Prefix="/redfish/v1/Systems/";
+    internal static bool Endpoint(string? input,out Uri uri){
+        uri=null!;
+        if(!Uri.TryCreate(input,UriKind.Absolute,out var p)||p.Scheme!="https"||p.Port!=443||p.UserInfo!=""||p.Query!=""||p.Fragment!=""||
+            !IPAddress.TryParse(p.Host,out var ip)||ip.AddressFamily!=AddressFamily.InterNetwork||p.Host!=ip.ToString()||
+            !p.AbsolutePath.StartsWith(Prefix,StringComparison.Ordinal))return false;
+        var id=p.AbsolutePath[Prefix.Length..];
+        if(id.Length is <1 or >128||id is "." or ".."||!id.All(ch=>ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_' or '.'))return false;
+        var canonical="https://"+ip+Prefix+id;
+        if(input!=canonical&&input!="https://"+ip+":443"+Prefix+id)return false;
+        var b=ip.GetAddressBytes();
+        if(!(b[0]==10||b[0]==172&&b[1] is >=16 and <=31||b[0]==192&&b[1]==168))return false;
+        uri=p;return true;
+    }
+    internal static Dictionary<string,Target> Parse(string? json){
+        var map=new Dictionary<string,Target>(StringComparer.Ordinal);
+        if(string.IsNullOrWhiteSpace(json))return map;
+        if(json.Length>256*1024)throw new InvalidDataException("Redfish configuration limit");
+        using var doc=JsonDocument.Parse(json);
+        if(doc.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Redfish targets object required");
+        var endpoints=new HashSet<string>(StringComparer.Ordinal);var uuids=new HashSet<Guid>();
+        foreach(var entry in doc.RootElement.EnumerateObject()){
+            if(!Guid.TryParseExact(entry.Name,"N",out var id)||entry.Name!=id.ToString("N")||entry.Value.ValueKind!=JsonValueKind.Object||
+               entry.Value.EnumerateObject().Select(x=>x.Name.ToLowerInvariant()).Distinct().Count()!=entry.Value.EnumerateObject().Count())throw new InvalidDataException("Invalid Redfish station");
+            var t=entry.Value.Deserialize<Target>(Config);
+            if(t==null||!Endpoint(t.Url,out var u)||!endpoints.Add(u.AbsoluteUri)||
+               !Guid.TryParseExact(t.SystemUuid,"D",out var uuid)||uuid==Guid.Empty||!uuids.Add(uuid)||
+               t.User is not {Length:>=1 and <=64}||t.User.Any(ch=>ch==':'||ch<33||ch>126)||
+               t.PasswordEnv is not {Length:>=17 and <=96}||!t.PasswordEnv.StartsWith("F5_REDFISH_PASS_",StringComparison.Ordinal)||
+               !t.PasswordEnv.All(ch=>ch is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')||!map.TryAdd(entry.Name,t)||map.Count>5000)
+                throw new InvalidDataException("Invalid or duplicate Redfish target");
+        }
+        return map;
+    }
+    internal bool Configured(string id)=>targets.ContainsKey(id);
+    static string? Field(JsonElement root,string key){
+        if(root.ValueKind!=JsonValueKind.Object)return null;
+        var matches=root.EnumerateObject().Where(x=>x.NameEquals(key)).Take(2).ToArray();
+        return matches.Length==1&&matches[0].Value.ValueKind==JsonValueKind.String?matches[0].Value.GetString():null;
+    }
+    internal static string Decode(JsonElement root,Target target){
+        if(!Endpoint(target.Url,out var uri)||!Guid.TryParseExact(target.SystemUuid,"D",out var expected)||expected==Guid.Empty)return "unknown";
+        if(Field(root,"@odata.id")!=uri.AbsolutePath||Field(root,"Id")!=uri.AbsolutePath[Prefix.Length..]||
+           Field(root,"SystemType")!="Physical"||!Guid.TryParseExact(Field(root,"UUID"),"D",out var uuid)||uuid!=expected)return "unknown";
+        var type=Field(root,"@odata.type");
+        if(type==null||!System.Text.RegularExpressions.Regex.IsMatch(type,@"\A#ComputerSystem\.v[0-9]{1,4}_[0-9]{1,4}_[0-9]{1,4}\.ComputerSystem\z"))return "unknown";
+        return Field(root,"PowerState") switch{"On"=>"on","Off"=>"off","PoweringOn"=>"powering-on","PoweringOff"=>"powering-off",_=>"unknown"};
+    }
+    internal async Task<string> Read(string id,CancellationToken ct){
+        if(!targets.TryGetValue(id,out var t))return "not-configured";
+        var password=Environment.GetEnvironmentVariable(t.PasswordEnv);
+        if(!Endpoint(t.Url,out var uri)||password is not {Length:>=12 and <=256}||password.Any(ch=>ch<32||ch>126))return "unavailable";
+        if(!await probes.WaitAsync(0,ct))return "busy";
+        try{
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(6),MaxResponseContentBufferSize=131072};
+            using var req=new HttpRequestMessage(HttpMethod.Get,uri);
+            req.Headers.Accept.ParseAdd("application/json");
+            req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Basic",Convert.ToBase64String(Encoding.UTF8.GetBytes(t.User+":"+password)));
+            using var response=await client.SendAsync(req,timeout.Token);
+            if(response.StatusCode!=HttpStatusCode.OK||response.Content.Headers.ContentType?.MediaType!="application/json")return "unavailable";
+            var bytes=await response.Content.ReadAsByteArrayAsync(timeout.Token);
+            if(bytes.Length>131072)return "unavailable";
+            using var doc=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=32});
+            return Decode(doc.RootElement,t);
+        }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidOperationException){return "unavailable";}
+        finally{probes.Release();}
+    }
+    internal static void SelfTest(){
+        var id=new string('a',32);
+        var target=new Target("https://192.168.10.5/redfish/v1/Systems/1","12345678-1234-1234-1234-123456789abc","reader","F5_REDFISH_PASS_A");
+        var config=JsonSerializer.Serialize(new Dictionary<string,Target>{{id,target}});
+        if(Parse(config).Count!=1||Parse(null).Count!=0||Endpoint("http://192.168.10.5/redfish/v1/Systems/1",out _)||
+           Endpoint("https://8.8.8.8/redfish/v1/Systems/1",out _)||Endpoint("https://192.168.10.5/redfish/v1/Systems/1?x=1",out _)||
+           Endpoint("https://192.168.10.5/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",out _)||
+           Endpoint("https://192.168.10.5/redfish/v1/Systems/../Systems/1",out _)||Endpoint("https://192.168.10.5/redfish/v1/Systems/%31",out _))throw new Exception("Redfish endpoint policy");
+        bool Reject(string json){try{Parse(json);return false;}catch(InvalidDataException){return true;}catch(JsonException){return true;}}
+        if(!Reject(config.Replace(target.SystemUuid,Guid.Empty.ToString("D")))||
+           !Reject(config.Replace("F5_REDFISH_PASS_A","F5_AMT_PASS_A"))||
+           !Reject(JsonSerializer.Serialize(new Dictionary<string,Target>{{id,target},{new string('b',32),target with{Url="https://192.168.10.6/redfish/v1/Systems/1"}}})))throw new Exception("Redfish target identity");
+        string sample="""{"@odata.id":"/redfish/v1/Systems/1","Id":"1","@odata.type":"#ComputerSystem.v1_20_0.ComputerSystem","SystemType":"Physical","UUID":"12345678-1234-1234-1234-123456789abc","PowerState":"On"}""";
+        string Check(string json){using var doc=JsonDocument.Parse(json);return Decode(doc.RootElement,target);}
+        if(Check(sample)!="on"||Check(sample.Replace("\"On\"","\"Off\""))!="off"||Check(sample.Replace("\"On\"","\"PoweringOn\""))!="powering-on"||
+           Check(sample.Replace("\"On\"","\"PoweringOff\""))!="powering-off"||Check(sample.Replace("\"On\"","\"Other\""))!="unknown"||
+           Check(sample.Replace("Physical","Virtual"))!="unknown"||Check(sample.Replace(target.SystemUuid,Guid.Empty.ToString("D")))!="unknown"||
+           Check(sample.Replace("\"PowerState\":\"On\"","\"PowerState\":\"On\",\"PowerState\":\"Off\""))!="unknown"||
+           Check(sample.Replace("#ComputerSystem.v1_20_0.ComputerSystem","#Manager.v1_20_0.Manager"))!="unknown")throw new Exception("Redfish state identity");
+        Console.WriteLine("PASS: Redfish read-only endpoint and physical system identity (no network)");
     }
 }
