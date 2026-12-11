@@ -94,7 +94,17 @@ sealed partial class SetupForm : F5Dialog {
         foreach(var part in new[]{"service","agent"}){var dir=Path.Combine(Kit,part);if(!File.Exists(Path.Combine(dir,"F5."+part+".exe"))||AssemblyName.GetAssemblyName(Path.Combine(dir,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new InvalidDataException("Неполный комплект или несовпадение версий: "+part);CheckTree(dir);}
         Directory.CreateDirectory(Root);Protect(Root);Directory.CreateDirectory(Agent);Protect(Agent,true);
         await Task.Run(()=>{CopyTree(Path.Combine(Kit,"service"),Path.Combine(Root,"bin"));CopyTree(Path.Combine(Kit,"agent"),Agent);foreach(var part in new[]{"packages","journal","automation"})Directory.CreateDirectory(Path.Combine(Root,part));File.WriteAllText(Path.Combine(Root,"settings.json"),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false,c.TlsPin}));});
-        var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await ConfigureServiceRecovery();await Run("sc.exe","start",ServiceName);if(agentSid!=null)ProvisionAgent(c,agentSid);if(releaseKey!=null)await ProvisionInitialUpdater(releaseKey);if(sshProfile!=null){report?.Invoke("Настройка OpenSSH");await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);}report?.Invoke("Служба зарегистрирована. Ожидание связи…");
+        var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await ConfigureServiceRecovery();await Run("sc.exe","start",ServiceName);if(agentSid!=null)ProvisionAgent(c,agentSid);if(releaseKey!=null)await ProvisionInitialUpdater(releaseKey);string sshPolicy="not-requested";
+        try{if(sshProfile!=null){sshPolicy="failed";report?.Invoke("Настройка OpenSSH");await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);sshPolicy="configured";}}
+        finally{
+            try{
+                report?.Invoke("Одноразовая проверка подготовки SSH и BIOS");
+                var readiness=await StationPreparation.CaptureInitial(Root,c.Id,sshPolicy,CancellationToken.None);
+                if(readiness?.WakeOnLan=="manual-required")report?.Invoke("Lenovo ThinkCentre: при обслуживании откройте BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.");
+                if(readiness==null)report?.Invoke("Не удалось сохранить отчёт подготовки.");
+            }catch(Exception){report?.Invoke("Отчёт подготовки недоступен; BIOS не изменён.");}
+        }
+        report?.Invoke("Служба зарегистрирована. Ожидание связи…");
         for(int i=0;i<30;i++){await Task.Delay(2000);if(Healthy()){if(agentSid!=null)TryStartManagedAgent();return true;}}return false;
     }
     static async Task ProvisionInitialUpdater(string key){

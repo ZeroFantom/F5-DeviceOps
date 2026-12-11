@@ -4,7 +4,7 @@ public record DiskMetric(string Name,string Health,double? Temperature,double? W
 public record VolumeMetric(string Name,long Total,long Free);
 public record SoftwareMetric(string Name,string? Version);
 public record ProcessMetric(string Name,int Count);
-public record HardwareSample(string? Cpu,double? CpuLoad,double? CpuTemperature,long? RamTotal,long? RamFree,string? Board,string? Bios,string? Windows,GpuMetric[] Gpus,DiskMetric[] Disks,VolumeMetric[] Volumes,string[] Warnings,SoftwareMetric[]? Software=null,ProcessMetric[]? Processes=null,DateTimeOffset? DetailedAt=null,bool? FreshDetail=null,MonitorIdentity[]? Monitors=null,WindowsEventHealth? EventHealth=null,PowerNic[]? WiredAdapters=null,ManageabilityHints? Manageability=null);
+public record HardwareSample(string? Cpu,double? CpuLoad,double? CpuTemperature,long? RamTotal,long? RamFree,string? Board,string? Bios,string? Windows,GpuMetric[] Gpus,DiskMetric[] Disks,VolumeMetric[] Volumes,string[] Warnings,SoftwareMetric[]? Software=null,ProcessMetric[]? Processes=null,DateTimeOffset? DetailedAt=null,bool? FreshDetail=null,MonitorIdentity[]? Monitors=null,WindowsEventHealth? EventHealth=null,PowerNic[]? WiredAdapters=null,ManageabilityHints? Manageability=null,StationPreparationReport? Preparation=null);
 public record PowerNic(string Name,string Mac);
 /// <summary>Признаки Windows, не подтверждение SKU, конфигурации или доступности Intel AMT.</summary>
 public record ManageabilityHints(bool? MeiDetected,string LmsState);

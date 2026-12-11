@@ -13,6 +13,7 @@ sealed class HardwareStore(Database database) {
         &&EventHealthPolicy.Valid(s.EventHealth,DateTimeOffset.UtcNow)
         &&(s.WiredAdapters==null||s.WiredAdapters.Length<=16&&s.WiredAdapters.All(n=>n!=null&&Text(n.Name)&&!string.IsNullOrWhiteSpace(n.Name)&&n.Mac is {Length:17}&&PowerControl.Mac(n.Mac)!=null))
         &&ManageabilityValid(s.Manageability)
+        &&StationPreparation.Valid(s.Preparation)
         &&s.Warnings is {Length:<=32}&&s.Warnings.All(Text)
         &&(s.Software==null||(s.Software.Length<=32&&s.Software.All(x=>x!=null&&Text(x.Name)&&Text(x.Version))))
         &&(s.Processes==null||(s.Processes.Length<=256&&s.Processes.All(x=>x!=null&&Text(x.Name)&&x.Count is >0 and <=10000)));

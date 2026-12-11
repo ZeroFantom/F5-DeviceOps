@@ -4,7 +4,7 @@ using System.Text.Json;
 using F5.Shared;
 
 // Fixed, local read-only collector. Never accepts executable text or arguments from the API.
-sealed class HardwareMonitor {
+sealed class HardwareMonitor(string? stationId=null) {
     readonly FastHardware fast=new();
     HardwareSample? cached; DateTimeOffset? detailedAt; DateTimeOffset nextDetailed; bool detailFailed;
     static readonly TimeSpan DetailedInterval=TimeSpan.FromMinutes(10);
@@ -74,7 +74,7 @@ ConvertTo-Json -InputObject $r -Depth 6 -Compress
         var sample=cached??new HardwareSample(null,null,null,null,null,null,null,null,[],[],[],["Detailed inventory unavailable"]);
         var (total,free)=FastHardware.Memory();
         var cpu=fast.Cpu();
-        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth};
+        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth,Preparation=stationId==null?null:StationPreparation.Read(Operations.Root,stationId)};
         if(detailFailed&&cached!=null)sample=sample with{Warnings=[..sample.Warnings.Take(31),"Detailed inventory refresh pending"]};
         var smi=new[]{Path.Combine(Environment.SystemDirectory,"nvidia-smi.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"NVIDIA Corporation","NVSMI","nvidia-smi.exe")}.FirstOrDefault(File.Exists);
         if(smi!=null){try{

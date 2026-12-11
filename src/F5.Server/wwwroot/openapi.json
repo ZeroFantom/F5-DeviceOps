@@ -13421,6 +13421,16 @@
                 "type": "null"
               }
             ]
+          },
+          "preparation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StationPreparationReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -18678,6 +18688,79 @@
         },
         "required": [
           "lmsState"
+        ]
+      },
+      "StationPreparationReport": {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "integer",
+            "const": 1
+          },
+          "stationId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sshPolicy": {
+            "type": "string",
+            "enum": [
+              "not-requested",
+              "configured",
+              "failed"
+            ]
+          },
+          "sshService": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "not-detected",
+              "running",
+              "stopped",
+              "other"
+            ]
+          },
+          "board": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "bios": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "firmwareProfile": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "lenovo-thinkcentre-wol"
+            ]
+          },
+          "wakeOnLan": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "enabled",
+              "manual-required"
+            ]
+          }
+        },
+        "required": [
+          "schema",
+          "stationId",
+          "at",
+          "sshPolicy",
+          "sshService",
+          "firmwareProfile",
+          "wakeOnLan"
         ]
       }
     }
