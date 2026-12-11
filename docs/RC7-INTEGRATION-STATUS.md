@@ -10,7 +10,7 @@
 
 ## Пересечения, требующие согласования (37)
 
-- [ ] `.github/workflows/ci.yml`
+- [x] `.github/workflows/ci.yml` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
 - [ ] `scripts/Test-WindowsUpdater.ps1`
 - [ ] `src/F5.Agent/GuestExperience.cs`
 - [ ] `src/F5.Agent/LocalWindow.Polling.cs`
@@ -18,11 +18,11 @@
 - [ ] `src/F5.Agent/LocalWindow.cs`
 - [ ] `src/F5.Agent/Setup/Program.cs`
 - [ ] `src/F5.Agent/Setup/Upgrade.cs`
-- [ ] `src/F5.Server/BootstrapEnrollment.cs`
+- [x] `src/F5.Server/BootstrapEnrollment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
 - [ ] `src/F5.Server/HardwareStore.cs`
 - [ ] `src/F5.Server/Program.cs`
 - [ ] `src/F5.Server/RemoteDeployment.cs`
-- [ ] `src/F5.Server/SshDeployment.cs`
+- [x] `src/F5.Server/SshDeployment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
 - [ ] `src/F5.Server/Store.cs`
 - [ ] `src/F5.Server/TelegramClub.cs`
 - [ ] `src/F5.Server/TelemetryEndpoints.cs`

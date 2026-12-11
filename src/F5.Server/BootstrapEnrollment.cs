@@ -24,6 +24,8 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     internal string? NetworkOrigin=>origin?.GetLeftPart(UriPartial.Authority);
     internal string? TlsPin=>tlsPin;
     bool Ready=>origin!=null&&defaults!=null;
+    // Release trust is independent of SSH client provisioning: updater authenticates with its existing registration.
+    internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults;}
     internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(!Ready||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults! with{Ssh=defaults!.Ssh with{PublicKey=key}};}}
     string? Remote(HttpContext c){
         if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;
@@ -54,7 +56,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         return new{agentUser=User(agent)?agent:"USER",adminUser=User(admin)?admin:null,releasePublicKey,sshPublicKey=SshDeployment.SuggestedPublicKey()};
     }
     internal void Map(WebApplication app,RouteGroupBuilder admin){
-        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
+        admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,automaticSshReady=RemoteDefaults()!=null,tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
@@ -63,8 +65,8 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)bundles.Download);
         admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));
         app.MapPost("/api/bootstrap/auto",(HttpContext c,BootstrapAutoRequest r)=>{
-            string? signingKey=null;try{signingKey=RemoteDeployment.TrustedKey()??defaults?.ReleasePublicKey;}catch{}
-            return bundles.Register(c,r,signingKey);
+            var policy=RemoteDefaults();string? signingKey=null;try{signingKey=RemoteDeployment.TrustedKey()??policy?.ReleasePublicKey??defaults?.ReleasePublicKey;}catch{}
+            return bundles.Register(c,r,signingKey,policy);
         });
         app.MapGet("/api/bootstrap/kit/{id}",(HttpContext c,string id)=>bundles.Kit(c,id));
         app.MapPost("/api/bootstrap/hello",(HttpContext c,BootstrapHello r)=>Hello(c,r));
