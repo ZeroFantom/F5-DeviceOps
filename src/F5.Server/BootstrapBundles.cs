@@ -49,13 +49,13 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         lock(gate)tickets.Clear();return Results.NoContent();
     }
-    internal IResult Register(HttpContext ctx,BootstrapAutoRequest r,string? signingKey){
+    internal IResult Register(HttpContext ctx,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null){
         var ip=Local(ctx);if(ip==null)return Results.StatusCode(403);
         if(r==null||!Secret(r.Ticket)||!Secret(r.Nonce)||!Name(r.Machine,15)||r.Machine.Contains('.')||r.Machine.Contains('_')||!Name(r.AgentUser,20)||r.Version!=ReleaseVersion.Current)return Results.BadRequest();
         if(origin==null||!RemoteDeployment.Ready())return Results.Conflict(new{error="Сервер ещё не готов к развёртыванию."});
-        return RegisterCore(ip,r,signingKey);
+        return RegisterCore(ip,r,signingKey,policy);
     }
-    IResult RegisterCore(string ip,BootstrapAutoRequest r,string? signingKey){
+    IResult RegisterCore(string ip,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null){
         if(origin==null)return Results.Conflict();
         lock(gate){
             Prune();if(!tickets.TryGetValue(Hash(r.Ticket),out var t))return Results.StatusCode(403);
@@ -67,9 +67,15 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             if(t.Stations.Count>=Limit)return Results.StatusCode(429);
             // Bound the credential grant to this nonce, machine and source. No existing agent is overwritten.
             if(t.Stations.Values.Any(x=>x.Ip==ip))return Results.Conflict(new{error="Этот IP уже использован для регистрации из комплекта."});
+            SshProfile? ssh=null;
+            if(policy!=null){
+                if(!string.Equals(policy.Club,t.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Политика SSH другого клуба."});
+                try{ssh=SshManagement.Validate(policy.Ssh);}catch(Exception e) when(e is InvalidDataException or FormatException){return Results.Conflict(new{error="Недействительная политика SSH."});}
+                if(string.Equals(ssh.AdminUser,r.AgentUser,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Учётная запись агента не должна быть администратором SSH."});
+            }
             try{
                 var pc=store.CreateBatch([new(r.Machine,r.Machine,t.Club)])[0];
-                var grant=new BootstrapAutoGrant(origin.AbsoluteUri,r.Machine,pc.Id,pc.ServiceToken,pc.Token,r.AgentUser,signingKey);
+                var grant=new BootstrapAutoGrant(origin.AbsoluteUri,r.Machine,pc.Id,pc.ServiceToken,pc.Token,r.AgentUser,signingKey,ssh);
                 t.Stations.Add(r.Machine,new(r.Nonce,ip,grant));return Results.Ok(grant);
             }catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
         }
@@ -112,8 +118,15 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             Assert(Status(bundles.RegisterCore("192.168.10.12",request,null))==409);
             Assert(Status(bundles.RegisterCore("192.168.10.11",request with{Nonce=new string('A',64)},null))==409);
             Assert(Status(bundles.RegisterCore("192.168.10.11",request with{Machine="PC-02"},null))==409);
-            var second=bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02"},null);
-            Assert(Status(second)==200);
+            var keyBytes=new byte[51];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(keyBytes,11);Encoding.ASCII.GetBytes("ssh-ed25519").CopyTo(keyBytes,4);System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(keyBytes.AsSpan(15),32);RandomNumberGenerator.Fill(keyBytes.AsSpan(19));
+            var ssh=new SshProfile("admin","ssh-ed25519 "+Convert.ToBase64String(keyBytes));
+            var policy=new BootstrapDefaults("TEST","USER","",ssh);
+            Assert(Status(bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02"},null,policy with{Club="OTHER"}))==409);
+            Assert(Status(bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02",AgentUser="admin"},null,policy))==409);
+            var second=bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02"},null,policy);
+            Assert(Status(second)==200&&((IValueHttpResult)second).Value is BootstrapAutoGrant sshGrant&&sshGrant.Ssh==ssh);
+            Assert(((IValueHttpResult)bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02"},null)).Value is BootstrapAutoGrant retry&&retry.Ssh==ssh);
+            Assert(g.Ssh==null);
             bundles.tickets[Hash(ticket)]=bundles.tickets[Hash(ticket)] with{Expires=DateTimeOffset.UtcNow.AddSeconds(-1)};
             Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==403);
             Assert(store.Auth(g.Id,g.ServiceToken,true));

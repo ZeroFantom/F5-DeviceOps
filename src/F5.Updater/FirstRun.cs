@@ -73,6 +73,9 @@ internal static class FirstRun {
         }
         if(grant==null||BootstrapPairing.Origin(grant.Server)!=origin||grant.Machine!=request.Machine||grant.AgentUser!=user||!Guid.TryParseExact(grant.Id,"N",out _)||!Secret(grant.ServiceToken)||!Secret(grant.AgentToken)||grant.AgentToken==grant.ServiceToken)return 5;
         var releaseKey=grant.ReleasePublicKey==null?null:ReleaseTrust.PublicKey(grant.ReleasePublicKey);
+        var ssh=grant.Ssh==null?null:SshManagement.Validate(grant.Ssh);
+        if(ssh!=null&&string.Equals(ssh.AdminUser,user,StringComparison.OrdinalIgnoreCase)){Console.Error.WriteLine("Администратор SSH должен отличаться от пользователя агента.");return 5;}
+        Console.WriteLine(ssh==null?"Политика SSH не передана: канал не будет автоматически подготовлен. Проверьте конфигурацию клуба.":"Получен публичный ключ SSH клуба. Существующий OpenSSH не перезаписывается.");
         var root=ProtectedStage();
         try{
             var archive=Path.Combine(root,"kit.zip");var extracted=Path.Combine(root,"kit");bool downloaded=false;
@@ -95,11 +98,15 @@ internal static class FirstRun {
             if(!downloaded)return 6;
             Package.Extract(archive,extracted,ReleaseVersion.Current,true);
             var file=Path.Combine(root,"enrollment.json");
-            File.WriteAllText(file,JsonSerializer.Serialize(new{schema=1,role="service",machine=grant.Machine,server=grant.Server,id=grant.Id,token=grant.ServiceToken,allowInsecureLab=false,agentUser=grant.AgentUser,agentToken=grant.AgentToken,releasePublicKey=releaseKey,tlsPin=bundle.TlsPin},Json));
+            File.WriteAllText(file,JsonSerializer.Serialize(new{schema=1,role="service",machine=grant.Machine,server=grant.Server,id=grant.Id,token=grant.ServiceToken,allowInsecureLab=false,agentUser=grant.AgentUser,agentToken=grant.AgentToken,releasePublicKey=releaseKey,ssh,tlsPin=bundle.TlsPin},Json));
             var agent=Path.Combine(extracted,"agent","F5.Agent.exe");var start=new ProcessStartInfo(agent){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(agent)!};start.ArgumentList.Add("--managed-install");start.ArgumentList.Add(file);
             Console.WriteLine("Регистрация готова. Установка и запуск агента...");
             using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");await p.WaitForExitAsync();
             Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":"Установка не подтверждена. Код "+p.ExitCode);
+            var preparation=StationPreparation.Read(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),grant.Id);
+            if(preparation?.WakeOnLan=="manual-required")
+                Console.WriteLine("После установки, в окно обслуживания: Lenovo ThinkCentre → BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.");
+            if(preparation?.SshPolicy=="failed")Console.Error.WriteLine("Подготовка OpenSSH не подтверждена. Проверьте отчёт станции в веб-панели.");
             return p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}
     }

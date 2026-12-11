@@ -83,6 +83,28 @@ try{
         await call(powerPath,'POST',key,amtRequest,409);
     }
     assert.deepEqual((await call(powerPath)).history,[]);
+    // Preparation recheck is an explicit single-station administrator operation.
+    {
+        const pc=await call('admin/agents','POST',key,{name:'LAB-PREP',club:'LAB'});
+        const path='admin/agents/'+pc.id+'/hardware/preparation-recheck';
+        await call(path,'POST',pc.token,{confirm:true},401);
+        await call(path,'POST',key,{confirm:false},400);
+        await call(path,'POST',key,{confirm:true},409);
+        await call('admin/jobs/batch','POST',key,{agentIds:[pc.id],kind:'preparation-recheck'},400);
+        await service(pc,{version:'1.1.0'});
+        const prep={schema:1,stationId:pc.id,at:new Date().toISOString(),sshPolicy:'configured',sshService:'running',board:'Test board',bios:'1',firmwareProfile:'unknown',wakeOnLan:'unknown'};
+        const sample={gpus:[],disks:[],volumes:[],warnings:[],preparationSupported:true,preparation:prep};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...prep,stationId:a.id}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...prep,wakeOnLan:'manual-required'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,sample,204);
+        const hardware=await call('admin/agents/'+pc.id+'/hardware');
+        assert.equal(hardware.latest.sample.preparation.stationId,pc.id);
+        const queued=await call(path,'POST',key,{confirm:true});checkResponse('post','/api/v1/admin/agents/{id}/hardware/preparation-recheck',queued);
+        assert.equal(queued[0].status,'queued');assert.equal((await call(path,'POST',key,{confirm:true}))[0].status,'busy');
+        const delivered=await service(pc,{version:'1.1.0'});assert.equal(delivered.job.id,queued[0].jobId);assert.equal(delivered.job.kind,'preparation-recheck');
+        await call('service/'+pc.id+'/jobs/'+delivered.job.id+'/result','POST',pc.serviceToken,{state:'completed',summary:'Synthetic read-only check'});
+        await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);
+    }
     const notice={agentIds:[a.id],kind:'toast',text:'Первое',confirmed:true};
     await call('admin/guest-support/notice','POST',key,notice);
     await call('admin/guest-support/notice','POST',key,{...notice,text:'Последнее'});
