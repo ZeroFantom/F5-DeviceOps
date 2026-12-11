@@ -16,7 +16,16 @@ export async function initializedFixture(path,club='LAB'){
  assert(root.split(sep).some(x=>x.startsWith('f5-')),'Fixture directory requires f5- prefix');
  await mkdir(root,{recursive:true});
  assert(!(await lstat(root)).isSymbolicLink(),'Fixture path is a link');
- assert.equal((await realpath(root)).toLowerCase(),root.toLowerCase(),'Fixture directory resolves elsewhere');
+ // Windows temp paths may use 8.3 aliases. Compare canonical paths against the
+ // corresponding canonical temp root, preserving the relative path check.
+ const canonical=await realpath(root);
+ const roots=[resolve(tmpdir()),parent].filter(Boolean).filter(r=>inside(root,r));
+ let safe=false;
+ for(const r of roots){
+   const expected=resolve(await realpath(r),relative(r,root));
+   if(process.platform==='win32'?expected.toLowerCase()===canonical.toLowerCase():expected===canonical)safe=true;
+ }
+ assert(safe,'Fixture directory resolves elsewhere');
  // Exclusive creation: existing receipts/accounts must never be replaced.
  await writeFile(join(root,'admin-accounts.json'),JSON.stringify([row(ownerFixture),row(staffFixture)]),{flag:'wx'});
  await writeFile(join(root,'server-initialization.json'),JSON.stringify({Schema:2,Club:club,OwnerId:ownerFixture.id,BotId:123455,TelegramId:ownerFixture.telegramId,TlsFingerprint:'A'.repeat(64),SshFingerprint:'B'.repeat(64),StorageRevision:'isolated-test-fixture',CompletedUtc:new Date().toISOString(),PinRevision:randomUUID().replaceAll('-','')}),{flag:'wx'});
