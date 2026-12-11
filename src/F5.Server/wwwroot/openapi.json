@@ -7910,7 +7910,7 @@
     "/api/v1/admin/agents/{id}/game-recovery/{game}": {
       "post": {
         "summary": "Восстановление игры",
-        "description": "Ставит поддерживаемую инструкцию восстановления в очередь при подтверждении администратора.",
+        "description": "Ставит поддерживаемую инструкцию восстановления в очередь при подтверждении администратора, действующем окне обычной станции и свежем наблюдении без известных игр. Доставка и исполнение не подтверждают ремонт.",
         "security": [
           {
             "bearerAuth": []
@@ -19457,6 +19457,84 @@
         ],
         "description": "Явное назначение на 30 минут, зарегистрированная станция, последняя известная версия Service, согласованная версия Agent, нет активных заданий; offline допускается только при allowOffline. Исполняется существующим Updater с протоколом 2."
       }
+    },
+    "/api/v1/admin/agents/{id}/game-maintenance": {
+      "get": {
+        "summary": "Предварительная готовность к обслуживанию игр",
+        "description": "Read-only. Отсутствие известной игры не доказывает свободную станцию.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Предварительное состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "ordinary",
+                        "frozen",
+                        "diskless"
+                      ]
+                    },
+                    "windowUntil": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "activity": {
+                      "type": "string",
+                      "enum": [
+                        "unknown",
+                        "game-observed",
+                        "no-known-game"
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "sessionState": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "activity",
+                    "ready",
+                    "sessionState"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -22596,6 +22674,13 @@
               "null"
             ],
             "maxLength": 200
+          },
+          "gameMaintenanceWindowId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID временного окна, к которому привязано восстановление игры."
           }
         },
         "required": [
