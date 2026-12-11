@@ -53,7 +53,15 @@ try{
  const gameMaintenancePath='admin/agents/'+pc.id+'/game-maintenance';
  await call(gameMaintenancePath,'GET',pc.token,undefined,401);
  const gameMaintenance=await call(gameMaintenancePath);
- assert.equal(gameMaintenance.ready,false);assert.equal(gameMaintenance.mode,'unknown');assert.equal(gameMaintenance.activity,'unknown');
+ assert.equal(gameMaintenance.ready,false);assert.equal(gameMaintenance.mode,'unknown');assert.equal(gameMaintenance.activity,'unknown');assert.equal(gameMaintenance.reviewPending,false);
+ const recoveryHistoryPath='admin/agents/'+pc.id+'/game-recovery-jobs';
+ await call(recoveryHistoryPath,'GET',pc.token,undefined,401);
+ const recoveryHistory=await call(recoveryHistoryPath);assert.deepEqual(recoveryHistory,[]);
+ checkResponse('get','/api/v1/admin/agents/{id}/game-recovery-jobs',recoveryHistory);
+ const unknownReview=recoveryHistoryPath+'/'+'0'.repeat(32)+'/review';
+ await call(unknownReview,'POST',pc.token,{confirm:true,outcome:'verified-working',note:'Checked'},401);
+ await call(unknownReview,'POST',key,{confirm:false,outcome:'verified-working',note:'Checked'},400);
+ await call(unknownReview,'POST',key,{confirm:true,outcome:'verified-working',note:'Checked'},409);
  checkResponse('get','/api/v1/admin/agents/{id}/game-maintenance',gameMaintenance);
  await call('admin/agents/'+pc.id+'/game-recovery/pubg','POST',key,{confirm:true},409);
  const component=key=>({key,state:'installed',version:'1.2.3',available:null,activity:null,evidence:'Fixture'});
