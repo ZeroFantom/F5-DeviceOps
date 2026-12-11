@@ -38,7 +38,7 @@ internal sealed partial class LocalWindow {
         if(data?.Sample is not {} sample){software.Text="Служба ещё не отправила инвентаризацию";softwareList.SetItems([]);gameList.SetItems([]);return;}
         var stale=DateTimeOffset.UtcNow-sample.At>TimeSpan.FromHours(1)||sample.At>DateTimeOffset.UtcNow.AddMinutes(5);
         software.Text=$"Инвентаризация: {sample.At.ToLocalTime():dd.MM.yyyy HH:mm}"+(stale?" · данные устарели":"");
-        softwareList.SetItems(sample.Components.Concat(sample.Launchers??[]).Select(item=>{
+        softwareList.SetItems(sample.Components.Concat(sample.Launchers??[]).Concat(sample.AdditionalLaunchers??[]).Select(item=>{
             var assessment=data.Assessments?.FirstOrDefault(x=>x.Key==item.Key);var name=SoftwareNames.GetValueOrDefault(item.Key,item.Key);
             var label=stale?"Данные устарели":assessment?.Label??(item.State=="installed"?"Актуальность не подтверждена":item.State=="not-detected"?"Не обнаружено":"Наличие не определено");
             var category=stale?"Устаревшие данные":assessment?.State switch{"update"=>"Требуется обновление","current"=>"Актуальные","newer"=>"Новее каталога","missing"=>"Не обнаружены","stale"=>"Устаревшие данные",_=>item.State=="not-detected"?"Не обнаружены":"Нужна проверка"};
