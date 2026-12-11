@@ -25,9 +25,10 @@ public static class CentralAssets {
         "update-ghub"=>["Logitech G HUB","Logitech G HUB Installer","G HUB","G HUB Installer"],
         "update-nvidia-app"=>["NVIDIA App","NVIDIA app Installer","NVIDIA Installer","Программа установки NVIDIA"],
         _=>["NVIDIA Display Driver","NVIDIA Graphics Driver","NVIDIA Installer","Программа установки NVIDIA"]};return names.Contains(title,StringComparer.OrdinalIgnoreCase);}
-    static bool LauncherForbidden(string s)=>new[]{"sign in","log in","login","password","account","войти","пароль","аккаунт","play","играть","launch","запустить","install game","update game","библиотек","library","delete","удален","remove","reset","clean","очист"}.Any(x=>s.Contains(x,StringComparison.OrdinalIgnoreCase));
+    static bool LauncherForbidden(string s)=>new[]{"sign in","log in","login","password","account","войти","пароль","аккаунт","play","играть","launch game","launch now","запустить игру","install game","update game","библиотек","library","delete","удален","remove","reset","clean","очист"}.Any(x=>s.Contains(x,StringComparison.OrdinalIgnoreCase));
+    static bool LauncherInstallButton(string s)=>new[]{"Next","Install","Repair","Finish","Close","Done","OK","I Agree","Accept","Далее","Установить","Восстановить","Готово","Закрыть","ОК","Принимаю","Принять"}.Contains(s.Trim(),StringComparer.OrdinalIgnoreCase);
     public static void ValidateScenario(RecordedScenario s){
         if(s.Schema!=1||!KindValid(s.Kind)||!HashValid(s.Sha256)||s.Steps is not {Length:>=1 and <=40})throw new InvalidDataException("Invalid scenario format");
-        foreach(var x in s.Steps)if(x==null||!Safe(x.Window,160)||!AllowedTitle(s.Kind,x.Window)||!Safe(x.Name,160)||!Safe(x.AutomationId,256,true)||Forbidden(x.Name)||Forbidden(x.AutomationId)||LauncherWorkflow.FromKind(s.Kind)!=null&&(LauncherForbidden(x.Name)||LauncherForbidden(x.AutomationId)))throw new InvalidDataException("Invalid or disallowed button selector");
+        foreach(var x in s.Steps)if(x==null||!Safe(x.Window,160)||!AllowedTitle(s.Kind,x.Window)||!Safe(x.Name,160)||!Safe(x.AutomationId,256,true)||Forbidden(x.Name)||Forbidden(x.AutomationId)||LauncherWorkflow.FromKind(s.Kind)!=null&&(!LauncherInstallButton(x.Name)||LauncherForbidden(x.Name)||LauncherForbidden(x.AutomationId)))throw new InvalidDataException("Invalid or disallowed button selector");
     }
 }
