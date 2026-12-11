@@ -102,6 +102,7 @@ var hardware = new HardwareStore(database);
 var analytics=new ClubAnalytics(database);
 string? GameWindow(string id){
     try{
+        if(!store.PcServiceOnline(id))return null;
         var policy=compatibilityPolicy.Read(id);
         if(policy.Policy.Mode!="ordinary"||policy.Maintenance is not {} window||window.Until<=DateTimeOffset.UtcNow)return null;
         return analytics.GameActivity(id,DateTimeOffset.UtcNow)=="no-known-game"?window.Id:null;
