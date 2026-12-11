@@ -13,6 +13,9 @@ internal sealed partial class GuestMcp {
         [McpCommand("same","Second")] Second
     }
     enum MissingMetadata { Missing }
+    enum InvalidArgumentMetadata {
+        [McpCommand("bad","Missing kind",Argument="value")] Bad
+    }
     // Самотест разрешений, инструментов и точного совпадения аргументов.
     internal static async Task SelfTest(){
         void Assert(bool test){if(!test)throw new InvalidOperationException("Guest MCP policy test failed");}
@@ -21,8 +24,11 @@ internal sealed partial class GuestMcp {
             catch(InvalidOperationException) { return; }
             throw new Exception("Invalid MCP metadata accepted");
         }
-        RejectMetadata<DuplicateMetadata>();RejectMetadata<MissingMetadata>();
+        RejectMetadata<DuplicateMetadata>();RejectMetadata<MissingMetadata>();RejectMetadata<InvalidArgumentMetadata>();
         Assert(Catalog.Length==10&&Catalog.Count(x=>x.NetworkRequired)==5);
+        Assert(Catalog.Count(x=>x.Risk==McpRisk.NetworkChange)==5);
+        Assert(Catalog.Single(x=>x.Name=="open_page").ArgumentKind==McpArgumentKind.HttpsUrl);
+        Assert(Catalog.Single(x=>x.Name=="rgb_pc").ArgumentKind==McpArgumentKind.RgbColor);
         Assert(Interpret("Открой браузер").Action?.Name=="open_browser");
         Assert(Interpret("Запусти Apex").Action?.Name=="apex_launch");
         Assert(Interpret("Apex не запускается").Message==ApexHelp);
@@ -124,6 +130,9 @@ internal sealed partial class GuestMcp {
                 Assert(schema.GetProperty("required").GetArrayLength()==(f.Arg==null?0:1));
                 Assert(schema.GetProperty("properties").EnumerateObject().Count()==(f.Arg==null?0:1));
                 if(f.Arg!=null)Assert(schema.GetProperty("required")[0].GetString()==f.Arg&&schema.GetProperty("properties").GetProperty(f.Arg).GetProperty("type").GetString()=="string");
+                if(f.Arg=="url")Assert(schema.GetProperty("properties").GetProperty("url").GetProperty("format").GetString()=="uri");
+                if(f.Arg=="color")Assert(schema.GetProperty("properties").GetProperty("color").GetProperty("pattern").GetString()=="^#[0-9A-Fa-f]{6}$");
+                Assert(!listed.EnumerateArray().Single(x=>x.GetProperty("name").GetString()==f.Name).GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
                 Assert((await m.Dispatch(request,action,network,()=>false,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
                 values["unexpected"]="fixture";
                 Assert((await m.Dispatch(Request("tools/call",new{name=f.Name,arguments=values}),action,network,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
