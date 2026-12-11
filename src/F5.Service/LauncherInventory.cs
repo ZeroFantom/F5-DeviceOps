@@ -28,6 +28,9 @@ static class LauncherInventory {
         Find("riot",["Riot Client"],[@"Riot Games\Riot Client\RiotClientServices.exe"],["RiotClientServices.exe"]);
         Find("battlenet",["Battle.net","Battle.net Desktop App"],[@"Battle.net\Battle.net.exe"],["Battle.net.exe"]);
         Find("tlauncher",["TLauncher"],[@"TLauncher\TLauncher.exe"],["TLauncher.exe"]);
+        Find("ea-app",["EA app"],[@"Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe"],["EADesktop.exe",@"EA Desktop\EADesktop.exe"]);
+        Find("ubisoft",["Ubisoft Connect","Uplay"],[@"Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe"],["UbisoftConnect.exe"]);
+        Find("gog",["GOG GALAXY","GOG Galaxy 2.0"],[@"GOG Galaxy\GalaxyClient.exe"],["GalaxyClient.exe"]);
         return result.ToArray();
     }
 }
