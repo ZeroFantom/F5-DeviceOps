@@ -61,7 +61,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     if(Interlocked.Exchange(ref progress,message)==message)return;
                     var now=Environment.TickCount64;var last=Interlocked.Read(ref lastProgressWake);
                     if(now-last>=2000&&Interlocked.CompareExchange(ref lastProgressWake,now,last)==last)Wake();
-                },RefreshSoftware);if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){Volatile.Write(ref progress,"Обновление инвентаризации после установки");try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}}return result;});_=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);}
+                },RefreshSoftware,cfg.Id);if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){Volatile.Write(ref progress,"Обновление инвентаризации после установки");try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}}return result;});_=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);}
             }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception e){if(Volatile.Read(ref connected)){journal.Add("disconnected");Volatile.Write(ref connected,false);}log.LogWarning("Service communication/operation error: {ExceptionType}",e.GetType().Name);}
             finally{if(active==null){operationGate?.Dispose();operationGate=null;}}

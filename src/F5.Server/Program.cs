@@ -360,6 +360,7 @@ admin.MapPost("/agents/{id}/browser-privacy/rollback",(string id,BrowserRollback
     return store.QueueBrowserRollback(id,req.BackupId) switch{null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new{error="ПК занят"}),{State:"old-service"}=>Results.Conflict(new{error="Требуется совместимая служба"}),{State:"not-ready"}=>Results.Conflict(new{error="Выберите последнюю успешную операцию приватности без последующих изменений или попыток отката"}),var j=>Results.Ok(j)};
 });
 admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
+    if(req.Kind==MaintenanceJobs.PreparationRecheck)return Results.BadRequest(new{error="Используйте отдельную проверку выбранной станции"});
     if(req.Kind==MaintenanceJobs.BrowserRollback)return Results.BadRequest(new{error="Используйте отдельную операцию отката"});
     if(MaintenanceJobs.SignalRgb(req.Kind))return Results.BadRequest(new {error="Используйте отдельную подтверждаемую операцию SignalRGB."});
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
@@ -491,7 +492,7 @@ agent.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId,
 var service = app.MapGroup("/api/v1/service/{id}");
 service.MapGet("/management-address",(HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():Results.Ok(new ManagementAddress(ctx.Request.IsHttps&&ctx.Connection.LocalIpAddress is {} ip&&SshManagement.PrivateIp(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null)));
 service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>store.ServiceWrite(id,Bearer(ctx),()=>{
-    if(req.Kind==null||MaintenanceJobs.GameNetwork(req.Kind)||MaintenanceJobs.Servicing(req.Kind)||MaintenanceJobs.PackageStage(req.Kind)||MaintenanceJobs.NetworkFix(req.Kind)||req.Kind=="restart-firmware"||!MaintenanceJobs.Privileged(req.Kind)||!MaintenanceJobs.Valid(req.Kind,null))return Results.BadRequest();
+    if(req.Kind==null||req.Kind==MaintenanceJobs.PreparationRecheck||MaintenanceJobs.GameNetwork(req.Kind)||MaintenanceJobs.Servicing(req.Kind)||MaintenanceJobs.PackageStage(req.Kind)||MaintenanceJobs.NetworkFix(req.Kind)||req.Kind=="restart-firmware"||!MaintenanceJobs.Privileged(req.Kind)||!MaintenanceJobs.Valid(req.Kind,null))return Results.BadRequest();
     return Results.Ok(store.Batch(new BatchJob([id],req.Kind,ConfirmRestart:true,ConfirmInstallation:true),"local-service"));
 }));
 service.MapGet("/release", (HttpContext ctx,string id) => {
@@ -526,7 +527,7 @@ service.MapPost("/restart-evidence",(HttpContext ctx,string id,RestartEvidenceBa
     signals.Events();return Results.NoContent();
 }));
 service.MapPost("/hardware", (HttpContext ctx,string id,HardwareSample sample) => {
-    return store.ServiceWrite(id,Bearer(ctx),()=>{if(!HardwareStore.Valid(sample))return Results.BadRequest();var health=store.HealthContext(id);if(!hardware.Append(id,sample,health.Inventory,health.Jobs))return Results.StatusCode(429);return Results.NoContent();});
+    return store.ServiceWrite(id,Bearer(ctx),()=>{if(!HardwareStore.Valid(sample)||sample.Preparation is {} initial&&(initial.StationId!=id||initial.At>DateTimeOffset.UtcNow.AddMinutes(2))||sample.PreparationRecheck is {} check&&(check.StationId!=id||check.At>DateTimeOffset.UtcNow.AddMinutes(2)))return Results.BadRequest();var health=store.HealthContext(id);if(!hardware.Append(id,sample,health.Inventory,health.Jobs))return Results.StatusCode(429);return Results.NoContent();});
 });
 service.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():events.Append(id,"service",batch)?Results.NoContent():Results.BadRequest());
 service.MapPost("/component-events/{source}",(HttpContext ctx,string id,string source,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():!ComponentEventSpool.SourceValid(source)?Results.BadRequest():events.Append(id,source,batch)?Results.NoContent():Results.BadRequest());

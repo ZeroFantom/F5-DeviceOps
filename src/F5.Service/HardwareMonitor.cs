@@ -74,7 +74,7 @@ ConvertTo-Json -InputObject $r -Depth 6 -Compress
         var sample=cached??new HardwareSample(null,null,null,null,null,null,null,null,[],[],[],["Detailed inventory unavailable"]);
         var (total,free)=FastHardware.Memory();
         var cpu=fast.Cpu();
-        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth,Preparation=stationId==null?null:StationPreparation.Read(Operations.Root,stationId)};
+        sample=sample with{CpuLoad=cpu??(freshDetail?sample.CpuLoad:null),RamTotal=total,RamFree=free,Volumes=FastHardware.Volumes(),DetailedAt=detailedAt,FreshDetail=freshDetail,EventHealth=eventHealth,Preparation=stationId==null?null:StationPreparation.Read(Operations.Root,stationId),PreparationRecheck=stationId==null?null:StationPreparation.Read(Operations.Root,stationId,true),PreparationSupported=stationId!=null};
         if(detailFailed&&cached!=null)sample=sample with{Warnings=[..sample.Warnings.Take(31),"Detailed inventory refresh pending"]};
         var smi=new[]{Path.Combine(Environment.SystemDirectory,"nvidia-smi.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"NVIDIA Corporation","NVSMI","nvidia-smi.exe")}.FirstOrDefault(File.Exists);
         if(smi!=null){try{

@@ -12850,6 +12850,77 @@
           }
         }
       }
+    },
+    "/api/v1/admin/agents/{id}/hardware/preparation-recheck": {
+      "post": {
+        "summary": "Запросить read-only перепроверку SSH и BIOS выбранной станции",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат постановки в очередь",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BatchJobStatus"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Совместимая служба или свежая телеметрия недоступны."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Только для совместимой онлайн-службы со свежей телеметрией. Сохраняет отдельный снимок; не изменяет первый отчёт, SSH или BIOS."
+      }
     }
   },
   "components": {
@@ -13431,6 +13502,23 @@
                 "type": "null"
               }
             ]
+          },
+          "preparationRecheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StationPreparationReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparationSupported": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Service supports explicit read-only preparation recheck."
           }
         },
         "required": [
@@ -18710,7 +18798,8 @@
             "enum": [
               "not-requested",
               "configured",
-              "failed"
+              "failed",
+              "unknown"
             ]
           },
           "sshService": {

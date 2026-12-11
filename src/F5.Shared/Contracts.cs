@@ -54,11 +54,13 @@ public static class MaintenanceJobs {
     public static bool WindowsHealth(string? kind)=>kind=="fix-windows-diagnose";
     public static bool GameNetwork(string? kind)=>kind=="fix-game-network-diagnose";
     public const string BrowserRollback="fix-browser-privacy-rollback";
+    public const string PreparationRecheck="preparation-recheck";
     public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
-    public static bool Privileged(string kind) => Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool Privileged(string kind) => kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
     public static bool Valid(string? kind, string? color) => kind switch {
         BrowserRollback=>Guid.TryParseExact(color,"N",out _),
+        PreparationRecheck=>color is null,
         "rgb-signal-on" or "rgb-signal-off"=>color is null,
         "rgb-signal-brightness"=>int.TryParse(color,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var brightness)&&brightness is >=0 and <=100,
         "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),

@@ -8,7 +8,7 @@ namespace F5.Shared;
 // Only the initial installer invokes the probe. Telemetry reads the immutable result.
 public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan);
 public static class StationPreparation {
-    const string Name="first-preparation.json";
+    const string Name="first-preparation.json",RecheckName="preparation-recheck.json";
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan);
     const string Script="""
@@ -45,13 +45,13 @@ $r|ConvertTo-Json -Compress -Depth 3
     static bool Text(string? s)=>s==null||s.Length<=256&&!s.Any(char.IsControl);
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
-        r.SshPolicy is ("not-requested" or "configured" or "failed")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
+        r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
         Text(r.Board)&&Text(r.Bios)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
         (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required")));
     static string? Clean(string? s)=>string.IsNullOrWhiteSpace(s)?null:new string(s.Where(c=>!char.IsControl(c)).Take(256).ToArray());
-    public static StationPreparationReport? Read(string root,string stationId){
+    public static StationPreparationReport? Read(string root,string stationId,bool recheck=false){
         try{
-            var path=Path.Combine(root,Name);var info=new FileInfo(path);
+            var path=Path.Combine(root,recheck?RecheckName:Name);var info=new FileInfo(path);
             if(!info.Exists||info.Length>8192||(info.Attributes&FileAttributes.ReparsePoint)!=0)return null;
             var r=JsonSerializer.Deserialize<StationPreparationReport>(File.ReadAllText(path),Json);
             return r!=null&&Valid(r)&&r.StationId==stationId?r:null;
@@ -90,6 +90,19 @@ $r|ConvertTo-Json -Compress -Depth 3
         }catch(IOException) when(File.Exists(path)){return Read(root,stationId);}
         finally{if(File.Exists(temp))File.Delete(temp);}
     }
+    // Only an explicit administrator service job invokes this method. Keep the installation report.
+    public static async Task<StationPreparationReport> CaptureRecheck(string root,string stationId,CancellationToken ct){
+        var policy=Read(root,stationId)?.SshPolicy??"unknown";
+        var o=await Probe(ct);
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,policy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan);
+        if(!Valid(report))throw new InvalidDataException("Invalid preparation observation");
+        var path=Path.Combine(root,RecheckName);var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
+        try{
+            if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Unexpected preparation report link");
+            File.WriteAllText(temp,JsonSerializer.Serialize(report,Json));
+            File.Move(temp,path,true);return report;
+        }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
     public static void SelfTest(){
         var id=new string('a',32);
         var r=new StationPreparationReport(1,id,DateTimeOffset.UtcNow,"configured","running","LENOVO board","1.0","lenovo-thinkcentre-wol","manual-required");
@@ -97,7 +110,10 @@ $r|ConvertTo-Json -Compress -Depth 3
         var dir=Path.Combine(Path.GetTempPath(),"f5-preparation-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try{
             File.WriteAllText(Path.Combine(dir,Name),JsonSerializer.Serialize(r,Json));
-            if(Read(dir,id)!=r||Read(dir,new string('b',32))!=null||CaptureInitial(dir,id,"failed",CancellationToken.None).GetAwaiter().GetResult()!=r)throw new Exception("Station preparation one-time evidence");
+            if(Read(dir,id)!=r||Read(dir,new string('b',32))!=null||CaptureInitial(dir,id,"failed",CancellationToken.None).GetAwaiter().GetResult()!=r||Read(dir,id,true)!=null)throw new Exception("Station preparation one-time evidence");
+            var newer=r with{At=r.At.AddSeconds(5),WakeOnLan="enabled"};
+            File.WriteAllText(Path.Combine(dir,RecheckName),JsonSerializer.Serialize(newer,Json));
+            if(Read(dir,id,true)!=newer||Read(dir,id)!=r||Read(dir,new string('b',32),true)!=null)throw new Exception("Recheck must not replace original evidence");
         }finally{Directory.Delete(dir,true);}
         Console.WriteLine("PASS: station preparation immutable report and validation (no firmware access)");
     }

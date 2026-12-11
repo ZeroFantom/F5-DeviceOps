@@ -16,6 +16,7 @@ internal static class TelemetryEndpoints
     }
 
     /// <summary>Регистрирует чтение оборудования и ПО, а также сохранение подтверждённых эталонов.</summary>
+    sealed record PreparationRecheckRequest(bool Confirm);
     internal static void MapInventory(RouteGroupBuilder admin,Store store,SoftwareStore software,
         VendorCatalog vendorCatalog,HardwareStore hardware)
     {
@@ -29,6 +30,15 @@ internal static class TelemetryEndpoints
             return Results.Ok(hardware.ReadFleetRestarts(id==null?stations:stations.Where(a=>a.Id==id).ToArray(),days??7,limit??50,offset??0,eventId,origin,DateTimeOffset.UtcNow));
         });
         admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
+        admin.MapPost("/agents/{id}/hardware/preparation-recheck",(string id,PreparationRecheckRequest req,HttpContext ctx)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            if(!req.Confirm)return Results.BadRequest(new{error="Подтвердите проверку выбранного ПК."});
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
+            var latest=hardware.ReadRecommendationInput(a,DateTimeOffset.UtcNow).Latest;
+            if(!a.ServiceOnline||latest?.Sample.PreparationSupported!=true||DateTimeOffset.UtcNow-latest.At>TimeSpan.FromMinutes(3))
+                return Results.Conflict(new{error="Нужна новая совместимая служба и свежая телеметрия."});
+            return Results.Ok(store.Batch(new BatchJob([id],MaintenanceJobs.PreparationRecheck),"admin-api"));
+        });
         admin.MapPost("/agents/{id}/hardware/component-baseline", (string id,ComponentCaptureRequest req)=>{
             if(!req.Confirm)return Results.BadRequest(new {error="Требуется подтверждение сохранения эталона"});
             if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
