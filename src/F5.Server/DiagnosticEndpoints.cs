@@ -8,8 +8,17 @@ internal static class DiagnosticEndpoints
     /// <summary>Регистрирует журналы, фоновые задачи и рекомендации без изменения политик станции.</summary>
     internal static void Map(RouteGroupBuilder admin,StationDiagnostics stationDiagnostics,DiagnosticStore diagnosticStore,
         WorkerDiagnostics workerDiagnostics,Store store,HardwareStore hardware,SoftwareStore software,
-        VendorCatalog vendorCatalog,NetworkTrafficStore traffic,ClubAnalytics analytics,Func<HttpContext,bool> authorizeAi)
+        VendorCatalog vendorCatalog,NetworkTrafficStore traffic,ClubAnalytics analytics,Func<HttpContext,bool> authorizeAi,Func<HttpContext,bool> ownerAi,AdminAiPolicy aiPolicy)
     {
+        object AiSettings(HttpContext ctx,AdminAiPolicy.State state)=>new{state.Revision,state.Enabled,configured=AdminAiModel.Configured,canChange=ownerAi(ctx),provider="local"};
+        admin.MapGet("/diagnostics/ai-settings",(HttpContext ctx)=>Results.Ok(AiSettings(ctx,aiPolicy.Read())));
+        admin.MapPost("/diagnostics/ai-settings",(HttpContext ctx,AdminAiPolicy.Change req)=>{
+            if(!authorizeAi(ctx))return Results.Unauthorized();
+            if(!ownerAi(ctx))return Results.StatusCode(403);
+            if(!AdminAiPolicy.Valid(req))return Results.BadRequest();
+            var state=aiPolicy.Set(req);
+            return state==null?Results.Conflict():Results.Ok(AiSettings(ctx,state));
+        });
         admin.MapPost("/diagnostics/ai-ask", async Task<IResult>(HttpContext ctx,AdminAiModel.Request req) => {
             if(!authorizeAi(ctx))return Results.Unauthorized();
             if(ctx.Request.Query.Count!=0||!AdminAiModel.Valid(req))return Results.BadRequest();
@@ -45,7 +54,10 @@ internal static class DiagnosticEndpoints
                     }));
                 }
             }
-            return await AdminAiModel.Ask(req,sources.ToArray(),()=>authorizeAi(ctx),ctx.RequestAborted);
+            using var lease=aiPolicy.Begin(ctx.RequestAborted);
+            if(lease==null)return Results.Json(new{error="Admin AI отключён старшим администратором."},statusCode:403);
+            try{return await AdminAiModel.Ask(req,sources.ToArray(),()=>authorizeAi(ctx)&&!lease.IsCancellationRequested,lease.Token);}
+            catch(OperationCanceledException) when(!ctx.RequestAborted.IsCancellationRequested&&lease.IsCancellationRequested){return Results.StatusCode(403);}
         });
         admin.MapGet("/diagnostics/ai-tools", (HttpContext ctx) => {
             if(ctx.Request.Query.Count!=0)return Results.BadRequest();
