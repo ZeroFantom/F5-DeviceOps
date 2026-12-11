@@ -7,9 +7,9 @@ namespace F5.AgentInternal;
 internal sealed partial class GuestExperience {
     GuestGameHubWindow? gameHub;
     internal async Task OpenGameHub(Window owner){
-        if(gameHub!=null||!LanAvailable||ActionRunning||working||unloading||preparing)return;
+        if(gameHub!=null||!owner.IsVisible||!LanAvailable||ActionRunning||working||unloading||preparing)return;
         await Suspend();
-        if(gameHub!=null||!LanAvailable||ActionRunning||working||unloading)return;
+        if(gameHub!=null||!owner.IsVisible||!LanAvailable||ActionRunning||working||unloading)return;
         var hub=new GuestGameHubWindow(
             ()=>LanAvailable,
             (action,confirm,ct)=>RunGameHubAction(action,confirm,ct));

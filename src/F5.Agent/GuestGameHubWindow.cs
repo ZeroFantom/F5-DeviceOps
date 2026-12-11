@@ -37,12 +37,16 @@ internal sealed class GuestGameHubWindow:Window {
     }
     public GuestGameHubWindow(Func<bool> allowed,Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run){
         this.allowed=allowed;this.run=run;
-        Title="F5 · Game Hub";Width=980;Height=740;MinWidth=650;MinHeight=500;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
+        Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
         var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(Label("F5 / GAME HUB",28));root.Children.Add(Label("Подготовьте игровой профиль перед запуском игры. Никаких изменений игровых процессов, файлов аккаунта или античита."));
         var body=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};
         var left=new StackPanel{Spacing=8};var right=new StackPanel{Spacing=8};
         game.ItemsSource=games.Select(g=>g.Title).ToArray();game.SelectedIndex=1;Field(left,"Игра",game);left.Children.Add(guide);
         left.Children.Add(Label("Display Studio",20));left.Children.Add(screen);Field(left,"Поддерживаемые драйвером режимы одного монитора",mode);
+        var preset=new ComboBox{ItemsSource=new[]{"1920 × 1080 (16:9)","1440 × 1080 (4:3)","1280 × 960 (4:3)","1024 × 768 (4:3)","1280 × 1024 (5:4)","1080 × 1080 (1:1)","800 × 600 (только игра)"}};
+        (int W,int H)[] dimensions=[(1920,1080),(1440,1080),(1280,960),(1024,768),(1280,1024),(1080,1080),(800,600)];
+        Field(left,"Популярные игровые разрешения · не гарантия поддержки",preset);
+        preset.SelectionChanged+=(_,_)=>{if(preset.SelectedIndex>=0&&preset.SelectedIndex<dimensions.Length){var d=dimensions[preset.SelectedIndex];width.Text=d.W.ToString();height.Text=d.H.ToString();}};
         mode.SelectionChanged+=(_,_)=>{if(mode.SelectedItem is ModeChoice m){width.Text=m.Width.ToString();height.Text=m.Height.ToString();hz.Text=m.Hz.ToString();}};
         Field(left,"Желаемая ширина (пиксели)",width);Field(left,"Желаемая высота (пиксели)",height);Field(left,"Частота (0 — текущая)",hz);
         scale.ItemsSource=scales;Field(left,"Предпочтительное масштабирование",scale);
@@ -60,12 +64,15 @@ internal sealed class GuestGameHubWindow:Window {
         buttons.Children.Add(Work("Копировать",async()=>{var json=GuestGameHubCatalog.Export(Profile());if(Clipboard!=null){await Clipboard.SetTextAsync(json);status.Text="Скопировано. Удалите профиль из буфера обмена после переноса.";}else status.Text="Буфер обмена недоступен.";}));right.Children.Add(buttons);
         var l=Card(left);body.Children.Add(l);var r=Card(right);Grid.SetColumn(r,1);body.Children.Add(r);form.Children.Add(body);root.Children.Add(form);
         confirmation.Children.Add(Label("Новый режим временно установлен. Видите изображение?",18));
-        var accept=new WrapPanel();accept.Children.Add(Btn("Сохранить",()=>decision?.TrySetResult(true)));accept.Children.Add(Btn("Вернуть",()=>decision?.TrySetResult(false)));confirmation.Children.Add(accept);root.Children.Add(Card(confirmation));root.Children.Add(status);
-        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
+        var accept=new WrapPanel();accept.Children.Add(Btn("Сохранить",()=>decision?.TrySetResult(true)));accept.Children.Add(Btn("Вернуть",()=>decision?.TrySetResult(false)));confirmation.Children.Add(accept);confirmation.Margin=new Thickness(16,12);status.Margin=new Thickness(16,8);
+        // Confirmation is fixed above the scrollable editor, not below the fold.
+        var layout=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};layout.Children.Add(confirmation);
+        var scroll=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};Grid.SetRow(scroll,1);layout.Children.Add(scroll);Grid.SetRow(status,2);layout.Children.Add(status);Content=layout;
+        SizeChanged+=(_,_)=>{bool compact=Bounds.Width<720;body.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*");body.RowDefinitions=new RowDefinitions(compact?"Auto,Auto":"Auto");body.RowSpacing=12;Grid.SetColumn(r,compact?0:1);Grid.SetRow(r,compact?1:0);};
         game.SelectionChanged+=(_,_)=>Update();target.SelectionChanged+=(_,_)=>Update();scale.SelectionChanged+=(_,_)=>Update();
         foreach(var box in new[]{width,height,hz,dpi,polling,pointer,sens,targetDpi})box.TextChanged+=(_,_)=>Update();
         Fill(GuestGameHubCatalog.Default("cs2"));
-        Opened+=async(_,_)=>{try{
+        Opened+=async(_,_)=>{FitScreen();try{
             var data=await Task.Run(()=>global::DisplayInventory.SupportedGuestModes());if(lifetime.IsCancellationRequested)return;
             mode.ItemsSource=data.Select(m=>new ModeChoice(m.Width,m.Height,m.Hz)).ToArray();
             screen.Text=data.Length==0?"Список режимов недоступен: нужен один физический монитор.":data.Length+" режимов прочитано. Применение повторно проверяется драйвером.";
@@ -96,8 +103,13 @@ internal sealed class GuestGameHubWindow:Window {
                 (converted is {} v?"Целевая чувствительность ≈ "+v.ToString("0.0000",CultureInfo.InvariantCulture)+". Проверьте в игре.":"");
         }catch{calculation.Text="Введите корректные числовые параметры.";}
     }
+    void FitScreen(){
+        var display=Screens.Primary;if(display==null)return;var area=display.WorkingArea;var factor=display.Scaling;
+        if(factor<=0)return;Width=Math.Max(MinWidth,Math.Min(Width,area.Width/factor-16));Height=Math.Max(MinHeight,Math.Min(Height,area.Height/factor-16));
+        Position=new PixelPoint(area.X+Math.Max(0,(area.Width-(int)(Width*factor))/2),area.Y+Math.Max(0,(area.Height-(int)(Height*factor))/2));
+    }
     async Task<bool> Confirm(CancellationToken ct){
-        decision=new(TaskCreationOptions.RunContinuationsAsynchronously);confirmation.IsVisible=true;status.Text="Подтвердите новый режим; иначе произойдёт откат.";
+        FitScreen();decision=new(TaskCreationOptions.RunContinuationsAsynchronously);confirmation.IsVisible=true;status.Text="Подтвердите новый режим; иначе произойдёт откат.";
         try{return await decision.Task.WaitAsync(ct);}
         catch(OperationCanceledException){return false;}
         finally{confirmation.IsVisible=false;decision=null;}
