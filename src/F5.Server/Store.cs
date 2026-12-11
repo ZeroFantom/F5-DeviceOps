@@ -28,6 +28,30 @@ sealed class Store {
             a.Jobs[index]=j;Save(a);Changed?.Invoke();return j;
         }
     }
+    internal static void LauncherWorkflowSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-launcher-workflow-"+Guid.NewGuid().ToString("N"));
+        try{
+            var store=new Store(new Database(root));store.ConfigureClub("TEST");
+            var station=store.CreateBatch([new("PC-01","PC-01","TEST")])[0];
+            bool allow=true;
+            store.LauncherClientPilotReady=(id,kind)=>allow&&id==station.Id&&kind=="update-launcher-epic";
+            var old=new ServiceHeartbeat("1.1.0",AutomationReady:true);
+            var ready=old with{LauncherWorkflowReady=true};
+            store.Poll(station.Id,null,true,old);
+            if(store.Queue(station.Id,"update-launcher-epic",origin:"admin-api")?.State!="not-ready")throw new Exception("Legacy service accepted launcher job");
+            store.Poll(station.Id,null,true,ready);
+            if(store.Queue(station.Id,"update-launcher-epic",origin:"local-service")?.State!="not-ready"||
+                store.Queue(station.Id,"update-launcher-steam",origin:"admin-api")?.State!="not-ready")throw new Exception("Launcher pilot scope");
+            var job=store.Queue(station.Id,"update-launcher-epic",origin:"admin-api",actor:"fixture");
+            if(job?.State!="queued"||job.Origin!="admin-api"||job.Actor!="fixture")throw new Exception("Launcher queue/actor");
+            allow=false;
+            if(store.Poll(station.Id,null,true,ready)!=null||store.Views().Single().Jobs.Single().State!="declined")throw new Exception("Revoked launcher job dispatched");
+            allow=true;
+            var next=store.Queue(station.Id,"update-launcher-epic",origin:"admin-api",actor:"fixture");
+            if(next?.State!="queued"||store.Poll(station.Id,null,true,ready)?.Id!=next.Id||
+                !store.Complete(station.Id,next.Id,new("completed","Fixture only"),true))throw new Exception("Launcher job dispatch/result");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
     internal static void GameRecoveryReviewSelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-game-review-"+Guid.NewGuid().ToString("N"));
         try{
