@@ -78,6 +78,14 @@ try{
     assert.equal((await call('admin/peripheral-assets?stationId='+a.id))[0].tag,physical.tag);
     assert.deepEqual(await call('admin/peripheral-assets?stationId='+b.id),[]);
     assert.equal((await call('admin/peripheral-assets?tag='+physical.tag))[0].revision,3);
+    const bound={...physical,revision:3,instance:'b'.repeat(64),observedAt:presence.at};
+    await call('admin/peripheral-assets/assign','POST',key,{...bound,instance:'c'.repeat(64)},409);
+    const linked=await call('admin/peripheral-assets/assign','POST',key,bound);
+    assert.equal(linked.instance,bound.instance);
+    await call('admin/peripheral-assets/assign','POST',key,{...bound,tag:'F5-M-002',revision:0},409);
+    const transfer=await call('admin/peripheral-assets/assign','POST',key,{...physical,revision:4,stationId:b.id});
+    assert.equal(transfer.instance,null);
+    assert.equal(transfer.history.length,4);
 
     const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};
     const issue=guestPath(a)+'gaming-profile/issue',redeem=guestPath(b)+'gaming-profile/redeem';

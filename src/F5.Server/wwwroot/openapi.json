@@ -17281,6 +17281,20 @@
                 "at"
               ]
             }
+          },
+          "instance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "linkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -17338,6 +17352,24 @@
           "confirmed": {
             "type": "boolean",
             "const": true
+          },
+          "instance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "observedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "clearLink": {
+            "type": "boolean",
+            "default": false
           }
         },
         "required": [
