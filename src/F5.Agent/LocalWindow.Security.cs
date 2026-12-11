@@ -55,6 +55,7 @@ internal sealed partial class LocalWindow {
             var grant=await response.Content.ReadFromJsonAsync<AdminPinGrant>();
             if(epoch!=lockEpoch||!IsVisible||grant==null||grant.Session.Length!=64||grant.ExpiresAt<=DateTimeOffset.UtcNow)return;
             adminSession=grant.Session;adminExpires=grant.ExpiresAt;pinConfigured=true;
+            guest.RevokeGuestAccess();
             testResumeUntil=default;Navigate(testing?"Периферия":transferPending?"Передача файлов":"Обзор");adminBody.IsEnabled=true;adminBody.IsVisible=true;pinOverlay.IsVisible=false;
             if(transferPending&&!testing&&transfers!=null){try{await transfers.Refresh();}catch{}}
         }catch{pinHint.Text="Нет связи с сервером. Административный доступ закрыт.";}
