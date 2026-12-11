@@ -43,6 +43,11 @@ internal sealed partial class GuestExperience {
         var old=guestAccount;ClearGuestAccount();
         if(old!=null)try{using var response=await send(HttpMethod.Post,"guest-account/logout",new GuestAccountSession(old.Token));}catch{}
     }
+    internal void SetAdministratorMode(bool value){
+        if(adminMode==value)return;
+        adminMode=value;
+        if(value)RevokeGuestAccess();
+    }
     internal void RevokeGuestAccess(){
         accountWindow?.Close();openLanAfterLogin=false;_ = LeaveGuestAccount();
         animationEpoch++;chatAnimating=false;expanded=false;widget?.Hide();
