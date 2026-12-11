@@ -4,7 +4,7 @@ import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,Pagination} from './AdminUi';
 import {writeAdmin} from './api';
 
-interface Component {key:string;state:string;version?:string|null;activity?:string|null;evidence?:string|null}
+interface Component {key:string;state:string;version?:string|null;activity?:string|null;evidence?:string|null;installDrive?:string|null}
 interface Assessment {key:string;state:string;label:string;available?:string|null;source?:string|null;sourceUrl?:string|null;stale:boolean}
 interface Game {name:string;launcher:string;drive?:string|null;productId?:string|null;buildVersion?:string|null}
 interface GameDiagnostic {key:string;name:string;state:string;label:string;evidence:string[];next:string}
@@ -70,12 +70,12 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
    m.setNotice('Итог сотрудника сохранён. Повторное обслуживание требует отдельного решения.');recoveryJobs.refresh();maintenance.refresh();
   });
  }
- function rows(items:Component[]){return items.map(c=>{const a=assessments.get(c.key);
+ function rows(items:Component[],launcher=false){return items.map(c=>{const a=assessments.get(c.key);
   return <article className="settings-card software-component" key={c.key}><h4>{names[c.key]||c.key}</h4>
    <p>{fresh?(states[c.state]||'Не определено'):'Устаревшее наблюдение'} · {c.version||'Версия неизвестна'}</p>
    <p>{fresh&&!a?.stale?(a?.label||'Актуальность не подтверждена'):'Нужен свежий отчёт'}</p>
    {a?.available&&<p>Версия для сравнения: {a.available} · {sources[a.source||'']||'Источник не определён'}</p>}
-   {c.evidence&&<small>{c.evidence}</small>}{c.activity&&<p>{c.activity}</p>}
+   {launcher&&<p>{!fresh?'Расположение: устаревшие данные':c.installDrive==='C:'?'Диск C: · '+(c.state==='installed'&&c.version?'кандидат для обслуживания клиента':'версия клиента не подтверждена'):c.installDrive==='D:'?'Диск D: · исключён из обслуживания':c.installDrive==='ambiguous'?'Расположение неоднозначно · обслуживание заблокировано':'Расположение не подтверждено · обслуживание заблокировано'}</p>}{c.evidence&&<small>{c.evidence}</small>}{c.activity&&<p>{c.activity}</p>}
   </article>;
  });}
  return <div className="settings-stack"><div className="section-heading"><div><h3>Программы и игры</h3><p>Инвентаризация {pc.name} · только наблюдения, не гарантия запуска.</p></div><div className="toolbar"><button type="button" className="secondary" onClick={resource.refresh}>Обновить отчёт</button><button type="button" disabled={!pc.serviceOnline||m.busy} onClick={()=>void scan()}>Проверить ПО</button></div></div>
@@ -84,7 +84,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <p role="status">Последний отчёт: {date(sample.at)} · {fresh?'Свежий по времени получения':'Устаревший или некорректный'}. {pc.serviceOnline?'Служба на связи.':'Служба не в сети; сохранённые данные.'}</p>
  <Metrics items={[{label:'Компоненты в отчёте',value:String(components.length)},{label:'Лаунчеры в отчёте',value:String(launchers.length)},{label:'Записи об играх',value:String(games.length)},{label:'Требуют обновления',value:fresh?String(view.assessments.filter(a=>!a.stale&&a.state==='update').length):'—',detail:'По сопоставимому каталогу или эталону'}]}/>
  <h3>Системное и клубное ПО</h3><div className="settings-columns">{rows(components)}</div>
- <h3>Лаунчеры</h3>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
+ <h3>Лаунчеры</h3><p>Обновления самого клиента на C: будут обслуживаться отдельно. D: управляется сервером клуба. Кандидат не означает разрешение на запуск обновления.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
  <h3>Античиты</h3><p>Только регистрация известных компонентов защиты. Не подтверждает работу, совместимость или необходимость ремонта.</p>
  {sample.antiCheats?.length?<div className="settings-columns">{sample.antiCheats.map(c=><article className="settings-card" key={c.key}><h4>{antiCheatNames[c.key]||'Неизвестный компонент защиты'}</h4><p>{fresh?(antiCheatStates[c.state]||'Не удалось проверить регистрацию'):'Устаревшее наблюдение'}</p></article>)}</div>:<p>Отчёт об античитах ещё не получен. Обновите службу и запросите проверку ПО.</p>}
  <h3>Диагностика известных игр</h3><div className="settings-columns">{view.gameDiagnostics.map(g=><article className="settings-card" key={g.key}><h4>{g.name}</h4><p>{fresh?g.label:'Нужен свежий отчёт'}</p>{fresh&&g.evidence.map((e,i)=><small key={i}>{e}</small>)}<p>{g.next}</p></article>)}</div>
