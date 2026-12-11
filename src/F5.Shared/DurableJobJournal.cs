@@ -39,7 +39,7 @@ public static class DurableJobJournal
     /// <remarks>При недоступности журнала операция не начинается. Не удаляйте маркер для повторного запуска.</remarks>
     public static async Task<JobResult> Run(string directory, string id, Func<Task<JobResult>> execute, Func<JobResult?>? beforeClaim = null)
     {
-        if (!Guid.TryParseExact(id, "N", out _)) return new("declined", "Некорректный ID задания.");
+        if (!Guid.TryParseExact(id, "N", out var parsed) || id != parsed.ToString("N")) return new("declined", "Некорректный ID задания.");
         var path = Path.Combine(directory, id + ".json");
         try
         {
@@ -117,6 +117,12 @@ public static class DurableJobJournal
             File.WriteAllText(blocked,"not a directory");
             if ((await Run(blocked,missing,() => { calls++; return Task.FromResult(new JobResult("completed","wrong")); })).State != "failed" || calls != 1)
                 throw new InvalidOperationException("Operation without durable journal.");
+
+            // The same GUID must not acquire a second file on a case-sensitive filesystem.
+            // Reject noncanonical IDs without migrating or deleting existing markers.
+            var alias = id.ToUpperInvariant();
+            if(alias != id && ((await Run(root,alias,() => { calls++; return Task.FromResult(new JobResult("completed","wrong")); })).State != "declined" || calls != 1))
+                throw new InvalidOperationException("Noncanonical job ID accepted.");
 
             var expired = Guid.NewGuid().ToString("N");
             if ((await Run(root,expired,() => { calls++; return Task.FromResult(new JobResult("completed","wrong")); }, () => new("declined","expired"))).State != "declined" ||
