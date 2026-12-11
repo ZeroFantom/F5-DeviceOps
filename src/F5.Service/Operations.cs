@@ -38,7 +38,7 @@ static class Operations {
         if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException("Invalid station");
         progress("Повторная проверка SSH и BIOS (только чтение)");
         var r=await StationPreparation.CaptureRecheck(Root,id!,CancellationToken.None);
-        return r.WakeOnLan=="manual-required"?"Снимок сохранён. Требуется настройка Wake on LAN при обслуживании.":r.WakeOnLan=="enabled"?"Снимок сохранён. Wake on LAN включён в BIOS.":"Снимок сохранён. BIOS не подтверждён; обязательных действий нет.";
+        return r.WakeOnLan=="manual-review"?"Снимок сохранён. MSI: модель подтверждена документацией, значения BIOS нужно сверить вручную; физическое пробуждение не проверено.":r.WakeOnLan=="manual-required"?"Снимок сохранён. Требуется настройка Wake on LAN при обслуживании.":r.WakeOnLan=="enabled"?"Снимок сохранён. Wake on LAN включён в BIOS.":"Снимок сохранён. BIOS не подтверждён; обязательных действий нет.";
     }
     static string Browser(int mode,bool privacy=false,string? jobId=null){
         using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);

@@ -104,8 +104,7 @@ internal static class FirstRun {
             using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");await p.WaitForExitAsync();
             Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":"Установка не подтверждена. Код "+p.ExitCode);
             var preparation=StationPreparation.Read(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),grant.Id);
-            if(preparation?.WakeOnLan=="manual-required")
-                Console.WriteLine("После установки, в окно обслуживания: Lenovo ThinkCentre → BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.");
+            if(StationPreparation.ManualGuidance(preparation) is {} guidance)Console.WriteLine("После установки: "+guidance);
             if(preparation?.SshPolicy=="failed")Console.Error.WriteLine("Подготовка OpenSSH не подтверждена. Проверьте отчёт станции в веб-панели.");
             return p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}

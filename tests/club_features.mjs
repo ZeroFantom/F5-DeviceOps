@@ -96,9 +96,13 @@ try{
         const sample={gpus:[],disks:[],volumes:[],warnings:[],preparationSupported:true,preparation:prep};
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...prep,stationId:a.id}},400);
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...prep,wakeOnLan:'manual-required'}},400);
-        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,sample,204);
+        const msi={...prep,board:'Micro-Star International Co., Ltd. B450 TOMAHAWK (MS-7C02)',bios:'1.0',firmwareProfile:'msi-b450-tomahawk',wakeOnLan:'manual-review'};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...msi,wakeOnLan:'enabled'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...msi,board:'MSI B450 TOMAHAWK MAX (MS-7C02)'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:msi},204);
         const hardware=await call('admin/agents/'+pc.id+'/hardware');
         assert.equal(hardware.latest.sample.preparation.stationId,pc.id);
+        assert.equal(hardware.latest.sample.preparation.wakeOnLan,'manual-review');
         const queued=await call(path,'POST',key,{confirm:true});checkResponse('post','/api/v1/admin/agents/{id}/hardware/preparation-recheck',queued);
         assert.equal(queued[0].status,'queued');assert.equal((await call(path,'POST',key,{confirm:true}))[0].status,'busy');
         const delivered=await service(pc,{version:'1.1.0'});assert.equal(delivered.job.id,queued[0].jobId);assert.equal(delivered.job.kind,'preparation-recheck');

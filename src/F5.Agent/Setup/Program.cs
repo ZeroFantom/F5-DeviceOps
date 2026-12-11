@@ -100,7 +100,7 @@ sealed partial class SetupForm : F5Dialog {
             try{
                 report?.Invoke("Одноразовая проверка подготовки SSH и BIOS");
                 var readiness=await StationPreparation.CaptureInitial(Root,c.Id,sshPolicy,CancellationToken.None);
-                if(readiness?.WakeOnLan=="manual-required")report?.Invoke("Lenovo ThinkCentre: при обслуживании откройте BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.");
+                if(StationPreparation.ManualGuidance(readiness) is {} guidance)report?.Invoke(guidance);
                 if(readiness==null)report?.Invoke("Не удалось сохранить отчёт подготовки.");
             }catch(Exception){report?.Invoke("Отчёт подготовки недоступен; BIOS не изменён.");}
         }

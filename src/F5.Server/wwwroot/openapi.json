@@ -18833,7 +18833,11 @@
             "type": "string",
             "enum": [
               "unknown",
-              "lenovo-thinkcentre-wol"
+              "lenovo-thinkcentre-wol",
+              "msi-b450-tomahawk",
+              "msi-b450m-bazooka-v2",
+              "msi-mpg-x570-gaming-pro-carbon-wifi",
+              "msi-mag-x570-tomahawk-wifi"
             ]
           },
           "wakeOnLan": {
@@ -18841,8 +18845,10 @@
             "enum": [
               "unknown",
               "enabled",
-              "manual-required"
-            ]
+              "manual-required",
+              "manual-review"
+            ],
+            "description": "manual-review: documented MSI model; current UEFI settings and physical wake not verified. Not manual-required or enabled."
           }
         },
         "required": [

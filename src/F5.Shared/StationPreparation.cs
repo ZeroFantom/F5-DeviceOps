@@ -42,12 +42,40 @@ try{
 }catch{}
 $r|ConvertTo-Json -Compress -Depth 3
 """;
+    // Retail model names must match exactly: MS-xxxx alone is shared by multiple variants.
+    // These profiles are documentation-backed, not a readback of current UEFI variables.
+    static readonly (string Model,string Code,string Profile)[] MsiModels=[
+        ("B450 TOMAHAWK","MS-7C02","msi-b450-tomahawk"),
+        ("B450M BAZOOKA V2","MS-7A38","msi-b450m-bazooka-v2"),
+        ("MPG X570 GAMING PRO CARBON WIFI","MS-7B93","msi-mpg-x570-gaming-pro-carbon-wifi"),
+        ("MAG X570 TOMAHAWK WIFI","MS-7C84","msi-mag-x570-tomahawk-wifi")
+    ];
+    static readonly string[] MsiManufacturers=["Micro-Star International Co., Ltd.","Micro-Star International Co., Ltd","Micro-Star International","MSI"];
+    internal static string? MsiProfile(string? board,string? bios){
+        if(!Text(board)||!Text(bios)||string.IsNullOrWhiteSpace(board)||string.IsNullOrWhiteSpace(bios))return null;
+        foreach(var vendor in MsiManufacturers){
+            if(!board.StartsWith(vendor+" ",StringComparison.OrdinalIgnoreCase))continue;
+            var model=board[(vendor.Length+1)..].Trim();
+            foreach(var m in MsiModels)
+                if(model.Equals(m.Model,StringComparison.OrdinalIgnoreCase)||model.Equals(m.Model+" ("+m.Code+")",StringComparison.OrdinalIgnoreCase))return m.Profile;
+        }
+        return null;
+    }
+    public static string? ManualGuidance(StationPreparationReport? report){
+        if(report==null||!Valid(report))return null;
+        if(report.WakeOnLan=="manual-required")
+            return "Lenovo ThinkCentre: при обслуживании BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.";
+        if(report.WakeOnLan=="manual-review")
+            return "MSI: модель найдена в документации, текущие значения BIOS неизвестны. В окно обслуживания проверьте Advanced (при наличии Settings → Advanced) → Power Management Setup → ErP Ready = Disabled; Wake Up Event Setup → Wake Up Event By = BIOS (если требуется открыть следующие пункты), Resume By PCI-E Device = Enabled. Меняйте только отличающиеся доступные параметры для WoL. При отсутствии пункта пропустите его. Проверьте физическое пробуждение; автоматической перезагрузки нет.";
+        return null;
+    }
     static bool Text(string? s)=>s==null||s.Length<=256&&!s.Any(char.IsControl);
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
         r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
         Text(r.Board)&&Text(r.Bios)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
-        (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required")));
+        (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required"))||
+        (r.WakeOnLan=="manual-review"&&MsiProfile(r.Board,r.Bios) is {} profile&&r.FirmwareProfile==profile));
     static string? Clean(string? s)=>string.IsNullOrWhiteSpace(s)?null:new string(s.Where(c=>!char.IsControl(c)).Take(256).ToArray());
     public static StationPreparationReport? Read(string root,string stationId,bool recheck=false){
         try{
@@ -70,7 +98,10 @@ $r|ConvertTo-Json -Compress -Depth 3
             var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
             await p.WaitForExitAsync(timeout.Token);
             var json=await output;_ = await errors;
-            return p.ExitCode==0&&json.Length<=8192?JsonSerializer.Deserialize<Observation>(json,Json)??unknown:unknown;
+            var result=p.ExitCode==0&&json.Length<=8192?JsonSerializer.Deserialize<Observation>(json,Json)??unknown:unknown;
+            if(result.FirmwareProfile=="unknown"&&result.WakeOnLan=="unknown"&&MsiProfile(result.Board,result.Bios) is {} msi)
+                result=result with{FirmwareProfile=msi,WakeOnLan="manual-review"};
+            return result;
         }finally{try{if(!p.HasExited)p.Kill(true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}
     }
     public static async Task<StationPreparationReport?> CaptureInitial(string root,string stationId,string sshPolicy,CancellationToken ct){
@@ -107,6 +138,17 @@ $r|ConvertTo-Json -Compress -Depth 3
         var id=new string('a',32);
         var r=new StationPreparationReport(1,id,DateTimeOffset.UtcNow,"configured","running","LENOVO board","1.0","lenovo-thinkcentre-wol","manual-required");
         if(!Valid(r)||Valid(r with{FirmwareProfile="unknown"})||Valid(r with{SshPolicy="ready"})||Valid(r with{WakeOnLan="unsupported"})||Valid(r with{Board="x\n"})||Valid(r with{StationId="other"}))throw new Exception("Station preparation validation");
+        foreach(var m in MsiModels){
+            var board="Micro-Star International Co., Ltd. "+m.Model+" ("+m.Code+")";
+            var msi=r with{Board=board,FirmwareProfile=m.Profile,WakeOnLan="manual-review"};
+            if(MsiProfile(board,"1.0")!=m.Profile||!Valid(msi)||ManualGuidance(msi)==null||
+               Valid(msi with{WakeOnLan="enabled"})||Valid(msi with{WakeOnLan="manual-required"})||
+               Valid(msi with{Board="Other "+m.Model})||Valid(msi with{Bios=null})||
+               MsiProfile("MSI "+m.Code,"1.0")!=null||MsiProfile("MSI "+m.Model+" OEM","1.0")!=null||
+               MsiProfile("MSI "+m.Model+" (MS-9999)","1.0")!=null)throw new Exception("MSI documented profile validation");
+        }
+        if(MsiProfile("MSI B450 TOMAHAWK MAX","1.0")!=null||MsiProfile("MSI UNKNOWN","1.0")!=null||
+           ManualGuidance(r with{Board="MSI unknown",FirmwareProfile="unknown",WakeOnLan="unknown"})!=null)throw new Exception("Unknown MSI must not request manual settings");
         var dir=Path.Combine(Path.GetTempPath(),"f5-preparation-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try{
             File.WriteAllText(Path.Combine(dir,Name),JsonSerializer.Serialize(r,Json));
