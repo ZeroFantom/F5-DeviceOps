@@ -311,6 +311,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Не удалось проверить регистрацию',exact=True).wait_for()
             assert page.get_by_text('Известная запись не обнаружена',exact=True).count()==5
             page.get_by_text('Требуется обновление',exact=True).wait_for()
+            assert page.get_by_role('button',name='Обслужить клиент · Steam',exact=True).is_disabled()
             page.get_by_label('Поиск игры').fill('Counter-Strike')
             page.get_by_role('cell',name='Counter-Strike 2',exact=True).wait_for()
             assert page.get_by_role('cell',name='Fortnite',exact=True).count()==0
