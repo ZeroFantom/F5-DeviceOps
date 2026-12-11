@@ -59,6 +59,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/hardware/configuration':{'evaluatedAt':now,'stations':1,'different':0,'matches':0,'insufficient':1,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'insufficient','measuredAt':now,'cohortPeers':0,'fields':[{'key':'power','label':'План электропитания','state':'no-consensus','current':'Balanced','reference':None,'knownPeers':0,'support':0,'eligiblePeers':0}]}]},
                 'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/agents/'+pcid+'/software':{'sample':{'at':now,'components':[{'key':'ghub','state':'installed','version':'2026.1.1','evidence':'Реестр Windows'}],'launchers':[{'key':'steam','state':'installed','version':'1234567890'}],'games':[{'name':'Counter-Strike 2','launcher':'Steam','drive':'D:'},{'name':'Fortnite','launcher':'Epic Games','drive':'C:'}],'notes':['Тестовое наблюдение']},'assessments':[{'key':'ghub','state':'update','label':'Требуется обновление','available':'2026.2.1','source':'catalog','stale':False}],'gameDiagnostics':[{'key':'fortnite','name':'Fortnite','state':'manifest','label':'Обнаружен локальный манифест','evidence':['Epic Games'],'next':'Проверить файлы штатно.'}]},
                 'admin/guest-support/'+pcid:{'enabled':False,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
                 'admin/guest-support/'+pcid+'/ai-profile':{'state':{'profile':{'key':'standard','model':'fixture','context':4096,'input':2048,'output':512},'automatic':True,'autoDownload':False},'recommendation':{'profile':None,'reason':'Нет свежих данных','samples':0},'runtime':None,'history':[]},
                 'admin/agents/'+pcid+'/ssh-candidate':{'state':'not-observed','ip':None,'machine':None,'fingerprint':None,'at':None,'probeState':None,'lastProbe':None,'autoPending':False,'probeOrigin':None},
@@ -160,8 +161,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=plan)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc','update-software-scan')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
+                    if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
                 if path == 'admin/guest-support/config' and method == 'POST':
@@ -281,6 +283,15 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
+            page.get_by_role('button',name='Программы и игры',exact=True).click()
+            page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()
+            page.get_by_text('Требуется обновление',exact=True).wait_for()
+            page.get_by_label('Поиск игры').fill('Counter-Strike')
+            page.get_by_role('cell',name='Counter-Strike 2',exact=True).wait_for()
+            assert page.get_by_role('cell',name='Fortnite',exact=True).count()==0
+            page.get_by_role('button',name='Проверить ПО',exact=True).click()
+            page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
+            assert commands[-1]['kind']=='update-software-scan'
             page.get_by_role('button',name='Функции и AI',exact=True).click()
             ai_switch=page.get_by_role('switch',name='AI-чат и виджет',exact=True)
             ai_switch.wait_for()
