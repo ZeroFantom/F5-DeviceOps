@@ -50,6 +50,12 @@ try{
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
  await call(s+'/hardware','POST',pc.serviceToken,sample,204);
  const softwarePath='admin/agents/'+pc.id+'/software';
+ const gameMaintenancePath='admin/agents/'+pc.id+'/game-maintenance';
+ await call(gameMaintenancePath,'GET',pc.token,undefined,401);
+ const gameMaintenance=await call(gameMaintenancePath);
+ assert.equal(gameMaintenance.ready,false);assert.equal(gameMaintenance.mode,'unknown');assert.equal(gameMaintenance.activity,'unknown');
+ checkResponse('get','/api/v1/admin/agents/{id}/game-maintenance',gameMaintenance);
+ await call('admin/agents/'+pc.id+'/game-recovery/pubg','POST',key,{confirm:true},409);
  const component=key=>({key,state:'installed',version:'1.2.3',available:null,activity:null,evidence:'Fixture'});
  const legacySoftware={at:stamp,components:['nvidia','ghub','msi','zapret','warp','fixnet'].map(component),games:[],notes:[],launchers:['steam','epic','riot','battlenet','tlauncher'].map(component)};
  await call(s+'/software','POST',pc.serviceToken,legacySoftware,204);
