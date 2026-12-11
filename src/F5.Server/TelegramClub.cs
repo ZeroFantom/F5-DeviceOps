@@ -89,7 +89,7 @@ sealed class TelegramClub
                     // No raw installer output, token, or sensitive PC data is sent to chat.
                     var latest=Find(n.ClubId);var current=latest==null?null:Employees(latest).FirstOrDefault(e=>e.UserId==n.User);
                     if(latest!=null&&latest.BotId==n.BotId&&current!=null&&accounts.FindTelegram(n.User)!=null&&Allowed(current,"job-notifications")&&Allowed(current,n.Kind)){
-                        await Call(protector.Unprotect(latest.TokenCipher),"sendMessage",new{chat_id=n.User,text=$"F5 · {latest.Club}\n{n.Kind}\nУспешно: {ok} / {jobs.Length}\nОшибка или истечение: {failed}\nНе подтверждено: {jobs.Length-ok-failed}"},ct);
+                        await SendAlert(latest,"jobs",n.User,$"F5 · {latest.Club}\n{n.Kind}\nУспешно: {ok} / {jobs.Length}\nОшибка или истечение: {failed}\nНе подтверждено: {jobs.Length-ok-failed}",ct);
                         events.Audit("telegram job notification delivered club="+n.ClubId);
                     }
                 }catch(Exception) when(!ct.IsCancellationRequested){events.Audit("telegram job notification failed club="+n.ClubId);}finally{if(!requeued)Interlocked.Decrement(ref noticeCount);}
@@ -104,6 +104,20 @@ sealed class TelegramClub
     public TelegramClub(string dataDir,IDataProtectionProvider provider,AdminAccounts accounts){this.accounts=accounts;file=Path.Combine(dataDir,"telegram-clubs.json");protector=provider.CreateProtector("F5.Telegram.Bots.v1");records=File.Exists(file)?JsonSerializer.Deserialize<Saved[]>(File.ReadAllText(file),Json)??[]:[];}
     sealed record PollStatus(long BotId,DateTimeOffset At,string State,string? Detail=null);
     volatile PollStatus? pollStatus,deliveryStatus;
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,PollStatus> alertDelivery=new();
+    // Fixed categories only; no recipient IDs, payloads, or raw exceptions in diagnostic state.
+    void RecordAlert(Saved s,string category,string state,string detail){
+        if(ReferenceEquals(Find(s.Id),s))alertDelivery[category]=new(s.BotId,DateTimeOffset.UtcNow,state,detail);
+    }
+    async Task SendAlert(Saved s,string category,long user,string message,CancellationToken ct){
+        string token;
+        try{token=protector.Unprotect(s.TokenCipher);}catch{RecordAlert(s,category,"error","Не удалось расшифровать токен.");throw;}
+        try{
+            await Call(token,"sendMessage",new{chat_id=user,text=message},ct);
+            RecordAlert(s,category,"online","Telegram API подтвердил отправку сообщения.");
+        }catch(InvalidDataException e){RecordAlert(s,category,"error",e.Message);throw;}
+        catch(Exception) when(!ct.IsCancellationRequested){RecordAlert(s,category,"error","Доставка не подтверждена.");throw;}
+    }
     readonly SemaphoreSlim diagnosticGate=new(1,1);
     DateTimeOffset nextDiagnostic;
     sealed record DiagnosticStep(string Key,string State,string Detail);
@@ -190,7 +204,7 @@ sealed class TelegramClub
             await Optional("setChatMenuButton",new{menu_button=new{type="commands"}});
             await Optional("setMyCommands",CommandMenu());
             var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),"",users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null,warnings.ToArray());
-            Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;return View(saved);
+            Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;alertDelivery.Clear();return View(saved);
         }finally{writes.Release();}
     }
     internal long StaffBotId(){lock(gate)return records.Length==1?records[0].BotId:0;}
@@ -303,6 +317,11 @@ sealed class TelegramClub
                 :new("poll","warning",poll?.BotId==s.BotId&&poll.State=="error"?poll.Detail??"Ошибка опроса.":"Нет свежего подтверждения getUpdates."));
             var delivery=deliveryStatus;
             steps.Add(delivery?.BotId==s.BotId?new("delivery",delivery.State=="online"?"ok":"warning",delivery.Detail??"Ответ в личный чат подтверждён."):new("delivery","warning","Отправка ответа ещё не проверена. Напишите /start или /status боту."));
+            foreach(var category in new[]{"health","equipment","guest","jobs"}){
+                if(alertDelivery.TryGetValue(category,out var evidence)&&evidence.BotId==s.BotId)
+                    steps.Add(new("alert-"+category,evidence.State=="online"?"ok":"warning",(evidence.Detail??"Доставка не подтверждена.")+" UTC: "+evidence.At.ToString("yyyy-MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture)));
+                else steps.Add(new("alert-"+category,"warning","Нет подтверждённой попытки после запуска или перенастройки бота."));
+            }
             return Results.Ok(new DiagnosticReport(DateTimeOffset.UtcNow,steps.ToArray()));
         }finally{diagnosticGate.Release();}
     }
@@ -353,7 +372,7 @@ sealed class TelegramClub
                         if(accounts.FindTelegram(user)==null||!ReferenceEquals(Find(club.Id),club)){GuestTicketAlerts.Complete(database,club.Id,club.BotId,user,batch,"skipped");continue;}
                         string status="unconfirmed";
                         try{
-                            await Call(protector.Unprotect(club.TokenCipher),"sendMessage",new{chat_id=user,text=GuestTicketAlerts.Message(club.Club,batch)},ct);
+                            await SendAlert(club,"guest",user,GuestTicketAlerts.Message(club.Club,batch),ct);
                             status="sent";
                         }catch(Exception) when(!ct.IsCancellationRequested){}
                         GuestTicketAlerts.Complete(database,club.Id,club.BotId,user,batch,status);
@@ -383,7 +402,7 @@ sealed class TelegramClub
                         if(pending.Length==0)continue;
                         budget--;
                         if(!ReferenceEquals(Find(club.Id),club))continue;
-                        try{if(accounts.FindTelegram(user)==null)continue;await Call(protector.Unprotect(club.TokenCipher),"sendMessage",new{chat_id=user,text=EquipmentAlerts.Message(club.Club,pending)},ct);events.Audit("telegram equipment digest delivered club="+club.Id);}
+                        try{if(accounts.FindTelegram(user)==null)continue;await SendAlert(club,"equipment",user,EquipmentAlerts.Message(club.Club,pending),ct);events.Audit("telegram equipment digest delivered club="+club.Id);}
                         catch(Exception) when(!ct.IsCancellationRequested){events.Audit("telegram equipment digest failed club="+club.Id);}
                     }
                 }
@@ -411,7 +430,7 @@ sealed class TelegramClub
                         budget--;
                         // Recheck after the reservation; revocation/change must prevent subsequent sends.
                         if(!ReferenceEquals(Find(club.Id),club))continue;
-                        try{if(accounts.FindTelegram(user)==null)continue;await Call(protector.Unprotect(club.TokenCipher),"sendMessage",new{chat_id=user,text=message},ct);events.Audit("telegram health digest delivered club="+club.Id);}
+                        try{if(accounts.FindTelegram(user)==null)continue;await SendAlert(club,"health",user,message,ct);events.Audit("telegram health digest delivered club="+club.Id);}
                         catch(Exception) when(!ct.IsCancellationRequested){events.Audit("telegram health digest failed club="+club.Id);}
                     }
                 }
