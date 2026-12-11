@@ -50,6 +50,14 @@ try{
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
  await call(s+'/hardware','POST',pc.serviceToken,sample,204);
  const softwarePath='admin/agents/'+pc.id+'/software';
+ const planPath='admin/game-updates/plan',planRequest={game:'pubg',agentIds:[pc.id],maxParallel:3,budgetMbps:200,perStationMbps:90};
+ await call(planPath,'POST',pc.token,planRequest,401);
+ await call(planPath,'POST',key,{...planRequest,agentIds:[pc.id,pc.id]},400);
+ await call(planPath,'POST',key,{...planRequest,perStationMbps:201},400);
+ const updatePlan=await call(planPath,'POST',key,planRequest);
+ checkResponse('post','/api/v1/admin/game-updates/plan',updatePlan);
+ assert.equal(updatePlan.executionSupported,false);assert.equal(updatePlan.waveCapacity,2);assert.equal(updatePlan.eligible,0);assert.equal(updatePlan.blocked,1);
+ assert(updatePlan.stations[0].reasons.includes('maintenance-window'));assert.equal(updatePlan.stations[0].wave??null,null);
  const gameMaintenancePath='admin/agents/'+pc.id+'/game-maintenance';
  await call(gameMaintenancePath,'GET',pc.token,undefined,401);
  const gameMaintenance=await call(gameMaintenancePath);
