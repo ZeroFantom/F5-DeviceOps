@@ -15467,6 +15467,432 @@
         }
       }
     },
+    "/api/v1/admin/diagnostics/ai-performance/{id}/{gameKey}": {
+      "get": {
+        "summary": "Свидетельства игровой производительности выбранной станции",
+        "description": "Только чтение. FPS за 24 часа, сравнение 6/18 часов, агрегаты ресурсов за 24 UTC-часовые корзины и отдельный текущий снимок. Не устанавливает причину падения FPS.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "name": "gameKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Ключ известной игры из UsageCatalog, например cs2."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические измерения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema",
+                    "at",
+                    "game",
+                    "from",
+                    "recentFrom",
+                    "minimumSamples",
+                    "frameMetrics",
+                    "cpuPercent",
+                    "gpuPercent",
+                    "ramBytes",
+                    "hardware",
+                    "network",
+                    "limitations"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "game": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "recentFrom": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "minimumSamples": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "frameMetrics": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "samples",
+                        "fps",
+                        "low1Fps",
+                        "low01Fps",
+                        "meanFrameMs",
+                        "meanP99Ms",
+                        "recentSamples",
+                        "baselineSamples",
+                        "fpsChangePercent",
+                        "low1ChangePercent",
+                        "status"
+                      ],
+                      "properties": {
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "fps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "low1Fps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "low01Fps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "meanFrameMs": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "meanP99Ms": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "recentSamples": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "baselineSamples": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "fpsChangePercent": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "low1ChangePercent": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "no-data",
+                            "insufficient",
+                            "possible-drop",
+                            "no-drop-detected"
+                          ]
+                        }
+                      }
+                    },
+                    "cpuPercent": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "average",
+                        "peak",
+                        "samples"
+                      ],
+                      "properties": {
+                        "average": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "peak": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "gpuPercent": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "average",
+                        "peak",
+                        "samples"
+                      ],
+                      "properties": {
+                        "average": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "peak": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "ramBytes": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "average",
+                        "peak",
+                        "samples"
+                      ],
+                      "properties": {
+                        "average": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "peak": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "hardware": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "at",
+                        "fresh",
+                        "cpuPercent",
+                        "gpuMaxPercent",
+                        "ramUsedPercent"
+                      ],
+                      "properties": {
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "fresh": {
+                          "type": "boolean"
+                        },
+                        "cpuPercent": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "gpuMaxPercent": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "ramUsedPercent": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "network": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "at",
+                        "fresh",
+                        "downloadMbps",
+                        "uploadMbps"
+                      ],
+                      "properties": {
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "fresh": {
+                          "type": "boolean"
+                        },
+                        "downloadMbps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "uploadMbps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "limitations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверная станция, игра или параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Ошибка получения измерений"
+          }
+        }
+      }
+    },
     "/api/v1/admin/diagnostics/ai-station/{id}": {
       "get": {
         "summary": "Диагностический контекст отдельной станции для Admin AI",
