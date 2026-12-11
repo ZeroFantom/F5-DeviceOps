@@ -1,6 +1,20 @@
 namespace F5.Shared;
 public record InstalledComponent(string Key,string State,string? Version,string? Available,string? Activity,string? Evidence);
-public record InstalledGame(string Name,string Launcher,string? Drive=null);
+public record InstalledGame(string Name,string Launcher,string? Drive=null,string? ProductId=null,string? BuildVersion=null);
+public static class GameManifestIdentity {
+    public static bool Token(string? value,int max)=>value is {Length:>0}&&value.Length<=max&&value.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_' or '.' or '+');
+    public static bool SteamNumber(string? value)=>value is {Length:>0 and <=20}&&value.All(char.IsAsciiDigit)&&value[0]!='0'&&ulong.TryParse(value,out _);
+    public static bool Product(string launcher,string? value)=>launcher switch{
+        "Steam"=>SteamNumber(value),
+        "Epic Games"=>value!=null&&value.Length<=256&&value.Split(':') is {Length:3} parts&&parts.All(p=>Token(p,84)),
+        _=>false
+    };
+    public static bool Build(string launcher,string? value)=>launcher switch{
+        "Steam"=>SteamNumber(value),"Epic Games"=>Token(value,160),_=>false
+    };
+    public static bool Valid(InstalledGame game)=>(game.ProductId==null||Product(game.Launcher,game.ProductId))&&
+        (game.BuildVersion==null||game.ProductId!=null&&Build(game.Launcher,game.BuildVersion));
+}
 public record PcSoftware(DateTimeOffset At,InstalledComponent[] Components,InstalledGame[] Games,string[] Notes,InstalledComponent[]? Launchers=null,InstalledComponent[]? AdditionalLaunchers=null,AntiCheatObservation[]? AntiCheats=null);
 public record LiveProcess(int Pid,string Name,string StartedUtcTicks,long MemoryBytes,bool CanClose);
 public record ProcessClose(string RequestId,int Pid,string StartedUtcTicks);
