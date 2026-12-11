@@ -47,13 +47,17 @@ internal sealed partial class LocalWindow {
     async Task DesktopWork(){
         if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;return;}
         if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle())return;
-        // Desktop mutations must wait for actual conflicting automation, never for a guest login.
+        using var response=await Send(HttpMethod.Get,"desktop/work");
+        if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
+        var job=await response.Content.ReadFromJsonAsync<DesktopTask>();
+        if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow){desktopJobPending=false;return;}
+        desktopJobPending=true;
+        // Preempt only on a real delivered job. The server repeats delivered jobs until result or expiry.
         if(guest.ActionRunning){guest.PauseGuestActions();return;}
-        using var response=await Send(HttpMethod.Get,"desktop/work");if((int)response.StatusCode==204||!response.IsSuccessStatusCode)return;
-        var job=await response.Content.ReadFromJsonAsync<DesktopTask>();if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow)return;
-        if(!DesktopShell.Idle())return;
+        if(!DesktopShell.Idle()){desktopJobPending=false;return;}
         if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
         try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture()),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
+        desktopJobPending=false;
         journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
     }
     bool TryPauseForUpdate(){
