@@ -73,6 +73,9 @@ try{
  await call(s+'/software','POST',pc.serviceToken,{...legacySoftware,antiCheats},204);
  sw=await call(softwarePath);checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
  assert.deepEqual(sw.sample.antiCheats,antiCheats);
+ assert.deepEqual(sw.repairGuides.map(x=>x.key),['steam','epic','riot','battlenet','ea-app','ubisoft','gog']);
+ assert(sw.repairGuides.every(x=>x.sourceUrl.startsWith('https://')&&x.steps.length>0));
+ assert(sw.repairPreconditions.length>0&&sw.repairCompletion.length>0);
  await call(s+'/software','POST',pc.serviceToken,legacySoftware,204);
  sw=await call(softwarePath);
  assert.equal(sw.sample.additionalLaunchers??null,null);
