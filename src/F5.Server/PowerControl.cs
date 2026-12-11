@@ -13,7 +13,7 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null,bool IpmiConfigured=false,string IpmiState="not-configured");
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null,bool IpmiConfigured=false,string IpmiState="not-configured",string[]? IpmiActions=null);
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly AmtReadOnly dash;
@@ -133,11 +133,11 @@ internal sealed class PowerControl {
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
         var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);var redfishTask=redfish.Read(a.Id,ct);var ipmiTask=ipmi.Read(a.Id,ct);
-        var snapshot=await amtTask;var dashSnapshot=await dashTask;var redfishSnapshot=await redfishTask;
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions,ipmi.Configured(a.Id),await ipmiTask);
+        var snapshot=await amtTask;var dashSnapshot=await dashTask;var redfishSnapshot=await redfishTask;var ipmiSnapshot=await ipmiTask;
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions,ipmi.Configured(a.Id),ipmiSnapshot.State,ipmiSnapshot.Actions);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
-        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset" or "redfish-on" or "redfish-off" or "redfish-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
+        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset" or "redfish-on" or "redfish-off" or "redfish-reset" or "ipmi-on" or "ipmi-off" or "ipmi-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
     bool Save(string id,Operation operation,bool replace){
         using var c=db.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return false;
@@ -148,18 +148,18 @@ internal sealed class PowerControl {
     }
     internal async Task<IResult> Execute(string id,Request req,string origin,string actor,CancellationToken ct){
         if(!Valid(req))return Results.BadRequest(new{error="Выберите действие, подтвердите и укажите причину (1–200 символов)."});
-        bool isAmt=req.Action.StartsWith("amt-",StringComparison.Ordinal),isDash=req.Action.StartsWith("dash-",StringComparison.Ordinal),isRedfish=req.Action.StartsWith("redfish-",StringComparison.Ordinal);
-        if((isAmt||isDash||isRedfish)&&origin!="admin-api")return Results.StatusCode(403);
+        bool isAmt=req.Action.StartsWith("amt-",StringComparison.Ordinal),isDash=req.Action.StartsWith("dash-",StringComparison.Ordinal),isRedfish=req.Action.StartsWith("redfish-",StringComparison.Ordinal),isIpmi=req.Action.StartsWith("ipmi-",StringComparison.Ordinal);
+        if((isAmt||isDash||isRedfish||isIpmi)&&origin!="admin-api")return Results.StatusCode(403);
         if(!await operations.WaitAsync(0,ct))return Results.Conflict(new{error="Выполняется другая аппаратная операция."});
         try{
             var history=History(id);
             if(history.FirstOrDefault(x=>x.Id==req.RequestId) is {} prior)return prior.Action==req.Action&&prior.Origin==origin&&prior.Actor==actor&&prior.Reason==req.Reason.Trim()?Results.Ok(prior):Results.Conflict(new{error="ID операции уже использован."});
             if(history.LastOrDefault() is {} last&&DateTimeOffset.UtcNow-last.At<TimeSpan.FromSeconds(30))return Results.Conflict(new{error="Проверьте результат предыдущей команды; интервал не менее 30 секунд."});
-            if(isAmt||isDash||isRedfish){
+            if(isAmt||isDash||isRedfish||isIpmi){
                 var op=new Operation(req.RequestId,DateTimeOffset.UtcNow,req.Action,origin,actor,req.Reason.Trim(),"dispatching");
                 bool Persist(){op=op with{At=DateTimeOffset.UtcNow};return Save(id,op,false);}
-                var outcome=isRedfish?await redfish.Change(id,req.Action,Persist,ct):await (isDash?dash:amt).Change(id,req.Action,Persist,ct);
-                if(outcome==null)return Results.Conflict(new{error="Команда AMT/DASH/Redfish не разрешена настройкой или свежим состоянием контроллера."});
+                var outcome=isIpmi?await ipmi.Change(id,req.Action,Persist,ct):isRedfish?await redfish.Change(id,req.Action,Persist,ct):await (isDash?dash:amt).Change(id,req.Action,Persist,ct);
+                if(outcome==null)return Results.Conflict(new{error="Аппаратная команда не разрешена настройкой или свежим состоянием контроллера."});
                 op=op with{State=outcome};Save(id,op,true);return Results.Ok(op);
             }
             if(!targets.TryGetValue(id,out var target))return Results.Conflict(new{error="Аппаратная цель не настроена на сервере."});
@@ -636,10 +636,11 @@ internal sealed class RedfishReadOnly {
 }
 
 
-// Optional Linux-only IPMI 2.0 read adapter. No shell, arbitrary arguments, executable path,
-// IPMI 1.5 fallback, command dispatch, discovery or installation.
+// Optional Linux-only IPMI 2.0 adapter. Fixed read commands and three opt-in chassis transitions.
+// No shell, arbitrary arguments, executable path, IPMI 1.5 fallback, discovery or installation.
 internal sealed class IpmiReadOnly {
-    internal record Target(string Host,string SystemGuid,string User,string PasswordEnv);
+    internal record Target(string Host,string SystemGuid,string User,string PasswordEnv,bool AllowPower=false);
+    internal record Snapshot(string State,string[] Actions);
     const string Executable="/usr/bin/ipmitool";
     static readonly JsonSerializerOptions Config=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
     readonly Dictionary<string,Target> targets;
@@ -674,7 +675,16 @@ internal sealed class IpmiReadOnly {
         return map;
     }
     internal bool Configured(string id)=>targets.ContainsKey(id);
-    internal static string[] Arguments(Target t,bool identity)=>["-I","lanplus","-C","17","-p","623","-H",t.Host,"-U",t.User,"-L","USER","-E","-N","1","-R","1",..(identity?new[]{"mc","guid"}:new[]{"chassis","power","status"})];
+    internal static string[] Arguments(Target t,bool identity)=>Arguments(t,identity?"identity":"status",false);
+    static string? ControlCode(string action)=>action switch{"ipmi-on"=>"0x01","ipmi-off"=>"0x00","ipmi-reset"=>"0x03",_=>null};
+    internal static string[] Arguments(Target t,string command,bool operatorSession){
+        var code=ControlCode(command);
+        if(code!=null&&(!operatorSession||!t.AllowPower))throw new InvalidOperationException("IPMI operation not enabled");
+        string[] tail=command switch{"identity"=>["mc","guid"],"status"=>["chassis","power","status"],_ when code!=null=>["raw","0x00","0x02",code],_=>throw new InvalidOperationException("Unknown IPMI operation")};
+        return ["-I","lanplus","-C","17","-p","623","-H",t.Host,"-U",t.User,"-L",operatorSession?"OPERATOR":"USER","-E","-N","1","-R","1",..tail];
+    }
+    internal static Snapshot Inspect(string state,bool allowPower)=>new(state,allowPower?state switch{"on"=>["ipmi-off","ipmi-reset"],"off"=>["ipmi-on"],_=>[]}:[]);
+    internal static string Outcome(string? output)=>output!=null&&string.IsNullOrWhiteSpace(output)?"controller-acknowledged":"uncertain";
     internal static bool MatchesGuid(string output,string expected){
         if(!Identity(expected,out var wanted))return false;
         var rows=output.Split('\n').Select(l=>l.Trim()).Where(l=>l.StartsWith("System GUID",StringComparison.Ordinal)).Take(2).ToArray();
@@ -692,13 +702,13 @@ internal sealed class IpmiReadOnly {
             text.Append(buffer,0,n);
         }
     }
-    static async Task<string?> Run(Target t,string password,bool identity,CancellationToken ct){
+    static async Task<string?> Run(Target t,string password,string command,bool operatorSession,CancellationToken ct){
         var info=new ProcessStartInfo(Executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory="/"};
-        foreach(var arg in Arguments(t,identity))info.ArgumentList.Add(arg);
+        foreach(var arg in Arguments(t,command,operatorSession))info.ArgumentList.Add(arg);
         // No inherited server credentials, user path, dynamic loader override or password in argv.
         info.Environment.Clear();info.Environment["PATH"]="/usr/bin:/bin";info.Environment["LC_ALL"]="C";info.Environment["IPMI_PASSWORD"]=password;
         using var p=new Process{StartInfo=info};
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(6));
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(ControlCode(command)!=null?20:6));
         if(!p.Start())return null;
         try{
             p.StandardInput.Close();
@@ -709,21 +719,42 @@ internal sealed class IpmiReadOnly {
             try{if(!p.HasExited)p.Kill(entireProcessTree:true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
         }
     }
-    internal async Task<string> Read(string id,CancellationToken ct){
-        if(!targets.TryGetValue(id,out var t))return "not-configured";
-        if(!OperatingSystem.IsLinux()||!File.Exists(Executable))return "unavailable";
-        var password=Environment.GetEnvironmentVariable(t.PasswordEnv);
-        // IPMI passwords are limited to 20 bytes; avoid truncation and weak/empty credentials.
-        if(password is not {Length:>=16 and <=20}||password.Any(ch=>ch<33||ch>126))return "unavailable";
-        if(!await probes.WaitAsync(0,ct))return "busy";
+    static bool Connect(Target t,out string password){
+        password=Environment.GetEnvironmentVariable(t.PasswordEnv)??"";
+        return OperatingSystem.IsLinux()&&File.Exists(Executable)&&password.Length is >=16 and <=20&&!password.Any(ch=>ch<33||ch>126);
+    }
+    static async Task<Snapshot> Query(Target t,string password,bool operatorSession,CancellationToken ct){
+        var identity=await Run(t,password,"identity",operatorSession,ct);
+        if(identity==null)return new("unavailable",[]);
+        if(!MatchesGuid(identity,t.SystemGuid))return new("unknown",[]);
+        var state=await Run(t,password,"status",operatorSession,ct);
+        return state==null?new("unavailable",[]):Inspect(Decode(state),t.AllowPower);
+    }
+    internal async Task<Snapshot> Read(string id,CancellationToken ct){
+        if(!targets.TryGetValue(id,out var t))return new("not-configured",[]);
+        if(!Connect(t,out var password))return new("unavailable",[]);
+        if(!await probes.WaitAsync(0,ct))return new("busy",[]);
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(12));
-            var identity=await Run(t,password,true,timeout.Token);
-            if(identity==null)return "unavailable";
-            if(!MatchesGuid(identity,t.SystemGuid))return "unknown";
-            var state=await Run(t,password,false,timeout.Token);
-            return state==null?"unavailable":Decode(state);
-        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return "unavailable";}
+            return await Query(t,password,t.AllowPower,timeout.Token);
+        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return new("unavailable",[]);}
+        finally{probes.Release();}
+    }
+    internal async Task<string?> Change(string id,string action,Func<bool> persist,CancellationToken ct){
+        if(ControlCode(action)==null||!targets.TryGetValue(id,out var t)||!t.AllowPower||!Connect(t,out var password))return null;
+        if(!await probes.WaitAsync(0,ct))return null;
+        bool dispatched=false;
+        try{
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(12));
+            var snapshot=await Query(t,password,true,timeout.Token);
+            if(!snapshot.Actions.Contains(action,StringComparer.Ordinal))return null;
+            timeout.Token.ThrowIfCancellationRequested();
+            if(!persist())return null;
+            dispatched=true;
+            // ipmitool raw has a documented single attempt. Fixed Chassis Control bytes only,
+            // no arbitrary raw input and no application retry. Cancellation cannot undo dispatch.
+            return Outcome(await Run(t,password,action,true,CancellationToken.None));
+        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return dispatched?"uncertain":null;}
         finally{probes.Release();}
     }
     internal static void SelfTest(){
@@ -742,6 +773,17 @@ internal sealed class IpmiReadOnly {
            !Arguments(target,true).TakeLast(2).SequenceEqual(new[]{"mc","guid"})||
            !Arguments(target,false).TakeLast(3).SequenceEqual(new[]{"chassis","power","status"})||
            !Arguments(target,false).Contains("17")||Arguments(target,false).Contains("-P"))throw new Exception("IPMI read policy");
-        Console.WriteLine("PASS: IPMI read-only target, identity and fixed arguments (no network)");
+        var active=target with{AllowPower=true};
+        bool Denied(Target t,string command,bool op){try{Arguments(t,command,op);return false;}catch(InvalidOperationException){return true;}}
+        if(Parse(config)[id].AllowPower||Inspect("on",false).Actions.Length!=0||
+           !Inspect("on",true).Actions.SequenceEqual(new[]{"ipmi-off","ipmi-reset"})||
+           !Inspect("off",true).Actions.SequenceEqual(new[]{"ipmi-on"})||Inspect("unknown",true).Actions.Length!=0||
+           !Arguments(active,"ipmi-on",true).TakeLast(4).SequenceEqual(new[]{"raw","0x00","0x02","0x01"})||
+           !Arguments(active,"ipmi-off",true).TakeLast(4).SequenceEqual(new[]{"raw","0x00","0x02","0x00"})||
+           !Arguments(active,"ipmi-reset",true).TakeLast(4).SequenceEqual(new[]{"raw","0x00","0x02","0x03"})||
+           !Arguments(active,"ipmi-reset",true).Contains("OPERATOR")||
+           !Denied(target,"ipmi-reset",true)||!Denied(active,"ipmi-reset",false)||!Denied(active,"raw",true)||
+           Outcome(null)!="uncertain"||Outcome("unexpected")!="uncertain"||Outcome("\n")!="controller-acknowledged")throw new Exception("IPMI opt-in transition policy");
+        Console.WriteLine("PASS: IPMI target, identity and fixed opt-in transition policy (no network)");
     }
 }
