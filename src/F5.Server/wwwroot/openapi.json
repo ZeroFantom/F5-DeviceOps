@@ -18385,7 +18385,10 @@
               "wake",
               "atx-on",
               "atx-off-hard",
-              "atx-reset"
+              "atx-reset",
+              "amt-on",
+              "amt-off",
+              "amt-reset"
             ]
           },
           "reason": {
@@ -18421,7 +18424,10 @@
               "wake",
               "atx-on",
               "atx-off-hard",
-              "atx-reset"
+              "atx-reset",
+              "amt-on",
+              "amt-off",
+              "amt-reset"
             ]
           },
           "origin": {
@@ -18502,6 +18508,23 @@
               "off-hard",
               "off-soft"
             ]
+          },
+          "amtActions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "amt-on",
+                "amt-off",
+                "amt-reset"
+              ]
+            },
+            "description": "Available admin API transitions at observation; not authorization for Telegram."
           }
         },
         "required": [
