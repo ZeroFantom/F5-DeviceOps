@@ -544,6 +544,37 @@ admin.MapPost("/game-updates/plan",(HttpContext ctx,GameUpdatePlanner.Request re
     if(selected.Select(a=>a.Club).Distinct(StringComparer.Ordinal).Count()!=1)return Results.BadRequest(new{error="План может охватывать только один клуб."});
     var plan=CalculateGamePlan(req);return plan==null?Results.Conflict(new{error="Состав станций изменился."}):Results.Ok(plan);
 });
+async Task<IResult> PlanBackupIntegrity(string id,string action,HttpContext ctx){
+    var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);
+    if(saved==null)return Results.NotFound();
+    var appId=ClubStorage.GameBackupApp(saved.Request.Game);
+    var reference=saved.Plan.Stations.SingleOrDefault(x=>x.Id==saved.Request.ReferenceStationId);
+    if(appId==null||reference?.ProductId!=appId||!GameManifestIdentity.SteamNumber(saved.Plan.ReferenceBuild)||reference.BuildVersion!=saved.Plan.ReferenceBuild)
+        return Results.Conflict(new{error="Для описи требуется эталонная сборка поддерживаемой игры Steam."});
+    try{
+        var club=store.RequireClub(saved.Club);
+        if(action=="capture"){
+            var current=store.Views().FirstOrDefault(x=>x.Id==reference.Id);
+            var evidence=current==null?null:GameDiagnostics.VersionEvidence(saved.Request.Game,software.ReadSample(reference.Id),DateTimeOffset.UtcNow);
+            if(current==null||!current.Online||!current.ServiceOnline||current.Club!=saved.Club||evidence?.ProductId!=appId||evidence.BuildVersion!=saved.Plan.ReferenceBuild)
+                return Results.Conflict(new{error="Эталон недоступен или его сборка изменилась."});
+        }
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+        limit.CancelAfter(action=="status"?TimeSpan.FromSeconds(10):TimeSpan.FromMinutes(15));
+        return Results.Ok(await clubStorage.GameBackupIntegrity(club,saved.Request.Game,saved.Plan.ReferenceBuild!,action,limit.Token));
+    }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+    catch(UnauthorizedAccessException){return Results.StatusCode(403);}
+    catch(OperationCanceledException){return Results.StatusCode(503);}
+    catch(Exception e) when(e is IOException or System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException){
+        return Results.Json(new{error="Не удалось прочитать NAS или сохранить опись; проверка не завершена."},statusCode:503);
+    }
+}
+admin.MapGet("/game-updates/plans/{id}/backup/integrity",(string id,HttpContext ctx)=>PlanBackupIntegrity(id,"status",ctx));
+admin.MapPost("/game-updates/plans/{id}/backup/integrity/{action}",(string id,string action,GameRecoveryRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Task.FromResult<IResult>(Results.Unauthorized());
+    if(!req.Confirm||action is not ("capture" or "verify"))return Task.FromResult<IResult>(Results.BadRequest(new{error="Подтвердите создание описи или проверку."}));
+    return PlanBackupIntegrity(id,action,ctx);
+});
 async Task<IResult> PlanBackup(string id,bool prepare,HttpContext ctx){
     var saved=gamePlans.Find(id,DateTimeOffset.UtcNow);
     if(saved==null)return Results.NotFound();
