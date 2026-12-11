@@ -42,7 +42,7 @@ internal sealed partial class LocalWindow {
             var assessment=data.Assessments?.FirstOrDefault(x=>x.Key==item.Key);var name=SoftwareNames.GetValueOrDefault(item.Key,item.Key);
             var label=stale?"Данные устарели":assessment?.Label??(item.State=="installed"?"Актуальность не подтверждена":item.State=="not-detected"?"Не обнаружено":"Наличие не определено");
             var category=stale?"Устаревшие данные":assessment?.State switch{"update"=>"Требуется обновление","current"=>"Актуальные","newer"=>"Новее каталога","missing"=>"Не обнаружены","stale"=>"Устаревшие данные",_=>item.State=="not-detected"?"Не обнаружены":"Нужна проверка"};
-            return new InspectorItem(name,category,label,$"{name} · {item.Version??"версия неизвестна"} · {label}"+(assessment?.Available is {} available?"\nЭталон / каталог: "+available:"")+(item.Activity!=null?" · "+item.Activity:""));
+            return new InspectorItem(name,category,label,$"{name} · {item.Version??"версия неизвестна"} · {label}"+(assessment?.Available is {} available?"\nЭталон / каталог: "+available:"")+(item.Activity!=null?" · "+item.Activity:"")+(item.InstallDrive!=null?" · Диск лаунчера: "+(item.InstallDrive=="ambiguous"?"неоднозначно":item.InstallDrive=="unknown"?"не подтверждён":item.InstallDrive):""));
         }).Concat((sample.AntiCheats??[]).Select(item=>{
             var name=AntiCheatCatalog.Name(item.Key);
             var label=stale?"Данные устарели":AntiCheatCatalog.Label(item.State);
