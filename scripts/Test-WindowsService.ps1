@@ -51,6 +51,8 @@ function PipeCall([string]$id,[string]$token,[string]$method,[string]$path,$body
     } finally { $cts.Dispose(); $pipe.Dispose() }
 }
 try {
+    & node (Join-Path $root 'tests/initialized_fixture.mjs') $env:F5_DATA_DIR CI
+    Require ($LASTEXITCODE -eq 0) 'Synthetic initialized test data failed'
     $server = Start-Process -FilePath (Join-Path $root 'out/server/F5.Server.exe') -WorkingDirectory (Join-Path $root 'out/server') -ArgumentList '--urls',$url -PassThru -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server-error.log')
     $ready = $false
     for ($i=0; $i -lt 30; $i++) {
