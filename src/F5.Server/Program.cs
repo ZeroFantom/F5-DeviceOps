@@ -315,7 +315,12 @@ admin.MapPost("/agents/{id}/ssh-candidate/diagnose",async Task<IResult>(string i
         var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
         return station!=null&&station.ServiceOnline&&policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)?policy.Ssh:null;
     }
-    return await StationSshTrust.Diagnose(database,dataDir,id,req,CurrentPolicy,ctx.RequestAborted);
+    StationSshTrust.ReleaseContext? ReferenceContext(){
+        var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
+        if(station==null||!station.ServiceOnline||policy==null||!station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))return null;
+        return new(station.Online?station.Snapshot?.AgentVersion:null,station.ServiceVersion,policy.ReleasePublicKey);
+    }
+    return await StationSshTrust.Diagnose(database,dataDir,id,req,CurrentPolicy,releases,ReferenceContext,ctx.RequestAborted);
 });
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);

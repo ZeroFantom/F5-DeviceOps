@@ -158,17 +158,38 @@ internal static class StationSshTrust {
         }finally{Probes.Release();}
     }
     internal record DiagnosticRequest(bool Confirm,string? Fingerprint);
-    internal static async Task<IResult> Diagnose(Database db,string dataDir,string id,DiagnosticRequest req,Func<SshProfile?> currentPolicy,CancellationToken ct){
+    internal record ReleaseContext(string? AgentVersion,string? ServiceVersion,string PublicKey);
+    internal static async Task<IResult> Diagnose(Database db,string dataDir,string id,DiagnosticRequest req,Func<SshProfile?> currentPolicy,Releases releases,Func<ReleaseContext?> referenceContext,CancellationToken ct){
         if(!req.Confirm||string.IsNullOrEmpty(req.Fingerprint))return Results.BadRequest(new{error="Подтвердите отпечаток станции."});
         if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая проверка SSH выполняется."});
         try{
             Candidate? Target(){var policy=currentPolicy();using var c=db.Open();return MaintenanceTarget(c,null,id,policy,DateTimeOffset.UtcNow);}
             var row=Target();
             if(row==null||Fingerprint(row.HostPublicKey)!=req.Fingerprint)return Results.Conflict(new{error="Нужна свежая проверенная SSH-привязка."});
+            var context=referenceContext();
             var result=await SshDeployment.DiagnoseCandidate(dataDir,row,ct);
             ct.ThrowIfCancellationRequested();
             if(result==null||Target()!=row)return Results.Conflict(new{error="Диагностика не подтверждена или привязка изменилась."});
-            return Results.Ok(new{checkedAt=DateTimeOffset.UtcNow,result.Service,result.AgentFiles,result.ServiceFiles,result.AgentSha256,result.ServiceSha256,result.UpdaterSha256});
+            var checkedAt=DateTimeOffset.UtcNow;
+            Releases.ExecutableReference? agent=null,service=null;
+            if(context!=null&&referenceContext()==context){
+                using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                try{
+                    (agent,service)=await Task.Run(()=>{
+                        var a=releases.ReadExecutableReference(context.AgentVersion,context.PublicKey,timeout.Token);
+                        var b=context.ServiceVersion==context.AgentVersion?a:releases.ReadExecutableReference(context.ServiceVersion,context.PublicKey,timeout.Token);
+                        return (a,b);
+                    },timeout.Token);
+                }catch(OperationCanceledException) when(!ct.IsCancellationRequested){agent=null;service=null;}
+            }
+            ct.ThrowIfCancellationRequested();
+            if(Target()!=row)return Results.Conflict(new{error="Привязка изменилась во время сверки."});
+            if(referenceContext()!=context){agent=null;service=null;context=null;}
+            return Results.Ok(new{checkedAt,result.Service,result.AgentFiles,result.ServiceFiles,result.AgentSha256,result.ServiceSha256,result.UpdaterSha256,
+                agentReferenceVersion=agent?.Version,serviceReferenceVersion=service?.Version,
+                agentIntegrity=Releases.CompareExecutable(result.AgentSha256,agent?.AgentSha256),
+                serviceIntegrity=Releases.CompareExecutable(result.ServiceSha256,service?.ServiceSha256),
+                updaterIntegrity=Releases.CompareExecutable(result.UpdaterSha256,null)});
         }finally{Probes.Release();}
     }
     internal static object View(Database db,string id){

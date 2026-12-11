@@ -13595,6 +13595,56 @@
                       ],
                       "pattern": "^(?:[A-F0-9]{64}|missing|unsafe|unavailable)$",
                       "description": "Observed executable SHA-256 or read status; not a verified release match."
+                    },
+                    "agentReferenceVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Version of authenticated archive used for comparison, or null."
+                    },
+                    "serviceReferenceVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Version of authenticated archive used for comparison, or null."
+                    },
+                    "agentIntegrity": {
+                      "type": "string",
+                      "enum": [
+                        "match",
+                        "mismatch",
+                        "unknown",
+                        "missing",
+                        "unsafe",
+                        "unavailable"
+                      ],
+                      "description": "Executable hash comparison only, not a maintenance authorization."
+                    },
+                    "serviceIntegrity": {
+                      "type": "string",
+                      "enum": [
+                        "match",
+                        "mismatch",
+                        "unknown",
+                        "missing",
+                        "unsafe",
+                        "unavailable"
+                      ],
+                      "description": "Executable hash comparison only, not a maintenance authorization."
+                    },
+                    "updaterIntegrity": {
+                      "type": "string",
+                      "enum": [
+                        "match",
+                        "mismatch",
+                        "unknown",
+                        "missing",
+                        "unsafe",
+                        "unavailable"
+                      ],
+                      "description": "Executable hash comparison only, not a maintenance authorization."
                     }
                   },
                   "required": [
@@ -13604,7 +13654,12 @@
                     "serviceFiles",
                     "agentSha256",
                     "serviceSha256",
-                    "updaterSha256"
+                    "updaterSha256",
+                    "agentReferenceVersion",
+                    "serviceReferenceVersion",
+                    "agentIntegrity",
+                    "serviceIntegrity",
+                    "updaterIntegrity"
                   ]
                 }
               }
