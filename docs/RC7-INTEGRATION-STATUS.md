@@ -15,9 +15,9 @@
 - [x] `src/F5.Agent/GuestExperience.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
 - [x] `src/F5.Agent/LocalWindow.Polling.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
 - [x] `src/F5.Agent/LocalWindow.Security.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
-- [ ] `src/F5.Agent/LocalWindow.cs`
-- [ ] `src/F5.Agent/Setup/Program.cs`
-- [ ] `src/F5.Agent/Setup/Upgrade.cs`
+- [x] `src/F5.Agent/LocalWindow.cs` — сохранены обычный гостевой вход, управляемый запуск Agent, first preparation и тесты миграции.
+- [x] `src/F5.Agent/Setup/Program.cs` — сохранены обычный гостевой вход, управляемый запуск Agent, first preparation и тесты миграции.
+- [x] `src/F5.Agent/Setup/Upgrade.cs` — сохранены обычный гостевой вход, управляемый запуск Agent, first preparation и тесты миграции.
 - [x] `src/F5.Server/BootstrapEnrollment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
 - [x] `src/F5.Server/HardwareStore.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
 - [x] `src/F5.Server/Program.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.

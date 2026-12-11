@@ -185,7 +185,8 @@ sealed partial class SetupForm {
                 File.ReadAllText(registration)!="synthetic-registration"||
                 File.ReadAllText(Path.Combine(oldParts,"failed-service","version.fixture"))!="new")
                 throw new Exception("Partial migration rollback");
-            Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight, partial rollback");
+            UpdaterRepairMetadataSelfTest(root);
+            Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight, partial rollback and incomplete Updater recovery");
         }finally{Directory.Delete(root,true);}
     }
 }
