@@ -115,7 +115,13 @@ $r|ConvertTo-Json -Compress -Depth 4
         ("MAG B760 TOMAHAWK WIFI","MS-7D96","msi-mag-b760-tomahawk-wifi"),
         ("MAG B760 TOMAHAWK WIFI DDR4","MS-7D96","msi-mag-b760-tomahawk-wifi-ddr4"),
         ("MAG X670E TOMAHAWK WIFI","MS-7E12","msi-mag-x670e-tomahawk-wifi"),
-        ("MAG X870 TOMAHAWK WIFI","MS-7E51","msi-mag-x870-tomahawk-wifi")
+        ("MAG X870 TOMAHAWK WIFI","MS-7E51","msi-mag-x870-tomahawk-wifi"),
+        ("PRO Z790-P WIFI","MS-7E06","msi-pro-z790-p-wifi"),
+        ("Z790 GAMING PLUS WIFI","MS-7E06","msi-z790-gaming-plus-wifi"),
+        ("PRO Z690-A DDR4","MS-7D25","msi-pro-z690-a-ddr4"),
+        ("PRO Z690-A WIFI DDR4","MS-7D25","msi-pro-z690-a-wifi-ddr4"),
+        ("PRO Z690-P DDR4","MS-7D36","msi-pro-z690-p-ddr4"),
+        ("PRO Z690-P WIFI","MS-7D33","msi-pro-z690-p-wifi")
     ];
     static readonly string[] MsiManufacturers=["Micro-Star International Co., Ltd.","Micro-Star International Co., Ltd","Micro-Star International","MSI"];
     internal static string? MsiProfile(string? board,string? bios){
@@ -132,6 +138,8 @@ $r|ConvertTo-Json -Compress -Depth 4
         if(report==null||!Valid(report))return null;
         if(report.WakeOnLan=="manual-required")
             return "Lenovo ThinkCentre: при обслуживании BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.";
+        if(report.WakeOnLan=="manual-review"&&report.FirmwareProfile is ("msi-pro-z790-p-wifi" or "msi-z790-gaming-plus-wifi" or "msi-pro-z690-a-ddr4" or "msi-pro-z690-a-wifi-ddr4" or "msi-pro-z690-p-ddr4" or "msi-pro-z690-p-wifi"))
+            return "MSI: в окно обслуживания проверьте BIOS (Delete, F7) → Settings → Advanced → Power Management Setup → ErP Ready = Disabled; Wake Up Event Setup → Wake Up Event By = BIOS (если требуется открыть параметры); Resume By PCI/PCI-E/Networking Device = Enabled для используемого Ethernet. Если имеется отдельный Resume By Intel Onboard LAN, проверьте Enabled для встроенного Intel LAN. Пункты зависят от версии BIOS; отсутствующие пропустите. Не включайте отдельное пробуждение Wi-Fi, RTC или USB ради WoL. Текущие значения UEFI неизвестны, физическое пробуждение не проверено. Автоматической перезагрузки нет.";
         if(report.WakeOnLan=="manual-review")
             return "MSI: модель найдена в документации, текущие значения BIOS неизвестны. В окно обслуживания проверьте Advanced (при наличии Settings → Advanced) → Power Management Setup → ErP Ready = Disabled; Wake Up Event Setup → Wake Up Event By = BIOS (если требуется открыть следующие пункты), Resume By PCI-E / PCI / Networking Device (название зависит от BIOS) = Enabled для используемого Ethernet-контроллера. Меняйте только отличающиеся доступные параметры для WoL. При отсутствии пункта пропустите его. Проверьте физическое пробуждение; автоматической перезагрузки нет.";
         return null;
@@ -248,6 +256,16 @@ $r|ConvertTo-Json -Compress -Depth 4
         }
         if(MsiProfile("MSI B450 TOMAHAWK MAX","1.0")!=null||MsiProfile("MSI UNKNOWN","1.0")!=null||
            ManualGuidance(r with{Board="MSI unknown",FirmwareProfile="unknown",WakeOnLan="unknown"})!=null)throw new Exception("Unknown MSI must not request manual settings");
+        var z790=r with{Board="Micro-Star International Co., Ltd. PRO Z790-P WIFI (MS-7E06)",FirmwareProfile="msi-pro-z790-p-wifi",WakeOnLan="manual-review"};
+        if(!Valid(z790)||ManualGuidance(z790)?.Contains("Resume By Intel Onboard LAN",StringComparison.Ordinal)!=true||
+           !Valid(z790 with{Board="MSI Z790 GAMING PLUS WIFI (MS-7E06)",FirmwareProfile="msi-z790-gaming-plus-wifi"})||
+           Valid(z790 with{Board="MSI Z790 GAMING PLUS WIFI (MS-7E06)"})||
+           MsiProfile("MSI PRO Z790-P WIFI DDR4 (MS-7E06)","1.0")!=null||
+           MsiProfile("MSI MS-7E06","1.0")!=null||
+           MsiProfile("MSI PRO Z690-P WIFI DDR4","1.0")!=null||
+           MsiProfile("MSI PRO Z690-P WIFI (MS-7D36)","1.0")!=null||
+           MsiProfile("MSI PRO Z690-A DDR4 (MS-7D25)","1.0")!="msi-pro-z690-a-ddr4"||
+           MsiProfile("MSI PRO Z690-A WIFI DDR4 (MS-7D25)","1.0")!="msi-pro-z690-a-wifi-ddr4")throw new Exception("F5 club Z690/Z790 profile identity");
         var nic=new PreparationNic("Ethernet","Test controller","enabled","unsupported");
         if(!Valid(r with{WindowsWakeAdapters=[nic]})||!Valid(r with{WindowsWakeAdapters=[]})||
             !Valid(r with{WindowsWakeAdapters=[nic with{MagicPacket="unknown"}]})||

@@ -23,12 +23,27 @@ const msiManuals:Record<string,string>={
  'msi-mag-b760-tomahawk-wifi':'https://download.msi.com/archive/mnu_exe/mb/Intel700BIOS.pdf#page=23',
  'msi-mag-b760-tomahawk-wifi-ddr4':'https://download.msi.com/archive/mnu_exe/mb/Intel700BIOS.pdf#page=23',
  'msi-mag-x670e-tomahawk-wifi':'https://download.msi.com/archive/mnu_exe/mb/AMDAM5BIOS.pdf#page=15',
- 'msi-mag-x870-tomahawk-wifi':'https://download.msi.com/archive/mnu_exe/mb/AMDAM5800BIOS_English.pdf#page=32'
+ 'msi-mag-x870-tomahawk-wifi':'https://download.msi.com/archive/mnu_exe/mb/AMDAM5800BIOS_English.pdf#page=32',
+ 'msi-pro-z790-p-wifi':'https://download-2.msi.com/archive/mnu_exe/mb/Intel700BIOS.pdf#page=25',
+ 'msi-z790-gaming-plus-wifi':'https://download-2.msi.com/archive/mnu_exe/mb/Intel700BIOS.pdf#page=25',
+ 'msi-pro-z690-a-ddr4':'https://download-2.msi.com/archive/mnu_exe/mb/Intel600BIOS.pdf#page=23',
+ 'msi-pro-z690-a-wifi-ddr4':'https://download-2.msi.com/archive/mnu_exe/mb/Intel600BIOS.pdf#page=23',
+ 'msi-pro-z690-p-ddr4':'https://download-2.msi.com/archive/mnu_exe/mb/Intel600BIOS.pdf#page=23',
+ 'msi-pro-z690-p-wifi':'https://download-2.msi.com/archive/mnu_exe/mb/Intel600BIOS.pdf#page=23'
+};
+const clubIntelBoards:Record<string,string>={
+ 'msi-pro-z790-p-wifi':'https://www.msi.com/Motherboard/PRO-Z790-P-WIFI/support',
+ 'msi-z790-gaming-plus-wifi':'https://www.msi.com/Motherboard/Z790-GAMING-PLUS-WIFI/support',
+ 'msi-pro-z690-a-ddr4':'https://www.msi.com/Motherboard/PRO-Z690-A-DDR4/support',
+ 'msi-pro-z690-a-wifi-ddr4':'https://www.msi.com/Motherboard/PRO-Z690-A-WIFI-DDR4/support',
+ 'msi-pro-z690-p-ddr4':'https://www.msi.com/Motherboard/PRO-Z690-P-DDR4/support',
+ 'msi-pro-z690-p-wifi':'https://www.msi.com/Motherboard/PRO-Z690-P-WIFI/support'
 };
 function MsiPreparation({report:r}:{report:Preparation}){
  const manual=Object.prototype.hasOwnProperty.call(msiManuals,r.firmwareProfile)?msiManuals[r.firmwareProfile]:null;
  if(r.wakeOnLan!=='manual-review'||!manual)return null;
- return <details><summary>MSI · проверка настроек в окно обслуживания</summary><p>Модель найдена в документации. Текущие значения UEFI не прочитаны. Настройки изменяйте только при необходимости и наличии соответствующего пункта.</p><ol><li>Advanced (в некоторых версиях Settings → Advanced) → Power Management Setup → ErP Ready = Disabled.</li><li>Wake Up Event Setup → Wake Up Event By = BIOS, если требуется для доступа к параметрам.</li><li>Resume By PCI-E / PCI / Networking Device = Enabled для используемого Ethernet-контроллера (название зависит от BIOS). Если пункт отсутствует, пропустите его; не изменяйте остальные настройки.</li><li>Сохраните изменения только если они нужны; проверьте Wake-on-LAN на свободном ПК.</li></ol><p><a href={manual} target="_blank" rel="noopener noreferrer">Руководство MSI для модели или серии</a> · <a href="https://ru.msi.com/support/technical_details/MB_Wake_On_LAN" target="_blank" rel="noopener noreferrer">Инструкция MSI по WoL и Windows</a></p><p>Повторный опрос из Windows не доказывает применение параметров UEFI.</p></details>;
+ const clubIntel=Object.prototype.hasOwnProperty.call(clubIntelBoards,r.firmwareProfile)?clubIntelBoards[r.firmwareProfile]:null;
+ return <details><summary>MSI · проверка настроек в окно обслуживания</summary><p>Модель найдена в документации. Текущие значения UEFI не прочитаны. Настройки изменяйте только при необходимости и наличии соответствующего пункта.</p><ol>{clubIntel&&<li>В окно обслуживания войдите в BIOS клавишей Delete, перейдите в Advanced Mode (F7).</li>}<li>Advanced (в некоторых версиях Settings → Advanced) → Power Management Setup → ErP Ready = Disabled.</li><li>Wake Up Event Setup → Wake Up Event By = BIOS, если требуется для доступа к параметрам.</li><li>Resume By PCI-E / PCI / Networking Device = Enabled для используемого Ethernet-контроллера (название зависит от BIOS). Если пункт отсутствует, пропустите его; не изменяйте остальные настройки.</li>{clubIntel&&<li>Если есть отдельный Resume By Intel Onboard LAN, проверьте Enabled для встроенного проводного Intel LAN. Не включайте отдельное пробуждение Wi-Fi, USB или RTC ради WoL.</li>}<li>Сохраните изменения только если они нужны; проверьте Wake-on-LAN на свободном ПК.</li></ol><p><a href={manual} target="_blank" rel="noopener noreferrer">Руководство MSI для модели или серии</a>{clubIntel&&<> · <a href={clubIntel} target="_blank" rel="noopener noreferrer">Поддержка конкретной модели</a></>} · <a href="https://ru.msi.com/support/technical_details/MB_Wake_On_LAN" target="_blank" rel="noopener noreferrer">Инструкция MSI по WoL и Windows</a></p><p>Повторный опрос из Windows не доказывает применение параметров UEFI.</p></details>;
 }
 function WindowsWakePreparation({report:r}:{report:Preparation}){
  const label=(v:string)=>({enabled:'Включено',disabled:'Отключено',unsupported:'Не поддерживается драйвером',unknown:'Не определено'} as Record<string,string>)[v]||'Не определено';

@@ -18843,7 +18843,13 @@
               "msi-mag-b760-tomahawk-wifi",
               "msi-mag-b760-tomahawk-wifi-ddr4",
               "msi-mag-x670e-tomahawk-wifi",
-              "msi-mag-x870-tomahawk-wifi"
+              "msi-mag-x870-tomahawk-wifi",
+              "msi-pro-z790-p-wifi",
+              "msi-z790-gaming-plus-wifi",
+              "msi-pro-z690-a-ddr4",
+              "msi-pro-z690-a-wifi-ddr4",
+              "msi-pro-z690-p-ddr4",
+              "msi-pro-z690-p-wifi"
             ]
           },
           "wakeOnLan": {

@@ -104,7 +104,11 @@ try{
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAdapters:[{...modern.windowsWakeAdapters[0],magicPacket:'ready'}]}},400);
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAction:'configured-pending'}},400);
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparationRecheck:{...modern,windowsWakeAction:'uncertain'}},400);
-        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAction:'skipped'}},204);
+        const clubBoard={...modern,board:'MSI PRO Z690-A DDR4 (MS-7D25)',firmwareProfile:'msi-pro-z690-a-ddr4',windowsWakeAction:'skipped'};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...clubBoard,board:'MSI PRO Z690-A WIFI DDR4 (MS-7D25)'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...clubBoard,board:'MSI PRO Z690-P WIFI DDR4',firmwareProfile:'msi-pro-z690-p-wifi'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...clubBoard,board:'MSI PRO Z790-P WIFI (MS-7E06)',firmwareProfile:'msi-z790-gaming-plus-wifi'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:clubBoard},204);
         const hardware=await call('admin/agents/'+pc.id+'/hardware');
         assert.equal(hardware.latest.sample.preparation.stationId,pc.id);
         assert.equal(hardware.latest.sample.preparation.wakeOnLan,'manual-review');
