@@ -16,7 +16,7 @@ internal sealed class ServerInitialization {
     static bool TextValid(string? value,int max)=>value is {Length:>0}&&value.Length<=max&&value.Trim()==value&&!value.Any(char.IsControl);
     static bool HexFingerprint(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
     static bool TelegramNumber(long value)=>value is >0 and <=4503599627370495;
-    static bool Valid(Receipt? r)=>r!=null&&(r.Schema==1||r.Schema==2&&Guid.TryParseExact(r.PinRevision,"N",out _))&&TextValid(r.Club,80)&&Guid.TryParseExact(r.OwnerId,"N",out _)&&TelegramNumber(r.BotId)&&TelegramNumber(r.TelegramId)&&HexFingerprint(r.TlsFingerprint)&&HexFingerprint(r.SshFingerprint)&&TextValid(r.StorageRevision,128)&&r.CompletedUtc!=default;
+    static bool Valid(Receipt? r)=>r!=null&&(r.Schema==1||(r.Schema==2||r.Schema==3)&&Guid.TryParseExact(r.PinRevision,"N",out _))&&TextValid(r.Club,80)&&Guid.TryParseExact(r.OwnerId,"N",out _)&&(r.Schema==3?r.BotId==0&&r.TelegramId==0:TelegramNumber(r.BotId)&&TelegramNumber(r.TelegramId))&&HexFingerprint(r.TlsFingerprint)&&HexFingerprint(r.SshFingerprint)&&TextValid(r.StorageRevision,128)&&r.CompletedUtc!=default;
     internal Receipt? Read(){lock(gate)return ReadCore();}
     // Migration phase: legacy installations retain their existing policy until the mandatory wizard is available.
     // Once a receipt exists, only a personal owner session can mutate staff. The emergency key has no owner ID.
@@ -50,9 +50,9 @@ internal sealed class ServerInitialization {
         ArgumentNullException.ThrowIfNull(evidence);
         lock(gate){
             if(ReadCore()!=null)throw new InvalidOperationException("Server initialization already completed");
-            if(!(evidence.ClubConfirmed&&evidence.TlsConfirmed&&evidence.SshConfirmed&&evidence.OwnerConfirmed&&evidence.BotConfirmed&&evidence.TelegramConfirmed&&evidence.StorageConfirmed&&evidence.PinConfirmed))
+            if(!(evidence.ClubConfirmed&&evidence.TlsConfirmed&&evidence.SshConfirmed&&evidence.OwnerConfirmed&&evidence.StorageConfirmed&&(evidence.BotId==0&&evidence.TelegramId==0?!evidence.BotConfirmed&&!evidence.TelegramConfirmed:evidence.BotConfirmed&&evidence.TelegramConfirmed)&&evidence.PinConfirmed))
                 throw new InvalidOperationException("Mandatory initialization checks are incomplete");
-            var r=new Receipt(2,evidence.Club,evidence.OwnerId,evidence.BotId,evidence.TelegramId,evidence.TlsFingerprint,evidence.SshFingerprint,evidence.StorageRevision,DateTimeOffset.UtcNow,evidence.PinRevision);
+            var r=new Receipt(evidence.BotId==0&&evidence.TelegramId==0?3:2,evidence.Club,evidence.OwnerId,evidence.BotId,evidence.TelegramId,evidence.TlsFingerprint,evidence.SshFingerprint,evidence.StorageRevision,DateTimeOffset.UtcNow,evidence.PinRevision);
             if(!Valid(r))throw new InvalidDataException("Invalid initialization evidence");
             var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
@@ -79,6 +79,11 @@ internal sealed class ServerInitialization {
             if(!invalid||init.Read()!=null)throw new InvalidOperationException("Invalid initialization identity accepted");
             bool badPin=false;try{init.Complete(e with{PinRevision=null});}catch(InvalidDataException){badPin=true;}
             if(!badPin||init.Read()!=null)throw new InvalidOperationException("Missing club PIN revision accepted");
+            var offlineRoot=Path.Combine(root,"offline");Directory.CreateDirectory(offlineRoot);
+            var offline=new ServerInitialization(offlineRoot);
+            var offlineReceipt=offline.Complete(e with{BotId=0,TelegramId=0,BotConfirmed=false,TelegramConfirmed=false});
+            if(offlineReceipt.Schema!=3||offline.Read()!=offlineReceipt||!offline.IsOwner(e.OwnerId)||offline.CanManageStaff(null))
+                throw new Exception("Offline initialization failed or weakened owner policy");
             var r=init.Complete(e);var reopened=new ServerInitialization(root);
             if(reopened.Read()!=r)throw new InvalidOperationException("Initialization receipt not persistent");
             if(!reopened.RequiresManagedStaff||!reopened.CanManageStaff(e.OwnerId)||!reopened.IsOwner(e.OwnerId)||

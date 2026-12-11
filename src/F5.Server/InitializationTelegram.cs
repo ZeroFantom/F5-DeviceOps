@@ -20,12 +20,13 @@ internal sealed class InitializationTelegram(ServerInitialization initialization
     static bool ValidId(long id)=>id is >0 and <=4503599627370495;
     static byte[] Hash(string code)=>SHA256.HashData(Encoding.UTF8.GetBytes(code));
     DateTimeOffset Now=>time.GetUtcNow();
-    bool Current(Pending p)=>initialization.Read()==null&&Now<p.Expires&&owner.Current()?.Id==p.OwnerId;
+    string? CurrentOwner()=>initialization.Read()?.OwnerId??owner.Current()?.Id;
+    bool Current(Pending p)=>Now<p.Expires&&CurrentOwner()==p.OwnerId;
     /// <summary>Вызывается только после авторизации мастера и проверки текущего бота через getMe.</summary>
     internal Challenge? Begin(long botId,string? target){
         lock(gate){
-            var selected=owner.Current();if(initialization.Read()!=null||selected==null||!ValidId(botId))return null;
-            var account=accounts.FindActive(selected.Id);if(account==null)return null;
+            var selected=CurrentOwner();if(selected==null||!ValidId(botId))return null;
+            var account=accounts.FindActive(selected);if(account==null)return null;
             long? expectedId=null;string? expectedUsername=null;
             var input=target?.Trim()??"";
             if(long.TryParse(input,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var number)&&ValidId(number))expectedId=number;
@@ -37,7 +38,7 @@ internal sealed class InitializationTelegram(ServerInitialization initialization
             }
             var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
             var now=Now;var id=Guid.NewGuid().ToString("N");
-            pending=new(id,selected.Id,botId,Hash(code),expectedId,expectedUsername,now,now+Lifetime);
+            pending=new(id,selected,botId,Hash(code),expectedId,expectedUsername,now,now+Lifetime);
             return new(id,"/start "+code,now+Lifetime);
         }
     }
@@ -145,6 +146,10 @@ internal sealed class InitializationTelegram(ServerInitialization initialization
             if(link.Observe(bot,Message(c.Command))!=null||link.Observe(bot,Message(next.Command))==null)
                 throw new Exception("Superseded challenge accepted");
             link.Revoke();if(link.Read(bot)!=null)throw new Exception("Challenge not revoked");
+            init.Complete(new ServerInitialization.Evidence("CI",selected.Id,0,0,new string('A',64),new string('B',64),"test",true,true,true,true,false,false,true,Guid.NewGuid().ToString("N"),true));
+            var late=link.Begin(bot,user.ToString())??throw new Exception("Post-initialization binding denied");
+            var lateCandidate=link.Observe(bot,Message(late.Command))??throw new Exception("Post-initialization challenge denied");
+            if(!link.MarkDelivered(lateCandidate)||!link.Confirm(bot,late.Id,user)||!init.IsOwner(selected.Id))throw new Exception("Post-initialization binding failed");
             Console.WriteLine("PASS: verified Telegram owner challenge, private chat, replay, delivery and local confirmation");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }

@@ -10,7 +10,8 @@ using F5.Shared;
 // One Telegram bot per club. Telegram users never receive the server administrator key.
 sealed class TelegramClub
 {
-    public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds,bool RemoveWebhook=false);
+    public record ProxySettings(string Mode,string? Address=null,string? User=null,string? Password=null);
+    public record Setup(string Club,string Token,string? BaseUrl,long[] UserIds,bool RemoveWebhook=false,ProxySettings? Proxy=null);
     public record Employee(long UserId,string Name,string Role,string[] Permissions);
     const string PanelButton="🖥 Панель клуба",StatusButton="📊 Состояние ПК",HelpButton="ℹ Помощь",NoticesButton="🔔 Уведомления",TicketsButton="📋 Обращения";
     static object CommandMenu()=>new{commands=new[]{
@@ -80,7 +81,7 @@ sealed class TelegramClub
     static Employee[] Employees(Saved s)=>(s.Employees??s.UserIds.Select(id=>Administrator(id)).ToArray()).Select(e=>Administrator(e.UserId,e.Name)).ToArray();
     static bool Allowed(Employee e,string permission)=>e.Role=="admin"&&AllPermissions.Contains(permission,StringComparer.Ordinal);
     static bool ValidEmployees(Employee[]? rows)=>rows!=null&&rows.Length<=100&&rows.All(e=>e!=null&&e.UserId>0&&e.UserId<=4503599627370495&&e.Name!=null&&e.Name.Length<=80)&&rows.Select(e=>e.UserId).Distinct().Count()==rows.Length;
-    sealed record Saved(string Id,string Club,string TokenCipher,string BaseUrl,long[] UserIds,long BotId,string Username,Employee[]? Employees=null,HealthAlertPolicy? HealthAlerts=null,EquipmentAlertPolicy? EquipmentAlerts=null,GuestAlertPolicy? GuestAlerts=null,string[]? SetupWarnings=null,string? MiniAppOrigin=null);
+    sealed record Saved(string Id,string Club,string TokenCipher,string BaseUrl,long[] UserIds,long BotId,string Username,Employee[]? Employees=null,HealthAlertPolicy? HealthAlerts=null,EquipmentAlertPolicy? EquipmentAlerts=null,GuestAlertPolicy? GuestAlerts=null,string[]? SetupWarnings=null,string? MiniAppOrigin=null,string? ProxyCipher=null);
     public record ActionRequest(string[] AgentIds,string Kind,string? Color,bool Confirmed,bool Notify=false,bool ConfirmServicing=false);
     public record ProcessAction(string LeaseId,int Pid,string StartedUtcTicks,bool Confirmed);
     sealed record Notice(string ClubId,long BotId,long User,string Kind,(string Pc,string Job)[] Jobs,DateTimeOffset Until);
@@ -140,7 +141,7 @@ sealed class TelegramClub
     sealed record DiagnosticStep(string Key,string State,string Detail);
     sealed record DiagnosticReport(DateTimeOffset At,DiagnosticStep[] Steps);
     static object? Status(PollStatus? p,long botId)=>p!=null&&p.BotId==botId?new{p.At,p.State,p.Detail}:null;
-    object View(Saved s)=>new {s.Id,s.Club,userIds=Employees(s).Select(e=>e.UserId).ToArray(),employees=Employees(s),s.BotId,s.Username,healthAlerts=s.HealthAlerts??new HealthAlertPolicy(Recipients:[]),equipmentAlerts=s.EquipmentAlerts??new EquipmentAlertPolicy(Recipients:[]),guestAlerts=s.GuestAlerts??new GuestAlertPolicy(Recipients:[]),setupWarnings=s.SetupWarnings??[],connection=Status(pollStatus,s.BotId),delivery=Status(deliveryStatus,s.BotId)};
+    object View(Saved s)=>new {proxyConfigured=!string.IsNullOrEmpty(s.ProxyCipher),s.Id,s.Club,userIds=Employees(s).Select(e=>e.UserId).ToArray(),employees=Employees(s),s.BotId,s.Username,healthAlerts=s.HealthAlerts??new HealthAlertPolicy(Recipients:[]),equipmentAlerts=s.EquipmentAlerts??new EquipmentAlertPolicy(Recipients:[]),guestAlerts=s.GuestAlerts??new GuestAlertPolicy(Recipients:[]),setupWarnings=s.SetupWarnings??[],connection=Status(pollStatus,s.BotId),delivery=Status(deliveryStatus,s.BotId)};
     public object[] List(){lock(gate)return records.Select(View).ToArray();}
     Saved? Find(string id){lock(gate)return records.FirstOrDefault(x=>x.Id==id);}
     void Save(Saved[] next){lock(gate){var temp=file+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(next,Json));File.Move(temp,file,true);records=next;}}
@@ -171,10 +172,45 @@ sealed class TelegramClub
         return e;
     }
     static int RetryDelay(Exception e,int fallback)=>e.Data["RetrySeconds"] is int seconds?seconds:fallback;
-    async Task<JsonElement> Call(string token,string method,object body,CancellationToken ct){
+    // Only the Telegram transport uses these settings. The destination remains HTTPS.
+    ProxySettings? SavedProxy(Saved? s){
+        if(string.IsNullOrEmpty(s?.ProxyCipher))return null;
+        try{return JsonSerializer.Deserialize<ProxySettings>(protector.Unprotect(s.ProxyCipher),Json);}
+        catch{throw new InvalidDataException("Не удалось прочитать сохранённые настройки прокси Telegram.");}
+    }
+    static ProxySettings ValidateProxy(ProxySettings settings){
+        var mode=settings.Mode?.Trim().ToLowerInvariant();
+        if(mode is "system" or "direct")return new(mode);
+        if(mode is not ("http" or "https" or "socks4" or "socks4a" or "socks5"))
+            throw new InvalidDataException("Выберите поддерживаемый тип прокси Telegram.");
+        if(settings.Address is not {Length:>0 and <=512}||!Uri.TryCreate(settings.Address.Trim(),UriKind.Absolute,out var uri)||
+           uri.Scheme!=mode||string.IsNullOrWhiteSpace(uri.Host)||uri.Port<=0||uri.UserInfo.Length!=0||
+           (uri.AbsolutePath!="/"&&uri.AbsolutePath!="")||uri.Query.Length!=0||uri.Fragment.Length!=0)
+            throw new InvalidDataException("Укажите адрес прокси с портом без логина, пароля, пути или параметров.");
+        if(settings.User?.Length>256||settings.Password?.Length>256||(!string.IsNullOrEmpty(settings.Password)&&string.IsNullOrEmpty(settings.User)))
+            throw new InvalidDataException("Проверьте реквизиты прокси Telegram.");
+        if((mode=="socks4"||mode=="socks4a")&&!string.IsNullOrEmpty(settings.Password))
+            throw new InvalidDataException("SOCKS4/4a не поддерживает пароль; используйте SOCKS5.");
+        return new(mode,uri.GetLeftPart(UriPartial.Authority),settings.User,settings.Password);
+    }
+    static HttpClient? CreateProxyClient(ProxySettings? settings){
+        if(settings==null||settings.Mode=="system")return null;
+        var p=ValidateProxy(settings);
+        var handler=new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,UseProxy=p.Mode!="direct"};
+        if(p.Mode!="direct"){
+            var proxy=new System.Net.WebProxy(new Uri(p.Address!)){BypassProxyOnLocal=false};
+            if(!string.IsNullOrEmpty(p.User))proxy.Credentials=new System.Net.NetworkCredential(p.User,p.Password??"");
+            handler.Proxy=proxy;
+        }
+        return new HttpClient(handler){Timeout=TimeSpan.FromSeconds(25)};
+    }
+    async Task<JsonElement> Call(string token,string method,object body,CancellationToken ct,HttpClient? selectedClient=null){
         try{
+            Saved? current;lock(gate)current=records.Length==1?records[0]:null;
+            using var temporary=selectedClient==null?CreateProxyClient(SavedProxy(current)):null;
+            var client=selectedClient??temporary??http;
             var url="https://api.telegram.org/bot"+token+"/"+method;
-            using var r=method=="getMe"?await http.GetAsync(url,ct):await http.PostAsJsonAsync(url,body,ct);
+            using var r=method=="getMe"?await client.GetAsync(url,ct):await client.PostAsJsonAsync(url,body,ct);
             JsonElement data;
             try{data=await r.Content.ReadFromJsonAsync<JsonElement>(Json,ct);}
             catch(JsonException){throw new InvalidDataException(r.IsSuccessStatusCode?$"Telegram · {method}: ответ не является JSON. Проверьте HTTPS-прокси.":ApiFailure(method,(int)r.StatusCode));}
@@ -199,7 +235,10 @@ sealed class TelegramClub
             Saved? old;lock(gate){if(records.Length>1)throw new InvalidDataException("Сохранено несколько старых подключений: сначала отключите лишние.");old=records.SingleOrDefault();if(old!=null&&!old.Club.Equals(req.Club.Trim(),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("На сервере уже подключён бот. Отключите его перед сменой клуба.");}
             var token=string.IsNullOrWhiteSpace(req.Token)&&old!=null?protector.Unprotect(old.TokenCipher):req.Token?.Trim();
             if(token==null||!Regex.IsMatch(token,@"\A[0-9]{5,20}:[A-Za-z0-9_-]{20,100}\z"))throw new InvalidDataException("Некорректный токен BotFather.");
-            var me=await Call(token,"getMe",new{},ct);var botId=me.GetProperty("id").GetInt64();var username=me.GetProperty("username").GetString()??"";
+            var proxy=req.Proxy==null?SavedProxy(old):ValidateProxy(req.Proxy);
+            using var candidate=CreateProxyClient(proxy);
+            var client=candidate??http;
+            var me=await Call(token,"getMe",new{},ct,client);var botId=me.GetProperty("id").GetInt64();var username=me.GetProperty("username").GetString()??"";
             lock(gate)if(records.Any(x=>x.BotId==botId&&x.Id!=old?.Id))throw new InvalidDataException("Этот бот уже привязан к другому клубу.");
             var id=old?.Id??Guid.NewGuid().ToString("N");
             var oldEmployees=old==null?Array.Empty<Employee>():Employees(old);
@@ -209,18 +248,18 @@ sealed class TelegramClub
             if(users.Length>100)throw new InvalidDataException("Не более 100 сотрудников.");
             // Remove the former Mini App menu when switching an existing installation.
             // getMe and webhook removal are required; optional presentation calls must not block enrollment.
-            var webhook=await Call(token,"getWebhookInfo",new{},ct);
+            var webhook=await Call(token,"getWebhookInfo",new{},ct,client);
             if(webhook.ValueKind!=JsonValueKind.Object||!webhook.TryGetProperty("url",out var webhookUrl)||webhookUrl.ValueKind!=JsonValueKind.String)
                 throw new InvalidDataException("Telegram не подтвердил состояние webhook.");
             if(!string.IsNullOrEmpty(webhookUrl.GetString())){
                 if(!req.RemoveWebhook)throw new InvalidDataException("Активен webhook. Требуется явное подтверждение его отключения для перехода на локальный polling.");
-                await Call(token,"deleteWebhook",new{drop_pending_updates=false},ct);
+                await Call(token,"deleteWebhook",new{drop_pending_updates=false},ct,client);
             }
             var warnings=new List<string>();
-            async Task Optional(string method,object args){try{await Call(token,method,args,ct);}catch(InvalidDataException e){warnings.Add(e.Message);}}
+            async Task Optional(string method,object args){try{await Call(token,method,args,ct,client);}catch(InvalidDataException e){warnings.Add(e.Message);}}
             await Optional("setChatMenuButton",new{menu_button=new{type="commands"}});
             await Optional("setMyCommands",CommandMenu());
-            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),"",users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null,warnings.ToArray());
+            var saved=new Saved(id,req.Club.Trim(),protector.Protect(token),"",users.Select(e=>e.UserId).ToArray(),botId,username,users,old?.BotId==botId?old.HealthAlerts:null,old?.BotId==botId?old.EquipmentAlerts:null,old?.BotId==botId?old.GuestAlerts:null,warnings.ToArray(),ProxyCipher:proxy==null?null:protector.Protect(JsonSerializer.Serialize(proxy,Json)));
             Save([saved]);pollStatus=new(botId,DateTimeOffset.UtcNow,"starting");deliveryStatus=null;alertDelivery.Clear();return View(saved);
         }finally{writes.Release();}
     }
@@ -466,13 +505,26 @@ sealed class TelegramClub
             using var doc=JsonDocument.Parse(user.ToString());return doc.RootElement.GetProperty("id").GetInt64();
         }catch{return null;}
     }
+    static bool ProxySelfTest(){
+        foreach(var mode in new[]{"http","https","socks4","socks4a","socks5"}){
+            var proxy=ValidateProxy(new(mode,mode+"://127.0.0.1:1080","test",mode.StartsWith("socks4")?null:"fixture"));
+            using var client=CreateProxyClient(proxy);
+            if(client==null||proxy.Mode!=mode)return false;
+        }
+        using var direct=CreateProxyClient(new("direct"));
+        if(direct==null||CreateProxyClient(new("system"))!=null)return false;
+        foreach(var invalid in new ProxySettings[]{new("ftp","ftp://127.0.0.1:1080"),new("http","http://user:fixture@127.0.0.1:1080"),new("http","https://127.0.0.1:1080"),new("socks4","socks4://127.0.0.1:1080","test","fixture"),new("http","http://127.0.0.1:1080/path")}){
+            try{ValidateProxy(invalid);return false;}catch(InvalidDataException e){if(e.Message.Contains("fixture"))return false;}
+        }
+        return true;
+    }
     public static bool SelfTest(){
         const string token="123456:TEST_TOKEN_EXAMPLE_1234567890";
         const string init="auth_date=1800000000&query_id=AAExample&user=%7B%22id%22%3A123456789%2C%22first_name%22%3A%22Test%22%7D&hash=3196ccaa40d972b5c35db7447d8a6fb29c3de139c3fd058999d6d031e3e64cca";
         var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
         using var sample=JsonDocument.Parse("""{"parameters":{"retry_after":72}}""");
         var rejection=Rejected("getUpdates",429,token,sample.RootElement);
-        return RetryDelay(rejection,5)==72&&!rejection.Message.Contains(token)&&
+        return ProxySelfTest()&&RetryDelay(rejection,5)==72&&!rejection.Message.Contains(token)&&
             ApiFailure("sendMessage",400,"Bad Request: chat not found "+token).Contains("/start")&&
             !ApiFailure("sendMessage",400,token).Contains(token)&&HealthAlerts.SelfTest() && MaintenanceJobs.SupportsFullscreen("0.9.2") && !MaintenanceJobs.SupportsFullscreen("0.9.1") && !MaintenanceJobs.Privileged("agent-fullscreen") && ValidEmployees([Administrator(123)]) && AllPermissions.All(p=>Allowed(Administrator(123),p)) && !Allowed(Administrator(123),"unknown") && ProcessLeaseId("club",123,"a")!=ProcessLeaseId("club",124,"a") && !ValidEmployees([Administrator(123),Administrator(123)]) && Validate(init,token,now)==123456789 && Validate(init,token+"x",now)==null && Validate(init.Replace("123456789","987654321"),token,now)==null && Validate(init+"&auth_date=1800000000",token,now)==null && Validate(init,token,now.AddHours(2))==null && Validate(init,token,now.AddMinutes(6),TimeSpan.FromMinutes(5))==null;
     }
@@ -558,7 +610,7 @@ sealed class TelegramClub
                     }
                     if(update.TryGetProperty("message",out var setupMessage)&&setup!=null&&ReferenceEquals(Find(club.Id),club)&&setup.Observe(club.BotId,setupMessage) is {} candidate){
                         try{
-                            await Call(token,"sendMessage",new{chat_id=candidate.UserId,text="F5 · Подтвердите привязку в локальном мастере сервера. Это сообщение проверяет доставку."},ct);
+                            await Call(token,"sendMessage",new{chat_id=candidate.UserId,text="F5 · Подтвердите привязку в веб-панели сервера. Это сообщение проверяет доставку."},ct);
                             if(ReferenceEquals(Find(club.Id),club))setup.MarkDelivered(candidate);
                         }catch(InvalidDataException e){if(ReferenceEquals(Find(club.Id),club))deliveryStatus=new(club.BotId,DateTimeOffset.UtcNow,"error",e.Message);}
                         continue;
@@ -730,7 +782,11 @@ sealed class TelegramClub
             var events=new EventStore(new Database(root));
             var sessions=new AdminSessions("test-only-server-key-not-used-in-auth",accounts);
             var saved=new Saved(clubId,"Test club",tg.protector.Protect(token),"https://example.invalid",[101,102,103],123456,"test_bot");
+            var proxyFixture=new ProxySettings("socks5","socks5://127.0.0.1:1080","fixture-user","fixture-secret");
+            saved=saved with{ProxyCipher=tg.protector.Protect(JsonSerializer.Serialize(proxyFixture,Json))};
             tg.Save([saved]);
+            var reopenedProxy=new TelegramClub(root,provider,accounts);
+            if(reopenedProxy.SavedProxy(reopenedProxy.Find(clubId))!=proxyFixture||File.ReadAllText(tg.file).Contains("fixture-secret")||JsonSerializer.Serialize(tg.View(saved)).Contains("fixture-secret"))throw new Exception("Proxy persistence or secret protection failed");
             static void Check(bool value,string label){if(!value)throw new InvalidOperationException("Telegram accounts: "+label);}
             DefaultHttpContext Context(long user,DateTimeOffset? at=null){
                 var date=(at??DateTimeOffset.UtcNow).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -776,7 +832,7 @@ sealed class TelegramClub
         bool ManagedStaff()=>initialization?.RequiresManagedStaff==true;
         admin.MapGet("/telegram",()=>tg.List());
         admin.MapPost("/telegram/{id}/diagnose",(string id,HttpContext ctx)=>!AdminSessions.SameOrigin(ctx)?Task.FromResult(Results.Unauthorized()):tg.Diagnose(id,ctx.RequestAborted));
-        admin.MapPost("/telegram",async Task<IResult>(Setup req,HttpContext ctx)=>{if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();if(!StaffAllowed(ctx))return Results.StatusCode(403);try{return Results.Ok(await tg.Configure(req with{Club=store.RequireClub(req.Club)},ctx.RequestAborted));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}catch{return Results.BadRequest(new{error="Не удалось сохранить конфигурацию Telegram."});}});
+        admin.MapPost("/telegram",async Task<IResult>(Setup req,HttpContext ctx)=>{if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();if(!StaffAllowed(ctx))return Results.StatusCode(403);try{return Results.Ok(await tg.Configure(req with{Club=store.RequireClub(req.Club),UserIds=ManagedStaff()?[]:req.UserIds},ctx.RequestAborted));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}catch{return Results.BadRequest(new{error="Не удалось сохранить конфигурацию Telegram."});}});
         admin.MapPost("/telegram/{id}/accounts/{accountId}/bind",async Task<IResult>(string id,string accountId,LocalBinding req,HttpContext ctx)=>{if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();if(!StaffAllowed(ctx)||ManagedStaff())return Results.StatusCode(403);return await tg.BindLocalAccount(id,accountId,req,events,ctx.RequestAborted);});
         admin.MapPost("/telegram/{id}/employees",async Task<IResult>(string id,EmployeeUpdate req,HttpContext ctx)=>{if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();if(!StaffAllowed(ctx)||ManagedStaff())return Results.StatusCode(403);try{var result=await tg.SetEmployees(id,req.Employees,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram employee permissions changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
         admin.MapPost("/telegram/{id}/guest-alerts",async Task<IResult>(string id,GuestAlertPolicy req,HttpContext ctx)=>{try{var result=await tg.SetGuestAlerts(id,req,ctx.RequestAborted);if(result==null)return Results.NotFound();events.Audit("telegram guest ticket alert policy changed club="+id);return Results.Ok(result);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});

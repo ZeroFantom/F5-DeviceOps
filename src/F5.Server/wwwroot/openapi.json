@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "description": "REST API 1.1.0: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
@@ -2537,6 +2537,9 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Явное согласие на отключение уже настроенного webhook"
+                  },
+                  "proxy": {
+                    "$ref": "#/components/schemas/TelegramProxySettings"
                   }
                 }
               }
@@ -4141,13 +4144,17 @@
           "401": {
             "description": "Требуется подходящая авторизация"
           },
+          "403": {
+            "description": "Нет полномочий старшего администратора"
+          },
           "429": {
             "description": "Ограничение частоты или ёмкости"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
-        }
+        },
+        "description": "Создание локальной учётной записи только старшим администратором. Telegram не обязателен."
       }
     },
     "/api/v1/admin/guest-scenarios": {
@@ -11819,6 +11826,9 @@
                   },
                   "confirm": {
                     "type": "boolean"
+                  },
+                  "proxy": {
+                    "$ref": "#/components/schemas/TelegramProxySettings"
                   }
                 },
                 "required": [
@@ -21211,6 +21221,187 @@
           }
         }
       }
+    },
+    "/api/v1/admin/telegram/owner/link": {
+      "get": {
+        "summary": "Получить состояние подтверждения Telegram",
+        "description": "Только личная сессия старшего администратора после завершения настройки. Для записи требуется SameOrigin. Подтверждение через проверенный личный чат Telegram.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Нет активного challenge"
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Не старший администратор или недопустимый origin"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        }
+      },
+      "post": {
+        "summary": "Выдать одноразовый challenge владельца",
+        "description": "Только личная сессия старшего администратора после завершения настройки. Для записи требуется SameOrigin. Подтверждение через проверенный личный чат Telegram.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Этап выполнен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
+                    "expires": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "command",
+                    "expires"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Не старший администратор или недопустимый origin"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/telegram/owner/confirm": {
+      "post": {
+        "summary": "Подтвердить проверенного получателя",
+        "description": "Только личная сессия старшего администратора после завершения настройки. Для записи требуется SameOrigin. Подтверждение через проверенный личный чат Telegram.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Операция выполнена без тела ответа"
+          },
+          "400": {
+            "description": "Некорректные данные или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Не старший администратор или недопустимый origin"
+          },
+          "409": {
+            "description": "Проверка не завершена или конфликт настроек"
+          },
+          "429": {
+            "description": "Операция уже выполняется или превышен лимит"
+          },
+          "500": {
+            "description": "Не удалось выполнить этап настройки; без секретов"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "userId": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1,
+                    "maximum": 4503599627370495
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "challengeId",
+                  "userId",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -30393,6 +30584,42 @@
           "confirm",
           "acceptOriginalRollback"
         ]
+      },
+      "TelegramProxySettings": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "system",
+              "direct",
+              "http",
+              "https",
+              "socks4",
+              "socks4a",
+              "socks5"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "URI прокси без реквизитов и пути"
+          },
+          "user": {
+            "type": "string",
+            "maxLength": 256,
+            "writeOnly": true
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "maxLength": 256,
+            "writeOnly": true
+          }
+        }
       }
     }
   }

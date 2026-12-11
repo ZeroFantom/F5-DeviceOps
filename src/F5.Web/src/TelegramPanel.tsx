@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import type {FormEvent} from 'react';
 import {readAdmin,writeAdmin,deleteAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
+import {TelegramProxyFields,readTelegramProxy} from './TelegramProxyFields';
 export interface Employee {userId:number;name:string;role:string;permissions:string[]}
 interface AlertPolicy {enabled:boolean;recipients:number[]|null;threshold?:number;minimumCoverage?:number;cooldownMinutes?:number}
 export interface Bot {id:string;club:string;username:string;employees:Employee[];healthAlerts?:AlertPolicy;equipmentAlerts?:AlertPolicy;guestAlerts?:AlertPolicy;setupWarnings?:string[];connection?:{at:string;state:string;detail?:string}|null;delivery?:{at:string;state:string;detail?:string}|null}
@@ -41,13 +42,11 @@ export function TelegramPanel({session,onExpire}:Props){
  useEffect(()=>{const c=new AbortController();Promise.all([readAdmin<Bot[]>('/telegram',session,c.signal),readAdmin<Club>('/server-club',session,c.signal)]).then(([b,id])=>{if(!c.signal.aborted){apply(b);setClub(id);}}).catch(e=>{if(!c.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[session,onExpire]);
  async function run(action:()=>Promise<void>){if(busy)return;setBusy(true);setError('');setNotice('');try{await action();}catch(e){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}finally{setBusy(false);}}
  function employees(){const rows=draft.map(d=>({userId:Number(d.userId),name:d.name.trim(),role:'admin',permissions:[]}));if(rows.length>100||rows.some(e=>!validId(e.userId)||e.name.length>80)||new Set(rows.map(e=>e.userId)).size!==rows.length)throw Error('Проверьте уникальные Telegram ID и имена.');return rows;}
- async function configure(e:FormEvent<HTMLFormElement>){e.preventDefault();if(!club?.name||club.conflict||bots.length>1)return;
-  await run(async()=>{const rows=employees();const secret=token.current?.value.trim()||'';if(token.current)token.current.value='';
-   if(bot&&(!window.confirm('Обновить токен и список приглашённых администраторов?')))return;
-   const result=await writeAdmin<Bot>('/telegram',session,{club:club.name,token:secret,userIds:rows.map(x=>x.userId),removeWebhook});setRemoveWebhook(false);
-   // Preserve edited administrator names through the same validated employee endpoint.
-   try{const updated=await writeAdmin<Bot>('/telegram/'+encodeURIComponent(result.id)+'/employees',session,{employees:rows});apply([updated]);setNotice('Бот сохранён. Ожидается подтверждение getUpdates. Откройте чат с ним и отправьте /start.');}
-   catch(e){apply(await readAdmin<Bot[]>('/telegram',session));throw e;}
+ async function configure(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget, data=new FormData(form);const proxy=readTelegramProxy(data);const password=form.querySelector<HTMLInputElement>('[name="proxyPassword"]');if(password)password.value="";if(!club?.name||club.conflict||bots.length>1)return;
+  await run(async()=>{const secret=token.current?.value.trim()||'';if(token.current)token.current.value='';
+   if(bot&&(!window.confirm('Обновить подключение Telegram?')))return;
+   const result=await writeAdmin<Bot>('/telegram',session,{club:club.name,token:secret,userIds:[],removeWebhook,proxy});setRemoveWebhook(false);
+   apply([result]);setNotice('Бот сохранён. Подтвердите личную привязку в разделе «Администраторы».');
   });
  }
  async function saveEmployees(){if(!bot||!window.confirm('Сохранить приглашения? Удалённые ID потеряют доступ.'))return;await run(async()=>{const result=await writeAdmin<Bot>('/telegram/'+encodeURIComponent(bot.id)+'/employees',session,{employees:employees()});apply([result]);setNotice('Приглашения сохранены.');});}
@@ -59,6 +58,7 @@ export function TelegramPanel({session,onExpire}:Props){
  {bot?.connection?.detail&&<p role="alert" className="feedback error">{bot.connection.detail}</p>}{bot?.setupWarnings?.map(w=><p key={w} className="feedback">{w}</p>)}{loading?<p role="status">Загрузка…</p>:bots.length>1?<p role="alert">Обнаружены несколько старых подключений. Удалите лишние подключения через настройки Telegram API.</p>:<form className="settings-form" onSubmit={configure}>
  <p>Клуб: {club?.name||'не выбран'}{bot?' · @'+bot.username:''}</p>
  <label>Токен BotFather<input ref={token} type="password" autoComplete="new-password" placeholder={bot?'Пусто — оставить сохранённый':'Токен бота'} required={!bot} disabled={busy}/></label>
+ <TelegramProxyFields key={bot?.id||"new"} existing={!!bot} busy={busy}/>
  <label><input type="checkbox" checked={removeWebhook} onChange={e=>setRemoveWebhook(e.target.checked)} disabled={busy}/> Если webhook уже настроен, разрешить его отключение для локального long polling</label>
  <h3>Приглашённые администраторы</h3>
  {draft.map(d=><div className="form-grid employee-editor" key={d.key}><label>Telegram ID<input inputMode="numeric" value={d.userId} disabled={busy} onChange={e=>setDraft(old=>old.map(x=>x.key===d.key?{...x,userId:e.target.value}:x))}/></label><label>Имя<input value={d.name} maxLength={80} disabled={busy} onChange={e=>setDraft(old=>old.map(x=>x.key===d.key?{...x,name:e.target.value}:x))}/></label><button type="button" className="secondary" disabled={busy} onClick={()=>setDraft(old=>old.filter(x=>x.key!==d.key))}>Удалить</button></div>)}
