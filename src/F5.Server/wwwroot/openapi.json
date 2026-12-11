@@ -17282,12 +17282,6 @@
         "scheme": "bearer",
         "description": "Ключ администратора или токен соответствующего Agent/Service. Для браузерной административной сессии маркер f5-session: используется вместе с HttpOnly cookie; права зависят от маршрута."
       },
-      "TelegramInitData": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-Telegram-Init-Data",
-        "description": "Исходная подписанная строка Telegram Web App; не журналировать и не сохранять в примерах."
-      },
       "adminSessionCookie": {
         "type": "apiKey",
         "in": "cookie",
