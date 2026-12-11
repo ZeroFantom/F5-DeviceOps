@@ -25,7 +25,21 @@ await req('/diagnostics/ai-station/invalid','GET',aiHeaders,400);
 await req('/diagnostics/ai-station/'+'A'.repeat(32),'GET',aiHeaders,400);
 await req('/diagnostics/ai-station/'+'0'.repeat(32)+'?command=restart','GET',aiHeaders,400);
 await req('/diagnostics/ai-station/'+'0'.repeat(32),'GET',aiHeaders,404);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/cs2','GET',{},401);
+await req('/diagnostics/ai-performance/invalid/cs2','GET',aiHeaders,400);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/unknown-game','GET',aiHeaders,400);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/cs2?command=restart','GET',aiHeaders,400);
+await req('/diagnostics/ai-performance/'+'0'.repeat(32)+'/cs2','GET',aiHeaders,404);
 const aiStations=await (await req('/agents','GET',aiHeaders,200)).json();
+if(aiStations.length){
+ const performance=await (await req('/diagnostics/ai-performance/'+aiStations[0].id+'/cs2','GET',aiHeaders,200)).json();
+ checkResponse('get','/api/v1/admin/diagnostics/ai-performance/{id}/{gameKey}',performance);
+ assert.equal(performance.game,'Counter-Strike 2');
+ assert.equal(performance.minimumSamples,5);
+ assert.equal(performance.frameMetrics.samples,performance.frameMetrics.recentSamples+performance.frameMetrics.baselineSamples);
+ if(!performance.network.fresh)assert.equal(performance.network.downloadMbps,null);
+ if(!performance.hardware.fresh)assert.equal(performance.hardware.cpuPercent,null);
+}
 if(aiStations.length){
  const station=await (await req('/diagnostics/ai-station/'+aiStations[0].id,'GET',aiHeaders,200)).json();
  checkResponse('get','/api/v1/admin/diagnostics/ai-station/{id}',station);
