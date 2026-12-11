@@ -22918,6 +22918,256 @@
           }
         ]
       }
+    },
+    "/api/v1/admin/game-updates/plans/{id}/backup": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ограниченный осмотр метаданных каталога; не проверка содержимого",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "game": {
+                      "type": "string",
+                      "enum": [
+                        "pubg",
+                        "phasmophobia"
+                      ]
+                    },
+                    "appId": {
+                      "type": "string",
+                      "enum": [
+                        "578080",
+                        "739630"
+                      ]
+                    },
+                    "build": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,19}$"
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "missing",
+                        "empty",
+                        "present-unverified",
+                        "inspection-incomplete"
+                      ]
+                    },
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "directories": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "complete": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "game",
+                    "appId",
+                    "build",
+                    "relativePath",
+                    "state",
+                    "files",
+                    "directories",
+                    "bytes",
+                    "at",
+                    "complete"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректная конфигурация или каталог"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "План не найден"
+          },
+          "409": {
+            "description": "Нет подходящего эталона или настройки NAS"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          },
+          "503": {
+            "description": "NAS недоступен"
+          }
+        },
+        "summary": "Осмотреть каталог резервной копии Steam"
+      },
+      "post": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ограниченный осмотр метаданных каталога; не проверка содержимого",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "game": {
+                      "type": "string",
+                      "enum": [
+                        "pubg",
+                        "phasmophobia"
+                      ]
+                    },
+                    "appId": {
+                      "type": "string",
+                      "enum": [
+                        "578080",
+                        "739630"
+                      ]
+                    },
+                    "build": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,19}$"
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "missing",
+                        "empty",
+                        "present-unverified",
+                        "inspection-incomplete"
+                      ]
+                    },
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "directories": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "complete": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "game",
+                    "appId",
+                    "build",
+                    "relativePath",
+                    "state",
+                    "files",
+                    "directories",
+                    "bytes",
+                    "at",
+                    "complete"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректная конфигурация или каталог"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "404": {
+            "description": "План не найден"
+          },
+          "409": {
+            "description": "Нет подходящего эталона или настройки NAS"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          },
+          "503": {
+            "description": "NAS недоступен"
+          }
+        },
+        "summary": "Подготовить каталог Steam на настроенном NAS",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
