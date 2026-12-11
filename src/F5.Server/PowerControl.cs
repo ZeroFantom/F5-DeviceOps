@@ -636,12 +636,57 @@ internal sealed class RedfishReadOnly {
 }
 
 
-// Optional Linux-only IPMI 2.0 adapter. Fixed read commands and three opt-in chassis transitions.
+// Optional IPMI 2.0 adapter. Linux package or explicitly hash-pinned local Windows runtime.
 // No shell, arbitrary arguments, executable path, IPMI 1.5 fallback, discovery or installation.
 internal sealed class IpmiReadOnly {
     internal record Target(string Host,string SystemGuid,string User,string PasswordEnv,bool AllowPower=false);
     internal record Snapshot(string State,string[] Actions);
-    const string Executable="/usr/bin/ipmitool";
+    const string LinuxExecutable="/usr/bin/ipmitool";
+    // Windows upstream builds use Cygwin. Do not fetch or trust a binary found on PATH.
+    static string? WindowsRoot(){
+        var programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        return string.IsNullOrWhiteSpace(programFiles)?null:Path.Combine(programFiles,"F5-DeviceOps","ipmi");
+    }
+    internal static Dictionary<string,string> WindowsManifest(string? json){
+        if(string.IsNullOrWhiteSpace(json)||json.Length>16384)throw new InvalidDataException("IPMI runtime manifest missing");
+        using var doc=JsonDocument.Parse(json);
+        if(doc.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("IPMI runtime manifest object");
+        var map=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var item in doc.RootElement.EnumerateObject()){
+            var name=item.Name;
+            if(name.Length is <1 or >100||!name.All(ch=>ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_' or '.')||
+               (!name.Equals("ipmitool.exe",StringComparison.OrdinalIgnoreCase)&&!name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))||
+               item.Value.ValueKind!=JsonValueKind.String||item.Value.GetString() is not {Length:64} hash||!hash.All(Uri.IsHexDigit)||
+               !map.TryAdd(name,hash.ToUpperInvariant())||map.Count>32)throw new InvalidDataException("Invalid IPMI runtime manifest");
+        }
+        if(!map.ContainsKey("ipmitool.exe")||!map.ContainsKey("cygwin1.dll"))throw new InvalidDataException("IPMI runtime incomplete");
+        return map;
+    }
+    static string? WindowsExecutable(){
+        var root=WindowsRoot();
+        if(root==null||!Directory.Exists(root))return null;
+        try{
+            // The administrator installs the pinned bundle under Program Files with its normal protected ACL.
+            // Reject junctions and symlinks, extra files and unpinned DLLs. No user-supplied runtime path.
+            for(string? dir=root;dir!=null;dir=Path.GetDirectoryName(dir))
+                if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)return null;
+            var expected=WindowsManifest(Environment.GetEnvironmentVariable("F5_IPMI_WINDOWS_SHA256"));
+            var files=Directory.EnumerateFileSystemEntries(root).Take(33).ToArray();
+            if(files.Length!=expected.Count)return null;
+            long total=0;
+            foreach(var file in files){
+                var attributes=File.GetAttributes(file);
+                if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0||
+                   !expected.TryGetValue(Path.GetFileName(file),out var hash))return null;
+                using var stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read);
+                if(stream.Length is <1 or >134217728||(total+=stream.Length)>268435456)return null;
+                if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))!=hash)return null;
+            }
+            return Path.Combine(root,"ipmitool.exe");
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){return null;}
+    }
+    static string? Runtime()=>OperatingSystem.IsLinux()&&File.Exists(LinuxExecutable)?LinuxExecutable:
+        OperatingSystem.IsWindows()?WindowsExecutable():null;
     static readonly JsonSerializerOptions Config=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
     readonly Dictionary<string,Target> targets;
     readonly SemaphoreSlim probes=new(1,1);
@@ -703,10 +748,21 @@ internal sealed class IpmiReadOnly {
         }
     }
     static async Task<string?> Run(Target t,string password,string command,bool operatorSession,CancellationToken ct){
-        var info=new ProcessStartInfo(Executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory="/"};
+        var executable=Runtime();
+        if(executable==null)return null;
+        var windows=OperatingSystem.IsWindows();
+        var directory=Path.GetDirectoryName(executable)!;
+        var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=windows?directory:"/"};
         foreach(var arg in Arguments(t,command,operatorSession))info.ArgumentList.Add(arg);
         // No inherited server credentials, user path, dynamic loader override or password in argv.
-        info.Environment.Clear();info.Environment["PATH"]="/usr/bin:/bin";info.Environment["LC_ALL"]="C";info.Environment["IPMI_PASSWORD"]=password;
+        info.Environment.Clear();
+        if(windows){
+            var system=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if(string.IsNullOrWhiteSpace(system))return null;
+            info.Environment["SystemRoot"]=system;info.Environment["WINDIR"]=system;
+            info.Environment["PATH"]=directory+";"+Path.Combine(system,"System32");
+        }else info.Environment["PATH"]="/usr/bin:/bin";
+        info.Environment["LC_ALL"]="C";info.Environment["IPMI_PASSWORD"]=password;
         using var p=new Process{StartInfo=info};
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(ControlCode(command)!=null?20:6));
         if(!p.Start())return null;
@@ -721,7 +777,7 @@ internal sealed class IpmiReadOnly {
     }
     static bool Connect(Target t,out string password){
         password=Environment.GetEnvironmentVariable(t.PasswordEnv)??"";
-        return OperatingSystem.IsLinux()&&File.Exists(Executable)&&password.Length is >=16 and <=20&&!password.Any(ch=>ch<33||ch>126);
+        return password.Length is >=16 and <=20&&!password.Any(ch=>ch<33||ch>126)&&Runtime()!=null;
     }
     static async Task<Snapshot> Query(Target t,string password,bool operatorSession,CancellationToken ct){
         var identity=await Run(t,password,"identity",operatorSession,ct);
@@ -784,6 +840,13 @@ internal sealed class IpmiReadOnly {
            !Arguments(active,"ipmi-reset",true).Contains("OPERATOR")||
            !Denied(target,"ipmi-reset",true)||!Denied(active,"ipmi-reset",false)||!Denied(active,"raw",true)||
            Outcome(null)!="uncertain"||Outcome("unexpected")!="uncertain"||Outcome("\n")!="controller-acknowledged")throw new Exception("IPMI opt-in transition policy");
-        Console.WriteLine("PASS: IPMI target, identity and fixed opt-in transition policy (no network)");
+        var hash=new string('a',64);
+        var manifest=JsonSerializer.Serialize(new Dictionary<string,string>{{"ipmitool.exe",hash},{"cygwin1.dll",hash}});
+        bool DeniedManifest(string json){try{WindowsManifest(json);return false;}catch(JsonException){return true;}catch(InvalidDataException){return true;}}
+        if(WindowsManifest(manifest).Count!=2||!DeniedManifest(manifest.Replace("cygwin1.dll","../cygwin1.dll"))||
+           !DeniedManifest(manifest.Replace("cygwin1.dll","ipmitool.exe"))||
+           !DeniedManifest(manifest.Replace(hash,"abc"))||!DeniedManifest("{}")||
+           !DeniedManifest(manifest.Replace("cygwin1.dll","cygwin1.dll.exe")))throw new Exception("IPMI Windows runtime manifest");
+        Console.WriteLine("PASS: IPMI target, fixed transitions and pinned Windows runtime manifest (no network)");
     }
 }
