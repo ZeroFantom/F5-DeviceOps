@@ -37,7 +37,7 @@ internal sealed partial class LocalWindow {
     void LockAdmin(){
         recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;closingRecovery?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
         rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;
-        adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;
+        adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;guest.SetAdministratorMode(false);
         adminActions.Cancel();adminActions.Dispose();adminActions=new();software.Text="Получите снимок программ и игр";softwareList.Clear();gameList.Clear();logs.Clear();logStatus.Text="Журнал ещё не открыт";processesList.Clear();confirmClose.IsChecked=false;transfers?.Locked();
         if(testing){if(testResumeUntil==default)testResumeUntil=DateTimeOffset.UtcNow.AddMinutes(5);}
         else{testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;}
@@ -55,7 +55,7 @@ internal sealed partial class LocalWindow {
             var grant=await response.Content.ReadFromJsonAsync<AdminPinGrant>();
             if(epoch!=lockEpoch||!IsVisible||grant==null||grant.Session.Length!=64||grant.ExpiresAt<=DateTimeOffset.UtcNow)return;
             adminSession=grant.Session;adminExpires=grant.ExpiresAt;pinConfigured=true;
-            guest.RevokeGuestAccess();
+            guest.SetAdministratorMode(true);
             testResumeUntil=default;Navigate(testing?"Периферия":transferPending?"Передача файлов":"Обзор");adminBody.IsEnabled=true;adminBody.IsVisible=true;pinOverlay.IsVisible=false;
             if(transferPending&&!testing&&transfers!=null){try{await transfers.Refresh();}catch{}}
         }catch{pinHint.Text="Нет связи с сервером. Административный доступ закрыт.";}
