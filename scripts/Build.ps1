@@ -27,7 +27,9 @@ $reactOut = Join-Path $root 'out/server/wwwroot/react'
 if (Test-Path $reactOut) { Remove-Item -LiteralPath $reactOut -Recurse -Force }
 New-Item -ItemType Directory -Path $reactOut -Force | Out-Null
 Copy-Item -Path (Join-Path $web 'dist/*') -Destination $reactOut -Recurse -Force
-# Ship only the React admin interface. The independent staff and Telegram portals remain.
+# Ship the React admin interface and independent staff portal. Native Telegram Widget is delivered by Bot API.
+# Retired Mini App sources are excluded by the Server project; refuse a contaminated output.
+if (Test-Path -LiteralPath (Join-Path $root 'out/server/wwwroot/telegram')) { throw 'Retired Telegram Web App assets in publish output' }
 $www = Join-Path $root 'out/server/wwwroot'
 Copy-Item -LiteralPath (Join-Path $reactOut 'index.html') -Destination (Join-Path $www 'index.html') -Force
 foreach ($asset in @('app.js','telegram-admin.js','guest-support.js','guest-scenarios.js','scenario-studio.js','scenario-graph.js','scenario-studio.css','visuals.js','realtime.js')) {
