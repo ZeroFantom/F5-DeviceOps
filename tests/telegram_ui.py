@@ -18,16 +18,19 @@ with sync_playwright() as p:
         window.calls.push(data);
         if(window.offline)return Promise.reject(Error('TIMEOUT'));
         if(window.deny)return Promise.resolve({result:JSON.stringify({error:'Нет доступа'})});
-        const page=Number(data.split(':')[1]);
-        const rows=Array.from({length:page===1?2:4},(_,i)=>({name:'PC-'+(page*4+i+1),agent:i!==2,service:true}));
-        return Promise.resolve({result:JSON.stringify({total:6,online:5,services:6,page,pages:2,rows,notices:window.noPolicy?null:{health:2,equipment:1,guest:0}})});
+        const [,filter,p]=data.split(':');
+        const all=Array.from({length:6},(_,i)=>({name:'PC-'+(i+1),agent:i!==2,service:i!==4}));
+        const matched=all.filter(r=>filter==='all'||filter==='problem'&&(!r.agent||!r.service)||filter==='agent'&&!r.agent||filter==='service'&&!r.service);
+        const pages=Math.max(1,Math.ceil(matched.length/4)),page=Math.min(Number(p),pages-1);
+        const rows=matched.slice(page*4,page*4+4);
+        return Promise.resolve({result:JSON.stringify({total:6,online:5,services:5,matched:matched.length,page,pages,rows,notices:window.noPolicy?null:{health:2,equipment:1,guest:0}})});
     }};
     </script>"""
     page.set_content(mock+html)
     page.wait_for_function("document.querySelector('#total').textContent==='6'")
     assert page.locator('#rows .row').count()==4
     assert page.locator('#online').inner_text()=='5'
-    assert page.locator('#services').inner_text()=='6'
+    assert page.locator('#services').inner_text()=='5'
     assert page.locator('#health').inner_text()=='Вкл. для вас'
     assert page.locator('#equipment').inner_text()=='Не назначены'
     assert page.locator('#guest').inner_text()=='Выкл.'
@@ -36,6 +39,23 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#page').textContent==='2 / 2'")
     assert page.locator('#rows .row').count()==2
     assert 'PC-5' in page.locator('#rows').inner_text()
+    page.locator('#filter').select_option('problem')
+    page.wait_for_function("document.querySelector('#matched').textContent==='2'")
+    assert page.locator('#page').inner_text()=='1 / 1'
+    assert page.locator('#rows .row').count()==2
+    assert 'PC-3' in page.locator('#rows').inner_text() and 'PC-5' in page.locator('#rows').inner_text()
+    assert page.locator('#total').inner_text()=='6'
+    page.locator('#filter').select_option('agent')
+    page.wait_for_function("document.querySelector('#rows').textContent.includes('PC-3') && document.querySelector('#matched').textContent==='1'")
+    assert 'PC-5' not in page.locator('#rows').inner_text()
+    page.locator('#filter').select_option('service')
+    page.wait_for_function("document.querySelector('#rows').textContent.includes('PC-5')")
+    assert 'PC-3' not in page.locator('#rows').inner_text()
+    page.locator('#refresh').click()
+    page.wait_for_function("!document.querySelector('#refresh').disabled")
+    assert page.evaluate("window.calls.at(-1)")== 'fleet:service:0'
+    page.locator('#filter').select_option('all')
+    page.wait_for_function("document.querySelector('#matched').textContent==='6'")
     page.locator('#prev').click()
     page.wait_for_function("document.querySelector('#page').textContent==='1 / 2'")
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -53,6 +73,7 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#state').textContent==='Нет доступа'")
     assert page.locator('#rows .row').count()==0
     assert page.locator('#total').inner_text()=='—'
+    assert page.locator('#matched').inner_text()=='—'
     assert all(page.locator('#'+k).inner_text()=='—' for k in ('health','equipment','guest'))
     page.evaluate('window.deny=false;window.offline=true')
     page.locator('#refresh').click()
