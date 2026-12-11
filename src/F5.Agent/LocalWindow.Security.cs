@@ -36,6 +36,7 @@ internal sealed partial class LocalWindow {
 
     async Task RevokePin(string token){try{using var response=await Send(HttpMethod.Post,"admin-pin/logout",new AdminPinSession(token));}catch{/* local lock is already effective; server lease expires independently */}}
     void LockAdmin(){
+        peripheralHealthDialog?.Close();
         var previousSession=adminSession;
         recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;closingRecovery?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
         rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;

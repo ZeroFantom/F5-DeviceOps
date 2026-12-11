@@ -12,9 +12,9 @@
 
 - [x] `.github/workflows/ci.yml` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
 - [x] `scripts/Test-WindowsUpdater.ps1` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
-- [ ] `src/F5.Agent/GuestExperience.cs`
-- [ ] `src/F5.Agent/LocalWindow.Polling.cs`
-- [ ] `src/F5.Agent/LocalWindow.Security.cs`
+- [x] `src/F5.Agent/GuestExperience.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
+- [x] `src/F5.Agent/LocalWindow.Polling.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
+- [x] `src/F5.Agent/LocalWindow.Security.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
 - [ ] `src/F5.Agent/LocalWindow.cs`
 - [ ] `src/F5.Agent/Setup/Program.cs`
 - [ ] `src/F5.Agent/Setup/Upgrade.cs`

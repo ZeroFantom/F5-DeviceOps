@@ -4,6 +4,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
     bool audioStatusEnabled;
+    Task<AudioEndpointReport?>? audioStatusProbe;
     DateTimeOffset audioStatusSampled;
     async Task<AudioEndpointReport?> ReadEndpointStatus(){
         if(!audioStatusEnabled||exiting||DateTimeOffset.UtcNow-audioStatusSampled<TimeSpan.FromSeconds(20))return null;
