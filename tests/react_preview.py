@@ -306,6 +306,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Новые восстановления заблокированы до проверки результата предыдущего задания.',exact=True).wait_for()
             assert page.get_by_role('button',name='Зафиксировать итог',exact=True).is_disabled()
             assert page.get_by_role('button',name='Запросить проверку: PUBG: BATTLEGROUNDS',exact=True).is_disabled()
+            assert page.get_by_role('button',name='Запросить обновление: PUBG: BATTLEGROUNDS',exact=True).is_disabled()
+            assert page.get_by_role('button',name='Запросить обновление: Phasmophobia',exact=True).is_disabled()
             assert page.get_by_role('link',name='Официальная инструкция',exact=True).get_attribute('href')=='https://help.steampowered.com/ru/faqs/view/0C48-FCBD-DA71-93EB'
             page.get_by_text('Запись регистрации обнаружена',exact=True).wait_for()
             page.get_by_text('Не удалось проверить регистрацию',exact=True).wait_for()
