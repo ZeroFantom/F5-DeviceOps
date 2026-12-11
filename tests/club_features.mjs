@@ -47,6 +47,14 @@ try{
     await call(powerPath,'POST',key,{...powerRequest,confirmed:false},400);
     await call(powerPath,'POST',key,powerRequest,409);
     assert.deepEqual((await call(powerPath)).history,[]);
+    assert.deepEqual(power.amtActions,[]);assert.equal(power.amtState,'not-configured');
+    for(const action of ['amt-on','amt-off','amt-reset']){
+        const amtRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
+        await call(powerPath,'POST',a.token,amtRequest,401);
+        await call(powerPath,'POST',key,{...amtRequest,confirmed:false},400);
+        await call(powerPath,'POST',key,amtRequest,409);
+    }
+    assert.deepEqual((await call(powerPath)).history,[]);
     const notice={agentIds:[a.id],kind:'toast',text:'Первое',confirmed:true};
     await call('admin/guest-support/notice','POST',key,notice);
     await call('admin/guest-support/notice','POST',key,{...notice,text:'Последнее'});
