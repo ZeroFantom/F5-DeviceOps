@@ -10,6 +10,10 @@ internal static class DiagnosticEndpoints
         WorkerDiagnostics workerDiagnostics,Store store,HardwareStore hardware,SoftwareStore software,
         VendorCatalog vendorCatalog,NetworkTrafficStore traffic)
     {
+        admin.MapGet("/diagnostics/ai-context", (HttpContext ctx) => {
+            ctx.Response.Headers.CacheControl="no-store";
+            return Results.Ok(AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/diagnostics/stations", (string? stationId, string? component, string? severity, int? limit) =>
         {
             if (StationDiagnostics.FilterError(stationId, component, severity) is {} error) return Results.BadRequest(new { error });
