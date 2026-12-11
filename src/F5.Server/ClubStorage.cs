@@ -460,6 +460,13 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
             foreach(var (game,build) in new[]{("fortnite","123"),("phasmophobia","../outside"),("phasmophobia","0"),("phasmophobia","1:2")}){
                 try{BackupRelative("LAB",game,build);throw new Exception("Invalid backup path accepted");}catch(InvalidDataException){}
             }
+            var deep=path;for(int i=0;i<9;i++){deep=Path.Combine(deep,"d");Directory.CreateDirectory(deep);}
+            var partial=InspectBackupCore(cfg,"phasmophobia","123",false,default);
+            if(partial.Complete||partial.State!="inspection-incomplete")throw new Exception("Unbounded backup walk");
+            var collision=Path.Combine(root,Path.Combine(BackupRelative("LAB","phasmophobia","124").Split('/')));
+            File.WriteAllText(collision,"preserve");
+            try{InspectBackupCore(cfg,"phasmophobia","124",true,default);throw new Exception("Backup overwrote file");}catch(InvalidDataException){}
+            if(File.ReadAllText(collision)!="preserve")throw new Exception("Backup collision changed data");
             Console.WriteLine("PASS: game backup scope, read-only inspection, explicit directory preparation and bounded metadata");
         }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
     }
