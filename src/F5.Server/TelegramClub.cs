@@ -19,6 +19,19 @@ sealed class TelegramClub
         new{command="status",description="Краткая сводка состояния ПК"},
         new{command="help",description="Помощь и кнопки управления"}}};
     static object ReplyMenu()=>new{keyboard=new[]{new[]{new{text=PanelButton}},new[]{new{text=StatusButton},new{text=HelpButton}}},resize_keyboard=true,is_persistent=true,one_time_keyboard=false};
+    internal static AgentView? PowerStation(IEnumerable<AgentView> stations,string club,string name){
+        if(string.IsNullOrWhiteSpace(name)||name.Length>128||name.Any(char.IsControl))return null;
+        var matches=stations.Where(x=>string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)&&
+            string.Equals(x.Name,name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length==1?matches[0]:null;
+    }
+    internal static string PowerStatusText(string name,PowerControl.View view){
+        var atx=view.AtxState switch{"on"=>"включён","off"=>"выключен","busy"=>"занят","not-configured"=>"не настроен",_=>"неизвестно"};
+        var amt=view.AmtState switch{"on"=>"включён","sleep"=>"сон","hibernate"=>"гибернация","off-hard" or "off-soft"=>"выключен","busy"=>"опрос занят","not-configured"=>"не настроен",_=>"неизвестно"};
+        var wol=view.WolReady?"маршрут настроен (не подтверждает включение)":view.WolConfigured?"нет локального маршрута":"не настроен";
+        var safe=new string(name.Where(c=>!char.IsControl(c)).Take(128).ToArray());
+        return $"F5 · {safe}\nWindows: {(view.WindowsOnline?"на связи":"нет связи")}\nWoL: {wol}\nATX: {atx}\nIntel AMT: {amt}\nНет связи с Windows не доказывает выключение. Только чтение; команды питания в локальной веб-панели.";
+    }
     static string ChatCommand(string? text,string botUsername){
         var input=(text??"").Trim();
         if(input==PanelButton)return "/panel";
@@ -30,10 +43,10 @@ sealed class TelegramClub
             if(!first[(at+1)..].Equals(botUsername,StringComparison.OrdinalIgnoreCase))return "";
             first=first[..at];
         }
-        return first is "/start" or "/help" or "/status" or "/panel"?first:"";
+        return first is "/start" or "/help" or "/status" or "/panel" or "/power"?first:"";
     }
     internal static void MenuSelfTest(){
-        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("restart",""),("Панель клуба","")}){
+        foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
             if(ChatCommand(pair.Item1,"f5_test_bot")!=pair.Item2)throw new InvalidOperationException("Telegram menu command routing");
         }
         using var keyboard=JsonDocument.Parse(JsonSerializer.Serialize(ReplyMenu(),Json));
@@ -440,8 +453,8 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null){
-        long bot=0,offset=0,menuBot=0;
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null){
+        long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
         var panels=new Dictionary<long,int>();
         while(!ct.IsCancellationRequested){
@@ -543,7 +556,20 @@ sealed class TelegramClub
                     else if(command=="/status"){
                         var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToArray();
                         reply=$"F5 · {club.Club}\nПК онлайн: {stations.Count(x=>x.Online)} / {stations.Length}\nСлужбы онлайн: {stations.Count(x=>x.ServiceOnline)}";
-                    }else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Помощь» — это меню. Запоминать команды не нужно.";
+                    }else if(command=="/power"){
+                        if(powerControl==null)reply="F5: просмотр питания недоступен.";
+                        else{
+                            var raw=text.GetString()??"";var parts=raw.Trim().Split(' ',2,StringSplitOptions.TrimEntries);var name=parts.Length==2?parts[1]:"";
+                            if(name.Length==0)reply="F5: /power <точное имя ПК>. Только просмотр состояния.";
+                            else if(DateTimeOffset.UtcNow<nextPower)reply="F5: опрос питания ограничен. Повторите через 10 секунд.";
+                            else if(PowerStation(store.Views(),club.Club,name) is not {} station)reply="F5: ПК не найден однозначно в текущем клубе.";
+                            else{
+                                nextPower=DateTimeOffset.UtcNow.AddSeconds(10);var view=await powerControl.Read(station,ct);
+                                if(!ReferenceEquals(Find(club.Id),club)||operational?.Invoke()==false||accounts.FindTelegram(user)==null||!Employees(club).Any(e=>e.UserId==user)||PowerStation(store.Views(),club.Club,name)?.Id!=station.Id)continue;
+                                reply=PowerStatusText(station.Name,view);
+                            }
+                        }
+                    }else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Помощь» — это меню. Запоминать команды не нужно. /power <имя ПК> — только чтение состояния питания.";
                     if(ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==user)&& (account==null||accounts.FindTelegram(user)!=null)){
                         try{
                             await Call(token,"sendMessage",new{chat_id=user,text=reply,reply_markup=account!=null?ReplyMenu():new{remove_keyboard=true}},ct);
