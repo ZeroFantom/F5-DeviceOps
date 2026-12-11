@@ -32,5 +32,5 @@ export function ClubCompatibilityPanel(props:PageProps&{pcId:string}){
  <div className="toolbar"><label>Режим диска<select value={mode||policy.mode} disabled={m.busy||settings.loading} onChange={e=>setMode(e.target.value)}>{Object.entries(modes).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><button disabled={m.busy||settings.loading||!mode||mode===policy.mode} onClick={()=>void save()}>Подтвердить режим</button></div>
  <h4>Окно обслуживания</h4>{windowState?<div className="toolbar"><p>Объявлено до {date(windowState.until)}</p><button className="secondary" disabled={m.busy} onClick={()=>void end()}>Закрыть окно</button></div>:<div className="toolbar"><label>Длительность<select value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[5,15,30,60].map(n=><option key={n} value={n}>{n} мин.</option>)}</select></label><button disabled={m.busy||settings.loading||policy.mode==='unknown'||!row?.serviceOnline} onClick={()=>void begin()}>Объявить окно</button></div>}
  <p>Окно — отметка администратора, а не разрешение на произвольное вмешательство. Закрывается при перезапуске или смене режима диска.</p></>}
- <Feedback mutation={m}/></section>;
+ <Feedback error={m.error} notice={m.notice}/></section>;
 }
