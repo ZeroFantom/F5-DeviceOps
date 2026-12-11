@@ -20458,7 +20458,7 @@
     },
     "/api/v1/admin/agents/{id}/launcher-maintenance/{launcher}": {
       "get": {
-        "summary": "Прочитать запись ручного обслуживания Epic",
+        "summary": "Прочитать запись ручного обслуживания лаунчера",
         "security": [
           {
             "bearerAuth": []
@@ -20481,7 +20481,14 @@
             "schema": {
               "type": "string",
               "enum": [
-                "epic"
+                "steam",
+                "epic",
+                "riot",
+                "battlenet",
+                "tlauncher",
+                "ea-app",
+                "ubisoft",
+                "gog"
               ]
             }
           }
@@ -20502,7 +20509,14 @@
                             "launcher": {
                               "type": "string",
                               "enum": [
-                                "epic"
+                                "steam",
+                                "epic",
+                                "riot",
+                                "battlenet",
+                                "tlauncher",
+                                "ea-app",
+                                "ubisoft",
+                                "gog"
                               ]
                             },
                             "state": {
@@ -20625,7 +20639,14 @@
             "schema": {
               "type": "string",
               "enum": [
-                "epic"
+                "steam",
+                "epic",
+                "riot",
+                "battlenet",
+                "tlauncher",
+                "ea-app",
+                "ubisoft",
+                "gog"
               ]
             }
           },
@@ -20684,7 +20705,14 @@
                             "launcher": {
                               "type": "string",
                               "enum": [
-                                "epic"
+                                "steam",
+                                "epic",
+                                "riot",
+                                "battlenet",
+                                "tlauncher",
+                                "ea-app",
+                                "ubisoft",
+                                "gog"
                               ]
                             },
                             "state": {
