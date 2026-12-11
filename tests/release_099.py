@@ -27,5 +27,9 @@ print('PASS: release version alignment, CI gate, non-destructive Windows service
 # Explicit version compatibility; do not broaden to unreviewed future versions.
 assert 'v is "1.0.0" or "1.1.0"' in (p/'src/F5.Shared/Contracts.cs').read_text()
 assert "'1.1.0'" in (p/'src/F5.Server/wwwroot/app.js').read_text()
-assert "'1.1.0'" in (p/'src/F5.Server/wwwroot/telegram/mini.js').read_text()
+# Legacy source is retained for history only; must not be a publish asset or API contract.
+assert 'Content Remove="wwwroot/telegram/**"' in (p/'src/F5.Server/F5.Server.csproj').read_text()
+assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.ps1').read_text()
+assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
+assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
 assert "$previous='1.0.0';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
