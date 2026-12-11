@@ -15,7 +15,7 @@ public static class GameManifestIdentity {
     public static bool Valid(InstalledGame game)=>(game.ProductId==null||Product(game.Launcher,game.ProductId))&&
         (game.BuildVersion==null||game.ProductId!=null&&Build(game.Launcher,game.BuildVersion));
 }
-public record PcSoftware(DateTimeOffset At,InstalledComponent[] Components,InstalledGame[] Games,string[] Notes,InstalledComponent[]? Launchers=null,InstalledComponent[]? AdditionalLaunchers=null,AntiCheatObservation[]? AntiCheats=null);
+public record PcSoftware(DateTimeOffset At,InstalledComponent[] Components,InstalledGame[] Games,string[] Notes,InstalledComponent[]? Launchers=null,InstalledComponent[]? AdditionalLaunchers=null,AntiCheatObservation[]? AntiCheats=null,string? ScanJobId=null);
 public record LiveProcess(int Pid,string Name,string StartedUtcTicks,long MemoryBytes,bool CanClose);
 public record ProcessClose(string RequestId,int Pid,string StartedUtcTicks);
 public record ProcessLease(string Id,ProcessClose? Close);
