@@ -55,6 +55,17 @@ internal static class StationSshTrust {
     internal static bool BlocksFreshInstall(Database db,string ip,string? machine){
         using var c=db.Open();return BlocksFreshInstall(c,null,ip,machine);
     }
+    // A verified observation is necessary but never sufficient for a maintenance action.
+    // Callers must also confirm current club membership and run a fresh pinned identity probe.
+    internal static Candidate? MaintenanceTarget(SqliteConnection c,SqliteTransaction? t,string id,SshProfile? policy,DateTimeOffset now){
+        var row=EquipmentHistory.Read<Candidate>(c,t,Key(id));
+        if(row is not {State:"candidate",Conflict:null,ProbeState:"verified",LastProbe:{} checkedAt}||
+           policy==null||row.ServerPublicKey!=policy.PublicKey||row.AdminUser!=policy.AdminUser||
+           checkedAt>now||now-checkedAt>TimeSpan.FromMinutes(10)||
+           row.ObservedAt>now.AddMinutes(2)||now-row.ObservedAt>TimeSpan.FromMinutes(10)||
+           !SshManagement.PrivateIp(row.Ip)||Collision(c,t,id,row.Ip,row.HostPublicKey))return null;
+        return row;
+    }
     internal static bool Eligible(Candidate? row,SshProfile? policy,DateTimeOffset now)=>row is {State:"candidate"}&&policy!=null&&
         row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&
         (row.LastProbe==null||now-row.LastProbe>=TimeSpan.FromSeconds(30));
@@ -198,6 +209,11 @@ internal static class StationSshTrust {
                Read(id)?.HostPublicKey!=changed.SshHost!.HostPublicKey||
                EquipmentHistory.Read<RecoveryHistory[]>(c,t,"station-ssh-recovery-history:"+id)?.Length!=1)
                 throw new Exception("Verified recovery not persisted");
+            if(MaintenanceTarget(c,t,id,policy,retry)==null||
+               MaintenanceTarget(c,t,id,null,retry)!=null||
+               MaintenanceTarget(c,t,id,policy,retry.AddMinutes(11))!=null||
+               MaintenanceTarget(c,t,other,policy,retry)!=null)
+                throw new Exception("Maintenance requires fresh verified unambiguous station binding");
             var fresh=new string('c',32);var manual=new string('d',32);var recheck=new string('e',32);
             StationPreparationReport New(string station,byte key)=>report with{StationId=station,SshHost=host with{HostPublicKey=KeyMaterial(key)}};
             Observe(c,t,fresh,"192.168.10.5",New(fresh,3),policy,now,true);
