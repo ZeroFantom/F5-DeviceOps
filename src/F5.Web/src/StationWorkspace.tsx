@@ -32,7 +32,7 @@ interface GuestConfig {enabled:boolean;networkTools:boolean;uiAutomation:boolean
 interface Profile {key:string;model:string;context:number;input:number;output:number}
 interface AiView {state:{profile:Profile;automatic:boolean;autoDownload:boolean};recommendation:{profile:Profile|null;reason:string;samples:number};runtime:{at:string;state:string;profile?:string;last?:{durationMs:number;completionTokens:number|null}}|null;history?:{at:string;durationMs:number;completionTokens:number|null}[]}
 const features:ReadonlyArray<readonly [keyof GuestConfig,string,string,string,(keyof GuestConfig)?]>=[
- ['enabled','config','AI-чат и виджет','Гостевой помощник появляется на рабочем столе и скрывается при активной игре.'],
+ ['enabled','config','AI-чат и виджет','По умолчанию выключено. После включения администратором и входа гостя Agent может подготовить LM Studio и локальную модель. Выключение отменяет подготовку.'],
  ['networkTools','network','Сетевые инструменты гостя','Разрешает предусмотренные диагностические сетевые функции.','enabled'],
  ['uiAutomation','ui-automation','Гостевые сценарии','Разрешает проверенные сценарии управления окнами.','enabled'],
  ['displayChanges','display-changes','Настройки экрана','Разрешает предусмотренные сценарии дисплея.','uiAutomation'],
