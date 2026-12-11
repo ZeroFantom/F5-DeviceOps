@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {writeAdmin,deleteAdmin} from './api';
+import {readAdmin,writeAdmin,deleteAdmin} from './api';
 import {useMutation,Feedback} from './AdminUi';
 import {date,bytes,number,useResource} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
@@ -9,6 +9,25 @@ interface Plan {at:string;game:string;waveCapacity:number;budgetMbps:number;perS
 interface StationReview {stationId:string;outcome:string;note:string;actor:string;at:string;observedBuild?:string|null;reportAt?:string|null;scanJobId?:string|null}
 interface WaveRun {id:string;wave:number;stationIds:string[];started:string;actor:string;reviews:StationReview[];closed?:string|null;pilot?:{stationId:string;at:string}|null}
 interface SavedPlan {id:string;club:string;created:string;actor:string;plan:Plan;active?:{id:string;wave:number;stationIds:string[];budgetMbps:number;until:string;actor:string}|null;runs?:WaveRun[]|null}
+interface GameBackup {game:string;appId:string;build:string;relativePath:string;state:string;files:number;directories:number;bytes:number;at:string;complete:boolean}
+function GameBackupPanel({saved,...props}:PageProps&{saved:SavedPlan}){
+ const m=useMutation(props),[backup,setBackup]=useState<GameBackup|null>(null);
+ async function inspect(prepare:boolean){
+  if(m.busy||prepare&&!window.confirm('Создать отсутствующие каталоги для эталонной сборки на NAS? Файлы игр не копируются и не перезаписываются.'))return;
+  setBackup(null);
+  await m.run(async()=>{
+   const path='/game-updates/plans/'+encodeURIComponent(saved.id)+'/backup';
+   setBackup(prepare?await writeAdmin<GameBackup>(path,props.session,{confirm:true}):await readAdmin<GameBackup>(path,props.session));
+  });
+ }
+ if(!['pubg','phasmophobia'].includes(saved.plan.game)||!saved.plan.referenceBuild)return <p>Каталог резервных копий доступен только для планов PUBG/Phasmophobia с эталонной сборкой Steam.</p>;
+ return <section className="settings-card"><h5>Резервная копия игры · TrueNAS / SMB</h5><p>Эталон: {saved.plan.referenceBuild}. Подготовьте каталог, затем создайте резервную копию штатной функцией Steam с учётной записью, которой разрешён доступ к выделенному каталогу NAS.</p>
+ <div className="toolbar"><button type="button" className="secondary" disabled={m.busy} onClick={()=>void inspect(false)}>Проверить каталог NAS</button><button type="button" disabled={m.busy} onClick={()=>void inspect(true)}>Подготовить каталог NAS</button></div>
+ <Feedback error={m.error} notice={m.notice}/>
+ {backup&&<><p>{backup.state==='missing'?'Каталог отсутствует':backup.state==='empty'?'Нет файлов':backup.state==='present-unverified'?'Файлы обнаружены; целостность не проверена':'Осмотр неполный'} · {date(backup.at)}</p><p>Относительный путь на настроенном SMB-ресурсе: <code>{backup.relativePath}</code></p><p>{backup.files} файлов · {backup.directories} папок · {bytes(backup.bytes)}{backup.complete?'':' (частичный подсчёт)'}</p></>}
+ <p>Наличие файлов не доказывает готовность копии. Восстановление только через Steam и последующую сверку. Для обычных обновлений доступна штатная передача файлов между клиентами Steam по LAN; NAS сам по себе не является Steam-клиентом.</p>
+ <p><a href="https://help.steampowered.com/ru/faqs/view/4593-5CB7-DC3C-64F0" target="_blank" rel="noreferrer">Справка Steam: резервное копирование</a> · <a href="https://help.steampowered.com/ru/faqs/view/46BD-6BA8-B012-CE43" target="_blank" rel="noreferrer">Передача игр по локальной сети</a></p></section>;
+}
 const reasons:Record<string,string>={'offline':'Agent или Service не в сети','active-job':'Активное задание','review-pending':'Не подтверждён прошлый итог','release-applying':'Применяется релиз F5','disk-mode':'Не подтверждён обычный диск','maintenance-window':'Нет действующего окна обслуживания','game-observed':'Обнаружена запущенная игра','activity-unknown':'Нет свежей телеметрии игр','inventory-unknown':'Нет свежей инвентаризации','manifest-unconfirmed':'Манифест нужной игры не подтверждён','reference-unknown':'Эталонная сборка не определена','build-unknown':'Локальная сборка не определена','identity-mismatch':'Разные идентификаторы продукта','matches-reference':'Уже соответствует выбранному эталону','storage-unknown':'Нет однозначного свежего измерения диска игры','storage-insufficient':'Недостаточно места по заданному порогу','network-unknown':'Неполная телеметрия сети клуба','network-budget':'Недостаточный расчётный бюджет'};
 export function GameUpdatePlan({stations,...props}:PageProps&{stations:Station[]}){
  const saved=useResource<SavedPlan[]>('/game-updates/plans',props,15000);
@@ -68,6 +87,7 @@ export function GameUpdatePlan({stations,...props}:PageProps&{stations:Station[]
  {saved.error?<p role="status">Не удалось получить планы: {saved.error}</p>:saved.loading&&!saved.data?<p>Получаем планы…</p>:!saved.data?.length?<p>Нет сохранённых планов.</p>:<div className="settings-stack">{saved.data.map(p=><article className="settings-card" key={p.id}><h4>{p.plan.game} · {p.club}</h4><p>{date(p.created)} · {p.actor} · кандидатов {p.plan.eligible}</p>
  {p.runs?.map(run=><article key={run.id} className="settings-card"><h5>Волна {run.wave} · {run.closed?'закрыта':'ручное обслуживание / сверка'}</h5><p>Начало: {date(run.started)} · подтверждено {run.reviews.length} из {run.stationIds.length}</p>{run.pilot&&<p>Разрешение пилота расходовано {date(run.pilot.at)}. Это не подтверждает вызов или загрузку; повтор не разрешён.</p>}{run.stationIds.map(id=>{const row=p.plan.stations.find(s=>s.id===id),v=run.reviews.find(s=>s.stationId===id);return <div key={id}><strong>{row?.name||id}</strong>{v?<p>{v.outcome==='matches-reference'?'Сборка совпадает, запуск подтверждён сотрудником':'Остановлено без подтверждения'} · {v.observedBuild||'—'} · {v.note} · {v.actor}{v.scanJobId?' · проверка '+v.scanJobId:''}</p>:<div className="toolbar"><button type="button" className="secondary" disabled={m.busy||!!run.closed} onClick={()=>void scan(p,run,id)}>Запросить проверку ПО · {row?.name||id}</button><button type="button" disabled={m.busy||!!run.closed} onClick={()=>void review(p,run,id,'matches-reference')}>Сверить итог · {row?.name||id}</button><button type="button" className="secondary" disabled={m.busy||!!run.closed} onClick={()=>void review(p,run,id,'stopped-unverified')}>Закрыть без подтверждения · {row?.name||id}</button></div>}</div>})}{!run.closed&&<p>После штатного обновления запросите проверку ПО выбранного ПК и дождитесь завершения задания. Для сверки нужен свежий отчёт с ID этого задания. Активная запись не истекает автоматически.</p>}</article>)}
  {p.runs?.some(r=>!r.closed)?<p>Другая волна не допускается до сверки всех станций.</p>:p.active?<><p>Резерв волны {p.active.wave} · {p.active.stationIds.length} ПК · {p.active.budgetMbps} Мбит/с до {date(p.active.until)}</p><button type="button" disabled={m.busy} onClick={()=>void start(p)}>Начать ручную волну</button><button type="button" disabled={m.busy} onClick={()=>void release(p)}>Освободить резерв</button></>:<><div className="toolbar">{[...new Set(p.plan.stations.flatMap(s=>s.wave==null?[]:[s.wave]))].map(w=><button type="button" key={w} disabled={m.busy||!!p.runs?.some(r=>r.wave===w)||[...new Set(p.plan.stations.flatMap(s=>s.wave!=null&&s.wave<w?[s.wave]:[]))].some(prior=>!p.runs?.some(r=>r.wave===prior&&r.closed&&r.reviews.length===r.stationIds.length&&r.reviews.every(v=>v.outcome==='matches-reference')))} onClick={()=>void reserve(p,w)}>Резервировать волну {w}</button>)}</div><button type="button" className="secondary" disabled={m.busy} onClick={()=>void remove(p)}>Удалить план</button></>}
+ <GameBackupPanel key={p.id+':'+p.plan.referenceBuild} saved={p} {...props}/>
  <details><summary>Состав волн</summary>{p.plan.stations.filter(s=>s.wave!=null).map(s=><p key={s.id}>{s.name} · волна {s.wave} · {s.buildVersion||'Сборка неизвестна'}</p>)}</details></article>)}</div>}
  <p>Один логический резерв или активная ручная волна на клуб. Для старта нужны эталон, порог диска и полный учёт нагрузки. Закрытие без подтверждения останавливает продвижение этого плана. Автоматический запуск загрузок не реализован.</p>
  </section>;
