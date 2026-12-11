@@ -27,12 +27,13 @@ static class LauncherInventory {
             LauncherLocation.Candidate(new("steam","installed","123",null,null,null))||
             LauncherLocation.Candidate(new("steam","installed",null,null,null,null,"C:")))throw new Exception("Launcher location eligibility");
     }
-    public static InstalledComponent[] Collect(){var entries=Entries();var result=new List<InstalledComponent>();
+    public static InstalledComponent[] Collect(LauncherWorkflow.Profile? profile=null){var entries=Entries();var result=new List<InstalledComponent>();
         var roots=new[]{@"C:\",@"D:\",@"C:\Program Files",@"C:\Program Files (x86)",@"D:\Program Files",@"D:\Program Files (x86)",@"C:\Games",@"D:\Games",@"C:\Игры",@"D:\Игры"};
         void Find(string key,string[] names,string[] relative,string[] localFiles){var matches=entries.Where(x=>names.Contains(x.Name,StringComparer.OrdinalIgnoreCase)).ToArray();var paths=roots.SelectMany(r=>relative.Select(p=>Path.Combine(r,p))).Concat(matches.Where(x=>Local(x.Location)).SelectMany(x=>localFiles.Select(p=>Path.Combine(x.Location!,p)))).Distinct(StringComparer.OrdinalIgnoreCase).Where(SafeFile).Take(21).ToArray();
             // Registry install path for Steam, including custom C/D installations.
             if(key=="steam")foreach(var view in new[]{RegistryView.Registry32,RegistryView.Registry64}){try{using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,view);using var s=h.OpenSubKey(@"SOFTWARE\Valve\Steam");if(s?.GetValue("InstallPath") is string root&&Local(root)){var p=Path.Combine(root,"steam.exe");if(SafeFile(p))paths=paths.Append(p).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();}}catch{}}
             var drive=ObservedDrive(paths,paths.Length>20);
+            if(profile?.Key==key&&(paths.Length!=1||!string.Equals(paths[0],profile.ClientPath,StringComparison.OrdinalIgnoreCase)))drive="ambiguous";
             var f=paths.Length==1?paths[0]:null;
             // Do not attribute a registry version to an unrelated executable. Registry-only evidence is not a verified installation.
             string? version=null;
