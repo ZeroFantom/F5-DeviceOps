@@ -68,7 +68,7 @@ sealed partial class Updater {
         foreach(var p in parts){verify(p.Live,p.Name,previous);RequireFingerprint(p.Live,p.Name,originals);}
     }
     static void ValidateTransaction(Transaction t){
-        if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||Version.Parse(t.Version)<=Version.Parse(t.Previous))throw new IOException("Invalid recovery transaction");
+        if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||(t.RepairId==null?Version.Parse(t.Version)<=Version.Parse(t.Previous):!Guid.TryParseExact(t.RepairId,"N",out _)||t.Version!=t.Previous||t.Originals==null))throw new IOException("Invalid recovery transaction");
         if(t.Originals!=null&&(t.Originals.Length!=Parts.Length||t.Originals.Any(x=>x==null||
             !Parts.Any(p=>p.Name==x.Name)||x.Files is <1 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
             x.Sha256 is not {Length:64}||!x.Sha256.All(Uri.IsHexDigit))||
@@ -98,6 +98,6 @@ sealed partial class Updater {
         var boundary=DateTimeOffset.UtcNow;
         Service(true);
         if(!await Health(t.Previous,boundary))throw new IOException("Previous binaries restored; waiting for server heartbeat, recovery journal retained");
-        Save(Result,new Report(t.Version,"rolled-back",detail));File.Delete(Tx);
+        Save(Result,new Report(t.Version,"rolled-back",t.RepairId==null?detail:"Original bytes restored; integrity not confirmed",t.RepairId));File.Delete(Tx);
     }
 }

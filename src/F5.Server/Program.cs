@@ -250,6 +250,25 @@ admin.MapPost("/releases/assign", (ReleaseAssignment req) => {
     if(ids.Any(id=>{var current=known.First(a=>a.Id==id).ServiceVersion;return !Version.TryParse(current,out var cv)||((cv>=new Version(0,9,5))!=(Version.Parse(req.Version)>=new Version(0,9,5)));}))return Results.Conflict(new {error="Переход между старым и объединённым комплектом требует отдельной миграции."});
     try{releases.Assign(req.Version,ids);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}
 });
+admin.MapPost("/releases/repair/{id}",async Task<IResult>(string id,ReleaseRepairRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!req.Confirm||!req.AcceptOriginalRollback||!Releases.ValidVersion(req.Version))return Results.BadRequest();
+    bool Eligible(){
+        var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
+        return station!=null&&station.Online&&station.ServiceOnline&&station.ServiceVersion==req.Version&&station.Snapshot?.AgentVersion==req.Version&&
+            policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)&&!store.PcBusy(id);
+    }
+    var key=bootstrap.RemoteDefaults()?.ReleasePublicKey;
+    if(!Eligible()||key==null)return Results.Conflict(new{error="Требуется свободная онлайн-станция с совпадающими версиями Agent и Service."});
+    using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(30));
+    try{
+        if(await Task.Run(()=>releases.ReadExecutableReference(req.Version,key,timeout.Token),timeout.Token)==null||
+           !Eligible()||bootstrap.RemoteDefaults()?.ReleasePublicKey!=key)return Results.Conflict(new{error="Подписанный выпуск или состояние станции не подтверждены."});
+        ctx.RequestAborted.ThrowIfCancellationRequested();
+        return Results.Ok(releases.AssignRepair(id,req.Version));
+    }catch(OperationCanceledException) when(!ctx.RequestAborted.IsCancellationRequested){return Results.Conflict(new{error="Истекло время проверки выпуска."});}
+    catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
+});
 admin.MapDelete("/releases/targets/{id}", (string id)=>releases.Cancel(id)?Results.NoContent():Results.Conflict());
 admin.MapGet("/assets", () => assets.Stats());
 admin.MapGet("/scenarios", () => assets.List());
@@ -532,10 +551,11 @@ service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>s
 }));
 service.MapGet("/release", (HttpContext ctx,string id) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
-    return Results.Ok(new {target.Version,target.State,busy=store.PcBusy(id)});
+    if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="1")return Results.NoContent();
+    return Results.Ok(new {target.Version,target.State,busy=store.PcBusy(id),target.RepairId});
 });
 service.MapGet("/release/{version}/{name}", (HttpContext ctx,string id,string version,string name)=>{
-    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var t=releases.Target(id);if(t==null||t.Version!=version||t.State is "completed" or "failed" or "rolled-back")return Results.NotFound();var path=releases.FilePath(version,name);return path==null?Results.NotFound():Results.File(path,"application/octet-stream",enableRangeProcessing:true);
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var t=releases.Target(id);if(t==null||t.Version!=version||t.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="1"||t.State is "completed" or "failed" or "rolled-back")return Results.NotFound();var path=releases.FilePath(version,name);return path==null?Results.NotFound():Results.File(path,"application/octet-stream",enableRangeProcessing:true);
 });
 service.MapPost("/release/report", (HttpContext ctx,string id,ReleaseReport report)=>{
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();if(report.State=="applying"&&store.PcBusy(id))return Results.Conflict();return releases.Report(id,report)?Results.NoContent():Results.Conflict();

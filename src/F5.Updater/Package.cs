@@ -38,13 +38,18 @@ static class Package {
             state.GetString() is not ("queued" or "waiting" or "downloading" or "applying")||
             !root.TryGetProperty("busy",out var busy)||busy.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new InvalidDataException("Invalid rollout target");
-        return new(version.GetString()!,state.GetString()!,busy.GetBoolean());
+        string? repairId=null;
+        if(root.TryGetProperty("repairId",out var repair)&&repair.ValueKind!=JsonValueKind.Null){
+            if(repair.ValueKind!=JsonValueKind.String||!Guid.TryParseExact(repair.GetString(),"N",out _))throw new InvalidDataException("Invalid repair identifier");
+            repairId=repair.GetString();
+        }
+        return new(version.GetString()!,state.GetString()!,busy.GetBoolean(),repairId);
     }
     /// <summary>Проверяет сохранённый терминальный отчёт перед его повторной отправкой.</summary>
     internal static Report ReadTerminalReport(string path){
         var report=Read<Report>(path);
         if(!ValidVersion(report.Version)||report.State is not ("completed" or "failed" or "rolled-back")||
-            report.Detail==null||report.Detail.Length>1000)throw new InvalidDataException("Invalid pending update report");
+            report.Detail==null||report.Detail.Length>1000||report.RepairId!=null&&!Guid.TryParseExact(report.RepairId,"N",out _))throw new InvalidDataException("Invalid pending update report");
         return report;
     }
     /// <summary>Проверяет RSA-подпись и соответствие манифеста запрошенной версии и архитектуре.</summary>

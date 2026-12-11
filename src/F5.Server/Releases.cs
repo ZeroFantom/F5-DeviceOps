@@ -5,8 +5,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 record ReleaseAssignment(string Version,string[] AgentIds);
-record ReleaseReport(string Version,string State,string Detail);
-record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated);
+record ReleaseReport(string Version,string State,string Detail,string? RepairId=null);
+record ReleaseRepairRequest(string Version,bool Confirm,bool AcceptOriginalRollback);
+record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null);
 sealed class Releases {
     readonly string root, statePath; readonly object gate=new(); List<ReleaseTarget> targets;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
@@ -95,10 +96,19 @@ sealed class Releases {
         return string.Equals(observed,expected,StringComparison.Ordinal)?"match":"mismatch";
     }
     public ReleaseTarget[] Views(){lock(gate)return targets.ToArray();}
-    public void Assign(string version,string[] ids){lock(gate){if(!F5.Shared.ReleaseVersion.ServiceCompatible(version)||Version.Parse(version)<new Version(0,5,0))throw new InvalidDataException("Неподдерживаемая версия релиза");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&x.State=="applying")))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
+    public void Assign(string version,string[] ids){lock(gate){if(!F5.Shared.ReleaseVersion.ServiceCompatible(version)||Version.Parse(version)<new Version(0,5,0))throw new InvalidDataException("Неподдерживаемая версия релиза");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
+    internal ReleaseTarget AssignRepair(string id,string version){
+        lock(gate){
+            if(!Guid.TryParseExact(id,"N",out _)||!ReleaseVersion.UpdateCompatible(version)||!Exists(version))throw new InvalidDataException("Нет совместимого опубликованного выпуска.");
+            if(targets.Any(x=>x.Id==id&&x.State is ("queued" or "waiting" or "downloading" or "applying")))throw new InvalidDataException("У станции уже есть активное назначение.");
+            var next=targets.Where(x=>x.Id!=id).ToList();
+            var target=new ReleaseTarget(id,version,"queued","Explicit same-version repair",DateTimeOffset.UtcNow,Guid.NewGuid().ToString("N"));
+            next.Add(target);Commit(next);return target;
+        }
+    }
     public ReleaseTarget? Target(string id){lock(gate)return targets.Find(x=>x.Id==id);}
     public bool Cancel(string id){lock(gate){var t=Target(id);if(t==null||t.State=="applying")return false;var next=targets.ToList();next.Remove(t);Commit(next);return true;}}
-    public bool Report(string id,ReleaseReport report){lock(gate){var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
+    public bool Report(string id,ReleaseReport report){lock(gate){var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
 
     /// <summary>Проверяет устойчивость назначений к ошибке записи и повторное чтение с диска.</summary>
     internal static void SelfTest(){
@@ -133,6 +143,13 @@ sealed class Releases {
                !rollout.Report(id,new(version,"completed","fixture"))||
                !new Releases(data).Views().SequenceEqual(rollout.Views()))
                 throw new InvalidOperationException("Rollout transition or persistence failed");
+            var repair=rollout.AssignRepair(id,version);
+            if(repair.RepairId==null||rollout.Report(id,new(version,"completed","stale"))||
+               rollout.Report(id,new(version,"completed","wrong",Guid.NewGuid().ToString("N")))||
+               !rollout.Report(id,new(version,"downloading","repair",repair.RepairId))||
+               !rollout.Report(id,new(version,"applying","repair",repair.RepairId))||rollout.Cancel(id)||
+               !rollout.Report(id,new(version,"rolled-back","originals restored",repair.RepairId)))
+                throw new Exception("Repair assignment correlation failed");
             // A signed synthetic archive: no real program is executed.
             var bundle=Path.Combine(folder,"bundle.zip");File.Delete(bundle);
             var agentBytes=new byte[]{1,2,3};var serviceBytes=new byte[]{4,5,6};

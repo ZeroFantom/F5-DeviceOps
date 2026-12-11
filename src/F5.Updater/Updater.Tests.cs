@@ -46,6 +46,10 @@ sealed partial class Updater {
             File.WriteAllText(corrupt,"original");RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
             RestoreComponents(intactParts,intactBackup,previous,Verify,originals);
             var tx=Path.Combine(root,"transaction.json");Save(tx,new Transaction(target,previous,true,originals));
+            var repairId=Guid.NewGuid().ToString("N");
+            ValidateTransaction(new Transaction(previous,previous,Originals:originals,RepairId:repairId));
+            rejected=false;try{ValidateTransaction(new Transaction(previous,previous,Originals:originals));}catch(IOException){rejected=true;}
+            if(!rejected)throw new Exception("Unapproved same-version transaction accepted");
             var persisted=Package.Read<Transaction>(tx);ValidateTransaction(persisted);
             if(!persisted.Restored||persisted.Originals==null||!persisted.Originals.SequenceEqual(originals))throw new Exception("Recovery phase or integrity metadata lost");
             Atomic(tx,JsonSerializer.Serialize(new{version=target,previous},Package.Json));if(Package.Read<Transaction>(tx).Restored)throw new Exception("Legacy transaction incorrectly restored");
