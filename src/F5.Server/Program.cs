@@ -279,6 +279,12 @@ admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);
+admin.MapGet("/peripheral-incidents",(string? id,int? days,int? limit,int? offset)=>{
+    if(offset<0)return Results.BadRequest();
+    var stations=store.Views();
+    if(id!=null&&!stations.Any(a=>a.Id==id))return Results.NotFound();
+    return Results.Ok(PeripheralFaults.Read(database,id==null?stations:stations.Where(a=>a.Id==id).ToArray(),days??7,limit??50,offset??0,DateTimeOffset.UtcNow));
+});
 var audioStatus=new AudioStatusStore(database);
 admin.MapGet("/agents/{id}/audio-status",(string id)=>store.Exists(id)?Results.Ok(audioStatus.View(id,DateTimeOffset.UtcNow)):Results.NotFound());
 admin.MapPost("/agents/{id}/audio-status",(HttpContext ctx,string id,AudioStatusRequest req)=>{

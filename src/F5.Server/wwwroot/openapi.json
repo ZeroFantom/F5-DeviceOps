@@ -12548,6 +12548,83 @@
           }
         }
       }
+    },
+    "/api/v1/admin/peripheral-incidents": {
+      "get": {
+        "summary": "Свидетельства неисправностей периферии",
+        "description": "Повторный код PnP и оценка локального теста. Не аппаратный диагноз.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7,
+              "default": 7
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Отчёт",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeripheralFaultReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный фильтр"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17933,6 +18010,91 @@
           "revision",
           "action",
           "confirmed"
+        ]
+      },
+      "PeripheralFault": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pnp-repeated-error",
+              "operator-issue"
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "kind"
+        ]
+      },
+      "PeripheralFaultReport": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stationId": {
+                  "type": "string"
+                },
+                "stationName": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "$ref": "#/components/schemas/PeripheralFault"
+                }
+              },
+              "required": [
+                "stationId",
+                "stationName",
+                "evidence"
+              ]
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "rows",
+          "total",
+          "limit",
+          "offset",
+          "from"
         ]
       }
     }

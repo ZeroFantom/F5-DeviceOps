@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 /// <summary>История наблюдений PnP, отдельно от ручных физических паспортов.</summary>
 internal sealed class PeripheralPresenceStore(Database database){
-    internal record Saved(DateTimeOffset At,DateTimeOffset Received,PeripheralObservation[] Devices,PeripheralPresenceChange[] Changes);
+    internal record Saved(DateTimeOffset At,DateTimeOffset Received,PeripheralObservation[] Devices,PeripheralPresenceChange[] Changes,PeripheralFaults.Active[]? ActiveFaults=null,PeripheralFaults.Fault[]? Faults=null);
     internal static string Key(string station)=>"peripheral-presence:"+station;
     internal static Saved Merge(Saved? previous,PeripheralPresenceSample sample,DateTimeOffset now){
         var changes=(previous?.Changes??[]).Where(x=>x.At>=now.AddDays(-30)).ToList();
@@ -18,7 +18,8 @@ internal sealed class PeripheralPresenceStore(Database database){
                 else if(x!=prior)changes.Add(new(now,"metadata-changed",x));
             }
         }
-        return new(sample.At,now,sample.Devices.OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray(),changes.TakeLast(200).ToArray());
+        var faults=PeripheralFaults.Observe(previous,sample,now);
+        return new(sample.At,now,sample.Devices.OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray(),changes.TakeLast(200).ToArray(),faults.Active,faults.History);
     }
     internal string Append(string id,PeripheralPresenceSample sample,DateTimeOffset now){
         if(!PeripheralPresencePolicy.Valid(sample,now))return "invalid";
@@ -40,6 +41,7 @@ internal sealed class PeripheralPresenceStore(Database database){
         if(first.Changes.Length!=0||next.Changes.Length!=2||next.Changes[0].Kind!="no-longer-observed"||next.Changes[1].Device!=b)throw new Exception("Peripheral observation change");
         var returned=Merge(next,new(now.AddMinutes(4),[a]),now.AddMinutes(4));
         if(returned.Changes.Length!=4||returned.Changes[2].Kind!="absent-after-gap"||returned.Changes[3].Kind!="present-after-gap")throw new Exception("Peripheral observation gap");
+        PeripheralFaults.SelfTest();
         Console.WriteLine("PASS: peripheral observation changes, duplicate rejection and gap semantics");
     }
 }
