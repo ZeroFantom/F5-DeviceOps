@@ -484,7 +484,7 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null){
         long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
         var panels=new Dictionary<long,int>();
@@ -534,7 +534,11 @@ sealed class TelegramClub
                             ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==viewer)&&accounts.FindTelegram(viewer)!=null&&
                             panels.TryGetValue(viewer,out var activeMessage)&&activeMessage==messageId){
                             var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToArray();
-                            if(request=="releases"){
+                            if(request=="tickets"){
+                                if(!Employees(club).Any(e=>e.UserId==viewer&&Allowed(e,"guest-tickets")))response=TelegramWidgets.Error("Нет доступа");
+                                else if(tickets==null)response=TelegramWidgets.Error("Данные обращений недоступны");
+                                else try{response=tickets.WidgetSummary(stations.Select(x=>x.Id),DateTimeOffset.UtcNow);}catch(Exception) when(!ct.IsCancellationRequested){response=TelegramWidgets.Error("Данные обращений недоступны");}
+                            }else if(request=="releases"){
                                 if(releases==null)response=TelegramWidgets.Error("Данные релизов недоступны");
                                 else try{response=releases.WidgetSummary(stations.Select(x=>x.Id));}catch(Exception) when(!ct.IsCancellationRequested){response=TelegramWidgets.Error("Данные релизов недоступны");}
                             }else{

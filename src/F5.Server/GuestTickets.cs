@@ -57,6 +57,21 @@ sealed class GuestTickets {
             Audit("guest ticket created "+row.Id);return Results.Ok(row);
         }
     }
+    // Read-only, club-scoped counts. No ticket ID, guest identity, assignee or arbitrary text leaves the server.
+    internal string WidgetSummary(IEnumerable<string> clubIds,DateTimeOffset now){
+        var ids=clubIds.ToHashSet(StringComparer.Ordinal);int fresh=0,accepted=0,attention=0,high=0;
+        using var c=database.Open();
+        using var cmd=Database.Command(c,null,"SELECT t.pc,t.status,t.created FROM guest_tickets t JOIN agents a ON a.id=t.pc WHERE t.status IN ('new','accepted')");
+        using var r=cmd.ExecuteReader();
+        while(r.Read()){
+            if(!ids.Contains(r.GetString(0)))continue;
+            if(r.GetString(1)=="new")fresh++;else accepted++;
+            var age=now-DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(2));
+            if(age>=TimeSpan.FromMinutes(15))high++;
+            else if(age>=TimeSpan.FromMinutes(5))attention++;
+        }
+        return TelegramWidgets.TicketReply(fresh,accepted,attention,high);
+    }
     internal IResult List(Store store,string? status,string? club=null){
         if(!string.IsNullOrEmpty(status)&&status is not ("new" or "accepted" or "closed"))return Results.BadRequest(new{error="Неизвестный статус."});
         var stations=store.Views().Where(x=>club==null||string.Equals(x.Club,club,StringComparison.OrdinalIgnoreCase)).ToDictionary(x=>x.Id,x=>x.Name);
@@ -139,6 +154,16 @@ sealed class GuestTickets {
                 Database.Execute(c,t,"INSERT INTO guest_tickets VALUES($id,'pc-one','audio','new',$now,$now)",("$id",id),("$now",now));t.Commit();
             }
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest ticket shared admin contract failed");}
+            using(var c=db.Open())using(var t=c.BeginTransaction()){
+                Database.Put(c,t,"agents","pc-other","{}");
+                Database.Execute(c,t,"INSERT INTO guest_tickets VALUES($id,'pc-other','audio','accepted',$now,$now)",("$id",Guid.NewGuid().ToString("N")),("$now",now));t.Commit();
+            }
+            void Summary(string[] ids,int fresh,int accepted,int attention,int high){
+                using var result=System.Text.Json.JsonDocument.Parse(tickets.WidgetSummary(ids,DateTimeOffset.FromUnixTimeMilliseconds(now).AddMinutes(15)));
+                var r=result.RootElement;
+                Assert(r.GetProperty("fresh").GetInt32()==fresh&&r.GetProperty("accepted").GetInt32()==accepted&&r.GetProperty("attention").GetInt32()==attention&&r.GetProperty("high").GetInt32()==high);
+            }
+            Summary(["pc-one"],1,0,0,1);Summary(["pc-other"],0,1,0,1);Summary([],0,0,0,0);
             Assert(tickets.Update(id,new("new","accepted",true),a) is IStatusCodeHttpResult {StatusCode:204});
             Assert(tickets.Update(id,new("new","closed",true),b) is IStatusCodeHttpResult {StatusCode:409});
             Assert(tickets.AssignCore(id,"wrong",b,a) is IStatusCodeHttpResult {StatusCode:409});
@@ -146,6 +171,7 @@ sealed class GuestTickets {
             Assert(tickets.AssignCore(id,b.Key,a,b) is IStatusCodeHttpResult {StatusCode:204});
             Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"other-pc"}) is IStatusCodeHttpResult {StatusCode:404});
             Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"pc-one"}) is IStatusCodeHttpResult {StatusCode:204});
+            Summary(["pc-one"],0,0,0,0);
             using(var c=db.Open()){
                 using(var history=Database.Command(c,null,"SELECT COUNT(*) FROM guest_ticket_history WHERE ticket=$id",("$id",id)))Assert(Convert.ToInt64(history.ExecuteScalar())==4);
                 using var owner=Database.Command(c,null,"SELECT name FROM guest_ticket_owners WHERE ticket=$id",("$id",id));Assert((string?)owner.ExecuteScalar()=="A");

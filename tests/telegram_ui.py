@@ -18,6 +18,7 @@ with sync_playwright() as p:
         window.calls.push(data);
         if(window.offline)return Promise.reject(Error('TIMEOUT'));
         if(window.deny)return Promise.resolve({result:JSON.stringify({error:'Нет доступа'})});
+        if(data==='tickets')return Promise.resolve({result:JSON.stringify({fresh:2,accepted:3,attention:1,high:2})});
         if(data==='releases')return Promise.resolve({result:JSON.stringify({current:'1.1.0',versions:['1.2.0','1.1.0'],active:2,completed:3,failed:1,unknown:0})});
         const [,filter,p]=data.split(':');
         const all=Array.from({length:6},(_,i)=>({name:'PC-'+(i+1),agent:i!==2,service:i!==4}));
@@ -83,6 +84,20 @@ with sync_playwright() as p:
     page.locator('#mode').click()
     page.wait_for_function("document.querySelector('#total').textContent==='6'")
     assert page.locator('#releases').is_hidden()
+    page.locator('#ticketMode').click()
+    page.wait_for_function("document.querySelector('#fresh').textContent==='2'")
+    assert page.locator('#accepted').inner_text()=='3'
+    assert page.locator('#attention').inner_text()=='1'
+    assert page.locator('#high').inner_text()=='2'
+    assert page.locator('#fleet').is_hidden()
+    page.evaluate('window.deny=true')
+    page.locator('#ticketRefresh').click()
+    page.wait_for_function("document.querySelector('#state').textContent==='Нет доступа'")
+    assert all(page.locator('#'+k).inner_text()=='—' for k in ('fresh','accepted','attention','high'))
+    page.evaluate('window.deny=false')
+    page.locator('#ticketMode').click()
+    page.wait_for_function("document.querySelector('#total').textContent==='6'")
+    assert page.locator('#tickets').is_hidden()
     page.evaluate('window.deny=true')
     page.locator('#refresh').click()
     page.wait_for_function("document.querySelector('#state').textContent==='Нет доступа'")
@@ -97,6 +112,6 @@ with sync_playwright() as p:
     assert all(page.locator('#'+k).inner_text()=='—' for k in ('health','equipment','guest'))
     assert not errors,errors
     assert not network,network
-    assert all(x=='releases' or x.startswith('fleet:') for x in page.evaluate('window.calls'))
+    assert all(x in ('releases','tickets') or x.startswith('fleet:') for x in page.evaluate('window.calls'))
     browser.close()
 print('PASS: native Telegram widget browser mock, pagination, denied access, timeout, no network')
