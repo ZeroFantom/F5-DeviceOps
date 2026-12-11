@@ -30,9 +30,9 @@
 - [x] `src/F5.Service/HardwareMonitor.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
 - [x] `src/F5.Service/Program.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
 - [x] `src/F5.Service/Worker.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
-- [ ] `src/F5.Shared/BootstrapPairing.cs`
-- [ ] `src/F5.Shared/Contracts.cs`
-- [ ] `src/F5.Shared/Hardware.cs`
+- [x] `src/F5.Shared/BootstrapPairing.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
+- [x] `src/F5.Shared/Contracts.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
+- [x] `src/F5.Shared/Hardware.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
 - [ ] `src/F5.Shared/LocalTransport.cs`
 - [ ] `src/F5.Updater/FirstRun.cs`
 - [ ] `src/F5.Updater/Package.cs`
