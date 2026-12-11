@@ -14,6 +14,7 @@ internal static class AdminAiModel {
         var v=Environment.GetEnvironmentVariable("F5_ADMIN_AI_MODEL");
         return v is {Length:>=1 and <=160}&&v.Trim()==v&&!v.Any(char.IsControl)?v:null;
     }
+    internal static bool Configured=>Model()!=null;
     internal static bool Valid(Request? req)=>req is {ConfirmLocal:true,Question:{Length:>=3 and <=600} q}&&q.Trim()==q&&!q.Any(char.IsControl);
     internal static string[]? Select(string? raw,IReadOnlyCollection<string> allowed){
         if(raw==null||raw.Length>512)return null;
