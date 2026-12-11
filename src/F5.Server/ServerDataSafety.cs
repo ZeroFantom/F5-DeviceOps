@@ -74,7 +74,8 @@ internal static class ServerDataSafety {
         var manifest=VerifyLocked(source);
         var stage=Path.Combine(parent,".f5-restore-"+Guid.NewGuid().ToString("N"));
         if(OperatingSystem.IsWindows()){
-            var user=System.Security.Principal.WindowsIdentity.GetCurrent().User??throw new IOException("Не определена локальная учётная запись.");
+            using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
+            var user=identity.User??throw new IOException("Не определена локальная учётная запись.");
             var acl=new System.Security.AccessControl.DirectorySecurity();
             acl.SetAccessRuleProtection(true,false);acl.SetOwner(user);
             foreach(var sid in new[]{user,new System.Security.Principal.SecurityIdentifier("S-1-5-18"),new System.Security.Principal.SecurityIdentifier("S-1-5-32-544")}.Distinct())
