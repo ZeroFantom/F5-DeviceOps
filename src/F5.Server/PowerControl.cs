@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -12,16 +13,17 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null);
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null,bool IpmiConfigured=false,string IpmiState="not-configured");
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly AmtReadOnly dash;
     readonly RedfishReadOnly redfish;
+    readonly IpmiReadOnly ipmi;
     readonly Dictionary<string,Target> targets;
     readonly SemaphoreSlim operations=new(1,1);
     static readonly JsonSerializerOptions ConfigJson=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
     public PowerControl(Database db,ILogger log){
-        this.db=db;amt=new AmtReadOnly(log);dash=new AmtReadOnly(log,true);redfish=new RedfishReadOnly(log);
+        this.db=db;amt=new AmtReadOnly(log);dash=new AmtReadOnly(log,true);redfish=new RedfishReadOnly(log);ipmi=new IpmiReadOnly(log);
         try{targets=Parse(Environment.GetEnvironmentVariable("F5_POWER_TARGETS"));}
         catch(Exception e) when(e is JsonException or InvalidDataException){targets=new(StringComparer.Ordinal);log.LogWarning("Invalid F5_POWER_TARGETS; hardware power control disabled.");}
     }
@@ -130,9 +132,9 @@ internal sealed class PowerControl {
     }
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
-        var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);var redfishTask=redfish.Read(a.Id,ct);
+        var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);var redfishTask=redfish.Read(a.Id,ct);var ipmiTask=ipmi.Read(a.Id,ct);
         var snapshot=await amtTask;var dashSnapshot=await dashTask;var redfishSnapshot=await redfishTask;
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions);
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions,ipmi.Configured(a.Id),await ipmiTask);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
         r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset" or "redfish-on" or "redfish-off" or "redfish-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
@@ -210,7 +212,7 @@ internal sealed class PowerControl {
             Broadcast("192.168.10.2","255.255.255.0","192.168.11.255")||
             Broadcast("10.0.0.2","0.0.0.0","255.255.255.255")||
             Broadcast("2001:db8::1","255.255.255.0","192.168.10.255"))throw new Exception("WOL directed broadcast");
-        AmtReadOnly.SelfTest();RedfishReadOnly.SelfTest();
+        AmtReadOnly.SelfTest();RedfishReadOnly.SelfTest();IpmiReadOnly.SelfTest();
         Console.WriteLine("PASS: WOL magic packet, directed broadcast, bounded configured targets, ATX state and explicit requests (no network)");
     }
 }
@@ -630,5 +632,116 @@ internal sealed class RedfishReadOnly {
            Actions(sample,active).Length!=0||Outcome(HttpStatusCode.Accepted)!="uncertain"||
            Outcome(HttpStatusCode.NoContent)!="controller-acknowledged")throw new Exception("Redfish opt-in reset policy");
         Console.WriteLine("PASS: Redfish endpoint, identity and opt-in transition policy (no network)");
+    }
+}
+
+
+// Optional Linux-only IPMI 2.0 read adapter. No shell, arbitrary arguments, executable path,
+// IPMI 1.5 fallback, command dispatch, discovery or installation.
+internal sealed class IpmiReadOnly {
+    internal record Target(string Host,string SystemGuid,string User,string PasswordEnv);
+    const string Executable="/usr/bin/ipmitool";
+    static readonly JsonSerializerOptions Config=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
+    readonly Dictionary<string,Target> targets;
+    readonly SemaphoreSlim probes=new(1,1);
+    internal IpmiReadOnly(ILogger log){
+        try{targets=Parse(Environment.GetEnvironmentVariable("F5_IPMI_TARGETS"));}
+        catch(Exception e) when(e is JsonException or InvalidDataException){targets=new(StringComparer.Ordinal);log.LogWarning("Invalid F5_IPMI_TARGETS; IPMI disabled.");}
+    }
+    static bool Host(string? text){
+        if(!IPAddress.TryParse(text,out var ip)||ip.AddressFamily!=AddressFamily.InterNetwork||text!=ip.ToString())return false;
+        var b=ip.GetAddressBytes();
+        return b[0]==10||b[0]==172&&b[1] is >=16 and <=31||b[0]==192&&b[1]==168;
+    }
+    static bool Identity(string? text,out Guid guid)=>Guid.TryParseExact(text,"D",out guid)&&guid!=Guid.Empty&&guid!=new Guid("ffffffff-ffff-ffff-ffff-ffffffffffff");
+    internal static Dictionary<string,Target> Parse(string? json){
+        var map=new Dictionary<string,Target>(StringComparer.Ordinal);
+        if(string.IsNullOrWhiteSpace(json))return map;
+        if(json.Length>256*1024)throw new InvalidDataException("IPMI configuration limit");
+        using var doc=JsonDocument.Parse(json);
+        if(doc.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("IPMI targets object required");
+        var hosts=new HashSet<string>(StringComparer.Ordinal);var guids=new HashSet<Guid>();
+        foreach(var entry in doc.RootElement.EnumerateObject()){
+            if(!Guid.TryParseExact(entry.Name,"N",out var id)||entry.Name!=id.ToString("N")||entry.Value.ValueKind!=JsonValueKind.Object||
+               entry.Value.EnumerateObject().Select(x=>x.Name.ToLowerInvariant()).Distinct().Count()!=entry.Value.EnumerateObject().Count())throw new InvalidDataException("Invalid IPMI station");
+            var t=entry.Value.Deserialize<Target>(Config);
+            if(t==null||!Host(t.Host)||!hosts.Add(t.Host)||!Identity(t.SystemGuid,out var guid)||!guids.Add(guid)||
+               t.User is not {Length:>=1 and <=16}||!t.User.All(ch=>ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '.')||
+               t.PasswordEnv is not {Length:>=14 and <=96}||!t.PasswordEnv.StartsWith("F5_IPMI_PASS_",StringComparison.Ordinal)||
+               !t.PasswordEnv.All(ch=>ch is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')||!map.TryAdd(entry.Name,t)||map.Count>5000)
+                throw new InvalidDataException("Invalid or duplicate IPMI target");
+        }
+        return map;
+    }
+    internal bool Configured(string id)=>targets.ContainsKey(id);
+    internal static string[] Arguments(Target t,bool identity)=>["-I","lanplus","-C","17","-p","623","-H",t.Host,"-U",t.User,"-L","USER","-E","-N","1","-R","1",..(identity?new[]{"mc","guid"}:new[]{"chassis","power","status"})];
+    internal static bool MatchesGuid(string output,string expected){
+        if(!Identity(expected,out var wanted))return false;
+        var rows=output.Split('\n').Select(l=>l.Trim()).Where(l=>l.StartsWith("System GUID",StringComparison.Ordinal)).Take(2).ToArray();
+        if(rows.Length!=1)return false;
+        var fields=rows[0].Split(':',2,StringSplitOptions.TrimEntries);
+        return fields.Length==2&&fields[0]=="System GUID"&&Identity(fields[1],out var actual)&&actual==wanted;
+    }
+    internal static string Decode(string output)=>output.Trim() switch{"Chassis Power is on"=>"on","Chassis Power is off"=>"off",_=>"unknown"};
+    static async Task<string> Bounded(StreamReader reader,CancellationToken ct){
+        var buffer=new char[1024];var text=new StringBuilder();
+        while(true){
+            var n=await reader.ReadAsync(buffer.AsMemory(),ct);
+            if(n==0)return text.ToString();
+            if(text.Length+n>8192)throw new InvalidDataException("IPMI output limit");
+            text.Append(buffer,0,n);
+        }
+    }
+    static async Task<string?> Run(Target t,string password,bool identity,CancellationToken ct){
+        var info=new ProcessStartInfo(Executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory="/"};
+        foreach(var arg in Arguments(t,identity))info.ArgumentList.Add(arg);
+        // No inherited server credentials, user path, dynamic loader override or password in argv.
+        info.Environment.Clear();info.Environment["PATH"]="/usr/bin:/bin";info.Environment["LC_ALL"]="C";info.Environment["IPMI_PASSWORD"]=password;
+        using var p=new Process{StartInfo=info};
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(6));
+        if(!p.Start())return null;
+        try{
+            p.StandardInput.Close();
+            var stdout=Bounded(p.StandardOutput,timeout.Token);var stderr=Bounded(p.StandardError,timeout.Token);
+            await Task.WhenAll(p.WaitForExitAsync(timeout.Token),stdout,stderr);
+            return p.ExitCode==0&&string.IsNullOrWhiteSpace(await stderr)?await stdout:null;
+        }finally{
+            try{if(!p.HasExited)p.Kill(entireProcessTree:true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        }
+    }
+    internal async Task<string> Read(string id,CancellationToken ct){
+        if(!targets.TryGetValue(id,out var t))return "not-configured";
+        if(!OperatingSystem.IsLinux()||!File.Exists(Executable))return "unavailable";
+        var password=Environment.GetEnvironmentVariable(t.PasswordEnv);
+        // IPMI passwords are limited to 20 bytes; avoid truncation and weak/empty credentials.
+        if(password is not {Length:>=16 and <=20}||password.Any(ch=>ch<33||ch>126))return "unavailable";
+        if(!await probes.WaitAsync(0,ct))return "busy";
+        try{
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(12));
+            var identity=await Run(t,password,true,timeout.Token);
+            if(identity==null)return "unavailable";
+            if(!MatchesGuid(identity,t.SystemGuid))return "unknown";
+            var state=await Run(t,password,false,timeout.Token);
+            return state==null?"unavailable":Decode(state);
+        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return "unavailable";}
+        finally{probes.Release();}
+    }
+    internal static void SelfTest(){
+        var id=new string('a',32);
+        var target=new Target("192.168.10.6","12345678-1234-1234-1234-123456789abc","reader","F5_IPMI_PASS_A");
+        var config=JsonSerializer.Serialize(new Dictionary<string,Target>{{id,target}});
+        bool Reject(string json){try{Parse(json);return false;}catch(JsonException){return true;}catch(InvalidDataException){return true;}}
+        if(Parse(config).Count!=1||Parse(null).Count!=0||!Reject(config.Replace(target.Host,"8.8.8.8"))||
+           !Reject(config.Replace(target.Host,"localhost"))||!Reject(config.Replace(target.User,"-P"))||
+           !Reject(config.Replace(target.SystemGuid,Guid.Empty.ToString("D")))||
+           !Reject(JsonSerializer.Serialize(new Dictionary<string,Target>{{id,target},{new string('b',32),target with{Host="192.168.10.7"}}})))throw new Exception("IPMI target policy");
+        if(!MatchesGuid("System GUID  : "+target.SystemGuid+"\n",target.SystemGuid)||
+           MatchesGuid("System GUID  : "+target.SystemGuid+"\nSystem GUID : "+target.SystemGuid,target.SystemGuid)||
+           MatchesGuid("System GUID : "+Guid.Empty.ToString("D"),target.SystemGuid)||
+           Decode("Chassis Power is on\n")!="on"||Decode("Chassis Power is off")!="off"||Decode("Chassis Power is on\nChassis Power is off")!="unknown"||
+           !Arguments(target,true).TakeLast(2).SequenceEqual(new[]{"mc","guid"})||
+           !Arguments(target,false).TakeLast(3).SequenceEqual(new[]{"chassis","power","status"})||
+           !Arguments(target,false).Contains("17")||Arguments(target,false).Contains("-P"))throw new Exception("IPMI read policy");
+        Console.WriteLine("PASS: IPMI read-only target, identity and fixed arguments (no network)");
     }
 }
