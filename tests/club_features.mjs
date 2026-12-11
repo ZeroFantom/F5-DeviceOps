@@ -405,6 +405,14 @@ try{
     // be deliverable even while the station has a signed-in guest and no PIN grant.
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
     const overlayGuest=await call('agent/'+newPc.id+'/guest-account/register','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
+    const stationGuestPath='admin/guest-accounts/stations/'+newPc.id+'/session';
+    await call(stationGuestPath,'GET',newPc.token,undefined,401);
+    await call('admin/guest-accounts/stations/'+uuid()+'/session','GET',key,undefined,404);
+    const original=await call(stationGuestPath);
+    assert.equal(original.clubSession,'unknown');
+    assert.equal(original.profile.profileId,overlayGuest.profile.id);
+    assert(!JSON.stringify(original).includes(overlayGuest.token));
+
     await agent(newPc,{pinProtection:true}); // inventory requires a recent Agent heartbeat
     await call('admin/agents/'+newPc.id+'/jobs/inventory','POST',key);
     const guestPoll=await agent(newPc,{pinProtection:true});
@@ -422,6 +430,18 @@ try{
     await call('admin/club-admin-pin','POST',key,{pin:'765432',confirm:true},204);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newOverlayGrant.session},403);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
+    const stillCurrent=await call(stationGuestPath);
+    assert.equal(stillCurrent.profile.sessionId,original.profile.sessionId);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},204);
+    assert.equal((await call(stationGuestPath)).profile,null);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token},401);
+    const nextGuest=await call('agent/'+newPc.id+'/guest-account/login','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
+    const replacement=await call(stationGuestPath);
+    assert.notEqual(replacement.profile.sessionId,original.profile.sessionId);
+    await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},409);
+    await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token});
+    console.log('PASS: independent guest profile, exact station turnover and stale session protection');
+
     await call('agent/'+b.id+'/admin-pin/software','POST',b.token,{session:oldGrant.session},403);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newGrant.session},403);
     await call(pinPath(b),'POST',b.token,{pin:'654321'},403);
