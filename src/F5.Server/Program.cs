@@ -207,7 +207,7 @@ admin.MapGet("/accounts",()=>accounts.List());
 admin.MapGet("/accounts/me",(HttpContext ctx)=>{
     var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
     var a=id==null?null:accounts.FindActive(id);
-    return a==null?Results.Ok(new{personal=false}):Results.Ok(new{personal=true,a.Id,a.Login,a.Name,a.TelegramId,role="admin"});
+    return a==null?Results.Ok(new{personal=false,owner=false}):Results.Ok(new{personal=true,owner=initialization.IsOwner(a.Id),a.Id,a.Login,a.Name,a.TelegramId,role="admin"});
 });
 admin.MapGet("/accounts/me/events",(HttpContext ctx)=>{
     var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
