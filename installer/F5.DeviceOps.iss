@@ -32,7 +32,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE-PolyForm.txt"; Flags: ignoreversion
 Source: "..\docs\legal\LICENSE-MIT.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\legal\commercial.md"; DestDir: "{app}"; DestName: "COMMERCIAL-LICENSE.md"; Flags: ignoreversion
-Source: "..\out\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\out\START-WINDOWS.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\out\server\*"; DestDir: "{app}\server"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\out\agent\*"; DestDir: "{app}\agent"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\out\service\*"; DestDir: "{app}\service"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\out\updater\*"; DestDir: "{app}\updater"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{group}\F5 Server"; Filename: "{app}\server\F5.Server.exe"; WorkingDir: "{app}\server"; IconFilename: "{app}\server\F5.Server.exe"; IconIndex: 0
 Name: "{group}\F5 Agent"; Filename: "{app}\agent\F5.Agent.exe"; WorkingDir: "{app}\agent"
