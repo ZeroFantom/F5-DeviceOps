@@ -4,20 +4,28 @@ using F5.Shared;
 static class SteamUpdate {
     static long Current(){
         var item=LauncherInventory.Collect().Single(x=>x.Key=="steam");
-        if(item.State!="installed"||item.Evidence!="Steam client manifest"||item.Version is not {Length:10}||!long.TryParse(item.Version,out var build))throw new InvalidOperationException("Steam: установленный клиент и его номер сборки не подтверждены. Используйте официальный источник вручную.");
+        if(!LauncherLocation.Candidate(item)||item.Evidence!="Steam client manifest"||item.Version is not {Length:10}||!long.TryParse(item.Version,out var build))throw new InvalidOperationException("Steam: однозначная установка на C: и номер сборки клиента не подтверждены. Используйте официальный источник вручную.");
         return build;
+    }
+    static void RequireStopped(){
+        foreach(var name in new[]{"steam","steamwebhelper","steamerrorreporter"}){
+            var running=System.Diagnostics.Process.GetProcessesByName(name);
+            try{if(running.Length>0)throw new InvalidOperationException("Steam или его пользовательский процесс запущен. Закройте клиент штатно перед обслуживанием.");}finally{foreach(var p in running)p.Dispose();}
+        }
     }
     public static async Task<string> Run(string id,CentralClient central,Action<string> progress){
         var before=Current();InteractiveInstall.RequireReady();
         // If Steam is in use, do not stop it or start a competing installer.
-        var running=System.Diagnostics.Process.GetProcessesByName("steam");
-        try{if(running.Length>0)throw new InvalidOperationException("Steam запущен. Закройте его штатно перед обслуживанием.");}finally{foreach(var p in running)p.Dispose();}
+        RequireStopped();
         var dir=Path.Combine(Operations.Root,"packages",id);Directory.CreateDirectory(dir);
         try{
             var sha=await central.Download("update-steam",id,new Uri("https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe"),Path.Combine(dir,"installer.exe"),progress);
             await central.FetchScenario("update-steam",id,sha,dir,progress);
             var local=Path.Combine(Operations.Root,"scenarios","update-steam-"+sha.ToUpperInvariant()+".json");
             if(!File.Exists(local)&&!File.Exists(Path.Combine(dir,"central-scenario.json")))throw new InvalidOperationException("Steam: нет утверждённого сценария для скачанного SHA-256. Установка не запускалась. SHA-256: "+sha);
+            // Downloading can take time: repeat the local observation immediately before the installer.
+            RequireStopped();
+            if(Current()!=before)throw new InvalidOperationException("Steam: сборка клиента изменилась во время подготовки. Повторное решение сотрудника обязательно.");
             progress("Steam: проверка подписи и выполнение утверждённого сценария");
             var summary=await InteractiveInstall.Run("update-steam",id,sha,progress);
             progress("Steam: проверка номера сборки клиента");
