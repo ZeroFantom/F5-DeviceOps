@@ -44,13 +44,17 @@ sealed class TelegramClub
             throw new InvalidOperationException("Telegram persistent keyboard contract");
         using var commands=JsonDocument.Parse(JsonSerializer.Serialize(CommandMenu(),Json));
         if(commands.RootElement.GetProperty("commands").GetArrayLength()!=5)throw new InvalidOperationException("Telegram command menu contract");
-        if(NotificationState(false,true)!="выключены"||NotificationState(true,false)!="не назначены вам"||NotificationState(true,true)!="включены для вас")throw new InvalidOperationException("Telegram notification status contract");
+        if(NotificationState(0)!="выключены"||NotificationState(1)!="не назначены вам"||NotificationState(2)!="включены для вас")throw new InvalidOperationException("Telegram notification status contract");
         Console.WriteLine("PASS: Telegram persistent keyboard and command menu routing");
     }
-    static string NotificationState(bool enabled,bool recipient)=>!enabled?"выключены":recipient?"включены для вас":"не назначены вам";
+    static string NotificationState(int code)=>code switch{0=>"выключены",1=>"не назначены вам",2=>"включены для вас",_=>"неизвестно"};
+    static TelegramWidgets.NotificationSummary PersonalNotices(Saved s,long user)=>new(
+        TelegramWidgets.NotificationCode(s.HealthAlerts?.Enabled==true,s.HealthAlerts?.Recipients?.Contains(user)==true),
+        TelegramWidgets.NotificationCode(s.EquipmentAlerts?.Enabled==true,s.EquipmentAlerts?.Recipients?.Contains(user)==true),
+        TelegramWidgets.NotificationCode(s.GuestAlerts?.Enabled==true,s.GuestAlerts?.Recipients?.Contains(user)==true));
     static string NotificationStatus(Saved s,long user){
-        var health=s.HealthAlerts;var equipment=s.EquipmentAlerts;var guest=s.GuestAlerts;
-        return "F5 · Мои уведомления\nСостояние оборудования: "+NotificationState(health?.Enabled==true,health?.Recipients?.Contains(user)==true)+"\nКомплектация: "+NotificationState(equipment?.Enabled==true,equipment?.Recipients?.Contains(user)==true)+"\nОбращения гостей: "+NotificationState(guest?.Enabled==true,guest?.Recipients?.Contains(user)==true)+"\nРезультаты операций: при запросе уведомления для поддерживаемого задания.\nЭто сообщение проверяет ответ бота, но не фоновую доставку событий. Настройки меняются в локальной веб-панели F5.";
+        var notices=PersonalNotices(s,user);
+        return "F5 · Мои уведомления\nСостояние оборудования: "+NotificationState(notices.Health)+"\nКомплектация: "+NotificationState(notices.Equipment)+"\nОбращения гостей: "+NotificationState(notices.Guest)+"\nРезультаты операций: при запросе уведомления для поддерживаемого задания.\nЭто сообщение проверяет ответ бота, но не фоновую доставку событий. Настройки меняются в локальной веб-панели F5.";
     }
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
@@ -499,7 +503,7 @@ sealed class TelegramClub
                             panels.TryGetValue(viewer,out var activeMessage)&&activeMessage==messageId){
                             var rows=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase)
                                 .Select(x=>new TelegramWidgets.Station(x.Name,x.Online,x.ServiceOnline)).ToArray();
-                            response=TelegramWidgets.Reply(request,rows);
+                            response=TelegramWidgets.Reply(request,rows,PersonalNotices(club,viewer));
                         }
                         if(!ReferenceEquals(Find(club.Id),club))continue;
                         using var answerTimeout=CancellationTokenSource.CreateLinkedTokenSource(ct);answerTimeout.CancelAfter(TimeSpan.FromSeconds(6));
