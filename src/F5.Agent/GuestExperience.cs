@@ -104,7 +104,9 @@ internal sealed partial class GuestExperience {
     void DesktopTick(){
         if(!enabled||stopping||!desktopSessionAvailable)return;
         if(DateTimeOffset.UtcNow-policyAt>=TimeSpan.FromSeconds(30)){
+            preparation?.Cancel();extraCancel?.Cancel();active?.Cancel();
             if(guestAccount!=null||accountWindow!=null||widget?.IsVisible==true)RevokeGuestAccess();
+            else if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}
             return;
         }
         SyncActivityNotice();
@@ -130,7 +132,7 @@ internal sealed partial class GuestExperience {
         if(now>=nextMemoryCheck){nextMemoryCheck=now.AddSeconds(2);if((working||model.MayBeLoaded)&&profile.MustStop(GuestResources.FreeRamMiB())){manualPaused=true;Set("Мало RAM · модель выгружается");_ = Suspend();}}
         if(widget==null)widget=WindowBase(64,64);
         if(!widget.IsVisible){Render(false);widget.Show();PlaceChat();}
-        if(GuestSignedIn&&!profile.Gaming&&!attempted&&!preparing){attempted=true;_ = Prepare();}
+        if(LanAvailable&&!profile.Gaming&&!attempted&&!preparing){attempted=true;_ = Prepare();}
         if(GuestSignedIn&&autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
     }
     [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Tick;}
