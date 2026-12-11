@@ -67,6 +67,38 @@ sealed class Store {
                 !store.Complete(station.Id,next.Id,new("completed","Fixture only"),true))throw new Exception("Launcher job dispatch/result");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
     }
+    internal static void TargetGameUpdateSelfTest(){
+        var root=Path.Combine(Path.GetTempPath(),"f5-target-update-"+Guid.NewGuid().ToString("N"));
+        try{
+            var store=new Store(new Database(root));store.ConfigureClub("TEST");
+            var station=store.CreateBatch([new("PC-01","PC-01","TEST")])[0];
+            var other=store.CreateBatch([new("PC-02","PC-02","TEST")])[0];
+            store.SetClubPin("222222");
+            var session=(store.VerifyPin(station.Id,"222222") as IValueHttpResult)?.Value is AdminPinGrant grant?grant.Session:throw new Exception("Missing fixture PIN grant");
+            var snapshot=new Snapshot("PC-01","Windows",[],null,"1.1.0",GameRecoveryReady:true);
+            bool allow=true;store.GameMaintenanceWindow=_=>"fixture-window";
+            store.TargetGameUpdateAllowed=(id,kind)=>allow&&id==station.Id&&GameRecovery.UpdateAppId(kind)=="578080";
+            store.Poll(station.Id,snapshot,false,adminSession:session,pinProtection:true);
+            if(store.Queue(station.Id,"game-update-pubg",origin:"admin-api")?.State!="not-ready")throw new Exception("Legacy agent accepted update");
+            snapshot=snapshot with{TargetGameUpdateReady=true};
+            store.Poll(station.Id,snapshot,false,adminSession:session,pinProtection:true);
+            if(store.Queue(station.Id,"game-update-pubg")?.State!="not-ready"||
+                store.Queue(station.Id,"game-update-phasmophobia",origin:"admin-api")?.State!="not-ready")throw new Exception("Wrong update scope");
+            var job=store.Queue(station.Id,"game-update-pubg",origin:"admin-api",actor:"fixture");
+            if(job?.State!="queued"||store.ConsumeGameUpdatePermit(station.Id,job.Id,session))throw new Exception("Permit before delivery");
+            if(store.Poll(station.Id,snapshot,false,adminSession:session,pinProtection:true)?.Id!=job.Id)throw new Exception("Update delivery");
+            allow=false;
+            if(store.ConsumeGameUpdatePermit(station.Id,job.Id,session))throw new Exception("Revoked permit accepted");
+            allow=true;
+            if(store.ConsumeGameUpdatePermit(other.Id,job.Id,session)||store.ConsumeGameUpdatePermit(station.Id,job.Id,"wrong")||
+                !store.ConsumeGameUpdatePermit(station.Id,job.Id,session)||store.ConsumeGameUpdatePermit(station.Id,job.Id,session))throw new Exception("Permit identity or replay");
+            var reopened=new Store(new Database(root));reopened.GameMaintenanceWindow=_=>"fixture-window";reopened.TargetGameUpdateAllowed=(_,_)=>true;
+            var newSession=(reopened.VerifyPin(station.Id,"222222") as IValueHttpResult)?.Value is AdminPinGrant g?g.Session:throw new Exception("Missing PIN grant");
+            if(reopened.ConsumeGameUpdatePermit(station.Id,job.Id,newSession)||reopened.GameRecoveryJobs(station.Id)?.Single().GameUpdatePermitAt==null||
+                !reopened.Complete(station.Id,job.Id,new("completed","Fixture invocation only"),false)||!reopened.GameReviewPending(station.Id))
+                throw new Exception("Permit persistence or review required");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
     internal static void GameRecoveryReviewSelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-game-review-"+Guid.NewGuid().ToString("N"));
         try{
