@@ -22,6 +22,15 @@ internal static class DiagnosticEndpoints
                 workerDiagnostics.Snapshot,()=>diagnosticStore.Read(null,null,200));
             return value==null?Results.NotFound():Results.Ok(value);
         });
+        admin.MapGet("/diagnostics/ai-station/{id}", (HttpContext ctx,string id) => {
+            if(ctx.Request.Query.Count!=0||!Guid.TryParseExact(id,"N",out var guid)||id!=guid.ToString("N"))return Results.BadRequest();
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} pc)return Results.NotFound();
+            var now=DateTimeOffset.UtcNow;
+            var hw=hardware.ReadRecommendationInput(pc,now);
+            var restarts=hardware.ReadFleetRestarts([pc],7,200,0,null,null,now);
+            var sw=software.ReadAssessments(id,vendorCatalog.View(),now);
+            return Results.Ok(AdminAiStation.Build(pc,hw,restarts,sw.Sample,now));
+        });
         admin.MapGet("/diagnostics/ai-context", (HttpContext ctx) => {
             ctx.Response.Headers.CacheControl="no-store";
             return Results.Ok(AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow));
