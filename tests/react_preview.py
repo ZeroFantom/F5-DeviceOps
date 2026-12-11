@@ -162,7 +162,20 @@ with tempfile.TemporaryDirectory() as temp:
                     fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
                     return route.fulfill(json=plan)
                 if path == 'admin/game-updates/plans' and method == 'GET':
-                    return route.fulfill(json=[])
+                    return route.fulfill(json=[{'id':'e'*32,'club':'Fixture','created':now,'actor':'Fixture','plan':{'at':now,'game':'pubg','waveCapacity':2,'budgetMbps':200,'perStationMbps':100,'eligible':1,'blocked':0,'executionSupported':False,'referenceBuild':'123','referenceStationId':pcid,'stations':[{'id':pcid,'name':'LAB-01','club':'Fixture','state':'candidate','reasons':[],'wave':1}]}}])
+                integrity_path='admin/game-updates/plans/'+('e'*32)+'/backup/integrity'
+                if path == integrity_path and method == 'GET':
+                    return route.fulfill(json=state.get('backup_integrity',{'state':'no-baseline','history':[]}))
+                if path == integrity_path+'/capture' and method == 'POST':
+                    assert route.request.post_data_json=={'confirm':True}
+                    assert 'backup_integrity' not in state
+                    state['backup_integrity']={'state':'baseline-recorded','baselineAt':now,'files':2,'bytes':32,'history':[]}
+                    return route.fulfill(json=state['backup_integrity'])
+                if path == integrity_path+'/verify' and method == 'POST':
+                    assert route.request.post_data_json=={'confirm':True}
+                    assert state['backup_integrity']['state']=='baseline-recorded'
+                    state['backup_integrity']={**state['backup_integrity'],'state':'mismatch','history':[{'at':now,'state':'mismatch','files':2,'bytes':32}]}
+                    return route.fulfill(json=state['backup_integrity'])
                 if path == 'admin/game-updates/plan' and method == 'POST':
                     assert route.request.post_data_json=={'game':'pubg','agentIds':[pcid],'maxParallel':2,'budgetMbps':200,'perStationMbps':100}
                     return route.fulfill(json={'at':now,'game':'pubg','waveCapacity':2,'budgetMbps':200,'perStationMbps':100,'eligible':0,'blocked':1,'executionSupported':False,'stations':[{'id':pcid,'name':'LAB-01','club':'LAB','state':'blocked','reasons':['maintenance-window'],'wave':None}]})
@@ -279,6 +292,18 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
             page.get_by_role('button',name='Рассчитать план обновлений',exact=True).click()
             page.get_by_role('cell',name='Нет действующего окна обслуживания',exact=True).wait_for()
+            page.get_by_role('button',name='Статус описи',exact=True).click()
+            page.get_by_text('Эталон ещё не создан',exact=True).wait_for()
+            assert page.get_by_role('button',name='Проверить SHA-256',exact=True).is_disabled()
+            page.once('dialog',lambda dialog:dialog.accept())
+            page.get_by_role('button',name='Создать эталон',exact=True).click()
+            page.get_by_text('Эталон записан; повторной проверки нет',exact=True).wait_for()
+            assert page.get_by_role('button',name='Создать эталон',exact=True).is_disabled()
+            page.once('dialog',lambda dialog:dialog.accept())
+            page.get_by_role('button',name='Проверить SHA-256',exact=True).click()
+            page.get_by_text('Обнаружено расхождение',exact=True).wait_for()
+            page.get_by_text('История завершённых проверок (1)',exact=True).click()
+            page.get_by_text(re.compile('Обнаружено расхождение · 2 файлов')).wait_for()
             assert len(commands)==0
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
