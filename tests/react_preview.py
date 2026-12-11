@@ -161,6 +161,8 @@ with tempfile.TemporaryDirectory() as temp:
                     plan={**payload,'id':'d'*32,'expires':now}
                     fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
                     return route.fulfill(json=plan)
+                if path == 'admin/game-updates/plans' and method == 'GET':
+                    return route.fulfill(json=[])
                 if path == 'admin/game-updates/plan' and method == 'POST':
                     assert route.request.post_data_json=={'game':'pubg','agentIds':[pcid],'maxParallel':2,'budgetMbps':200,'perStationMbps':100}
                     return route.fulfill(json={'at':now,'game':'pubg','waveCapacity':2,'budgetMbps':200,'perStationMbps':100,'eligible':0,'blocked':1,'executionSupported':False,'stations':[{'id':pcid,'name':'LAB-01','club':'LAB','state':'blocked','reasons':['maintenance-window'],'wave':None}]})
