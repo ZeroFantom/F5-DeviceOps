@@ -308,6 +308,15 @@ admin.MapPost("/agents/{id}/ssh-candidate/recover",async Task<IResult>(string id
     var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
     return await StationSshTrust.Recover(database,dataDir,id,req,CurrentPolicy,actor,ctx.RequestAborted);
 });
+admin.MapPost("/agents/{id}/ssh-candidate/diagnose",async Task<IResult>(string id,StationSshTrust.DiagnosticRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!store.Exists(id))return Results.NotFound();
+    SshProfile? CurrentPolicy(){
+        var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
+        return station!=null&&station.ServiceOnline&&policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)?policy.Ssh:null;
+    }
+    return await StationSshTrust.Diagnose(database,dataDir,id,req,CurrentPolicy,ctx.RequestAborted);
+});
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);
 admin.MapGet("/peripheral-incidents",(string? id,int? days,int? limit,int? offset)=>{

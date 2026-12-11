@@ -44,11 +44,11 @@ sealed class SshDeployment {
     }
     internal static bool Trusted(string ip){try{return Pins(ip,File.ReadLines(Settings().KnownHosts)).Length==1;}catch{return false;}}
     internal static string[] TrustedHosts(string[] candidates){try{var lines=File.ReadAllLines(Settings().KnownHosts);return candidates.Where(ip=>Pins(ip,lines).Length==1).ToArray();}catch{return [];}}
-    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false){
+    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false,bool diagnostics=false){
         if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,19}\z")||!SshManagement.PrivateIp(ip))throw new InvalidDataException("Некорректный SSH адрес или пользователь.");
         var p=new ProcessStartInfo(cfg.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false)};
         string path=pinned.Replace('\\','/');
-        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,"powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(probe?ProbeBridge:Bridge))})p.ArgumentList.Add(a);
+        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,"powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(diagnostics?DiagnosticBridge:probe?ProbeBridge:Bridge))})p.ArgumentList.Add(a);
         return p;
     }
     internal static async Task<string> Probe(string dataDir,string ip,string machine,string user,CancellationToken ct){
@@ -90,6 +90,40 @@ sealed class SshDeployment {
             if(text.Length+n>8192){overflow=true;text.Clear();}
             else text.Append(b,0,n);
         }
+    }
+    internal record ComponentDiagnostic(string Service,string AgentFiles,string ServiceFiles);
+    internal static ComponentDiagnostic? ParseDiagnostic(string? raw){
+        var parts=raw?.Trim().Split('|');
+        if(parts==null||parts.Length!=4||parts[0]!="F5:DIAGNOSTIC"||
+           parts[1] is not ("running" or "stopped" or "missing" or "other")||
+           parts[2] is not ("present" or "missing" or "unsafe")||
+           parts[3] is not ("present" or "missing" or "unsafe"))return null;
+        return new(parts[1],parts[2],parts[3]);
+    }
+    internal static async Task<ComponentDiagnostic?> DiagnoseCandidate(string dataDir,StationSshTrust.Candidate row,CancellationToken ct){
+        if(!SshManagement.OnLink(row.Ip)||!Guid.TryParseExact(row.Id,"N",out _)||
+            StationPreparation.NormalizeHost(new(row.Machine,row.HostPublicKey,row.ServerPublicKey,row.AdminUser))==null)return null;
+        Config cfg;
+        try{
+            if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_SSH_KNOWN_HOSTS_FILE")))return null;
+            cfg=Settings();
+            if(SuggestedPublicKey()!=row.ServerPublicKey||!CandidateCompatible(row.Ip,row.HostPublicKey,File.ReadLines(cfg.KnownHosts)))return null;
+        }catch{return null;}
+        var stage=Path.Combine(dataDir,"deployment-stage","candidate-diagnostic-"+Guid.NewGuid().ToString("N"));
+        try{
+            Directory.CreateDirectory(stage);
+            var pinned=Path.Combine(stage,"known-hosts");
+            File.WriteAllText(pinned,row.Ip+" "+row.HostPublicKey+Environment.NewLine,new UTF8Encoding(false));
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            using var proc=Process.Start(Start(cfg,pinned,row.Ip,row.AdminUser,diagnostics:true))??throw new IOException();
+            try{
+                var output=ProbeOutput(proc.StandardOutput,timeout.Token);var errors=ProbeOutput(proc.StandardError,timeout.Token);
+                await proc.StandardInput.WriteLineAsync(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new{machine=row.Machine,ip=row.Ip,stationId=row.Id},Json)).AsMemory(),timeout.Token);
+                proc.StandardInput.Close();await proc.WaitForExitAsync(timeout.Token);
+                var raw=await output;var err=await errors;
+                return proc.ExitCode==0&&err!=null?ParseDiagnostic(raw):null;
+            }finally{try{if(!proc.HasExited)proc.Kill(true);}catch{}}
+        }catch{return null;}finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
     internal static async Task<string> ProbeCandidate(string dataDir,StationSshTrust.Candidate row,CancellationToken ct){
         if(!SshManagement.OnLink(row.Ip)||!Guid.TryParseExact(row.Id,"N",out _)||
@@ -156,6 +190,9 @@ sealed class SshDeployment {
            CandidateCompatible(ip,key,["@revoked "+ip+" "+key])||CandidateCompatible(ip,key,["|1|hash|hash "+key])||
            CandidateCompatible(ip,key,[ip+" ssh-ed25519 "+Convert.ToBase64String(b)])||
            CandidateCompatible(ip,key,["* "+key]))throw new Exception("Candidate must respect existing trust policy");
+        if(ParseDiagnostic("F5:DIAGNOSTIC|running|present|present") is not {Service:"running",AgentFiles:"present",ServiceFiles:"present"}||
+           ParseDiagnostic("F5:DIAGNOSTIC|running|present|arbitrary")!=null||
+           ParseDiagnostic("F5:VERIFIED-STATION")!=null)throw new Exception("Invalid diagnostic response accepted");
         Console.WriteLine("PASS: SSH exact host key pinning, noninteractive fixed deployment command");
     }
     const string ProbeBridge="""
@@ -181,6 +218,150 @@ try{
             if($settings.id -cne $r.stationId){exit 1}
             [Console]::WriteLine('F5:VERIFIED-STATION')
         }else{[Console]::WriteLine('F5:VERIFIED')}
+    }else{[Console]::WriteLine('F5:READ-ONLY')}
+    exit 0
+}catch{exit 1}
+""";
+    const string DiagnosticBridge="""
+$ErrorActionPreference='Stop'
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 1024){exit 1}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    $registration=Join-Path $stage 'enrollment.json'
+    [IO.File]::WriteAllBytes($registration,$enrollment)
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    $p=Start-Process -FilePath $setup -ArgumentList @('--managed-install',('"'+$registration+'"')) -Wait -PassThru
+    $rc=$p.ExitCode
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or $env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){exit 1}
+    $type=(Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType
+    if($type -in @(2,3)){[Console]::WriteLine('F5:SERVER');exit 0}
+    if($type -ne 1){exit 1}
+    if(([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
+        if($null -ne $r.stationId){
+            if($r.stationId -cnotmatch '^[a-f0-9]{32}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    $registration=Join-Path $stage 'enrollment.json'
+    [IO.File]::WriteAllBytes($registration,$enrollment)
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    $p=Start-Process -FilePath $setup -ArgumentList @('--managed-install',('"'+$registration+'"')) -Wait -PassThru
+    $rc=$p.ExitCode
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+){exit 1}
+            $root=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
+            $path=Join-Path $root 'settings.json'
+            foreach($item in @($env:ProgramFiles,$root,$path)){
+                if(((Get-Item -LiteralPath $item -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){exit 1}
+            }
+            if((Get-Item -LiteralPath $path).Length -gt 16384){exit 1}
+            $settings=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            if($settings.id -cne $r.stationId){exit 1}
+            function FolderState($name){
+                $dir=Join-Path $env:ProgramFiles $name
+                if(-not (Test-Path -LiteralPath $dir)){return 'missing'}
+                $item=Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+                if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){return 'unsafe'}
+                return 'present'
+            }
+            $svc=Get-Service -Name F5DeviceOpsService -ErrorAction SilentlyContinue
+            $state=if($null -eq $svc){'missing'}elseif($svc.Status -eq 'Running'){'running'}elseif($svc.Status -eq 'Stopped'){'stopped'}else{'other'}
+            [Console]::WriteLine(('F5:DIAGNOSTIC|'+$state+'|'+(FolderState 'F5-DeviceOps-Agent')+'|'+(FolderState 'F5-DeviceOps-Service')))
+        }else{exit 1}
     }else{[Console]::WriteLine('F5:READ-ONLY')}
     exit 0
 }catch{exit 1}

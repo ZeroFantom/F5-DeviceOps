@@ -157,6 +157,20 @@ internal static class StationSshTrust {
             return Results.Ok(View(db,id));
         }finally{Probes.Release();}
     }
+    internal record DiagnosticRequest(bool Confirm,string? Fingerprint);
+    internal static async Task<IResult> Diagnose(Database db,string dataDir,string id,DiagnosticRequest req,Func<SshProfile?> currentPolicy,CancellationToken ct){
+        if(!req.Confirm||string.IsNullOrEmpty(req.Fingerprint))return Results.BadRequest(new{error="Подтвердите отпечаток станции."});
+        if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая проверка SSH выполняется."});
+        try{
+            Candidate? Target(){var policy=currentPolicy();using var c=db.Open();return MaintenanceTarget(c,null,id,policy,DateTimeOffset.UtcNow);}
+            var row=Target();
+            if(row==null||Fingerprint(row.HostPublicKey)!=req.Fingerprint)return Results.Conflict(new{error="Нужна свежая проверенная SSH-привязка."});
+            var result=await SshDeployment.DiagnoseCandidate(dataDir,row,ct);
+            ct.ThrowIfCancellationRequested();
+            if(result==null||Target()!=row)return Results.Conflict(new{error="Диагностика не подтверждена или привязка изменилась."});
+            return Results.Ok(new{checkedAt=DateTimeOffset.UtcNow,result.Service,result.AgentFiles,result.ServiceFiles});
+        }finally{Probes.Release();}
+    }
     internal static object View(Database db,string id){
         using var c=db.Open();var row=EquipmentHistory.Read<Candidate>(c,null,Key(id));
         var state=row==null?"not-observed":Collision(c,null,id,row.Ip,row.HostPublicKey)?"conflict":row.State;

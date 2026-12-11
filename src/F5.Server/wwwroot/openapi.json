@@ -13491,6 +13491,115 @@
           }
         }
       }
+    },
+    "/api/v1/admin/agents/{id}/ssh-candidate/diagnose": {
+      "post": {
+        "summary": "Диагностика зарегистрированной станции через SSH (только чтение)",
+        "description": "Один локальный ПК, свежая привязка, действующая политика клуба, подтверждение. Только фиксированный read-only probe; не изменяет known_hosts или ПК.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm",
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "checkedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "stopped",
+                        "missing",
+                        "other"
+                      ]
+                    },
+                    "agentFiles": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "missing",
+                        "unsafe"
+                      ]
+                    },
+                    "serviceFiles": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "missing",
+                        "unsafe"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "checkedAt",
+                    "service",
+                    "agentFiles",
+                    "serviceFiles"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Нет свежей однозначной привязки, политики или служба офлайн; проверка занята."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
