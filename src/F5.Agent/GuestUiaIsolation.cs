@@ -104,9 +104,9 @@ internal static class GuestUiaIsolation
         catch(UncertainException e){return new(false,e.Message);}
     }
 
-    internal static async Task<GuestActionResult> UpdatePilot(Func<bool> allowed,CancellationToken ct){
+    internal static async Task<GuestActionResult> UpdatePilot(Func<bool> allowed,CancellationToken ct,string kind=SteamUpdatePilot.Kind){
         try{
-            var result=await Exchange(new("update-pilot",0,0,SteamUpdatePilot.Kind),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
+            var result=await Exchange(new("update-pilot",0,0,kind),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
             return result.Result??new(false,"Результат вызова неизвестен. Проверьте Steam вручную.");
         }catch(UncertainException e){return new(false,e.Message);}
     }
@@ -234,8 +234,8 @@ internal static class GuestUiaIsolation
             if(mode==Mode.Recovery)
             {
                 if(request.Operation=="update-pilot"){
-                    if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||request.Kind!=SteamUpdatePilot.Kind)return 4;
-                    var pilot=SteamUpdatePilot.TryInvoke(ct,Guard);
+                    if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||!SteamUpdatePilot.Supports(request.Kind))return 4;
+                    var pilot=SteamUpdatePilot.TryInvoke(request.Kind,ct,Guard);
                     LocalTransport.Write(output,new Message("result",Result:new(pilot.Invoked,pilot.Message)),ct).GetAwaiter().GetResult();
                     return 0;
                 }
