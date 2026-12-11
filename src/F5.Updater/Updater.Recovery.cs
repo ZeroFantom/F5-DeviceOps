@@ -64,7 +64,7 @@ sealed partial class Updater {
             CheckTree(p.Live);verify(p.Live,p.Name,version);RequireFingerprint(p.Live,p.Name,expected);
         }
     }
-    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null,ComponentFingerprint[]? replacements=null,bool incompleteService=false){
+    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null,ComponentFingerprint[]? replacements=null,bool incompleteService=false,bool strictUpgrade=false){
         // Validate ALL original components before removing any live directory.
         foreach(var p in parts){
             var old=Path.Combine(backup,p.Name);
@@ -87,7 +87,7 @@ sealed partial class Updater {
             }
             var source=oldExists?old:p.Live;
             CheckTree(source);
-            if(replacements==null||p.Name=="service"&&!incompleteService)verify(source,p.Name,previous);
+            if(strictUpgrade||replacements==null||p.Name=="service"&&!incompleteService)verify(source,p.Name,previous);
             RequireFingerprint(source,p.Name,originals);
             if(replacements!=null&&oldExists&&liveExists){
                 if(discardedExists)throw new InvalidDataException("Ambiguous replacement");
@@ -97,8 +97,8 @@ sealed partial class Updater {
     }
     // Move verified replacements aside rather than recursively deleting them. A crash
     // between directory moves is recoverable; unexpected bytes are left untouched.
-    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null,ComponentFingerprint[]? replacements=null,bool incompleteService=false){
-        CheckRecovery(parts,backup,previous,verify,originals,replacements,incompleteService);
+    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null,ComponentFingerprint[]? replacements=null,bool incompleteService=false,bool strictUpgrade=false){
+        CheckRecovery(parts,backup,previous,verify,originals,replacements,incompleteService,strictUpgrade);
         foreach(var p in parts){
             var old=Path.Combine(backup,p.Name);
             var discarded=Path.Combine(backup,"replacement-"+p.Name);
@@ -113,7 +113,7 @@ sealed partial class Updater {
             if(!absent)Directory.Move(old,p.Live);
         }
         foreach(var p in parts){
-            if(replacements==null||p.Name=="service"&&!incompleteService)verify(p.Live,p.Name,previous);
+            if(strictUpgrade||replacements==null||p.Name=="service"&&!incompleteService)verify(p.Live,p.Name,previous);
             RequireFingerprint(p.Live,p.Name,originals);
         }
     }
@@ -127,7 +127,7 @@ sealed partial class Updater {
             t.Originals.Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=Parts.Length))
             throw new InvalidDataException("Invalid original component fingerprints");
         if(t.OriginalServiceRunning!=null&&(t.RepairId==null||t.Replacements==null))throw new InvalidDataException("Invalid service recovery state");
-        if(t.Replacements!=null&&(t.RepairId==null||t.Replacements.Length!=Parts.Length||t.Replacements.Any(x=>x==null||x.Absent||
+        if(t.Replacements!=null&&(t.Originals==null||t.Replacements.Length!=Parts.Length||t.Replacements.Any(x=>x==null||x.Absent||
             !Parts.Any(p=>p.Name==x.Name)||x.Files is <1 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
             x.Sha256 is not {Length:64}||!x.Sha256.All(Uri.IsHexDigit))||
             t.Replacements.Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=Parts.Length))
@@ -135,13 +135,13 @@ sealed partial class Updater {
     }
     static void VerifyRestored(Transaction t){
         ValidateTransaction(t);if(Package.ReadText(Current,256).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
-        foreach(var p in Parts){CheckTree(p.Live);if(t.Replacements==null||p.Name=="service"&&t.OriginalServiceRunning==null)Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
+        foreach(var p in Parts){CheckTree(p.Live);if(t.RepairId==null||t.Replacements==null||p.Name=="service"&&t.OriginalServiceRunning==null)Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
     }
     static void RestoreLocal(Transaction t){
         ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
         using var gate=Lock(Path.Combine(Root,"operation.lock"));
         if(t.RepairId!=null)RequireRepairSessionClear();
-        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements,t.OriginalServiceRunning!=null);
+        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements,t.OriginalServiceRunning!=null,t.RepairId==null);
         if(t.OriginalServiceRunning!=null){
             var running=RepairServiceRunning();
             // The server may reject applying before any file or service changes.
@@ -151,7 +151,7 @@ sealed partial class Updater {
             }
         }
         if(t.RepairId!=null)RequireRepairSessionClear();
-        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements,t.OriginalServiceRunning!=null);
+        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements,t.OriginalServiceRunning!=null,t.RepairId==null);
         if(Directory.Exists(Agent))AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
         // Commit the local restore before waiting for remote confirmation. A later run
         // must not stop or swap the already restored service merely because the server is offline.
