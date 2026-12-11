@@ -15116,6 +15116,130 @@
         ]
       }
     },
+    "/api/v1/admin/diagnostics/ai-context": {
+      "get": {
+        "summary": "Диагностический контекст Admin AI",
+        "description": "Только агрегированные данные текущего сервера и фиксированные рекомендации. Не вызывает AI, внешние API или исполнителей действий. Неизвестное состояние не считается исправным.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Сводка парка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema",
+                    "at",
+                    "source",
+                    "readOnly",
+                    "stations",
+                    "recommendations"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string",
+                      "const": "fleet-health"
+                    },
+                    "readOnly": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "stations": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "total",
+                        "bothOnline",
+                        "agentOnly",
+                        "serviceOnly",
+                        "neitherOnline",
+                        "healthGood",
+                        "healthAttention",
+                        "healthPoor",
+                        "healthUnknown",
+                        "equipmentChanged"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "bothOnline": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "agentOnly": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "serviceOnly": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "neitherOnline": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthGood": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthAttention": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthPoor": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthUnknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "equipmentChanged": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "recommendations": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет доступа"
+          },
+          "500": {
+            "description": "Ошибка получения измерений"
+          }
+        }
+      }
+    },
     "/api/v1/admin/diagnostics/maintenance": {
       "get": {
         "summary": "Центр профилактического обслуживания клуба",
