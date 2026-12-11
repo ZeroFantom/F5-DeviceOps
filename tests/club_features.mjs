@@ -53,7 +53,15 @@ try{
     assert.equal(power.redfishConfigured,false);assert.equal(power.redfishState,'not-configured');
     assert.deepEqual(power.redfishActions,[]);
     assert.equal(power.ipmiConfigured,false);assert.equal(power.ipmiState,'not-configured');
-    await call(powerPath,'POST',key,{requestId:uuid(),action:'ipmi-on',reason:'Isolated test',confirmed:true},400);
+    assert.deepEqual(power.ipmiActions,[]);
+    for(const action of ['ipmi-on','ipmi-off','ipmi-reset']){
+        const ipmiRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
+        await call(powerPath,'POST',a.token,ipmiRequest,401);
+        await call(powerPath,'POST',key,{...ipmiRequest,confirmed:false},400);
+        await call(powerPath,'POST',key,ipmiRequest,409);
+    }
+    await call(powerPath,'POST',key,{requestId:uuid(),action:'ipmi-raw',reason:'Isolated test',confirmed:true},400);
+    assert.deepEqual((await call(powerPath)).history,[]);
     for(const action of ['redfish-on','redfish-off','redfish-reset']){
         const redfishRequest={requestId:uuid(),action,reason:'Isolated test',confirmed:true};
         await call(powerPath,'POST',a.token,redfishRequest,401);
