@@ -265,11 +265,16 @@ try{
     checkResponse('post','/api/v1/agent/{id}/gaming-profile/issue',firstCode);
     const newCode=await call(issue,'POST',a.token,{profile:gaming,confirmed:true});
     assert.match(newCode.code,/^[A-F0-9]{4}(-[A-F0-9]{4}){5}$/);
-    await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},401);
+    // Valid station credentials do not override the guest policy (403); a wrong station credential is 401.
+    await call(redeem,'POST',a.token,{code:newCode.code,confirmed:true},401);
+    await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id]},204);
     await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403);
     const transferGuest=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'TransferFixture',password:'transfer-fixture-password'});
     try {
+      // A live profile on the station is not sufficient without its own session token.
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403,null);
+      await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403,guestProfile.token);
       await call(redeem,'POST',b.token,{code:firstCode.code,confirmed:true},404);
       await call(redeem,'POST',b.token,{code:newCode.code,confirmed:false},400);
       await call(guestPath(a)+'gaming-profile/redeem','POST',a.token,{code:newCode.code,confirmed:true},404);
@@ -349,9 +354,11 @@ try{
     const noTariff=await call(guestPath(a)+'guest-bonus-estimate','POST',a.token,{kind:'tariff',status:''});
     assert.equal(noTariff.available,false);
     await call('admin/game-rooms','GET',a.token,undefined,401);
-    await call(guestPath(b)+'game-rooms','GET',b.token,undefined,401);
+    await call(guestPath(b)+'game-rooms','GET',b.token,undefined,403);
+    await call(guestPath(b)+'game-rooms','GET',a.token,undefined,401);
     assert.deepEqual(await call(guestPath(a)+'game-rooms','GET',a.token),[]);
-    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,401);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403);
+    await call(guestPath(b)+'game-rooms/lobby','GET',a.token,undefined,401);
     await call(guestPath(a)+'game-rooms/lobby','GET',b.token,undefined,401);
     await call(guestPath(a)+'guest-account/register','POST',a.token,{...guestCredentials,nick:'testplayer'},409);
     await call(guestPath(a)+'guest-account/login','POST',a.token,{...guestCredentials,password:'wrong'},401);
@@ -366,6 +373,8 @@ try{
     assert.equal(signedIn.profile.id,guestProfile.profile.id);
     await call(guestPath(b)+'guest-account/renew','POST',b.token,{token:moved.token},401);
     await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403,moved.token);
+    await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403,signedIn.token);
     await call(guestPath(b)+'guest-friends','GET',b.token,undefined,403);
     const friend=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'FriendPlayer',password:'fixture-friend-password'});
     await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'TestPlayer'},400);
