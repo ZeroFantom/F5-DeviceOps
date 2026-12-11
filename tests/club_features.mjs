@@ -88,7 +88,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-PREP',club:'LAB'});
         const candidatePath='admin/agents/'+pc.id+'/ssh-candidate';
         await call(candidatePath,'GET',pc.token,undefined,401);
-        const candidate=await call(candidatePath);checkResponse('get','/api/v1/admin/agents/{id}/ssh-candidate',candidate);assert.equal(candidate.state,'not-observed');
+        const candidate=await call(candidatePath);checkResponse('get','/api/v1/admin/agents/{id}/ssh-candidate',candidate);assert.equal(candidate.state,'not-observed');assert.equal(candidate.autoPending,false);assert.equal(candidate.probeOrigin,null);
         await call(candidatePath+'/check','POST',pc.token,{confirm:true},401);
         await call(candidatePath+'/check','POST',key,{confirm:false},400);
         await call(candidatePath+'/check','POST',key,{confirm:true},409);

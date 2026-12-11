@@ -13008,6 +13008,21 @@
                         "null"
                       ],
                       "format": "date-time"
+                    },
+                    "autoPending": {
+                      "type": "boolean",
+                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
+                    },
+                    "probeOrigin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "initial",
+                        "manual",
+                        null
+                      ]
                     }
                   },
                   "required": [
@@ -13017,7 +13032,9 @@
                     "fingerprint",
                     "at",
                     "probeState",
-                    "lastProbe"
+                    "lastProbe",
+                    "autoPending",
+                    "probeOrigin"
                   ]
                 }
               }
@@ -13137,6 +13154,21 @@
                         "null"
                       ],
                       "format": "date-time"
+                    },
+                    "autoPending": {
+                      "type": "boolean",
+                      "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
+                    },
+                    "probeOrigin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "initial",
+                        "manual",
+                        null
+                      ]
                     }
                   },
                   "required": [
@@ -13146,7 +13178,9 @@
                     "fingerprint",
                     "at",
                     "probeState",
-                    "lastProbe"
+                    "lastProbe",
+                    "autoPending",
+                    "probeOrigin"
                   ]
                 }
               }

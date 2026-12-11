@@ -5,24 +5,24 @@ using Microsoft.Data.Sqlite;
 // Authenticated, local HTTPS enrollment evidence only. Not a deployment pin and not a
 // successful SSH login. Never mutate external known_hosts or replace an existing binding.
 internal static class StationSshTrust {
-    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null);
+    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null,bool AutoPending=false,string? ProbeOrigin=null);
     static readonly SemaphoreSlim Probes=new(1,1);
     internal static string Key(string id)=>"station-ssh-candidate:"+id;
     static string Fingerprint(string key)=>"SHA256:"+Convert.ToBase64String(SHA256.HashData(Convert.FromBase64String(key.Split(' ')[1]))).TrimEnd('=');
-    internal static void Observe(SqliteConnection c,SqliteTransaction t,string id,string ip,StationPreparationReport? report,SshProfile? policy,DateTimeOffset now){
+    internal static void Observe(SqliteConnection c,SqliteTransaction t,string id,string ip,StationPreparationReport? report,SshProfile? policy,DateTimeOffset now,bool initial=false){
         if(report==null||report.StationId!=id||report.At>now.AddMinutes(2)||now-report.At>TimeSpan.FromMinutes(10)||report.SshHost is not {} h||
            policy==null||!SshManagement.PrivateIp(ip)||!StationPreparation.Valid(report)||h.ServerPublicKey!=policy.PublicKey||h.AdminUser!=policy.AdminUser)return;
         var old=EquipmentHistory.Read<Candidate>(c,t,Key(id));
         if(old!=null){
             if(old.State!="candidate"||report.At<=old.ObservedAt)return;
             if(old.Ip!=ip||old.Machine!=h.Machine||old.HostPublicKey!=h.HostPublicKey||old.ServerPublicKey!=h.ServerPublicKey||old.AdminUser!=h.AdminUser)
-                Database.Put(c,t,"settings",Key(id),Database.Json(old with{State="conflict",ObservedAt=report.At}));
+                Database.Put(c,t,"settings",Key(id),Database.Json(old with{State="conflict",ObservedAt=report.At,AutoPending=false}));
             else Database.Put(c,t,"settings",Key(id),Database.Json(old with{ObservedAt=report.At}));
             return;
         }
         // Reject reuse of an address or key from a different registered station.
         bool collision=Collision(c,t,id,ip,h.HostPublicKey);
-        var candidate=new Candidate(id,ip,h.Machine,h.HostPublicKey,h.ServerPublicKey,h.AdminUser,report.At,collision?"conflict":"candidate");
+        var candidate=new Candidate(id,ip,h.Machine,h.HostPublicKey,h.ServerPublicKey,h.AdminUser,report.At,collision?"conflict":"candidate",AutoPending:!collision&&initial&&report.SshPolicy=="configured");
         Database.Put(c,t,"settings",Key(id),Database.Json(candidate));
     }
     static bool Collision(SqliteConnection c,SqliteTransaction? t,string id,string ip,string hostKey){
@@ -37,16 +37,34 @@ internal static class StationSshTrust {
     internal static bool Eligible(Candidate? row,SshProfile? policy,DateTimeOffset now)=>row is {State:"candidate"}&&policy!=null&&
         row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&
         (row.LastProbe==null||now-row.LastProbe>=TimeSpan.FromSeconds(30));
-    internal static async Task<IResult> Check(Database db,string dataDir,string id,SshProfile? policy,CancellationToken ct){
+    internal static bool AutoEligible(Candidate? row,SshProfile? policy,DateTimeOffset now)=>Eligible(row,policy,now)&&row is {AutoPending:true,LastProbe:null};
+    internal static Candidate[] Pending(Database db,DateTimeOffset now){
+        using var c=db.Open();
+        using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id LIKE 'station-ssh-candidate:%'");
+        using var reader=cmd.ExecuteReader();var rows=new List<Candidate>();
+        while(reader.Read()){
+            var row=Database.Decode<Candidate>(reader.GetString(0));
+            if(row is {State:"candidate",AutoPending:true,LastProbe:null}&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10))rows.Add(row);
+        }
+        return rows.OrderBy(x=>x.ObservedAt).Take(100).ToArray();
+    }
+    // Persist the attempt before opening a network connection. Manual checks consume an
+    // outstanding automatic attempt too; a crash, error or cancellation never re-arms it.
+    internal static Candidate? Claim(SqliteConnection c,SqliteTransaction t,string id,SshProfile? policy,DateTimeOffset now,bool automatic){
+        var candidate=EquipmentHistory.Read<Candidate>(c,t,Key(id));
+        if(candidate==null||!(automatic?AutoEligible(candidate,policy,now):Eligible(candidate,policy,now))||
+           Collision(c,t,id,candidate.Ip,candidate.HostPublicKey))return null;
+        var row=candidate with{ProbeState="checking",LastProbe=now,AutoPending=false,ProbeOrigin=automatic?"initial":"manual"};
+        Database.Put(c,t,"settings",Key(id),Database.Json(row));return row;
+    }
+    internal static async Task<IResult> Check(Database db,string dataDir,string id,SshProfile? policy,CancellationToken ct,bool automatic=false){
         if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая проверка SSH выполняется."});
         try{
             Candidate row;var now=DateTimeOffset.UtcNow;
             using(var c=db.Open())using(var t=c.BeginTransaction()){
-                var candidate=EquipmentHistory.Read<Candidate>(c,t,Key(id));
-                if(!Eligible(candidate,policy,now)||candidate==null||Collision(c,t,id,candidate.Ip,candidate.HostPublicKey))
-                    return Results.Conflict(new{error="Нет свежей однозначной привязки и действующей политики SSH. Перепроверьте конфигурацию станции."});
-                row=candidate with{ProbeState="checking",LastProbe=now};
-                Database.Put(c,t,"settings",Key(id),Database.Json(row));t.Commit();
+                var claimed=Claim(c,t,id,policy,now,automatic);
+                if(claimed==null)return Results.Conflict(new{error="Нет свежей однозначной привязки и действующей политики SSH. Перепроверьте конфигурацию станции."});
+                row=claimed;t.Commit();
             }
             var outcome=await SshDeployment.ProbeCandidate(dataDir,row,ct);
             using(var c=db.Open())using(var t=c.BeginTransaction()){
@@ -62,7 +80,7 @@ internal static class StationSshTrust {
     internal static object View(Database db,string id){
         using var c=db.Open();var row=EquipmentHistory.Read<Candidate>(c,null,Key(id));
         var state=row==null?"not-observed":Collision(c,null,id,row.Ip,row.HostPublicKey)?"conflict":row.State;
-        return new{state,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe};
+        return new{state,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin};
     }
     internal static void SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
@@ -86,7 +104,23 @@ internal static class StationSshTrust {
             Put(id,"192.168.10.3",report with{At=now.AddSeconds(2)},policy);
             Put(id,"192.168.10.2",report with{At=now.AddSeconds(3)},policy);
             if(Read(id) is not {State:"conflict",Ip:"192.168.10.2"}||Read(id)?.HostPublicKey!=host.HostPublicKey)throw new Exception("SSH conflict replaced original");
-            t.Commit();Console.WriteLine("PASS: SSH candidate identity, freshness, collision and immutable conflict (no network)");
+            var fresh=new string('c',32);var manual=new string('d',32);var recheck=new string('e',32);
+            StationPreparationReport New(string station,byte key)=>report with{StationId=station,SshHost=host with{HostPublicKey=KeyMaterial(key)}};
+            Observe(c,t,fresh,"192.168.10.5",New(fresh,3),policy,now,true);
+            Observe(c,t,manual,"192.168.10.6",New(manual,4),policy,now,true);
+            Observe(c,t,recheck,"192.168.10.7",New(recheck,5),policy,now,false);
+            if(!AutoEligible(Read(fresh),policy,now)||AutoEligible(Read(recheck),policy,now)||
+               AutoEligible(Read(fresh),policy,now.AddMinutes(11)))throw new Exception("Initial-only SSH eligibility");
+            if(Claim(c,t,fresh,policy,now,true) is not {AutoPending:false,ProbeOrigin:"initial",ProbeState:"checking"}||
+               Claim(c,t,fresh,policy,now.AddMinutes(1),true)!=null||
+               Claim(c,t,manual,policy,now,false) is not {AutoPending:false,ProbeOrigin:"manual"}||
+               Claim(c,t,manual,policy,now.AddMinutes(1),true)!=null||
+               Claim(c,t,recheck,policy,now,true)!=null)throw new Exception("SSH durable attempt claim");
+            Observe(c,t,fresh,"192.168.10.5",New(fresh,3) with{At=now.AddSeconds(1)},policy,now,true);
+            if(Read(fresh)?.AutoPending!=false)throw new Exception("SSH telemetry re-armed attempt");
+            t.Commit();
+            if(Pending(db,now).Any(x=>x.Id==fresh||x.Id==manual||x.Id==recheck))throw new Exception("Claim replay after database reopen");
+            Console.WriteLine("PASS: SSH candidate identity, freshness, collision and durable one-time attempt (no network)");
         }finally{SqliteConnection.ClearAllPools();try{Directory.Delete(root,true);}catch{}}
     }
 }

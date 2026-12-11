@@ -187,7 +187,7 @@ sealed class HardwareStore(Database database) {
             var merged=RestartEvidencePolicy.Merge(prior,restartRows,now);
             Database.Put(c,t,"settings",key,Database.Json(merged));
         }
-        if(sshSource!=null)StationSshTrust.Observe(c,t,id,sshSource,s.PreparationRecheck??s.Preparation,sshPolicy,now);
+        if(sshSource!=null)StationSshTrust.Observe(c,t,id,sshSource,s.PreparationRecheck??s.Preparation,sshPolicy,now,initial:s.PreparationRecheck==null);
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }
 }

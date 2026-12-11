@@ -107,6 +107,7 @@ builder.Services.AddSingleton(discovery);
 var advertisedOrigin=hosted?.Origin??automaticHttps?.Origin??Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN");
 var bootstrap=new BootstrapEnrollment(store,database,advertisedOrigin,automaticHttps?.Pin);
 builder.Services.AddHostedService<BootstrapEnrollment>(_=>bootstrap);
+builder.Services.AddHostedService<AutomaticStationSshProbe>(sp=>new AutomaticStationSshProbe(database,store,bootstrap,dataDir,sp.GetRequiredService<ILogger<AutomaticStationSshProbe>>()));
 builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
