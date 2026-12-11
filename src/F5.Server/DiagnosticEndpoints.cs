@@ -10,6 +10,18 @@ internal static class DiagnosticEndpoints
         WorkerDiagnostics workerDiagnostics,Store store,HardwareStore hardware,SoftwareStore software,
         VendorCatalog vendorCatalog,NetworkTrafficStore traffic)
     {
+        admin.MapGet("/diagnostics/ai-tools", (HttpContext ctx) => {
+            if(ctx.Request.Query.Count!=0)return Results.BadRequest();
+            return Results.Ok(AdminAiTools.List());
+        });
+        admin.MapGet("/diagnostics/ai-tools/{name}", (HttpContext ctx,string name) => {
+            if(ctx.Request.Query.Count!=0)return Results.BadRequest();
+            if(!AdminAiTools.Known(name))return Results.NotFound();
+            var value=AdminAiTools.Invoke(name,System.Text.Json.JsonSerializer.SerializeToElement(new{}),
+                ()=>AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow),
+                workerDiagnostics.Snapshot,()=>diagnosticStore.Read(null,null,200));
+            return value==null?Results.NotFound():Results.Ok(value);
+        });
         admin.MapGet("/diagnostics/ai-context", (HttpContext ctx) => {
             ctx.Response.Headers.CacheControl="no-store";
             return Results.Ok(AdminAiContext.Build(hardware.WithHealth(store.Views()),DateTimeOffset.UtcNow));
