@@ -25,6 +25,7 @@ internal static class GuestPlanner {
         [McpCommand(RgbBrightness,"изменить яркость подсветки")] RgbBrightnessAction
     }
     static readonly McpCommandCatalog.Descriptor[] Capabilities=McpCommandCatalog.Read<PlannerCapability>();
+    internal static IEnumerable<string> AvailableDescriptions(GuestCapabilityInventory.Availability policy)=>Capabilities.Where(x=>policy.CanOffer(x.Name)).Select(x=>x.Description);
     internal static object[] CapabilityInventory()=>Capabilities.Select(x=>(object)new {
         name=x.Name,description=x.Description,risk=x.Risk.ToString(),transport="host-proposal",
         argumentsFrom="user-text",confirmation="host-policy",mcpTool=false
