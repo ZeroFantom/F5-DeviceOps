@@ -566,7 +566,7 @@ async Task<IResult> PlanBackup(string id,bool prepare,HttpContext ctx){
     }catch(InvalidDataException){return Results.BadRequest(new{error="Каталог или настройка SMB не соответствует требованиям."});}
     catch(UnauthorizedAccessException){return Results.StatusCode(403);}
     catch(OperationCanceledException){return Results.StatusCode(503);}
-    catch(Exception e) when(e is IOException or System.ComponentModel.Win32Exception or NasRecoveryPending or System.Security.Cryptography.CryptographicException){
+    catch(Exception e) when(e is IOException or System.ComponentModel.Win32Exception or System.Security.Cryptography.CryptographicException){
         return Results.Json(new{error="NAS недоступен; проверьте настройки хранилища и права."},statusCode:503);
     }
 }
