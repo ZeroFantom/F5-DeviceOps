@@ -13013,6 +13013,17 @@
                       "type": "boolean",
                       "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
                     },
+                    "conflictObservation": {
+                      "type": ["object", "null"],
+                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
+                      "properties": {
+                        "ip": {"type": "string"},
+                        "machine": {"type": "string"},
+                        "fingerprint": {"type": "string"},
+                        "at": {"type": "string", "format": "date-time"}
+                      },
+                      "required": ["ip", "machine", "fingerprint", "at"]
+                    },
                     "probeOrigin": {
                       "type": [
                         "string",
@@ -13158,6 +13169,17 @@
                     "autoPending": {
                       "type": "boolean",
                       "description": "Fresh initial-install candidate awaiting the single automatic attempt. Not a guarantee of dispatch."
+                    },
+                    "conflictObservation": {
+                      "type": ["object", "null"],
+                      "description": "Latest authenticated observation after a binding conflict; never a trusted replacement.",
+                      "properties": {
+                        "ip": {"type": "string"},
+                        "machine": {"type": "string"},
+                        "fingerprint": {"type": "string"},
+                        "at": {"type": "string", "format": "date-time"}
+                      },
+                      "required": ["ip", "machine", "fingerprint", "at"]
                     },
                     "probeOrigin": {
                       "type": [

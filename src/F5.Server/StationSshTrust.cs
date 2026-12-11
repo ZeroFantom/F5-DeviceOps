@@ -5,7 +5,8 @@ using Microsoft.Data.Sqlite;
 // Authenticated, local HTTPS enrollment evidence only. Not a deployment pin and not a
 // successful SSH login. Never mutate external known_hosts or replace an existing binding.
 internal static class StationSshTrust {
-    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null,bool AutoPending=false,string? ProbeOrigin=null);
+    internal record ConflictObservation(string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt);
+    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null,bool AutoPending=false,string? ProbeOrigin=null,ConflictObservation? Conflict=null);
     static readonly SemaphoreSlim Probes=new(1,1);
     internal static string Key(string id)=>"station-ssh-candidate:"+id;
     static string Fingerprint(string key)=>"SHA256:"+Convert.ToBase64String(SHA256.HashData(Convert.FromBase64String(key.Split(' ')[1]))).TrimEnd('=');
@@ -14,9 +15,11 @@ internal static class StationSshTrust {
            policy==null||!SshManagement.PrivateIp(ip)||!StationPreparation.Valid(report)||h.ServerPublicKey!=policy.PublicKey||h.AdminUser!=policy.AdminUser)return;
         var old=EquipmentHistory.Read<Candidate>(c,t,Key(id));
         if(old!=null){
-            if(old.State!="candidate"||report.At<=old.ObservedAt)return;
-            if(old.Ip!=ip||old.Machine!=h.Machine||old.HostPublicKey!=h.HostPublicKey||old.ServerPublicKey!=h.ServerPublicKey||old.AdminUser!=h.AdminUser)
-                Database.Put(c,t,"settings",Key(id),Database.Json(old with{State="conflict",ObservedAt=report.At,AutoPending=false}));
+            if(report.At<=old.ObservedAt||old.Conflict is {} prior&&report.At<=prior.ObservedAt)return;
+            if(old.State=="conflict"||old.Ip!=ip||old.Machine!=h.Machine||old.HostPublicKey!=h.HostPublicKey||old.ServerPublicKey!=h.ServerPublicKey||old.AdminUser!=h.AdminUser){
+                var observation=new ConflictObservation(ip,h.Machine,h.HostPublicKey,h.ServerPublicKey,h.AdminUser,report.At);
+                Database.Put(c,t,"settings",Key(id),Database.Json(old with{State="conflict",AutoPending=false,Conflict=observation}));
+            }
             else Database.Put(c,t,"settings",Key(id),Database.Json(old with{ObservedAt=report.At,AutoPending=old.AutoPending&&initial&&now-old.ObservedAt<=TimeSpan.FromMinutes(10)}));
             return;
         }
@@ -80,7 +83,7 @@ internal static class StationSshTrust {
     internal static object View(Database db,string id){
         using var c=db.Open();var row=EquipmentHistory.Read<Candidate>(c,null,Key(id));
         var state=row==null?"not-observed":Collision(c,null,id,row.Ip,row.HostPublicKey)?"conflict":row.State;
-        return new{state,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin};
+        return new{state,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
     }
     internal static void SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
@@ -104,6 +107,12 @@ internal static class StationSshTrust {
             Put(id,"192.168.10.3",report with{At=now.AddSeconds(2)},policy);
             Put(id,"192.168.10.2",report with{At=now.AddSeconds(3)},policy);
             if(Read(id) is not {State:"conflict",Ip:"192.168.10.2"}||Read(id)?.HostPublicKey!=host.HostPublicKey)throw new Exception("SSH conflict replaced original");
+            var changed=report with{At=now.AddSeconds(4),SshHost=host with{HostPublicKey=KeyMaterial(7)}};
+            Put(id,"192.168.10.3",changed,policy);
+            Put(id,"192.168.10.9",changed with{At=now.AddSeconds(3)},policy);
+            if(Read(id) is not {State:"conflict",Ip:"192.168.10.2",AutoPending:false,Conflict:{Ip:"192.168.10.3"} latest}||
+               latest.HostPublicKey!=changed.SshHost!.HostPublicKey||latest.ObservedAt!=changed.At||Eligible(Read(id),policy,now))
+                throw new Exception("SSH conflict evidence lost or stale report accepted");
             var fresh=new string('c',32);var manual=new string('d',32);var recheck=new string('e',32);
             StationPreparationReport New(string station,byte key)=>report with{StationId=station,SshHost=host with{HostPublicKey=KeyMaterial(key)}};
             Observe(c,t,fresh,"192.168.10.5",New(fresh,3),policy,now,true);
