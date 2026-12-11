@@ -147,6 +147,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
+            page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            page.get_by_role('heading',name='Аппаратное управление питанием').wait_for()
+            page.get_by_text('WoL: Не настроен · ATX: Не настроен · Windows: На связи',exact=True).wait_for()
+            assert page.get_by_role('button',name='ATX · аппаратный Reset',exact=True).is_disabled()
+            page.get_by_role('button',name='Закрыть',exact=True).click()
             assert page.locator('nav a').count() == 19
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")

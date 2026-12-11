@@ -33,7 +33,7 @@ try {
     })
 } catch {$warnings.Add('Monitor EDID: WMI unavailable')}
 try {
-    $r.wiredAdapters=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True AND AdapterTypeID=0' | Where-Object {$_.MACAddress -match '^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$' -and $_.Name -and $_.Name.Length -le 128} | Select-Object -First 16 | ForEach-Object {@{name=[string]$_.Name;mac=[string]$_.MACAddress}})
+    $r.wiredAdapters=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True AND AdapterTypeID=0' | Where-Object {$_.MACAddress -match '^[0-9A-Fa-f][02468AaCcEe](:[0-9A-Fa-f]{2}){5}$' -and $_.MACAddress -ne '00:00:00:00:00:00' -and $_.Name -and $_.Name.Length -le 128} | Select-Object -First 16 | ForEach-Object {@{name=[string]$_.Name;mac=[string]$_.MACAddress}})
 } catch {$warnings.Add('Ethernet adapters: CIM unavailable')}
 $r.warnings=@($warnings.ToArray())
 ConvertTo-Json -InputObject $r -Depth 6 -Compress

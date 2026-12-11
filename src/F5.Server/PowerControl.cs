@@ -84,14 +84,14 @@ internal sealed class PowerControl {
             return matches.Length==1?matches[0]:null;
         }catch(NetworkInformationException){return null;}
     }
-    static HttpClient Client()=>new(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(15),MaxResponseContentBufferSize=16384};
+    static HttpClient Client(HttpMethod method)=>new(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(method==HttpMethod.Get?5:15),MaxResponseContentBufferSize=16384};
     static string? Password(Target t){
         if(t.PasswordEnv==null)return null;var password=Environment.GetEnvironmentVariable(t.PasswordEnv);
         return password is {Length:>=12 and <=256}&&!password.Any(char.IsControl)?password:null;
     }
     static async Task<JsonDocument?> Call(Target t,HttpMethod method,string path,CancellationToken ct){
         if(!Root(t.PiKvmUrl,out var root)||Password(t) is not {} password)return null;
-        using var client=Client();using var req=new HttpRequestMessage(method,new Uri(root,path));
+        using var client=Client(method);using var req=new HttpRequestMessage(method,new Uri(root,path));
         req.Headers.ConnectionClose=true;
         req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Basic",Convert.ToBase64String(Encoding.UTF8.GetBytes(t.User+":"+password)));
         using var r=await client.SendAsync(req,ct);
