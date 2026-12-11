@@ -7,12 +7,11 @@ internal static class GameManifestReader {
     static readonly Regex Tokens=new(@"\G\s*(?:""((?:\\.|[^""\\])*)""|([{}]))",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(250));
     internal static Dictionary<string,string>? SteamFields(string text){
         if(text.Length>256*1024)return null;
-        text=text.TrimStart('\uFEFF');
+        text=text.TrimStart('\uFEFF').TrimEnd();
         try{
             var fields=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             int pos=0,depth=0;string? key=null;bool root=false,closed=false;
             while(pos<text.Length){
-                if(string.IsNullOrWhiteSpace(text[pos..]))break;
                 var m=Tokens.Match(text,pos);if(!m.Success||m.Index!=pos||closed)return null;
                 pos+=m.Length;
                 if(m.Groups[2].Success){
