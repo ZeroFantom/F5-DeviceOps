@@ -72,9 +72,9 @@ def license_metadata(identity, folders):
             result["noticeFiles"].append({"name": file.relative_to(root).as_posix(),
                                           "bytes": file.stat().st_size, "sha256": digest(file)})
         result["status"] = "metadata-found" if result["license"] else "license-metadata-missing"
-        if result["licenseType"] == "file" and not any(
+        if result["licenseType"] == "file" and (not result["license"] or not any(
                 n["name"].casefold() == result["license"].replace("\\", "/").casefold()
-                for n in result["noticeFiles"]):
+                for n in result["noticeFiles"])):
             result["status"] = "license-file-missing"
         return result
     return result
@@ -93,12 +93,15 @@ def component(root, part):
     published = deps["targets"][target]
     identities = {k for k, v in graph.items() if v.get("type") == "package"}
     identities.update(k for k in published if deps["libraries"].get(k, {}).get("type") == "package")
+    direct = {name.casefold() for framework in assets.get("project", {}).get("frameworks", {}).values()
+              for name in framework.get("dependencies", {})}
     packages = []
     for identity in sorted(identities, key=str.casefold):
         name, version = package_parts(identity)
         entry = published.get(identity, {})
         restored = graph.get(identity, {})
         packages.append({"id": name, "version": version,
+                         "directReference": name.casefold() in direct,
                          "inRestoreGraph": identity in graph, "inPublishedDeps": identity in published,
                          "dependencies": restored.get("dependencies", entry.get("dependencies", {})),
                          "runtimeAssetCount": sum(len(entry.get(k, {})) for k in ("runtime", "native", "runtimeTargets")),
