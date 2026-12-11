@@ -67,6 +67,9 @@ internal sealed class GuestGameHubWindow:Window {
         right.Children.Add(Label("Game Doctor",20));
         var report=new TextBox{IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=120,MaxHeight=280};
         right.Children.Add(Work("Проверить компьютер",async()=>{if(game.SelectedIndex<0||game.SelectedIndex>=games.Length)return;var result=await run(new(GuestGameDoctor.Action,games[game.SelectedIndex].Id,"Локальная диагностика"),Confirm,lifetime.Token);report.Text=result.Message;status.Text=result.Ok?"Локальная диагностика завершена.":result.Message;}));right.Children.Add(report);
+        right.Children.Add(Label("Проверка сигнала микрофона (20 секунд)",18));
+        right.Children.Add(Label("Добровольный локальный тест. Читаются только пиковые значения стандартного микрофона связи, без записи звука. Отсутствие пика не доказывает неисправность. При потере фокуса тест прекращается."));
+        var micResult=Label("Тест не запущен.");right.Children.Add(Work("Начать тест сигнала",()=>CheckMicrophone(micResult)));right.Children.Add(micResult);
         right.Children.Add(Label("Игровой паспорт",20));right.Children.Add(Label("JSON только с числовыми параметрами и ID игры. Импорт ничего не применяет. Сохраните у себя; F5 не сохраняет профиль на ПК и не привязывает к аккаунту."));
         right.Children.Add(exchange);
         var buttons=new WrapPanel();buttons.Children.Add(Work("Экспорт",()=>{exchange.Text=GuestGameHubCatalog.Export(Profile());status.Text="Профиль подготовлен. Скопируйте или сохраните его у себя.";return Task.CompletedTask;}));
@@ -130,6 +133,24 @@ internal sealed class GuestGameHubWindow:Window {
         var p=Profile();var value=$"{p.Width},{p.Height},{p.Hz}";
         if(GuestDisplayPreview.Parse(value)==null){status.Text="Этот размер доступен только как предпочтение в игре; безопасный режим рабочего стола начинается с 1024×720.";return;}
         var result=await run(new(GuestPlanner.DisplayPreview,value,"Пробный режим экрана"),Confirm,lifetime.Token);status.Text=result.Message;
+    }
+    async Task CheckMicrophone(TextBlock result){
+        var check=new MicrophoneSignalCheck();var clock=System.Diagnostics.Stopwatch.StartNew();
+        bool high=false;int observed=0;int muted=0;
+        try{
+            while(clock.Elapsed<TimeSpan.FromSeconds(20)&&allowed()&&IsActive&&!lifetime.IsCancellationRequested){
+                var sample=await Task.Run(()=>GuestAudio.Meter(true),lifetime.Token);
+                if(!allowed()||!IsActive||lifetime.IsCancellationRequested)break;
+                if(sample?.Muted==true)muted++;
+                if(sample is {Muted:false,Peak:not null})observed++;
+                high|=check.Observe(sample,clock.ElapsedMilliseconds);
+                result.Text="Тест · "+Math.Min(20,(int)clock.Elapsed.TotalSeconds)+"/20 с · "+(sample==null?"устройство недоступно":sample.Muted?"Mute включён":sample.Peak is {} p?"пик "+(100*p).ToString("0.#")+"%":"пик неизвестен")+(high?" · серия высоких пиков: проверьте усиление микрофона.":"");
+                await Task.Delay(TimeSpan.FromSeconds(1),lifetime.Token);
+            }
+            if(!allowed()||!IsActive||lifetime.IsCancellationRequested){result.Text="Тест прерван.";return;}
+            result.Text=observed==0?(muted>0?"Сигнал не подтверждён: зарегистрирован Mute.":"Активный сигнал не подтверждён."):high?"Зафиксирована серия высоких цифровых пиков. Проверьте усиление и расстояние до микрофона.":"Серия высоких цифровых пиков не выявлена.";
+            result.Text+=" Это не измерение шума в помещении; данные не сохранены и не переданы.";
+        }catch(OperationCanceledException){result.Text="Тест отменён.";}
     }
     async Task IssueCode(){
         using var r=await send(HttpMethod.Post,"gaming-profile/issue",new GuestGamingIssue(Profile(),true));
