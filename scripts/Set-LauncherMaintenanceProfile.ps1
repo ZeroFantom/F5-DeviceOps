@@ -16,7 +16,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
-if(-not ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'An elevated administrator session is required.'}
+if(-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'An elevated administrator session is required.'}
 $products=@{
     'steam'=@{Name='Steam';Exe='steam.exe';Signers=@('Valve Corp.','Valve Corp','Valve Corporation');Cli=$true}
     'epic'=@{Name='Epic Games Launcher';Exe='EpicGamesLauncher.exe';Signers=@('Epic Games, Inc.','Epic Games Inc.');Cli=$true}
@@ -34,7 +34,7 @@ function Assert-Ordinary([string]$Path) {
     $item=Get-Item -LiteralPath $full -Force
     while($null -ne $item){
         if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse points are not allowed.'}
-        $parent=Split-Path -LiteralPath $item.FullName -Parent
+        $parent=[IO.Path]::GetDirectoryName($item.FullName)
         if(-not $parent -or $parent -eq $item.FullName){break}
         $item=Get-Item -LiteralPath $parent -Force
     }
