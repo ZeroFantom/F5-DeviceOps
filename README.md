@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.0%20RC8%20candidate-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.1%20hotfix-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -28,7 +28,7 @@
 Проект имеет собственную идентичность F5: графитовая палитра, фиолетовые акценты, фирменный коралловый цвет, плавные переходы и понятная обратная связь. Это независимый проект, не часть MysticEgo.
 
 > [!IMPORTANT]
-> **Текущий интеграционный кандидат 1.1 Stable — [единый PR №26](https://github.com/ZeroFantom/F5-DeviceOps/pull/26). Предыдущие опубликованные версии проверяйте в [Releases](https://github.com/ZeroFantom/F5-DeviceOps/releases). Новый Stable не опубликован из этой ветки.** Репозиторий содержит исходный код. Успешная сборка установщика, реальная приёмка на Windows и проверка физического оборудования необходимы до эксплуатации на рабочем парке.
+> **Исправление 1.1.1 — [PR №29](https://github.com/ZeroFantom/F5-DeviceOps/pull/29).** Telegram необязателен при первичной настройке; поддерживаются системный, прямой, HTTP/HTTPS и SOCKS-прокси. Релиз публикуется только после CI; физический пилот остаётся необходимым.
 
 ## Возможности
 
@@ -106,12 +106,12 @@ flowchart TD
 
 | Файл | Назначение |
 | :--- | :--- |
-| `F5-DeviceOps-1.1.0-win-x64-Server.exe` | Административный ПК |
-| `F5-DeviceOps-1.1.0-win-x64-Updater.exe` | Первичная автоматическая установка на чистый игровой ПК |
-| `F5-DeviceOps-1.1.0-win-x64-Setup.exe` | Полный комплект для ручной установки клиента, диагностики и ремонта |
+| `F5-DeviceOps-1.1.1-win-x64-Server.exe` | Административный ПК |
+| `F5-DeviceOps-1.1.1-win-x64-Updater.exe` | Первичная автоматическая установка на чистый игровой ПК |
+| `F5-DeviceOps-1.1.1-win-x64-Setup.exe` | Полный комплект для ручной установки клиента, диагностики и ремонта |
 | `SHA256SUMS.txt` | Контрольные суммы трёх EXE |
 
-Сверьте SHA-256 скачанных файлов с манифестом релиза (например, `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.0-win-x64-Server.exe`). Установщики пока не имеют Authenticode-подписи: хеш проверяет целостность, а не издателя. Не запускайте неподтверждённые сборки. .NET SDK, BAT-файлы и сборка исходников оператору не нужны. Ранее опубликованный RC 1 содержит portable ZIP; начиная с RC 2 он не выпускается.
+Сверьте SHA-256 скачанных файлов с манифестом релиза (например, `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.1-win-x64-Server.exe`). Установщики пока не имеют Authenticode-подписи: хеш проверяет целостность, а не издателя. Не запускайте неподтверждённые сборки. .NET SDK, BAT-файлы и сборка исходников оператору не нужны. Ранее опубликованный RC 1 содержит portable ZIP; начиная с RC 2 он не выпускается.
 
 ### 2. Установить сервер на административном ПК
 
@@ -231,7 +231,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows x64 · 1.1.0 Stable integration candidate · [PolyForm Noncommercial](LICENSE)
+F5 DeviceOps · Windows x64 · 1.1.1 hotfix · [PolyForm Noncommercial](LICENSE)
 
 </div>
 
