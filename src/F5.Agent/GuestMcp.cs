@@ -44,6 +44,10 @@ internal sealed partial class GuestMcp {
     }
     static readonly McpCommandCatalog.Descriptor[] Catalog=McpCommandCatalog.Read<GuestTool>();
     static object[] Tools(bool network)=>Catalog.Where(x=>network||!x.NetworkRequired).Select(x=>x.Tool()).ToArray();
+    internal static object[] CapabilityInventory()=>Catalog.Select(x=>(object)new {
+        name=x.Name,description=x.Description,risk=x.Risk.ToString(),transport="private-mcp",
+        argumentsFrom="host-approved",confirmation="host-policy",mcpTool=true,networkRequired=x.NetworkRequired
+    }).ToArray();
     static JsonElement Envelope(JsonElement id,object result)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,result});
     static JsonElement Error(JsonElement id,int code,string message)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id,error=new{code,message}});
     static JsonElement ToolResult(JsonElement id,GuestActionResult result)=>Envelope(id,new{content=new[]{new{type="text",text=result.Message}},isError=!result.Ok});
