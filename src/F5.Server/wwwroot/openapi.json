@@ -20386,6 +20386,17 @@
                                           "string",
                                           "null"
                                         ]
+                                      },
+                                      "scanJobId": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "pattern": "^[a-f0-9]{32}$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -20934,6 +20945,17 @@
                                         "string",
                                         "null"
                                       ]
+                                    },
+                                    "scanJobId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "pattern": "^[a-f0-9]{32}$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -21433,6 +21455,17 @@
                                       "type": [
                                         "string",
                                         "null"
+                                      ]
+                                    },
+                                    "scanJobId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "pattern": "^[a-f0-9]{32}$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
                                       ]
                                     }
                                   },
@@ -22039,6 +22072,17 @@
                                         "string",
                                         "null"
                                       ]
+                                    },
+                                    "scanJobId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "pattern": "^[a-f0-9]{32}$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -22558,6 +22602,17 @@
                                         "string",
                                         "null"
                                       ]
+                                    },
+                                    "scanJobId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "pattern": "^[a-f0-9]{32}$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -22600,6 +22655,82 @@
                     "request",
                     "plan"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт, изменившийся допуск или предел"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/game-updates/plans/{id}/scan": {
+      "post": {
+        "summary": "Запросить связанную с заданием инвентаризацию одного ПК активной волны",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "runId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "stationId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "stationId",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Задание проверки ПО поставлено в очередь",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationJob"
                 }
               }
             }
@@ -24069,6 +24200,18 @@
                 "type": "null"
               }
             ]
+          },
+          "scanJobId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID выданного задания update-software-scan; фоновый отчёт не содержит ID."
           }
         },
         "required": [
