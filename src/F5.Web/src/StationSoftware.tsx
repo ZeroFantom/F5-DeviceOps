@@ -72,6 +72,16 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
  const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
+ function canUpdate(c:Component){return pc.serviceOnline&&fresh&&Date.now()-stamp<=180000&&c.state==='installed'&&c.installDrive==='C:'&&!!c.version;}
+ async function updateLauncher(c:Component){
+  if(!canUpdate(c)||m.busy||!window.confirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Подтвердите свободный ПК, окно обслуживания, отсутствие игр и загрузок. Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.'))return;
+  await m.run(async()=>{
+   const result=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind:'update-launcher-'+c.key,confirmInstallation:true});
+   const row=result.find(x=>x.id===pc.id);
+   if(row?.status!=='queued'){m.setError('Обслуживание не поставлено в очередь: '+(row?.status||'нет подтверждения')+'. Проверьте допуск пилота, окно и готовность Worker.');return;}
+   m.setNotice('Задание поставлено в очередь: '+row.jobId+'. Смотрите этапы и фактический результат во вкладке заданий ПК.');resource.refresh();
+  });
+ }
  async function scan(){
   if(!pc.serviceOnline||m.busy||!window.confirm('Запросить инвентаризацию ПО на '+pc.name+'? Проверка не устанавливает обновления.'))return;
   await m.run(async()=>{const result=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind:'update-software-scan',confirmInstallation:true});
@@ -98,7 +108,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
    <p>{fresh?(states[c.state]||'Не определено'):'Устаревшее наблюдение'} · {c.version||'Версия неизвестна'}</p>
    <p>{fresh&&!a?.stale?(a?.label||'Актуальность не подтверждена'):'Нужен свежий отчёт'}</p>
    {a?.available&&<p>Версия для сравнения: {a.available} · {sources[a.source||'']||'Источник не определён'}</p>}
-   {launcher&&<p>{!fresh?'Расположение: устаревшие данные':c.installDrive==='C:'?'Диск C: · '+(c.state==='installed'&&c.version?'кандидат для обслуживания клиента':'версия клиента не подтверждена'):c.installDrive==='D:'?'Диск D: · исключён из обслуживания':c.installDrive==='ambiguous'?'Расположение неоднозначно · обслуживание заблокировано':'Расположение не подтверждено · обслуживание заблокировано'}</p>}{c.evidence&&<small>{c.evidence}</small>}{c.activity&&<p>{c.activity}</p>}
+   {launcher&&<p>{!fresh?'Расположение: устаревшие данные':c.installDrive==='C:'?'Диск C: · '+(c.state==='installed'&&c.version?'кандидат для обслуживания клиента':'версия клиента не подтверждена'):c.installDrive==='D:'?'Диск D: · исключён из обслуживания':c.installDrive==='ambiguous'?'Расположение неоднозначно · обслуживание заблокировано':'Расположение не подтверждено · обслуживание заблокировано'}</p>}{launcher&&<button type="button" disabled={m.busy||!canUpdate(c)} onClick={()=>void updateLauncher(c)}>Обслужить клиент · {names[c.key]||c.key}</button>}{c.evidence&&<small>{c.evidence}</small>}{c.activity&&<p>{c.activity}</p>}
   </article>;
  });}
  return <div className="settings-stack"><div className="section-heading"><div><h3>Программы и игры</h3><p>Инвентаризация {pc.name} · только наблюдения, не гарантия запуска.</p></div><div className="toolbar"><button type="button" className="secondary" onClick={resource.refresh}>Обновить отчёт</button><button type="button" disabled={!pc.serviceOnline||m.busy} onClick={()=>void scan()}>Проверить ПО</button></div></div>
@@ -107,7 +117,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <p role="status">Последний отчёт: {date(sample.at)} · {fresh?'Свежий по времени получения':'Устаревший или некорректный'}. {pc.serviceOnline?'Служба на связи.':'Служба не в сети; сохранённые данные.'}</p>
  <Metrics items={[{label:'Компоненты в отчёте',value:String(components.length)},{label:'Лаунчеры в отчёте',value:String(launchers.length)},{label:'Записи об играх',value:String(games.length)},{label:'Требуют обновления',value:fresh?String(view.assessments.filter(a=>!a.stale&&a.state==='update').length):'—',detail:'По сопоставимому каталогу или эталону'}]}/>
  <h3>Системное и клубное ПО</h3><div className="settings-columns">{rows(components)}</div>
- <h3>Лаунчеры</h3><p>Обновления самого клиента на C: будут обслуживаться отдельно. D: управляется сервером клуба. Кандидат не означает разрешение на запуск обновления.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
+ <h3>Лаунчеры</h3><p>Единый пилот обслуживания клиента на C: CLI, до трёх безопасных попыток FlaUI без входа в аккаунт, затем утверждённая переустановка. Для запуска нужны свежая опись, локальный профиль и допуск сервера. Не является обновлением игровых файлов.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
  <EpicMaintenance key={pc.id} pc={pc} {...props}/>
  <h3>Античиты</h3><p>Только регистрация известных компонентов защиты. Не подтверждает работу, совместимость или необходимость ремонта.</p>
  {sample.antiCheats?.length?<div className="settings-columns">{sample.antiCheats.map(c=><article className="settings-card" key={c.key}><h4>{antiCheatNames[c.key]||'Неизвестный компонент защиты'}</h4><p>{fresh?(antiCheatStates[c.state]||'Не удалось проверить регистрацию'):'Устаревшее наблюдение'}</p></article>)}</div>:<p>Отчёт об античитах ещё не получен. Обновите службу и запросите проверку ПО.</p>}
