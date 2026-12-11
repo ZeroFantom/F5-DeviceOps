@@ -21,15 +21,6 @@ await req('/admin/accounts','GET',401);
 const unlinked={login:'unlinked-'+randomUUID().slice(0,8),password:'Fixture-'+randomUUID(),name:'Unlinked'};
 await req('/admin/accounts','POST',401,{},unlinked);
 await req('/admin/accounts','POST',403,emergency,unlinked);
-const local=await (await req('/admin/accounts','POST',200,owner,unlinked)).json();
- assert(local.id);const localAuth=await login({login:unlinked.login,password:unlinked.password},local.id);
- await req('/admin/agents','GET',200,localAuth);
- await req('/admin/accounts','POST',403,localAuth,{...unlinked,login:'denied-'+randomUUID().slice(0,8)});
- await req('/admin/telegram/owner/link','POST',403,localAuth,{target:''});
- await req('/admin/telegram/owner/link','GET',403,emergency);
- await req('/admin/telegram/owner/link','POST',409,owner,{target:''});
- await req('/admin/accounts/'+local.id,'DELETE',204,owner);
- await req('/admin/accounts','GET',401,localAuth);
 const invitation={...unlinked,login:'invite-'+randomUUID().slice(0,8),target:'@fixture_staff',confirm:true};
 const invitePath='/admin/accounts/invitations';
 const missingInvite=invitePath+'/'+randomUUID().replaceAll('-','');
@@ -110,4 +101,18 @@ await req('/admin/accounts/'+id+'/reset-password','POST',403,changedAuth,{newPas
 await req('/admin/accounts/'+id+'/reset-password','POST',204,owner,{newPassword:'Reset-'+randomUUID(),confirm:true});
 await req('/admin/accounts/me','GET',401,changedAuth);
 await req('/admin/accounts/'+id,'DELETE',204,owner);
+// The existing password/session checks deliberately consume the ten-attempt
+// per-IP window. Let it expire before exercising the additional local account
+// workflow. This runs against the isolated CI server with the real production
+// limiter enabled; no special test bypass or reduced security is required.
+await new Promise(resolve=>setTimeout(resolve,61000));
+const local=await (await req('/admin/accounts','POST',200,owner,unlinked)).json();
+assert(local.id);const localAuth=await login({login:unlinked.login,password:unlinked.password},local.id);
+await req('/admin/agents','GET',200,localAuth);
+await req('/admin/accounts','POST',403,localAuth,{...unlinked,login:'denied-'+randomUUID().slice(0,8)});
+await req('/admin/telegram/owner/link','POST',403,localAuth,{target:''});
+await req('/admin/telegram/owner/link','GET',403,emergency);
+await req('/admin/telegram/owner/link','POST',409,owner,{target:''});
+await req('/admin/accounts/'+local.id,'DELETE',204,owner);
+await req('/admin/accounts','GET',401,localAuth);
 console.log('PASS: initialized owner policy, staff equality, owner-only local account creation, credential privacy and session revocation');
