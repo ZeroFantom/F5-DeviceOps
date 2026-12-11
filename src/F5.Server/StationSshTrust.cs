@@ -17,7 +17,7 @@ internal static class StationSshTrust {
             if(old.State!="candidate"||report.At<=old.ObservedAt)return;
             if(old.Ip!=ip||old.Machine!=h.Machine||old.HostPublicKey!=h.HostPublicKey||old.ServerPublicKey!=h.ServerPublicKey||old.AdminUser!=h.AdminUser)
                 Database.Put(c,t,"settings",Key(id),Database.Json(old with{State="conflict",ObservedAt=report.At,AutoPending=false}));
-            else Database.Put(c,t,"settings",Key(id),Database.Json(old with{ObservedAt=report.At}));
+            else Database.Put(c,t,"settings",Key(id),Database.Json(old with{ObservedAt=report.At,AutoPending=old.AutoPending&&initial&&now-old.ObservedAt<=TimeSpan.FromMinutes(10)}));
             return;
         }
         // Reject reuse of an address or key from a different registered station.
@@ -42,11 +42,11 @@ internal static class StationSshTrust {
         using var c=db.Open();
         using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id LIKE 'station-ssh-candidate:%'");
         using var reader=cmd.ExecuteReader();var rows=new List<Candidate>();
-        while(reader.Read()){
-            var row=Database.Decode<Candidate>(reader.GetString(0));
-            if(row is {State:"candidate",AutoPending:true,LastProbe:null}&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10))rows.Add(row);
-        }
-        return rows.OrderBy(x=>x.ObservedAt).Take(100).ToArray();
+        while(reader.Read())rows.Add(Database.Decode<Candidate>(reader.GetString(0)));
+        var ips=rows.GroupBy(x=>x.Ip,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
+        var keys=rows.GroupBy(x=>x.HostPublicKey,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
+        return rows.Where(row=>row is {State:"candidate",AutoPending:true,LastProbe:null}&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&ips[row.Ip]==1&&keys[row.HostPublicKey]==1)
+            .OrderBy(x=>x.ObservedAt).Take(100).ToArray();
     }
     // Persist the attempt before opening a network connection. Manual checks consume an
     // outstanding automatic attempt too; a crash, error or cancellation never re-arms it.
@@ -118,8 +118,12 @@ internal static class StationSshTrust {
                Claim(c,t,recheck,policy,now,true)!=null)throw new Exception("SSH durable attempt claim");
             Observe(c,t,fresh,"192.168.10.5",New(fresh,3) with{At=now.AddSeconds(1)},policy,now,true);
             if(Read(fresh)?.AutoPending!=false)throw new Exception("SSH telemetry re-armed attempt");
+            var abandoned=new string('f',32);
+            Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6),policy,now,true);
+            Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6) with{At=now.AddSeconds(1)},policy,now,false);
+            if(Read(abandoned)?.AutoPending!=false)throw new Exception("Manual recheck must not extend pending initial attempt");
             t.Commit();
-            if(Pending(db,now).Any(x=>x.Id==fresh||x.Id==manual||x.Id==recheck))throw new Exception("Claim replay after database reopen");
+            if(Pending(db,now).Any(x=>x.Id==fresh||x.Id==manual||x.Id==recheck||x.Id==abandoned))throw new Exception("Claim replay after database reopen");
             Console.WriteLine("PASS: SSH candidate identity, freshness, collision and durable one-time attempt (no network)");
         }finally{SqliteConnection.ClearAllPools();try{Directory.Delete(root,true);}catch{}}
     }
