@@ -258,6 +258,29 @@ jobs:
       - name: Validate binaries and build three EXE installers
         shell: pwsh
         run: ./scripts/Package-Windows.ps1
+      - name: Verify signed Updater reference packaging with disposable key
+        shell: pwsh
+        run: |
+          $work=Join-Path $env:RUNNER_TEMP ('f5-reference-'+[guid]::NewGuid().ToString('N'))
+          $null=New-Item -ItemType Directory -Path $work
+          $rsa=[Security.Cryptography.RSA]::Create(3072)
+          try {
+            $key=Join-Path $work 'fixture-private.xml'
+            [IO.File]::WriteAllText($key,$rsa.ToXmlString($true))
+            $version=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+            ./scripts/New-UpdaterReference.ps1 -PrivateKeyFile $key -OutputDirectory $work -Version $version
+            $folder=Join-Path $work $version
+            $bytes=[IO.File]::ReadAllBytes((Join-Path $folder 'updater-reference.json'))
+            $sig=[IO.File]::ReadAllBytes((Join-Path $folder 'updater-reference.sig'))
+            $m=[Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+            if($m.version -ne $version -or $m.purpose -ne 'f5-updater-exe-reference' -or $m.sha256 -cne (Get-FileHash out/updater/F5.Updater.exe -Algorithm SHA256).Hash -or -not $rsa.VerifyData($bytes,$sig,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)){throw 'Reference fixture failed'}
+            $rejected=$false
+            try { ./scripts/New-UpdaterReference.ps1 -PrivateKeyFile $key -OutputDirectory $work -Version $version } catch { $rejected=$true }
+            if(-not $rejected){throw 'Existing reference was overwritten'}
+          } finally {
+            $rsa.Dispose()
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
       - name: Test installation and removal on clean Windows runner
         shell: pwsh
         run: ./scripts/Test-WindowsInstaller.ps1
