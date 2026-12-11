@@ -683,7 +683,7 @@ internal sealed class IpmiReadOnly {
                 if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))!=hash)return null;
             }
             return Path.Combine(root,"ipmitool.exe");
-        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){return null;}
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or InvalidDataException){return null;}
     }
     static string? Runtime()=>OperatingSystem.IsLinux()&&File.Exists(LinuxExecutable)?LinuxExecutable:
         OperatingSystem.IsWindows()?WindowsExecutable():null;
@@ -793,7 +793,7 @@ internal sealed class IpmiReadOnly {
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(12));
             return await Query(t,password,t.AllowPower,timeout.Token);
-        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return new("unavailable",[]);}
+        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or InvalidDataException){return new("unavailable",[]);}
         finally{probes.Release();}
     }
     internal async Task<string?> Change(string id,string action,Func<bool> persist,CancellationToken ct){
@@ -810,7 +810,7 @@ internal sealed class IpmiReadOnly {
             // ipmitool raw has a documented single attempt. Fixed Chassis Control bytes only,
             // no arbitrary raw input and no application retry. Cancellation cannot undo dispatch.
             return Outcome(await Run(t,password,action,true,CancellationToken.None));
-        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return dispatched?"uncertain":null;}
+        }catch(Exception e) when(e is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or InvalidDataException){return dispatched?"uncertain":null;}
         finally{probes.Release();}
     }
     internal static void SelfTest(){
