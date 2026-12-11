@@ -70,6 +70,14 @@ try{
    await call(absentPlan+'/'+operation,'POST',key,{confirm:true},410);
  await call(absentPlan+'/backup/integrity','GET',key,undefined,410);
  await call(absentPlan,'DELETE',key,undefined,410);
+ const epicMaintenance='admin/agents/'+pc.id+'/launcher-maintenance/epic';
+ await call(epicMaintenance,'GET',pc.token,undefined,401);
+ const epicInitial=await call(epicMaintenance);assert.equal(epicInitial.entry??null,null);
+ checkResponse('get','/api/v1/admin/agents/{id}/launcher-maintenance/{launcher}',epicInitial);
+ await call(epicMaintenance+'/start','POST',key,{confirm:false},400);
+ await call(epicMaintenance+'/start','POST',key,{confirm:true},409);
+ await call(epicMaintenance+'/finish','POST',key,{confirm:true},400);
+ await call(epicMaintenance+'/cancel','POST',key,{confirm:true,note:'Fixture'},400);
  const gameMaintenancePath='admin/agents/'+pc.id+'/game-maintenance';
  await call(gameMaintenancePath,'GET',pc.token,undefined,401);
  const gameMaintenance=await call(gameMaintenancePath);
