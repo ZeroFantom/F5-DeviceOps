@@ -12205,7 +12205,7 @@
                       "enum": [
                         "unknown"
                       ]
-                    }
+                    },"releaseEvidence":{"type":["object","null"],"description":"Read-only comparison of current online reported versions with the current completed assignment; not proof of persistent image or executable integrity.","properties":{"state":{"type":"string","enum":["no-completed-target","incomplete","reported-match","version-mismatch"]},"expected":{"type":["string","null"]},"agent":{"type":["string","null"]},"service":{"type":["string","null"]},"completedAt":{"type":["string","null"],"format":"date-time"}},"required":["state","expected","agent","service","completedAt"]}
                   }
                 }
               }

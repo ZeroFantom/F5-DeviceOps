@@ -196,7 +196,10 @@ app.MapHub<F5RealtimeHub>("/hubs/f5");
 app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
 var admin = app.MapGroup("/api/v1/admin");
 admin.MapGet("/station-compatibility",()=>Results.Ok(compatibilityMonitor.Read(store.Views().ToArray(),DateTimeOffset.UtcNow)));
-admin.MapGet("/station-compatibility/{id}/policy",(string id)=>!store.Exists(id)?Results.NotFound():Results.Ok(compatibilityPolicy.Read(id)));
+admin.MapGet("/station-compatibility/{id}/policy",(string id)=>{
+    if(store.Views().FirstOrDefault(s=>s.Id==id) is not {} station)return Results.NotFound();
+    return Results.Ok(compatibilityPolicy.Read(id) with{ReleaseEvidence=ClubCompatibilityPolicy.CheckRelease(station,releases.ObservedTarget(id))});
+});
 admin.MapPost("/station-compatibility/{id}/policy",(HttpContext ctx,string id,ClubCompatibilityPolicy.Change req)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!store.Exists(id))return Results.NotFound();
