@@ -1,7 +1,7 @@
 using F5.Shared;
 using Microsoft.Data.Sqlite;
 
-// Persistent planning reservations only. They never authorize a station action.
+// Persistent planning reservations; the optional one-shot pilot grant is scoped to an active single-station wave.
 internal sealed class GameUpdateReservations(Database db){
     const string Key="game-update-plans:v1";
     internal sealed record SaveRequest(GameUpdatePlanner.Request Request,bool Confirm);
@@ -68,13 +68,13 @@ internal sealed class GameUpdateReservations(Database db){
         Database.Put(c,t,"settings",Key,Database.Json(new State(plans)));t.Commit();return plans[i];
     }
     // Consumed before handing permission to UIA. A lost reply never permits a replay.
-    internal bool ClaimPilot(string station,GameUpdatePlanner.Plan current,DateTimeOffset now){
+    internal bool ClaimPilot(string planId,string runId,string station,GameUpdatePlanner.Plan current,DateTimeOffset now){
         if(current.At>now||now-current.At>TimeSpan.FromSeconds(15))return false;
         using var c=db.Open();using var t=c.BeginTransaction();var plans=Load(c,t).Plans.Select(p=>Current(p,now)).ToArray();
-        int i=Array.FindIndex(plans,p=>p.Request.Game=="phasmophobia"&&Running(p) is {} r&&r.StationIds.Length==1&&r.StationIds[0]==station&&r.Pilot==null&&r.Reviews.Length==0);
+        int i=Array.FindIndex(plans,p=>p.Id==planId&&p.Request.Game=="phasmophobia"&&Running(p) is {} r&&r.Id==runId&&r.StationIds.Length==1&&r.StationIds[0]==station&&r.Pilot==null&&r.Reviews.Length==0);
         if(i<0)return false;var p=plans[i];var run=Running(p)!;
         if(!SameWave(p,run.Wave,current)||!p.Request.UseObservedLoad||p.Request.MinFreeGiB==null||p.Request.ReferenceStationId==null||
-            current.Stations.Where(x=>x.Id==station).Any(x=>x.StorageState!="meets-threshold"||x.ProductId!="739630"||x.InstallDrive==null))return false;
+            !current.Stations.Any(x=>x.Id==station&&x.StorageState=="meets-threshold"&&x.ProductId=="739630"&&x.InstallDrive!=null))return false;
         var updated=run with{Pilot=new(station,now)};
         plans[i]=p with{Runs=(p.Runs??[]).Select(r=>r.Id==run.Id?updated:r).ToArray()};
         Database.Put(c,t,"settings",Key,Database.Json(new State(plans)));t.Commit();return true;
