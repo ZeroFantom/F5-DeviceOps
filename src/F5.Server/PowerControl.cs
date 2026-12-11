@@ -12,7 +12,7 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured");
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null);
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly AmtReadOnly dash;
@@ -130,11 +130,11 @@ internal sealed class PowerControl {
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
         var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);
-        var snapshot=await amtTask;
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),(await dashTask).State);
+        var snapshot=await amtTask;var dashSnapshot=await dashTask;
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
-        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
+        r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
     bool Save(string id,Operation operation,bool replace){
         using var c=db.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return false;
@@ -145,18 +145,19 @@ internal sealed class PowerControl {
     }
     internal async Task<IResult> Execute(string id,Request req,string origin,string actor,CancellationToken ct){
         if(!Valid(req))return Results.BadRequest(new{error="Выберите действие, подтвердите и укажите причину (1–200 символов)."});
-        if(req.Action.StartsWith("amt-",StringComparison.Ordinal)&&origin!="admin-api")return Results.StatusCode(403);
+        bool isAmt=req.Action.StartsWith("amt-",StringComparison.Ordinal),isDash=req.Action.StartsWith("dash-",StringComparison.Ordinal);
+        if((isAmt||isDash)&&origin!="admin-api")return Results.StatusCode(403);
         if(!await operations.WaitAsync(0,ct))return Results.Conflict(new{error="Выполняется другая аппаратная операция."});
         try{
             var history=History(id);
             if(history.FirstOrDefault(x=>x.Id==req.RequestId) is {} prior)return prior.Action==req.Action&&prior.Origin==origin&&prior.Actor==actor&&prior.Reason==req.Reason.Trim()?Results.Ok(prior):Results.Conflict(new{error="ID операции уже использован."});
             if(history.LastOrDefault() is {} last&&DateTimeOffset.UtcNow-last.At<TimeSpan.FromSeconds(30))return Results.Conflict(new{error="Проверьте результат предыдущей команды; интервал не менее 30 секунд."});
-            if(req.Action.StartsWith("amt-",StringComparison.Ordinal)){
+            if(isAmt||isDash){
                 var op=new Operation(req.RequestId,DateTimeOffset.UtcNow,req.Action,origin,actor,req.Reason.Trim(),"dispatching");
-                var outcome=await amt.Change(id,req.Action,()=>{
+                var outcome=await (isDash?dash:amt).Change(id,req.Action,()=>{
                     op=op with{At=DateTimeOffset.UtcNow};return Save(id,op,false);
                 },ct);
-                if(outcome==null)return Results.Conflict(new{error="AMT-команда не разрешена настройкой или свежим состоянием контроллера."});
+                if(outcome==null)return Results.Conflict(new{error="Команда AMT/DASH не разрешена настройкой или свежим состоянием контроллера."});
                 op=op with{State=outcome};Save(id,op,true);return Results.Ok(op);
             }
             if(!targets.TryGetValue(id,out var target))return Results.Conflict(new{error="Аппаратная цель не настроена на сервере."});
@@ -218,7 +219,7 @@ internal sealed class PowerControl {
 // Explicit per-target opt-in. Only Enumerate, Pull and three fixed immediate power transitions.
 // No provisioning, discovery scan, arbitrary resource URI or user-supplied target.
 internal sealed class AmtReadOnly {
-    internal record Target(string Url,string User,string PasswordEnv,bool AllowPower=false,string? ManagedName=null);
+    internal record Target(string Url,string User,string PasswordEnv,bool AllowPower=false,string? ManagedName=null,string? ServiceName=null,string? ServiceSystemName=null);
     internal record Snapshot(string State,string[] Actions);
     static readonly XNamespace S="http://www.w3.org/2003/05/soap-envelope";
     static readonly XNamespace A="http://schemas.xmlsoap.org/ws/2004/08/addressing";
@@ -261,14 +262,15 @@ internal sealed class AmtReadOnly {
             var t=entry.Value.Deserialize<Target>(Config);
             if(t==null||!Endpoint(t.Url,out var u,dash)||!endpoints.Add(u.AbsoluteUri)||t.User is not {Length:>=1 and <=64}||t.User.Any(c=>char.IsControl(c)||c==':')||
                t.PasswordEnv is not {Length:>=13 and <=96}||!t.PasswordEnv.StartsWith(dash?"F5_DASH_PASS_":"F5_AMT_PASS_",StringComparison.Ordinal)||
-               (dash?(t.AllowPower||string.IsNullOrWhiteSpace(t.ManagedName)||t.ManagedName.Length>128||t.ManagedName.Any(char.IsControl)):t.ManagedName!=null)||
+               (dash?(!Identity(t.ManagedName)||(t.AllowPower?(!Identity(t.ServiceName)||!Identity(t.ServiceSystemName)):t.ServiceName!=null||t.ServiceSystemName!=null)):(t.ManagedName!=null||t.ServiceName!=null||t.ServiceSystemName!=null))||
                !t.PasswordEnv.All(c=>c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')||!map.TryAdd(entry.Name,t)||map.Count>5000)
                 throw new InvalidDataException("Invalid or duplicate AMT target");
         }
         return map;
     }
     internal bool Configured(string id)=>targets.ContainsKey(id);
-    static XElement Envelope(Uri uri,string operation,XElement body)=>new(S+"Envelope",
+    static bool Identity(string? s)=>!string.IsNullOrWhiteSpace(s)&&s.Length<=128&&!s.Any(char.IsControl);
+    static XElement Envelope(Uri uri,string operation,XElement body,XElement? serviceSelectors=null)=>new(S+"Envelope",
         new XAttribute(XNamespace.Xmlns+"s",S.NamespaceName),new XAttribute(XNamespace.Xmlns+"a",A.NamespaceName),
         new XAttribute(XNamespace.Xmlns+"w",W.NamespaceName),new XAttribute(XNamespace.Xmlns+"n",N.NamespaceName),
         new XElement(S+"Header",new XElement(A+"To",uri.AbsoluteUri),
@@ -276,16 +278,16 @@ internal sealed class AmtReadOnly {
             new XElement(A+"Action",new XAttribute(S+"mustUnderstand","true"),(operation==Method?Service:N.NamespaceName)+"/"+operation),
             new XElement(A+"MessageID","uuid:"+Guid.NewGuid()),
             new XElement(W+"ResourceURI",new XAttribute(S+"mustUnderstand","true"),operation==Method?Service:Resource),
-            operation==Method?Selectors(("Name","Intel(r) AMT Power Management Service"),("CreationClassName","CIM_PowerManagementService"),("SystemName","Intel(r) AMT"),("SystemCreationClassName","CIM_ComputerSystem")):null,
+            operation==Method?(serviceSelectors??Selectors(("Name","Intel(r) AMT Power Management Service"),("CreationClassName","CIM_PowerManagementService"),("SystemName","Intel(r) AMT"),("SystemCreationClassName","CIM_ComputerSystem"))):null,
             new XElement(W+"MaxEnvelopeSize",16384),new XElement(W+"OperationTimeout","PT4S")),
         new XElement(S+"Body",body));
     static XElement Selectors(params (string Name,string Value)[] keys)=>new(W+"SelectorSet",keys.Select(k=>new XElement(W+"Selector",new XAttribute("Name",k.Name),k.Value)));
-    static XElement Input(int code)=>new(M+(Method+"_INPUT"),new XElement(M+"PowerState",code),
+    static XElement Input(int code,string managedName="ManagedSystem")=>new(M+(Method+"_INPUT"),new XElement(M+"PowerState",code),
         new XElement(M+"ManagedElement",new XElement(A+"Address",A.NamespaceName+"/role/anonymous"),
             new XElement(A+"ReferenceParameters",new XElement(W+"ResourceURI",Cim+"CIM_ComputerSystem"),
-                Selectors(("Name","ManagedSystem"),("CreationClassName","CIM_ComputerSystem")))));
-    static async Task<XElement?> Call(HttpClient client,Uri uri,string operation,XElement body,CancellationToken ct){
-        using var req=new HttpRequestMessage(HttpMethod.Post,uri){Content=new StringContent(Envelope(uri,operation,body).ToString(SaveOptions.DisableFormatting),Encoding.UTF8,"application/soap+xml")};
+                Selectors(("Name",managedName),("CreationClassName","CIM_ComputerSystem")))));
+    static async Task<XElement?> Call(HttpClient client,Uri uri,string operation,XElement body,CancellationToken ct,XElement? serviceSelectors=null){
+        using var req=new HttpRequestMessage(HttpMethod.Post,uri){Content=new StringContent(Envelope(uri,operation,body,serviceSelectors).ToString(SaveOptions.DisableFormatting),Encoding.UTF8,"application/soap+xml")};
         using var response=await client.SendAsync(req,ct);
         if(!response.IsSuccessStatusCode)return null;
         var bytes=await response.Content.ReadAsByteArrayAsync(ct);
@@ -322,7 +324,7 @@ internal sealed class AmtReadOnly {
         if(states.Length!=1||states[0].HasElements)return "unknown";
         return states[0].Value.Trim() switch{"2"=>"on","3" or "4"=>"sleep","6"=>"off-hard","7"=>"hibernate","8"=>"off-soft",_=>"unknown"};
     }
-    static int Code(string action)=>action switch{"amt-on"=>2,"amt-off"=>8,"amt-reset"=>10,_=>0};
+    static int Code(string action)=>action switch{"amt-on" or "dash-on"=>2,"amt-off" or "dash-off"=>8,"amt-reset" or "dash-reset"=>10,_=>0};
     internal static Snapshot Inspect(XElement? pull,bool allowPower){
         var state=Decode(pull);var row=ManagedRow(pull);
         if(!allowPower||row==null)return new(state,[]);
@@ -337,6 +339,32 @@ internal sealed class AmtReadOnly {
         string[] actions=state switch{"on"=>["amt-off","amt-reset"],"off-soft" or "off-hard" or "sleep" or "hibernate"=>["amt-on"],_=>[]};
         return new(state,actions.Where(x=>codes.Contains((ushort)Code(x))).ToArray());
     }
+    // DASH uses the exact standard CIM keys returned by the provisioned controller.
+    // No Intel service names or arbitrary method/selector injection are permitted.
+    static XElement DashService(Target t)=>Selectors(("Name",t.ServiceName!),("CreationClassName","CIM_PowerManagementService"),
+        ("SystemName",t.ServiceSystemName!),("SystemCreationClassName","CIM_ComputerSystem"));
+    static bool ExactKeys(XElement? reference,string resource,XElement expected){
+        var parameters=reference?.Element(A+"ReferenceParameters")??reference?.Element(A+"EndpointReference")?.Element(A+"ReferenceParameters");
+        if(parameters==null||parameters.Elements(W+"ResourceURI").Count()!=1||parameters.Element(W+"ResourceURI")!.Value!=Cim+resource||
+            parameters.Elements(W+"SelectorSet").Count()!=1)return false;
+        var set=parameters.Element(W+"SelectorSet")!;
+        var keys=set.Elements().ToArray();var wanted=expected.Elements(W+"Selector").ToArray();
+        return keys.Length==wanted.Length&&keys.All(k=>k.Name==W+"Selector"&&!k.HasElements&&k.Attributes().Count()==1)&&
+            wanted.All(w=>keys.Count(k=>(string?)k.Attribute("Name")== (string?)w.Attribute("Name")&&k.Value==w.Value)==1);
+    }
+    internal static Snapshot InspectDash(XElement? pull,Target t){
+        var name=t.ManagedName!;
+        var state=Decode(pull,name);var row=ManagedRow(pull,name);
+        if(!t.AllowPower||row==null||!Identity(name)||!Identity(t.ServiceName)||!Identity(t.ServiceSystemName))return new(state,[]);
+        if(row.Elements(P+"UserOfService").Count()!=1||row.Elements(P+"ServiceProvided").Count()!=1||
+           !ExactKeys(row.Element(P+"UserOfService"),"CIM_ComputerSystem",Selectors(("Name",name),("CreationClassName","CIM_ComputerSystem")))||
+           !ExactKeys(row.Element(P+"ServiceProvided"),"CIM_PowerManagementService",DashService(t)))return new(state,[]);
+        var available=row.Elements(P+"AvailableRequestedPowerStates").ToArray();
+        if(available.Length>20||available.Any(x=>x.HasElements||!ushort.TryParse(x.Value.Trim(),out _)))return new(state,[]);
+        var codes=available.Select(x=>ushort.Parse(x.Value.Trim())).ToHashSet();
+        string[] actions=state switch{"on"=>["dash-off","dash-reset"],"off-soft" or "off-hard" or "sleep" or "hibernate"=>["dash-on"],_=>[]};
+        return new(state,actions.Where(x=>codes.Contains((ushort)Code(x))).ToArray());
+    }
     bool Connect(Target t,out Uri uri,out string password){
         password=Environment.GetEnvironmentVariable(t.PasswordEnv)??"";
         return Endpoint(t.Url,out uri,dash)&&password.Length is >=8 and <=256&&!password.Any(char.IsControl);
@@ -345,12 +373,12 @@ internal sealed class AmtReadOnly {
         var credentials=new CredentialCache();credentials.Add(uri,"Digest",new NetworkCredential(t.User,password));
         return new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false,Credentials=credentials,PreAuthenticate=true}){Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=65536};
     }
-    static async Task<Snapshot> Query(HttpClient client,Uri uri,bool allowPower,CancellationToken ct,string? dashName=null){
+    static async Task<Snapshot> Query(HttpClient client,Uri uri,bool allowPower,CancellationToken ct,Target? dashTarget=null){
         var start=await Call(client,uri,"Enumerate",new XElement(N+"Enumerate"),ct);
         var contexts=start?.Elements(N+"EnumerationContext").ToArray();
         if(contexts is not {Length:1}||contexts[0].HasElements||contexts[0].Value.Length is <1 or >1024)return new("unknown",[]);
         var pull=await Call(client,uri,"Pull",new XElement(N+"Pull",new XElement(N+"EnumerationContext",contexts[0].Value),new XElement(N+"MaxElements",8)),ct);
-        return pull==null?new("unavailable",[]):dashName!=null?new(Decode(pull,dashName),[]):Inspect(pull,allowPower);
+        return pull==null?new("unavailable",[]):dashTarget!=null?InspectDash(pull,dashTarget):Inspect(pull,allowPower);
     }
     internal async Task<Snapshot> Read(string id,CancellationToken ct){
         if(!targets.TryGetValue(id,out var t))return new("not-configured",[]);
@@ -359,7 +387,7 @@ internal sealed class AmtReadOnly {
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(9));
             using var client=Client(t,uri,password);
-            return await Query(client,uri,!dash&&t.AllowPower,timeout.Token,dash?t.ManagedName:null);
+            return await Query(client,uri,t.AllowPower,timeout.Token,dash?t:null);
         }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or XmlException or IOException or InvalidOperationException){return new("unavailable",[]);}
         finally{probes.Release();}
     }
@@ -370,18 +398,18 @@ internal sealed class AmtReadOnly {
     }
     // A single logical invocation after durable journal write. No application-level retry.
     internal async Task<string?> Change(string id,string action,Func<bool> persist,CancellationToken ct){
-        if(dash||Code(action)==0||!targets.TryGetValue(id,out var t)||!t.AllowPower||!Connect(t,out var uri,out var password))return null;
+        if(!(dash?action.StartsWith("dash-",StringComparison.Ordinal):action.StartsWith("amt-",StringComparison.Ordinal))||Code(action)==0||!targets.TryGetValue(id,out var t)||!t.AllowPower||!Connect(t,out var uri,out var password))return null;
         if(!await probes.WaitAsync(0,ct))return null;
         bool dispatched=false;
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(9));
             using var client=Client(t,uri,password);
-            var snapshot=await Query(client,uri,true,timeout.Token);
+            var snapshot=await Query(client,uri,true,timeout.Token,dash?t:null);
             if(!snapshot.Actions.Contains(action,StringComparer.Ordinal))return null;
             timeout.Token.ThrowIfCancellationRequested();
             if(!persist())return null;
             dispatched=true;
-            var result=await Call(client,uri,Method,Input(Code(action)),CancellationToken.None);
+            var result=await Call(client,uri,Method,Input(Code(action),dash?t.ManagedName!:"ManagedSystem"),CancellationToken.None,dash?DashService(t):null);
             return Acknowledged(result)?"controller-acknowledged":"uncertain";
         }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or XmlException or IOException or InvalidOperationException){return dispatched?"uncertain":null;}
         finally{probes.Release();}
@@ -419,6 +447,18 @@ internal sealed class AmtReadOnly {
         dashRow.Element(P+"UserOfService")!.Descendants(W+"Selector").Single().Value="OEM-host";
         if(Decode(Pull(dashRow),"OEM-host")!="on"||Decode(Pull(dashRow))!="unknown"||
            Decode(Pull(dashRow),"Other-host")!="unknown")throw new Exception("DASH host identity");
+        var active=new Target("https://192.168.10.4:664/wsman","reader","F5_DASH_PASS_A",true,"OEM-host","OEM-power","OEM-controller");
+        var activeConfig=JsonSerializer.Serialize(new Dictionary<string,Target>{{id,active}});
+        if(!Parse(activeConfig,true)[id].AllowPower||InspectDash(Pull(dashRow),active).Actions.Length!=0)throw new Exception("DASH opt-in policy");
+        var hostKeys=dashRow.Element(P+"UserOfService")!.Descendants(W+"SelectorSet").Single();
+        hostKeys.Add(new XElement(W+"Selector",new XAttribute("Name","CreationClassName"),"CIM_ComputerSystem"));
+        var serviceKeys=dashRow.Element(P+"ServiceProvided")!.Descendants(W+"SelectorSet").Single();
+        serviceKeys.ReplaceWith(DashService(active));
+        dashRow.Add(new XElement(P+"AvailableRequestedPowerStates",8),new XElement(P+"AvailableRequestedPowerStates",10));
+        if(!InspectDash(Pull(dashRow),active).Actions.SequenceEqual(new[]{"dash-off","dash-reset"})||
+           InspectDash(Pull(dashRow),active with{ServiceName="wrong"}).Actions.Length!=0||
+           InspectDash(Pull(dashRow),active with{AllowPower=false}).Actions.Length!=0||
+           Input(8,"OEM-host").Descendants(W+"Selector").First().Value!="OEM-host")throw new Exception("DASH exact transition policy");
         Console.WriteLine("PASS: AMT/DASH endpoint, managed host state and opt-in transition policy (no network)");
     }
 }
