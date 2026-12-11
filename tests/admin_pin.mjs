@@ -37,6 +37,17 @@ try{
  assert.equal((await heartbeat(a,grant.session)).adminPin.sessionValid,false);
  await call('agent/'+a.id+'/admin-pin/software','POST',a.token,{session:grant.session},403);
  await verify(a,pin,403);const g=await verify(a,next);assert.equal((await heartbeat(a,g.session)).adminPin.sessionValid,true);
- await verify(b,next);
+ const other=await verify(b,next);
+ const logout=(pc,session,token=pc.token,expected=204)=>call('agent/'+pc.id+'/admin-pin/logout','POST',token,{session},expected);
+ await logout(a,g.session,b.token,401);
+ await logout(b,g.session);
+ assert.equal((await heartbeat(b,other.session)).adminPin.sessionValid,true);
+ await logout(a,g.session);
+ assert.equal((await heartbeat(a,g.session)).adminPin.sessionValid,false);
+ const replacement=await verify(a,next);
+ await logout(a,g.session);
+ assert.equal((await heartbeat(a,replacement.session)).adminPin.sessionValid,true);
+ await logout(a,replacement.session);
+ await call('agent/'+a.id+'/admin-pin/software','POST',a.token,{session:replacement.session},403);
  console.log('PASS: administrator PIN assignment, role isolation, batch atomicity, rate limit, session revocation and software authorization');
 }finally{for(const pc of [a,b])await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}
