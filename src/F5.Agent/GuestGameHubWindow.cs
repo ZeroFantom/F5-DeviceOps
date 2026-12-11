@@ -1,0 +1,112 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using F5.Shared;
+
+namespace F5.AgentInternal;
+
+/// <summary>Гостевой редактор предпочтений и безопасных локальных действий. Без автоматического доступа к конфигам игры.</summary>
+internal sealed class GuestGameHubWindow:Window {
+    readonly Func<bool> allowed;
+    readonly Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run;
+    readonly CancellationTokenSource lifetime=new();
+    readonly GuestGameGuide[] games=GuestGameHubCatalog.Games();
+    readonly string[] scales=["Нативное / без указания","Растянуть (вручную)","Сохранить пропорции (вручную)"];
+    readonly string[] scaleKeys=["native","stretch","aspect"];
+    readonly ComboBox game=new(),scale=new(),mode=new(),target=new();
+    readonly TextBox width=new(){MaxLength=4},height=new(){MaxLength=4},hz=new(){MaxLength=3},dpi=new(){MaxLength=5},polling=new(){MaxLength=4},pointer=new(){MaxLength=2},sens=new(){MaxLength=12},targetDpi=new(){Text="800",MaxLength=5};
+    readonly TextBox exchange=new(){MaxLength=GuestGameHubCatalog.Limit,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=80,MaxHeight=180};
+    readonly TextBlock guide=Label(""),calculation=Label(""),status=Label("Настройки не изменены."),screen=Label("");
+    readonly StackPanel form=new(){Spacing=8},confirmation=new(){Spacing=6,IsVisible=false};
+    TaskCompletionSource<bool>? decision;
+    bool busy;
+    static TextBlock Label(string text,double size=14)=>new(){Text=text,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
+    static Border Card(Control c)=>new(){Background=Brush.Parse("#242133"),CornerRadius=new CornerRadius(16),Padding=new Thickness(16),Child=c};
+    static void Field(StackPanel panel,string title,Control control){panel.Children.Add(Label(title));panel.Children.Add(control);}
+    static Button Btn(string label,Action action){var b=new Button{Content=label,CornerRadius=new CornerRadius(10),Padding=new Thickness(12,9),Margin=new Thickness(0,0,6,6)};b.Click+=(_,_)=>action();return b;}
+    Button Work(string label,Func<Task> work)=>Btn(label,async()=>{
+        if(busy||!allowed()){status.Text="Нет свежего разрешения гостевого режима либо уже выполняется действие.";return;}
+        busy=true;form.IsEnabled=false;
+        try{await work();}catch(Exception){status.Text="Проверьте введённые параметры и разрешения клуба. Автоматического повтора нет.";}
+        finally{busy=false;form.IsEnabled=true;}
+    });
+    sealed record ModeChoice(int Width,int Height,int Hz){
+        public override string ToString()=>Width+" × "+Height+" · "+Hz+" Гц";
+    }
+    public GuestGameHubWindow(Func<bool> allowed,Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run){
+        this.allowed=allowed;this.run=run;
+        Title="F5 · Game Hub";Width=980;Height=740;MinWidth=650;MinHeight=500;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
+        var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(Label("F5 / GAME HUB",28));root.Children.Add(Label("Подготовьте игровой профиль перед запуском игры. Никаких изменений игровых процессов, файлов аккаунта или античита."));
+        var body=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};
+        var left=new StackPanel{Spacing=8};var right=new StackPanel{Spacing=8};
+        game.ItemsSource=games.Select(g=>g.Title).ToArray();game.SelectedIndex=1;Field(left,"Игра",game);left.Children.Add(guide);
+        left.Children.Add(Label("Display Studio",20));left.Children.Add(screen);Field(left,"Поддерживаемые драйвером режимы одного монитора",mode);
+        mode.SelectionChanged+=(_,_)=>{if(mode.SelectedItem is ModeChoice m){width.Text=m.Width.ToString();height.Text=m.Height.ToString();hz.Text=m.Hz.ToString();}};
+        Field(left,"Желаемая ширина (пиксели)",width);Field(left,"Желаемая высота (пиксели)",height);Field(left,"Частота (0 — текущая)",hz);
+        scale.ItemsSource=scales;Field(left,"Предпочтительное масштабирование",scale);
+        left.Children.Add(Label("Применяется только режим рабочего стола, уже поддерживаемый драйвером. Масштабирование меняйте отдельно в панели GPU/монитора; NVIDIA: «Регулировка размера и положения рабочего стола». Не создаём произвольные режимы. Таймер возврата — 15 секунд."));
+        left.Children.Add(Work("Пробно применить режим",ApplyDisplay));
+        right.Children.Add(Label("Mouse Studio",20));Field(right,"DPI (ввод с мыши или программы производителя)",dpi);Field(right,"Polling rate, Гц (предпочтение)",polling);Field(right,"Скорость указателя Windows, 1–20",pointer);
+        right.Children.Add(Work("Проверить скорость указателя",ReadPointer));right.Children.Add(Work("Изменить скорость указателя Windows",ApplyPointer));
+        right.Children.Add(Label("DPI и polling rate пока записываются только как предпочтения. Скорость Windows не равна DPI; изменение временное, без автоматического восстановления в конце клубной сессии."));
+        Field(right,"Чувствительность в игре",sens);target.ItemsSource=games.Where(g=>g.Yaw!=null).Select(g=>g.Title).ToArray();target.SelectedIndex=2;Field(right,"Перенести hipfire в игру",target);Field(right,"DPI целевой мыши",targetDpi);
+        right.Children.Add(calculation);
+        right.Children.Add(Label("Игровой паспорт",20));right.Children.Add(Label("JSON только с числовыми параметрами и ID игры. Импорт ничего не применяет. Сохраните у себя; F5 не сохраняет профиль на ПК и не привязывает к аккаунту."));
+        right.Children.Add(exchange);
+        var buttons=new WrapPanel();buttons.Children.Add(Work("Экспорт",()=>{exchange.Text=GuestGameHubCatalog.Export(Profile());status.Text="Профиль подготовлен. Скопируйте или сохраните его у себя.";return Task.CompletedTask;}));
+        buttons.Children.Add(Work("Импорт",()=>{Fill(GuestGameHubCatalog.Import(exchange.Text));status.Text="Предпочтения загружены в редактор. Ничего не применено.";return Task.CompletedTask;}));
+        buttons.Children.Add(Work("Копировать",async()=>{var json=GuestGameHubCatalog.Export(Profile());if(Clipboard!=null){await Clipboard.SetTextAsync(json);status.Text="Скопировано. Удалите профиль из буфера обмена после переноса.";}else status.Text="Буфер обмена недоступен.";}));right.Children.Add(buttons);
+        var l=Card(left);body.Children.Add(l);var r=Card(right);Grid.SetColumn(r,1);body.Children.Add(r);form.Children.Add(body);root.Children.Add(form);
+        confirmation.Children.Add(Label("Новый режим временно установлен. Видите изображение?",18));
+        var accept=new WrapPanel();accept.Children.Add(Btn("Сохранить",()=>decision?.TrySetResult(true)));accept.Children.Add(Btn("Вернуть",()=>decision?.TrySetResult(false)));confirmation.Children.Add(accept);root.Children.Add(Card(confirmation));root.Children.Add(status);
+        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
+        game.SelectionChanged+=(_,_)=>Update();target.SelectionChanged+=(_,_)=>Update();scale.SelectionChanged+=(_,_)=>Update();
+        foreach(var box in new[]{width,height,hz,dpi,polling,pointer,sens,targetDpi})box.TextChanged+=(_,_)=>Update();
+        Fill(GuestGameHubCatalog.Default("cs2"));
+        Opened+=async(_,_)=>{try{
+            var data=await Task.Run(()=>global::DisplayInventory.SupportedGuestModes());if(lifetime.IsCancellationRequested)return;
+            mode.ItemsSource=data.Select(m=>new ModeChoice(m.Width,m.Height,m.Hz)).ToArray();
+            screen.Text=data.Length==0?"Список режимов недоступен: нужен один физический монитор.":data.Length+" режимов прочитано. Применение повторно проверяется драйвером.";
+        }catch{screen.Text="Не удалось прочитать режимы дисплея.";}};
+        Closed+=(_,_)=>{lifetime.Cancel();decision?.TrySetResult(false);exchange.Text="";};
+    }
+    static int Number(TextBox b)=>int.TryParse(b.Text,NumberStyles.None,CultureInfo.InvariantCulture,out var n)?n:throw new InvalidDataException("Число");
+    GuestGamingProfile Profile(){
+        if(game.SelectedIndex<0||game.SelectedIndex>=games.Length||scale.SelectedIndex<0||scale.SelectedIndex>=scaleKeys.Length)throw new InvalidDataException("Выберите игру и масштабирование.");
+        double? s=null;if(!string.IsNullOrWhiteSpace(sens.Text)){if(!double.TryParse(sens.Text.Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new InvalidDataException("Чувствительность");s=value;}
+        var p=new GuestGamingProfile(1,games[game.SelectedIndex].Id,Number(width),Number(height),Number(hz),scaleKeys[scale.SelectedIndex],Number(dpi),Number(polling),Number(pointer),s);
+        return GuestGameHubCatalog.Valid(p)?p:throw new InvalidDataException("Профиль");
+    }
+    void Fill(GuestGamingProfile p){
+        game.SelectedIndex=Array.FindIndex(games,g=>g.Id==p.Game);scale.SelectedIndex=Array.IndexOf(scaleKeys,p.Scaling);
+        width.Text=p.Width.ToString();height.Text=p.Height.ToString();hz.Text=p.Hz.ToString();dpi.Text=p.Dpi.ToString();polling.Text=p.PollingRate.ToString();pointer.Text=p.PointerSpeed.ToString();
+        sens.Text=p.Sensitivity?.ToString(CultureInfo.InvariantCulture)??"";Update();
+    }
+    void Update(){
+        if(game.SelectedIndex>=0&&game.SelectedIndex<games.Length){
+            var g=games[game.SelectedIndex];guide.Text=g.Title+"\n"+g.Display+"\n"+g.Mouse+"\n"+g.Settings+"\n"+g.Diagnostics+"\n"+g.Training;
+        }
+        try{
+            var p=Profile();var cm=GuestGameHubCatalog.Cm360(p);var targetGame=games.FirstOrDefault(g=>g.Title==target.SelectedItem as string);
+            var converted=targetGame==null?null:GuestGameHubCatalog.Convert(p,targetGame.Id,Number(targetDpi));
+            calculation.Text=(GuestGameHubCatalog.Edpi(p) is {} e?"eDPI: "+e.ToString("0.##",CultureInfo.InvariantCulture)+" (только внутри одной игры). ":"")+
+                (cm is {} c?"cm/360°: "+c.ToString("0.00",CultureInfo.InvariantCulture)+" · стандартный yaw; без учёта ADS и ускорения. ":"cm/360° не рассчитывается для этой игры. ")+
+                (converted is {} v?"Целевая чувствительность ≈ "+v.ToString("0.0000",CultureInfo.InvariantCulture)+". Проверьте в игре.":"");
+        }catch{calculation.Text="Введите корректные числовые параметры.";}
+    }
+    async Task<bool> Confirm(CancellationToken ct){
+        decision=new(TaskCreationOptions.RunContinuationsAsynchronously);confirmation.IsVisible=true;status.Text="Подтвердите новый режим; иначе произойдёт откат.";
+        try{return await decision.Task.WaitAsync(ct);}
+        catch(OperationCanceledException){return false;}
+        finally{confirmation.IsVisible=false;decision=null;}
+    }
+    async Task ApplyDisplay(){
+        var p=Profile();var value=$"{p.Width},{p.Height},{p.Hz}";
+        if(GuestDisplayPreview.Parse(value)==null){status.Text="Этот размер доступен только как предпочтение в игре; безопасный режим рабочего стола начинается с 1024×720.";return;}
+        var result=await run(new(GuestPlanner.DisplayPreview,value,"Пробный режим экрана"),Confirm,lifetime.Token);status.Text=result.Message;
+    }
+    async Task ReadPointer(){var result=await run(new(GuestPlanner.PointerCheck,null,"Проверить скорость указателя"),Confirm,lifetime.Token);status.Text=result.Message;}
+    async Task ApplyPointer(){var p=Profile();var result=await run(new(GuestPlanner.PointerSet,p.PointerSpeed.ToString(CultureInfo.InvariantCulture),"Скорость указателя Windows"),Confirm,lifetime.Token);status.Text=result.Message;}
+}
