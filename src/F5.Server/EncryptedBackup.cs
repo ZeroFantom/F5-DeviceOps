@@ -74,9 +74,10 @@ internal static partial class ServerDataSafety {
         output.Write(header);
         using var crypt=new BackupCipher(key,header);
         var meta=JsonSerializer.SerializeToUtf8Bytes(manifest);
-        var plain=new byte[BackupChunk];var cipher=new byte[Math.Max(BackupChunk,meta.Length)];
+        var plain=new byte[BackupChunk];
         try{
-            if(meta.Length is <1 or >MaxMarkerBytes)throw new InvalidDataException("Invalid backup manifest length");
+            if(meta.Length<1||meta.Length>MaxMarkerBytes)throw new InvalidDataException("Invalid backup manifest length");
+            var cipher=new byte[Math.Max(BackupChunk,meta.Length)];
             Span<byte> length=stackalloc byte[4];BinaryPrimitives.WriteInt32BigEndian(length,meta.Length);output.Write(length);
             crypt.Write(output,meta,cipher);
             foreach(var entry in manifest.files){
@@ -102,7 +103,7 @@ internal static partial class ServerDataSafety {
         using var crypt=new BackupCipher(key,header);
         Span<byte> length=stackalloc byte[4];input.ReadExactly(length);
         int size=BinaryPrimitives.ReadInt32BigEndian(length);
-        if(size is <1 or >MaxMarkerBytes)throw new InvalidDataException("Invalid backup manifest length");
+        if(size<1||size>MaxMarkerBytes)throw new InvalidDataException("Invalid backup manifest length");
         var meta=new byte[size];var cipher=new byte[Math.Max(size,BackupChunk)];var plain=new byte[BackupChunk];
         try{
             crypt.Read(input,meta,cipher);
