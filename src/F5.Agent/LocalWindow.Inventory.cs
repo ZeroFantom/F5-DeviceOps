@@ -48,7 +48,7 @@ internal sealed partial class LocalWindow {
             var label=stale?"Данные устарели":AntiCheatCatalog.Label(item.State);
             return new InspectorItem(name,"Античиты",label,$"{name} · {label} · работа и совместимость не проверены");
         })));
-        gameList.SetItems(sample.Games.Select(x=>new InspectorItem(x.Name,string.IsNullOrWhiteSpace(x.Launcher)?"Без лаунчера":x.Launcher,"",$"{x.Name} · {x.Drive??"?"} · {x.Launcher}")));
+        gameList.SetItems(sample.Games.Select(x=>new InspectorItem(x.Name,string.IsNullOrWhiteSpace(x.Launcher)?"Без лаунчера":x.Launcher,x.BuildVersion??"Версия неизвестна",$"{x.Name} · {x.Drive??"?"} · {x.Launcher} · ID {x.ProductId??"?"} · сборка {x.BuildVersion??"?"}")));
     }
     async Task ReadProcesses(){RequirePin();var epoch=lockEpoch;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",null),true));if(Unlocked&&epoch==lockEpoch)RenderProcesses(result.Processes);}
     void RenderProcesses(LiveProcess[] items)=>processesList.SetItems(items);
