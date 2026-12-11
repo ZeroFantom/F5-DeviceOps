@@ -146,7 +146,10 @@ internal sealed class PowerControl {
         var next=history.Where(x=>x.Id!=operation.Id).Append(operation).TakeLast(100).ToArray();
         Database.Put(c,t,"settings",Key(id),Database.Json(next));t.Commit();return true;
     }
-    internal async Task<IResult> Execute(string id,Request req,string origin,string actor,CancellationToken ct){
+    internal bool WakeReady(string id)=>targets.TryGetValue(id,out var target)&&Mac(target.Mac)!=null&&Source(target.Broadcast)!=null;
+    internal static bool TelegramWakeOnly(string origin,string action,bool hasGuard)=>origin!="telegram-chat"||action=="wake"&&hasGuard;
+    internal async Task<IResult> Execute(string id,Request req,string origin,string actor,CancellationToken ct,Func<bool>? dispatchAllowed=null){
+        if(!TelegramWakeOnly(origin,req.Action,dispatchAllowed!=null))return Results.StatusCode(403);
         if(!Valid(req))return Results.BadRequest(new{error="Выберите действие, подтвердите и укажите причину (1–200 символов)."});
         bool isAmt=req.Action.StartsWith("amt-",StringComparison.Ordinal),isDash=req.Action.StartsWith("dash-",StringComparison.Ordinal),isRedfish=req.Action.StartsWith("redfish-",StringComparison.Ordinal),isIpmi=req.Action.StartsWith("ipmi-",StringComparison.Ordinal);
         if((isAmt||isDash||isRedfish||isIpmi)&&origin!="admin-api")return Results.StatusCode(403);
@@ -175,6 +178,7 @@ internal sealed class PowerControl {
                 action=req.Action switch{"atx-on"=>"on","atx-off-hard"=>"off_hard","atx-reset"=>"reset_hard",_=>throw new InvalidOperationException()};
             }
             ct.ThrowIfCancellationRequested();
+            if(dispatchAllowed!=null&&!dispatchAllowed())return Results.StatusCode(403);
             var entry=new Operation(req.RequestId,DateTimeOffset.UtcNow,req.Action,origin,actor,req.Reason.Trim(),"dispatching");
             // Persist before the side effect. A crash leaves an explicitly uncertain dispatch, never replayed.
             if(!Save(id,entry,false))return Results.NotFound();
@@ -193,6 +197,7 @@ internal sealed class PowerControl {
         }finally{operations.Release();}
     }
     internal static void SelfTest(){
+        if(!TelegramWakeOnly("telegram-chat","wake",true)||TelegramWakeOnly("telegram-chat","wake",false)||TelegramWakeOnly("telegram-chat","atx-reset",true)||!TelegramWakeOnly("admin-api","atx-reset",false))throw new Exception("Telegram wake-only policy");
         var mac=Mac("00:11:22:33:44:55")!;var packet=Magic(mac);
         if(packet.Length!=102||packet.Take(6).Any(x=>x!=255)||Enumerable.Range(0,16).Any(i=>!packet.Skip(6+i*6).Take(6).SequenceEqual(mac))||Mac("FF:FF:FF:FF:FF:FF")!=null||Mac("01:00:00:00:00:00")!=null)throw new Exception("WOL packet");
         var id=new string('a',32);

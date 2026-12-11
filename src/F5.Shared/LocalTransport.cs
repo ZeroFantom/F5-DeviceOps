@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 namespace F5.Shared;
 /// <summary>Один локальный запрос на соединение; маршрут ограничен разрешённым перечнем.</summary>
-public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body);
+public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null);
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
@@ -12,6 +12,10 @@ public static class LocalTransport {
     /// <summary>Имя локального канала Agent/Service версии 1.</summary>
     public const string PipeName="F5.DeviceOps.Agent.v1";
     const int MaxFrame=2*1024*1024;
+    public const string GuestSessionHeader="X-F5-Guest-Session";
+    public static bool RequiresGuestSession(string? path)=>path?.Split('/',2)[0].ToLowerInvariant() is
+        "game-rooms" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library" or "guest-friends" or "gaming-profile";
+    public static bool ValidGuestToken(string? token)=>token is {Length:64}&&token.All(Uri.IsHexDigit);
     /// <summary>Принимает смену адреса только при сохранённом TLS pin; не меняет доверие и токены.</summary>
     public static Uri? RecoveredOrigin(string current,string? pin,string? proposed){
         if(pin==null||!LocalTls.ValidPin(pin)||BootstrapPairing.Origin(current) is not {} old||
@@ -21,7 +25,8 @@ public static class LocalTransport {
     /// <summary>Проверяет структуру обычного запроса Agent без проверки подлинности токена сервером.</summary>
     /// <param name="r">Недоверенный запрос, в том числе null.</param>
     /// <returns>Истина только при соответствии формату и перечню маршрутов. Не подтверждает авторизацию.</returns>
-    public static bool Valid(LocalAgentRequest? r)=>r!=null&&r.Path!=null&&Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&(r.Method switch {
+    public static bool Valid(LocalAgentRequest? r)=>r!=null&&r.Path!=null&&Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&
+        (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {
         "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work" or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
         "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
@@ -54,6 +59,12 @@ public static class LocalTransport {
         var good=new LocalAgentRequest(id,token,"GET","software",null);
         if(!Valid(good)||Valid(null)||Valid(good with{Method="POST",Path=null!,Body="{}"})||Valid(good with{Path="../admin/agents"})||Valid(good with{Token=null!})||Valid(good with{Method="LOCAL"}))throw new InvalidOperationException("IPC request validation failed");
         if(!Valid(good with{Method="POST",Path="gaming-profile/issue",Body="{}"})||!Valid(good with{Method="POST",Path="gaming-profile/redeem",Body="{}"})||Valid(good with{Path="gaming-profile/redeem"}))throw new InvalidOperationException("Gaming profile IPC request validation failed");
+        var scoped=good with{Path="guest-friends",GuestToken=token};
+        if(!Valid(scoped)||Valid(scoped with{GuestToken="invalid"})||Valid(good with{GuestToken=token})||
+           !RequiresGuestSession("game-rooms/lobby")||RequiresGuestSession("guest-account/renew")||RequiresGuestSession("heartbeat"))
+            throw new InvalidOperationException("Guest IPC scope");
+        using var scopedFrame=new MemoryStream();await Write(scopedFrame,scoped,CancellationToken.None);scopedFrame.Position=0;
+        if(await Read<LocalAgentRequest>(scopedFrame,CancellationToken.None)!=scoped)throw new InvalidOperationException("Guest IPC token roundtrip");
         var pin=new string('B',64);
         if(RecoveredOrigin("https://old.example/",pin,"https://new.example:5275/")?.Host!="new.example"||
             RecoveredOrigin("https://old.example/",null,"https://new.example/")!=null||

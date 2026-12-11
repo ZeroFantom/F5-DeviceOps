@@ -106,6 +106,12 @@ sealed class Releases {
         if(targets.Any(t=>RepairExpired(t,now)))Commit(targets.Select(t=>RepairExpired(t,now)?
             t with{State="failed",Detail="Repair authorization expired before application",Updated=now}:t).ToList());
     }
+    // Read-only snapshot for Telegram. Expired repair grants are reported as failed without persisting or assigning work.
+    internal string WidgetSummary(IEnumerable<string> clubIds){
+        var ids=clubIds.ToHashSet(StringComparer.Ordinal);string[] states;
+        lock(gate){var now=DateTimeOffset.UtcNow;states=targets.Where(t=>ids.Contains(t.Id)).Select(t=>RepairExpired(t,now)?"failed":t.State).ToArray();}
+        return TelegramWidgets.ReleaseReply(F5.Shared.ReleaseVersion.Current,List(),states);
+    }
     public ReleaseTarget[] Views(){lock(gate){ExpireRepairs();return targets.ToArray();}}
     public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.ServiceCompatible(version)||Version.Parse(version)<new Version(0,5,0))throw new InvalidDataException("Неподдерживаемая версия релиза");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
     internal ReleaseTarget AssignRepair(string id,string version){
@@ -119,6 +125,8 @@ sealed class Releases {
             next.Add(target);Commit(next);return target;
         }
     }
+    // Observation only: do not expire, change or replay assignments while reading compatibility evidence.
+    internal ReleaseTarget? ObservedTarget(string id){lock(gate)return targets.Find(x=>x.Id==id);}
     public ReleaseTarget? Target(string id){lock(gate){ExpireRepairs();return targets.Find(x=>x.Id==id);}}
     public bool Cancel(string id){lock(gate){var t=Target(id);if(t==null||t.State=="applying")return false;var next=targets.ToList();next.Remove(t);Commit(next);return true;}}
     public bool Report(string id,ReleaseReport report){lock(gate){ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}

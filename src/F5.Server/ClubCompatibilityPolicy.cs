@@ -9,7 +9,19 @@ internal sealed class ClubCompatibilityPolicy(Database db,TimeProvider? clock=nu
     readonly Dictionary<string,Window> windows=new(StringComparer.Ordinal);
     internal sealed record Policy(long Revision,string Mode);
     internal sealed record Window(string Id,long Revision,DateTimeOffset Until,string Actor);
-    internal sealed record View(Policy Policy,Window? Maintenance,string SessionState);
+    internal sealed record VersionEvidence(string State,string? Expected,string? Agent,string? Service,DateTimeOffset? CompletedAt);
+    internal sealed record View(Policy Policy,Window? Maintenance,string SessionState,VersionEvidence? ReleaseEvidence=null);
+    // Compare fresh reported versions only, not cached offline values. No claim about the cause or physical image persistence.
+    internal static VersionEvidence CheckRelease(AgentView station,ReleaseTarget? target){
+        var agent=station.Online&&Releases.ValidVersion(station.Snapshot?.AgentVersion)?station.Snapshot!.AgentVersion:null;
+        var service=station.ServiceOnline&&Releases.ValidVersion(station.ServiceVersion)?station.ServiceVersion:null;
+        if(target is not {State:"completed"}||target.Id!=station.Id||!Releases.ValidVersion(target.Version))
+            return new("no-completed-target",null,agent,service,null);
+        var expected=target.Version;
+        var state=agent!=null&&agent!=expected||service!=null&&service!=expected?"version-mismatch":
+            agent==null||service==null?"incomplete":"reported-match";
+        return new(state,expected,agent,service,target.Updated);
+    }
     internal sealed record Change(long Revision,string Mode,bool Confirm);
     internal sealed record MaintenanceChange(long Revision,int Minutes,bool Confirm);
     static string Key(string id)=>"station-compatibility:v1:"+id;
@@ -84,7 +96,20 @@ internal sealed class ClubCompatibilityPolicy(Database db,TimeProvider? clock=nu
             if(p.Read("a").Maintenance!=null||p.Begin("a",new(1,15,true),"test")!=null)throw new Exception("Revision did not revoke maintenance");
             p.Forget("a");
             if(p.Read("a").Policy.Revision!=0)throw new Exception("Deleted policy retained");
-            Console.WriteLine("PASS: compatibility mode, revision, temporary maintenance declaration and restart");
+            var station=new AgentView("a","PC-A","LAB",clock.Current,null,[],true,ServiceOnline:true,ServiceVersion:"1.1.0");
+            var snapshot=new Snapshot("PC-A","Windows",[],null,"1.1.0");
+            station=station with{Snapshot=snapshot};
+            var target=new ReleaseTarget("a","1.1.0","completed","",clock.Current);
+            if(CheckRelease(station,target).State!="reported-match"||
+               CheckRelease(station with{ServiceVersion="1.0.0"},target).State!="version-mismatch"||
+               CheckRelease(station with{Snapshot=snapshot with{AgentVersion="1.0.0"}},target).State!="version-mismatch"||
+               CheckRelease(station with{ServiceOnline=false,ServiceVersion="1.0.0"},target) is not {State:"incomplete",Service:null}||
+               CheckRelease(station with{Online=false},target) is not {State:"incomplete",Agent:null}||
+               CheckRelease(station with{ServiceVersion="invalid"},target).State!="incomplete"||
+               CheckRelease(station,target with{State="applying"}).State!="no-completed-target"||
+               CheckRelease(station,target with{Id="b"}).State!="no-completed-target")
+                throw new Exception("Release version evidence after image rollback");
+            Console.WriteLine("PASS: compatibility mode, revision, temporary maintenance declaration, restart and release evidence");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
     }
 }

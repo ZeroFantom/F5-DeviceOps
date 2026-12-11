@@ -21,10 +21,15 @@ async function start(data){
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const done=once(p,'exit');p.kill();await done;}
 async function offline(data,...args){const p=spawn(exe,args,{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+async function keyed(data,secret,...args){
+ const p=spawn(exe,args,{cwd:dirname(exe),env:env(data),stdio:['pipe','inherit','inherit']});
+ p.stdin.on('error',()=>{});p.stdin.end(secret.toString('base64')+'\n');
+ const [code]=await once(p,'exit');return code;
+}
 const backup=(data=root)=>offline(data,'--backup-data');
 const verify=data=>offline(data,'--verify-backup');
 const due=(data=root,hours='24')=>offline(data,'--backup-if-due',hours);
-async function request(path,method='GET',body,token=key,status=200){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
+async function request(path,method='GET',body,token=key,status=200,guestToken=null){const r=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,...(guestToken?{'X-F5-Guest-Session':guestToken}:{}),'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,status,path);const text=await r.text();return text?JSON.parse(text):null;}
 const call=(path,method='GET',body,status=200)=>request('admin/'+path,method,body,key,status);
 const uuid=()=>randomUUID().replaceAll('-','');
 try{
@@ -38,7 +43,7 @@ try{
  await call('guest-support/config','POST',{agentIds:[pc.id],enabled:true,confirmed:true},204);
  const guestCredentials={nick:'BackupGuest',password:'Fixture-'+uuid()};
  const guest=await request('agent/'+pc.id+'/guest-account/register','POST',guestCredentials,pc.token);
- const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token);
+ const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token,200,guest.token);
  await call('guest-ideas/'+idea.id,'POST',{state:'planned',confirmed:true},204);
  const draft=await call('guest-scenario-drafts','POST',{key:uuid(),revision:0,dialog:'sound',days:7,steps:[{kind:'tab',name:'Запись'}]});
  const graph=await call('guest-scenario-graph-drafts','POST',{key:uuid(),revision:0,dialog:'sound',entry:'check',nodes:[{id:'check',kind:'condition',element:{kind:'tab',name:'Запись'}}],positions:[{nodeId:'check',x:200,y:300}]});
@@ -54,6 +59,37 @@ try{
    assert.deepEqual(await readFile(join(snapshot,name)),await readFile(join(root,name)),name+' copied');
  }
  assert.equal(await verify(snapshot),0,'fresh snapshot failed verification');
+ // Stage a verified backup into a new sibling of the live data directory.
+ const stagingParent=await mkdtemp(join(tmpdir(),'f5-restore-staging-'));
+ try{
+   const archive=join(stagingParent,'snapshot.f5backup'),secret=randomBytes(32);
+   assert.equal(await keyed(root,secret,'--export-encrypted-backup',snapshot,archive),0,'encrypted export failed');
+   assert.equal(await keyed(root,secret,'--verify-encrypted-backup',archive),0,'encrypted verification failed');
+   assert.notEqual(await keyed(root,randomBytes(32),'--verify-encrypted-backup',archive),0,'wrong key accepted');
+   const encryptedBytes=await readFile(archive);
+   assert(!encryptedBytes.includes(Buffer.from(guestCredentials.nick)),'guest nick exposed in ciphertext');
+   assert.notEqual(await keyed(root,secret,'--export-encrypted-backup',snapshot,archive),0,'encrypted archive overwritten');
+   assert.deepEqual(await readFile(archive),encryptedBytes);
+   const broken=join(stagingParent,'broken.f5backup');
+   const changed=Buffer.from(encryptedBytes);changed[changed.length-17]^=1;
+   for(const bad of [changed,encryptedBytes.subarray(0,-1),Buffer.concat([encryptedBytes,Buffer.from([0])])]){
+     await writeFile(broken,bad);
+     assert.notEqual(await keyed(root,secret,'--verify-encrypted-backup',broken),0,'invalid encrypted archive accepted');
+   }
+   const staged=join(stagingParent,'staged');
+   assert.equal(await offline(root,'--stage-backup',snapshot,staged),0,'verified snapshot staging failed');
+   assert.equal(await verify(staged),0,'staged snapshot failed verification');
+   assert.deepEqual(await readFile(join(staged,'deviceops.sqlite3')),await readFile(join(snapshot,'deviceops.sqlite3')));
+   assert.notEqual(await offline(root,'--stage-backup',snapshot,staged),0,'existing destination overwritten');
+   assert.notEqual(await offline(root,'--stage-backup',snapshot,join(root,'restore')),0,'live data subtree accepted');
+   const damagedFile=join(snapshot,'admin-accounts.json'),originalBytes=await readFile(damagedFile);
+   await writeFile(damagedFile,Buffer.concat([originalBytes,Buffer.from(' ')]));
+   try{
+     const rejected=join(stagingParent,'rejected');
+     assert.notEqual(await offline(root,'--stage-backup',snapshot,rejected),0,'corrupt snapshot staged');
+     assert(!(await readdir(stagingParent)).includes('rejected'),'invalid staging published');
+   }finally{await writeFile(damagedFile,originalBytes);}
+ }finally{await rm(stagingParent,{recursive:true,force:true});}
  const manifest=JSON.parse(await readFile(join(snapshot,'.backup-complete.json'),'utf8'));
  assert(manifest.files.some(x=>x.Path==='deviceops.sqlite3'&&x.Sha256.length===64));
  const checkedFile=join(snapshot,'admin-accounts.json'),original=await readFile(checkedFile);
