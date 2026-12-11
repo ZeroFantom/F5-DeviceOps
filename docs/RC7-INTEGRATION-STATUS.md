@@ -19,11 +19,11 @@
 - [ ] `src/F5.Agent/Setup/Program.cs`
 - [ ] `src/F5.Agent/Setup/Upgrade.cs`
 - [x] `src/F5.Server/BootstrapEnrollment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
-- [ ] `src/F5.Server/HardwareStore.cs`
-- [ ] `src/F5.Server/Program.cs`
+- [x] `src/F5.Server/HardwareStore.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
+- [x] `src/F5.Server/Program.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
 - [ ] `src/F5.Server/RemoteDeployment.cs`
 - [x] `src/F5.Server/SshDeployment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
-- [ ] `src/F5.Server/Store.cs`
+- [x] `src/F5.Server/Store.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
 - [ ] `src/F5.Server/TelegramClub.cs`
 - [ ] `src/F5.Server/TelemetryEndpoints.cs`
 - [ ] `src/F5.Server/wwwroot/openapi.json`

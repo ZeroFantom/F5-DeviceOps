@@ -3,6 +3,7 @@ using F5.Shared;
 sealed class HardwareStore(Database database) {
     static bool Text(string? s)=>s==null||s.Length<=256;
     static bool Range(double? v,double min,double max)=>v==null||(double.IsFinite(v.Value)&&v>=min&&v<=max);
+    internal static bool ManageabilityValid(ManageabilityHints? h)=>h==null||h.LmsState is ("unknown" or "not-detected" or "running" or "stopped" or "other");
     public static bool Valid(HardwareSample s)=>Text(s.Cpu)&&Text(s.Board)&&Text(s.Bios)&&Text(s.Windows)&&Range(s.CpuLoad,0,100)&&Range(s.CpuTemperature,-20,150)
         &&(s.RamTotal==null||s.RamTotal>0)&&(s.RamFree==null||(s.RamFree>=0&&(s.RamTotal==null||s.RamFree<=s.RamTotal)))
         &&s.Gpus is {Length:<=16}&&s.Gpus.All(g=>g!=null&&Text(g.Name)&&Text(g.Driver)&&Text(g.Bus)&&Range(g.Temperature,-20,150)&&Range(g.Load,0,100)&&Range(g.UsedMiB,0,1048576)&&Range(g.TotalMiB,0,1048576))
@@ -13,6 +14,9 @@ sealed class HardwareStore(Database database) {
         &&ConfigurationProfiles.Valid(s.Configuration)
         &&AutomaticPassport.Valid(s.Parts)
         &&EventHealthPolicy.Valid(s.EventHealth,DateTimeOffset.UtcNow)
+        &&(s.WiredAdapters==null||s.WiredAdapters.Length<=16&&s.WiredAdapters.All(n=>n!=null&&Text(n.Name)&&!string.IsNullOrWhiteSpace(n.Name)&&n.Mac is {Length:17}&&PowerControl.Mac(n.Mac)!=null))
+        &&ManageabilityValid(s.Manageability)
+        &&StationPreparation.Valid(s.Preparation)&&StationPreparation.Valid(s.PreparationRecheck)
         &&s.Warnings is {Length:<=32}&&s.Warnings.All(Text)
         &&(s.Software==null||(s.Software.Length<=32&&s.Software.All(x=>x!=null&&Text(x.Name)&&Text(x.Version))))
         &&(s.Processes==null||(s.Processes.Length<=256&&s.Processes.All(x=>x!=null&&Text(x.Name)&&x.Count is >0 and <=10000)));
@@ -104,9 +108,55 @@ sealed class HardwareStore(Database database) {
         var reading=cmd.ExecuteScalar() is string json?Database.Decode<HardwareReading>(json):null;var inv=Inventory(a);
         return new(reading,[],inv,HealthAssessment.Evaluate(reading,inv,now,a.Jobs),Compare(a.Id,inv,now),CompareComponents(a,reading,now),Maintenance:MaintenanceTrends.Read(c,a,reading,now));
     }
-    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id),Usage=ReadUsage(a.Id),Maintenance=ReadMaintenance(a,data.Latest,now)};}
+    public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id),Usage=ReadUsage(a.Id),Maintenance=ReadMaintenance(a,data.Latest,now),RestartHistory=ReadRestartHistory(a,now)};}
     MaintenanceReport ReadMaintenance(AgentView a,HardwareReading? latest,DateTimeOffset now){using var c=database.Open();return MaintenanceTrends.Read(c,a,latest,now);}
     EquipmentUsage? ReadUsage(string id){using var c=database.Open();return EquipmentHistory.Read<EquipmentRuntime.State>(c,null,EquipmentRuntime.Key(id))?.Usage;}
+    internal sealed record FleetRestartRow(string StationId,string StationName,RestartEvidenceView Detail);
+    internal sealed record FleetRestartReport(FleetRestartRow[] Rows,int Total,int Limit,int Offset,DateTimeOffset From);
+    /// <summary>Сводка зарегистрированных станций без загрузки истории аппаратной телеметрии.</summary>
+    internal FleetRestartReport ReadFleetRestarts(AgentView[] agents,int days,int limit,int offset,int? eventId,string? origin,DateTimeOffset now){
+        var from=now.AddDays(-Math.Clamp(days,1,7));
+        limit=Math.Clamp(limit,1,200);offset=Math.Max(0,offset);
+        var rows=new List<FleetRestartRow>();
+        using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
+        foreach(var chunk in agents.Chunk(100)){
+            var byKey=chunk.ToDictionary(a=>RestartEvidencePolicy.Key(a.Id),StringComparer.Ordinal);
+            var args=byKey.Keys.Select((k,i)=>(Name:"$key"+i,Value:(object?)k)).ToArray();
+            using var cmd=Database.Command(c,t,"SELECT id,payload FROM settings WHERE id IN ("+string.Join(",",args.Select(x=>x.Name))+")",args);
+            using var r=cmd.ExecuteReader();
+            while(r.Read()){
+                var a=byKey[r.GetString(0)];
+                foreach(var e in Database.Decode<RestartEvidence[]>(r.GetString(1))){
+                    if(e.At<from||e.At>now.AddMinutes(2)||eventId!=null&&e.EventId!=eventId)continue;
+                    var detail=RestartEvidencePolicy.Project(e,a.Jobs);
+                    if(origin!=null&&(origin=="unknown"?detail.Origin!=null:detail.Origin!=origin))continue;
+                    rows.Add(new(a.Id,a.Name,detail));
+                }
+            }
+        }
+        var page=rows.OrderByDescending(x=>x.Detail.Evidence.At).ThenBy(x=>x.StationId,StringComparer.Ordinal).ThenByDescending(x=>x.Detail.Evidence.RecordId).Skip(offset).Take(limit).ToArray();
+        var histories=page.Select(x=>x.StationId).Distinct(StringComparer.Ordinal).ToDictionary(id=>id,id=>SmartShellSessionHistory.Read(c,t,id),StringComparer.Ordinal);
+        page=page.Select(x=>x with{Detail=x.Detail with{SessionObservation=SmartShellSessionHistory.Match(histories[x.StationId],x.Detail.Evidence.At)}}).ToArray();
+        t.Commit();
+        return new(page,rows.Count,limit,offset,from);
+    }
+    /// <summary>Сохраняет отдельный пакет событий вне цикла телеметрии; одинаковые записи не дублируются.</summary>
+    internal bool AppendRestartEvidence(string id,RestartEvidenceBatch batch){
+        CheckId(id);var now=DateTimeOffset.UtcNow;
+        using var c=database.Open();using var t=c.BeginTransaction();
+        using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return false;
+        var key=RestartEvidencePolicy.Key(id);
+        var prior=EquipmentHistory.Read<RestartEvidence[]>(c,t,key)??[];
+        var merged=RestartEvidencePolicy.Merge(prior,batch.Events,now);
+        if(!prior.SequenceEqual(merged))Database.Put(c,t,"settings",key,Database.Json(merged));
+        t.Commit();return true;
+    }
+    RestartEvidenceView[] ReadRestartHistory(AgentView a,DateTimeOffset now){
+        using var c=database.Open();
+        var rows=EquipmentHistory.Read<RestartEvidence[]>(c,null,RestartEvidencePolicy.Key(a.Id))??[];
+        var sessions=SmartShellSessionHistory.Read(c,null,a.Id);
+        return rows.Where(e=>e.At>=now.AddDays(-7)).Select(e=>RestartEvidencePolicy.Project(e,a.Jobs) with{SessionObservation=SmartShellSessionHistory.Match(sessions,e.At)}).ToArray();
+    }
     EquipmentHistoryEvent[] ReadEquipmentHistory(string id){
         using var c=database.Open();return EquipmentHistory.Read<EquipmentHistoryState>(c,null,EquipmentHistory.Key(id))?.Events??[];
     }
@@ -143,7 +193,11 @@ sealed class HardwareStore(Database database) {
     internal static void EquipmentSummaryTest(){
         EquipmentSummary S(params string[] states)=>Summarize(states.Select((s,i)=>new EquipmentCategory(i.ToString(),s)).ToArray());
         if(S("match","match").State!="match"||S("match","not-configured").State!="partial"||S("not-configured","not-configured").State!="not-configured"||S("unknown","match").State!="unknown"||S("changed","unknown","not-configured").State!="changed")throw new Exception("Equipment fleet state failed");
-        Console.WriteLine("PASS: equipment summary distinguishes changes, partial baseline and unknown");
+        if(!ManageabilityValid(null)||!ManageabilityValid(new(null,"unknown"))||
+            !ManageabilityValid(new(false,"not-detected"))||!ManageabilityValid(new(true,"running"))||
+            !ManageabilityValid(new(true,"stopped"))||!ManageabilityValid(new(null,"other"))||
+            ManageabilityValid(new(true,"amt-ready"))||ManageabilityValid(new(null,null!)))throw new Exception("Invalid manageability hints");
+        Console.WriteLine("PASS: equipment summary and bounded AMT discovery hints");
     }
     internal FleetMaintenance.Page ReadFleetMaintenance(AgentView[] stations,string? status,string? query,int page,int size,DateTimeOffset now){
         var rows=new List<FleetMaintenance.Row>();
@@ -195,7 +249,7 @@ sealed class HardwareStore(Database database) {
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);
         var history=new List<HardwarePoint>();using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_points WHERE id=$id AND at>=$cut ORDER BY at DESC LIMIT 1440",("$id",id),("$cut",Database.Time(DateTimeOffset.UtcNow.AddHours(-24)))))using(var r=cmd.ExecuteReader())while(r.Read())history.Add(Database.Decode<HardwarePoint>(r.GetString(0)));t.Commit();history.Reverse();return new(latest,history.ToArray());}
-    public bool Append(string id,HardwareSample s,StationInventory? inventory=null,Job[]? jobs=null){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction();var now=DateTimeOffset.UtcNow;
+    public bool Append(string id,HardwareSample s,StationInventory? inventory=null,Job[]? jobs=null,string? sshSource=null,SshProfile? sshPolicy=null){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction();var now=DateTimeOffset.UtcNow;
         using(var cmd=Database.Command(c,t,"SELECT at FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is long last&&Database.Time(now)-last<45000)return false;
         double? ram=s.RamTotal is >0&&s.RamFree is {} free?100.0*(s.RamTotal.Value-free)/s.RamTotal.Value:null;
         var h=HealthAssessment.Evaluate(new(now,s),inventory,now,jobs);
@@ -215,6 +269,13 @@ sealed class HardwareStore(Database database) {
             var cmp=ComponentInventory.Compare(baseline,new(now,s),true,now);
             EquipmentHistory.ObserveBatch(c,t,id,cmp.Categories.Select(category=>("components:"+category.Key,category.State,category.Expected.Select(v=>"− "+v).Concat(category.Current.Select(v=>"+ "+v)).ToArray())),now,now);
         }
+        if(s.EventHealth?.RestartEvents is {} restartRows){
+            var key=RestartEvidencePolicy.Key(id);
+            var prior=EquipmentHistory.Read<RestartEvidence[]>(c,t,key)??[];
+            var merged=RestartEvidencePolicy.Merge(prior,restartRows,now);
+            Database.Put(c,t,"settings",key,Database.Json(merged));
+        }
+        if(sshSource!=null)StationSshTrust.Observe(c,t,id,sshSource,s.PreparationRecheck??s.Preparation,sshPolicy,now,initial:s.PreparationRecheck==null);
         Database.PutLatest(c,t,id,new(now,s));Database.InsertPoint(c,t,id,point);Database.TrimPoints(c,t,id,Database.Time(now.AddHours(-24)));t.Commit();return true;
     }
 }

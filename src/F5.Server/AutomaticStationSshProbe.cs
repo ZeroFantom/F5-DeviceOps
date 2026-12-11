@@ -2,9 +2,10 @@ using F5.Shared;
 
 // Drain only persisted initial-install candidates. No scanning, no retry after a claim,
 // no work for recheck-only reports or historical stations without a pending initial attempt.
-internal sealed class AutomaticStationSshProbe(Database db,Store store,BootstrapEnrollment bootstrap,string dataDir,ILogger<AutomaticStationSshProbe> log):BackgroundService {
+internal sealed class AutomaticStationSshProbe(Database db,Store store,BootstrapEnrollment bootstrap,string dataDir,ILogger<AutomaticStationSshProbe> log,InitializationGate initializationGate):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
         if(!OperatingSystem.IsWindows())return;
+        await initializationGate.WaitReady(stoppingToken);
         while(!stoppingToken.IsCancellationRequested){
             try{
                 var pending=StationSshTrust.Pending(db,DateTimeOffset.UtcNow);
