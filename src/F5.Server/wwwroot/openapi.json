@@ -18837,7 +18837,13 @@
               "msi-b450-tomahawk",
               "msi-b450m-bazooka-v2",
               "msi-mpg-x570-gaming-pro-carbon-wifi",
-              "msi-mag-x570-tomahawk-wifi"
+              "msi-mag-x570-tomahawk-wifi",
+              "msi-mag-b550-tomahawk",
+              "msi-mag-b650-tomahawk-wifi",
+              "msi-mag-b760-tomahawk-wifi",
+              "msi-mag-b760-tomahawk-wifi-ddr4",
+              "msi-mag-x670e-tomahawk-wifi",
+              "msi-mag-x870-tomahawk-wifi"
             ]
           },
           "wakeOnLan": {
@@ -18849,6 +18855,53 @@
               "manual-review"
             ],
             "description": "manual-review: documented MSI model; current UEFI settings and physical wake not verified. Not manual-required or enabled."
+          },
+          "windowsWakeAdapters": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 16,
+            "description": "Read-only driver observation at report time; null means unavailable or not collected, empty array means no explicitly identified physical Ethernet adapters. Not firmware or physical wake evidence.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "magicPacket": {
+                  "type": "string",
+                  "enum": [
+                    "unknown",
+                    "unsupported",
+                    "disabled",
+                    "enabled"
+                  ]
+                },
+                "wakePattern": {
+                  "type": "string",
+                  "enum": [
+                    "unknown",
+                    "unsupported",
+                    "disabled",
+                    "enabled"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "description",
+                "magicPacket",
+                "wakePattern"
+              ]
+            }
           }
         },
         "required": [

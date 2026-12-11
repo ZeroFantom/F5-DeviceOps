@@ -6,15 +6,16 @@ namespace F5.Shared;
 
 // Initial preparation evidence, not proof of end-to-end SSH or wake capability.
 // Only the initial installer invokes the probe. Telemetry reads the immutable result.
-public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan);
+public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null);
+public record PreparationNic(string Name,string Description,string MagicPacket,string WakePattern);
 public static class StationPreparation {
     const string Name="first-preparation.json",RecheckName="preparation-recheck.json";
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan);
+    sealed record Observation(string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null);
     const string Script="""
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
-$r=@{sshService='unknown';board=$null;bios=$null;firmwareProfile='unknown';wakeOnLan='unknown'}
+$r=@{sshService='unknown';board=$null;bios=$null;firmwareProfile='unknown';wakeOnLan='unknown';windowsWakeAdapters=$null}
 try{
     $s=@(Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop)
     if($s.Count -eq 0){$r.sshService='not-detected'}
@@ -40,7 +41,30 @@ try{
         }
     }
 }catch{}
-$r|ConvertTo-Json -Compress -Depth 3
+# Windows driver settings only. Strictly physical Ethernet (802.3); no fallback to
+# wireless/virtual or unspecified media, no driver restart or registry changes.
+function WakeState($v){
+    if($null -eq $v){return 'unknown'}
+    switch([string]$v){'0'{'unsupported'} '1'{'disabled'} '2'{'enabled'} default{'unknown'}}
+}
+try{
+    $adapters=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapter -ErrorAction Stop |
+        Where-Object {$_.HardwareInterface -eq $true -and $_.Virtual -eq $false -and $_.NdisPhysicalMedium -eq 14})
+    $settings=@(Get-CimInstance -Namespace root\StandardCimv2 -ClassName MSFT_NetAdapterPowerManagementSettingData -ErrorAction Stop)
+    if($adapters.Count -le 16){
+        $rows=@(foreach($a in $adapters){
+            $name=[string]$a.Name;$desc=[string]$a.InterfaceDescription
+            if(!$name -or !$desc -or $name.Length -gt 128 -or $desc.Length -gt 256 -or $name -match '[\x00-\x1f\x7f]' -or $desc -match '[\x00-\x1f\x7f]'){continue}
+            if(@($adapters|Where-Object {$_.Name -ieq $name}).Count -ne 1){continue}
+            $matches=@($settings|Where-Object {$_.Name -ieq $name -and $_.InterfaceDescription -ieq $desc})
+            $magic='unknown';$pattern='unknown'
+            if($matches.Count -eq 1){$magic=WakeState $matches[0].WakeOnMagicPacket;$pattern=WakeState $matches[0].WakeOnPattern}
+            @{name=$name;description=$desc;magicPacket=$magic;wakePattern=$pattern}
+        })
+        if($rows.Count -eq $adapters.Count){$r.windowsWakeAdapters=$rows}
+    }
+}catch{}
+$r|ConvertTo-Json -Compress -Depth 4
 """;
     // Retail model names must match exactly: MS-xxxx alone is shared by multiple variants.
     // These profiles are documentation-backed, not a readback of current UEFI variables.
@@ -48,7 +72,13 @@ $r|ConvertTo-Json -Compress -Depth 3
         ("B450 TOMAHAWK","MS-7C02","msi-b450-tomahawk"),
         ("B450M BAZOOKA V2","MS-7A38","msi-b450m-bazooka-v2"),
         ("MPG X570 GAMING PRO CARBON WIFI","MS-7B93","msi-mpg-x570-gaming-pro-carbon-wifi"),
-        ("MAG X570 TOMAHAWK WIFI","MS-7C84","msi-mag-x570-tomahawk-wifi")
+        ("MAG X570 TOMAHAWK WIFI","MS-7C84","msi-mag-x570-tomahawk-wifi"),
+        ("MAG B550 TOMAHAWK","MS-7C91","msi-mag-b550-tomahawk"),
+        ("MAG B650 TOMAHAWK WIFI","MS-7D75","msi-mag-b650-tomahawk-wifi"),
+        ("MAG B760 TOMAHAWK WIFI","MS-7D96","msi-mag-b760-tomahawk-wifi"),
+        ("MAG B760 TOMAHAWK WIFI DDR4","MS-7D96","msi-mag-b760-tomahawk-wifi-ddr4"),
+        ("MAG X670E TOMAHAWK WIFI","MS-7E12","msi-mag-x670e-tomahawk-wifi"),
+        ("MAG X870 TOMAHAWK WIFI","MS-7E51","msi-mag-x870-tomahawk-wifi")
     ];
     static readonly string[] MsiManufacturers=["Micro-Star International Co., Ltd.","Micro-Star International Co., Ltd","Micro-Star International","MSI"];
     internal static string? MsiProfile(string? board,string? bios){
@@ -66,14 +96,19 @@ $r|ConvertTo-Json -Compress -Depth 3
         if(report.WakeOnLan=="manual-required")
             return "Lenovo ThinkCentre: при обслуживании BIOS → Power → Automatic Power On → Wake on LAN = Enabled. Перезагрузка автоматически не выполняется.";
         if(report.WakeOnLan=="manual-review")
-            return "MSI: модель найдена в документации, текущие значения BIOS неизвестны. В окно обслуживания проверьте Advanced (при наличии Settings → Advanced) → Power Management Setup → ErP Ready = Disabled; Wake Up Event Setup → Wake Up Event By = BIOS (если требуется открыть следующие пункты), Resume By PCI-E Device = Enabled. Меняйте только отличающиеся доступные параметры для WoL. При отсутствии пункта пропустите его. Проверьте физическое пробуждение; автоматической перезагрузки нет.";
+            return "MSI: модель найдена в документации, текущие значения BIOS неизвестны. В окно обслуживания проверьте Advanced (при наличии Settings → Advanced) → Power Management Setup → ErP Ready = Disabled; Wake Up Event Setup → Wake Up Event By = BIOS (если требуется открыть следующие пункты), Resume By PCI-E / PCI / Networking Device (название зависит от BIOS) = Enabled для используемого Ethernet-контроллера. Меняйте только отличающиеся доступные параметры для WoL. При отсутствии пункта пропустите его. Проверьте физическое пробуждение; автоматической перезагрузки нет.";
         return null;
     }
     static bool Text(string? s)=>s==null||s.Length<=256&&!s.Any(char.IsControl);
+    static bool WakeSetting(string? value)=>value is ("unknown" or "unsupported" or "disabled" or "enabled");
+    static bool ValidAdapters(PreparationNic[]? rows)=>rows==null||rows.Length<=16&&
+        rows.All(n=>n!=null&&n.Name is {Length:>0 and <=128}&&n.Description is {Length:>0 and <=256}&&
+            !string.IsNullOrWhiteSpace(n.Name)&&!string.IsNullOrWhiteSpace(n.Description)&&Text(n.Name)&&Text(n.Description)&&WakeSetting(n.MagicPacket)&&WakeSetting(n.WakePattern))&&
+        rows.Select(n=>n.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==rows.Length;
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
         r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
-        Text(r.Board)&&Text(r.Bios)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
+        Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&((r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
         (r.FirmwareProfile=="lenovo-thinkcentre-wol"&&r.WakeOnLan is ("enabled" or "manual-required"))||
         (r.WakeOnLan=="manual-review"&&MsiProfile(r.Board,r.Bios) is {} profile&&r.FirmwareProfile==profile));
     static string? Clean(string? s)=>string.IsNullOrWhiteSpace(s)?null:new string(s.Where(c=>!char.IsControl(c)).Take(256).ToArray());
@@ -111,8 +146,8 @@ $r|ConvertTo-Json -Compress -Depth 3
         try{o=await Probe(ct);}catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception){
             o=new("unknown",null,null,"unknown","unknown");
         }
-        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan);
-        if(!Valid(report))report=report with{SshService="unknown",FirmwareProfile="unknown",WakeOnLan="unknown"};
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters);
+        if(!Valid(report))report=report with{SshService="unknown",FirmwareProfile="unknown",WakeOnLan="unknown",WindowsWakeAdapters=null};
         if(!Valid(report))return null;
         var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
         try{
@@ -125,7 +160,8 @@ $r|ConvertTo-Json -Compress -Depth 3
     public static async Task<StationPreparationReport> CaptureRecheck(string root,string stationId,CancellationToken ct){
         var policy=Read(root,stationId)?.SshPolicy??"unknown";
         var o=await Probe(ct);
-        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,policy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan);
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,policy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters);
+        if(!Valid(report))report=report with{WindowsWakeAdapters=null};
         if(!Valid(report))throw new InvalidDataException("Invalid preparation observation");
         var path=Path.Combine(root,RecheckName);var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
         try{
@@ -149,6 +185,14 @@ $r|ConvertTo-Json -Compress -Depth 3
         }
         if(MsiProfile("MSI B450 TOMAHAWK MAX","1.0")!=null||MsiProfile("MSI UNKNOWN","1.0")!=null||
            ManualGuidance(r with{Board="MSI unknown",FirmwareProfile="unknown",WakeOnLan="unknown"})!=null)throw new Exception("Unknown MSI must not request manual settings");
+        var nic=new PreparationNic("Ethernet","Test controller","enabled","unsupported");
+        if(!Valid(r with{WindowsWakeAdapters=[nic]})||!Valid(r with{WindowsWakeAdapters=[]})||
+            !Valid(r with{WindowsWakeAdapters=[nic with{MagicPacket="unknown"}]})||
+            Valid(r with{WindowsWakeAdapters=[nic,nic with{Name="ethernet"}]})||
+            Valid(r with{WindowsWakeAdapters=[nic with{MagicPacket="ready"}]})||
+            Valid(r with{WindowsWakeAdapters=[nic with{Name=""}]})||
+            Valid(r with{WindowsWakeAdapters=Enumerable.Range(0,17).Select(i=>nic with{Name="Ethernet "+i}).ToArray()}))
+            throw new Exception("Windows wake driver observation validation");
         var dir=Path.Combine(Path.GetTempPath(),"f5-preparation-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try{
             File.WriteAllText(Path.Combine(dir,Name),JsonSerializer.Serialize(r,Json));

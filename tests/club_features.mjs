@@ -99,10 +99,14 @@ try{
         const msi={...prep,board:'Micro-Star International Co., Ltd. B450 TOMAHAWK (MS-7C02)',bios:'1.0',firmwareProfile:'msi-b450-tomahawk',wakeOnLan:'manual-review'};
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...msi,wakeOnLan:'enabled'}},400);
         await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...msi,board:'MSI B450 TOMAHAWK MAX (MS-7C02)'}},400);
-        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:msi},204);
+        const modern={...msi,board:'MSI MAG B760 TOMAHAWK WIFI DDR4 (MS-7D96)',firmwareProfile:'msi-mag-b760-tomahawk-wifi-ddr4',windowsWakeAdapters:[{name:'Ethernet',description:'Test NIC',magicPacket:'disabled',wakePattern:'unsupported'}]};
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,firmwareProfile:'msi-mag-b760-tomahawk-wifi'}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:{...modern,windowsWakeAdapters:[{...modern.windowsWakeAdapters[0],magicPacket:'ready'}]}},400);
+        await call('service/'+pc.id+'/hardware','POST',pc.serviceToken,{...sample,preparation:modern},204);
         const hardware=await call('admin/agents/'+pc.id+'/hardware');
         assert.equal(hardware.latest.sample.preparation.stationId,pc.id);
         assert.equal(hardware.latest.sample.preparation.wakeOnLan,'manual-review');
+        assert.equal(hardware.latest.sample.preparation.windowsWakeAdapters[0].magicPacket,'disabled');
         const queued=await call(path,'POST',key,{confirm:true});checkResponse('post','/api/v1/admin/agents/{id}/hardware/preparation-recheck',queued);
         assert.equal(queued[0].status,'queued');assert.equal((await call(path,'POST',key,{confirm:true}))[0].status,'busy');
         const delivered=await service(pc,{version:'1.1.0'});assert.equal(delivered.job.id,queued[0].jobId);assert.equal(delivered.job.kind,'preparation-recheck');
