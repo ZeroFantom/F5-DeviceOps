@@ -20,7 +20,7 @@ with sync_playwright() as p:
         if(window.deny)return Promise.resolve({result:JSON.stringify({error:'Нет доступа'})});
         const page=Number(data.split(':')[1]);
         const rows=Array.from({length:page===1?2:4},(_,i)=>({name:'PC-'+(page*4+i+1),agent:i!==2,service:true}));
-        return Promise.resolve({result:JSON.stringify({total:6,online:5,services:6,page,pages:2,rows})});
+        return Promise.resolve({result:JSON.stringify({total:6,online:5,services:6,page,pages:2,rows,notices:window.noPolicy?null:{health:2,equipment:1,guest:0}})});
     }};
     </script>"""
     page.set_content(mock+html)
@@ -28,6 +28,9 @@ with sync_playwright() as p:
     assert page.locator('#rows .row').count()==4
     assert page.locator('#online').inner_text()=='5'
     assert page.locator('#services').inner_text()=='6'
+    assert page.locator('#health').inner_text()=='Вкл. для вас'
+    assert page.locator('#equipment').inner_text()=='Не назначены'
+    assert page.locator('#guest').inner_text()=='Выкл.'
     assert 'PC-1' in page.locator('#rows').inner_text()
     page.locator('#next').click()
     page.wait_for_function("document.querySelector('#page').textContent==='2 / 2'")
@@ -38,15 +41,24 @@ with sync_playwright() as p:
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
     if os.getenv('F5_TELEGRAM_SCREENSHOT'):
         page.screenshot(path=os.environ['F5_TELEGRAM_SCREENSHOT'])
+    page.evaluate('window.noPolicy=true')
+    page.locator('#refresh').click()
+    page.wait_for_function("document.querySelector('#health').textContent==='—'")
+    assert page.locator('#equipment').inner_text()=='—'
+    page.evaluate('window.noPolicy=false')
+    page.locator('#refresh').click()
+    page.wait_for_function("document.querySelector('#health').textContent==='Вкл. для вас'")
     page.evaluate('window.deny=true')
     page.locator('#refresh').click()
     page.wait_for_function("document.querySelector('#state').textContent==='Нет доступа'")
     assert page.locator('#rows .row').count()==0
     assert page.locator('#total').inner_text()=='—'
+    assert all(page.locator('#'+k).inner_text()=='—' for k in ('health','equipment','guest'))
     page.evaluate('window.deny=false;window.offline=true')
     page.locator('#refresh').click()
     page.wait_for_function("document.querySelector('#state').textContent.includes('Нет ответа')")
     assert page.locator('#rows .row').count()==0
+    assert all(page.locator('#'+k).inner_text()=='—' for k in ('health','equipment','guest'))
     assert not errors,errors
     assert not network,network
     assert all(x.startswith('fleet:') for x in page.evaluate('window.calls'))
