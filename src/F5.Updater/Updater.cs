@@ -50,15 +50,15 @@ sealed partial class Updater {
             }
             pauseRequested=Busy();if(!await PauseAgent()){await Send(new(v,"waiting","Agent is active, a game or local maintenance is running",target.RepairId));return;}
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy",target.RepairId));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active",target.RepairId));return;}
-            foreach(var p in Parts)Package.RequireComponent(p.Live,p.Name,previous);
-            if(repair&&Parts.All(p=>Package.CoreFilesMatch(p.Live,Path.Combine(files,p.Name),p.Name))){
-                await Finish("failed","No core file mismatch confirmed; repair not applied");return;
-            }
-            var originals=Parts.Select(p=>Fingerprint(p.Live,p.Name)).ToArray();
+            foreach(var p in Parts)if(!repair||p.Name!="agent")Package.RequireComponent(p.Live,p.Name,previous);
+            var originals=Parts.Select(p=>repair?RepairOriginal(p.Live,p.Name):Fingerprint(p.Live,p.Name)).ToArray();
             var replacements=Parts.Select(p=>Fingerprint(Path.Combine(files,p.Name),p.Name)).ToArray();
-            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId));await Send(new(v,"applying","Replacing binaries",target.RepairId));Service(false);
-            CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals);
-            foreach(var p in Parts){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Directory.Move(Path.Combine(files,p.Name),p.Live);}
+            if(repair&&originals.SequenceEqual(replacements)){
+                await Finish("failed","No component fingerprint mismatch confirmed; repair not applied");return;
+            }
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:repair?replacements:null));await Send(new(v,"applying","Replacing binaries",target.RepairId));Service(false);
+            CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals,repair?replacements:null);
+            foreach(var p in Parts){if(!originals.Single(x=>x.Name==p.Name).Absent)Directory.Move(p.Live,Path.Combine(Backup,p.Name));else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");Directory.Move(Path.Combine(files,p.Name),p.Live);}
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
             AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));
             var startBoundary=DateTimeOffset.UtcNow;

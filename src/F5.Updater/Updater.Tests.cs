@@ -60,6 +60,34 @@ sealed partial class Updater {
             rejected=false;try{RequireReplacement(intactParts,previous,expected,Verify);}catch(InvalidDataException){rejected=true;}
             if(!rejected)throw new Exception("Changed replacement accepted");
             File.WriteAllText(Path.Combine(intactParts[0].Item2,"payload.bin"),"original");
+            // Incomplete or absent Agent may be repaired, but rollback must preserve
+            // the exact original state and never remove an unrecognized replacement.
+            var missingRoot=Path.Combine(root,"missing-agent");Directory.CreateDirectory(missingRoot);
+            var missingParts=new[]{("service",Path.Combine(missingRoot,"service")),("agent",Path.Combine(missingRoot,"agent"))};
+            var missingBackup=Path.Combine(missingRoot,"backup");Directory.CreateDirectory(missingBackup);
+            Fixture(missingParts[0].Item2,previous);
+            var missingOriginals=missingParts.Select(p=>RepairOriginal(p.Item2,p.Item1)).ToArray();
+            Directory.CreateDirectory(missingParts[1].Item2);
+            var empty=RepairOriginal(missingParts[1].Item2,"agent");
+            if(empty.Absent||empty.Files!=0)throw new Exception("Empty and absent originals conflated");
+            Directory.Delete(missingParts[1].Item2);
+            Fixture(missingParts[1].Item2,previous);
+            var replacement=missingParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
+            var missingTx=new Transaction(previous,previous,Originals:missingOriginals,RepairId:repairId,Replacements:replacement);
+            ValidateTransaction(missingTx);
+            Directory.Move(missingParts[0].Item2,Path.Combine(missingBackup,"service"));Fixture(missingParts[0].Item2,previous);
+            File.WriteAllText(Path.Combine(missingParts[1].Item2,"unknown.bin"),"unrecognized");
+            rejected=false;try{RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);}catch(InvalidDataException){rejected=true;}
+            if(!rejected||!Directory.Exists(Path.Combine(missingBackup,"service")))throw new Exception("Unexpected replacement permitted rollback");
+            File.Delete(Path.Combine(missingParts[1].Item2,"unknown.bin"));
+            RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);
+            RestoreComponents(missingParts,missingBackup,previous,Verify,missingOriginals,replacement);
+            if(!PathAbsent(missingParts[1].Item2))throw new Exception("Absent original not restored");
+            Directory.CreateDirectory(missingParts[1].Item2);
+            var emptyOriginals=missingParts.Select(p=>RepairOriginal(p.Item2,p.Item1)).ToArray();
+            Directory.Move(missingParts[1].Item2,Path.Combine(missingBackup,"agent"));Fixture(missingParts[1].Item2,previous);
+            RestoreComponents(missingParts,missingBackup,previous,Verify,emptyOriginals,replacement);
+            if(RepairOriginal(missingParts[1].Item2,"agent")!=empty)throw new Exception("Empty original not restored");
             var marker=Path.Combine(root,"health.json");var now=DateTimeOffset.UtcNow;
             Save(marker,new{version=previous,utc=now});if(!HealthMarker(previous,now,marker)||HealthMarker(target,now,marker))throw new Exception("Health marker version");
             Save(marker,new{version=previous,utc=now.AddSeconds(-1)});

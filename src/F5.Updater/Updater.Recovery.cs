@@ -14,14 +14,14 @@ using F5.Shared;
 // Проверка исходных компонентов, восстановление и подтверждение отката.
 sealed partial class Updater {
     /// <summary>Отпечаток имён, размеров и SHA-256 всех файлов исходного компонента.</summary>
-    static ComponentFingerprint Fingerprint(string path,string name){
+    static ComponentFingerprint Fingerprint(string path,string name,bool allowEmpty=false){
         if(!Directory.Exists(path))throw new IOException("Missing original component");
         CheckTree(path);
         using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var files=Directory.EnumerateFiles(path,"*",SearchOption.AllDirectories)
             .Select(f=>(File:f,Relative:Path.GetRelativePath(path,f).Replace('\\','/')))
             .OrderBy(f=>f.Relative,StringComparer.Ordinal).Take(30001).ToArray();
-        if(files.Length is <1 or >30000)throw new IOException("Invalid original file count");
+        if((!allowEmpty&&files.Length==0)||files.Length>30000)throw new IOException("Invalid original file count");
         long total=0;
         foreach(var entry in files){
             var relative=System.Text.Encoding.UTF8.GetBytes(entry.Relative);
@@ -35,11 +35,20 @@ sealed partial class Updater {
         }
         return new(name,files.Length,total,Convert.ToHexString(digest.GetHashAndReset()));
     }
+    // An absent original is a different state from an existing empty directory.
+    static bool PathAbsent(string path){
+        try{_ = File.GetAttributes(path);return false;}
+        catch(FileNotFoundException){return true;}catch(DirectoryNotFoundException){return true;}
+    }
+    static ComponentFingerprint RepairOriginal(string path,string name){
+        if(name=="agent"&&PathAbsent(path))return new(name,0,0,new string('0',64),true);
+        return Fingerprint(path,name,name=="agent");
+    }
     static void RequireFingerprint(string path,string name,ComponentFingerprint[]? originals){
         // Legacy transactions did not contain fingerprints; retain their original validation path.
         if(originals==null)return;
         var expected=originals.Single(x=>x.Name==name);
-        if(Fingerprint(path,name)!=expected)throw new InvalidDataException("Original component integrity mismatch: "+name);
+        if(expected.Absent?!PathAbsent(path):Fingerprint(path,name,expected.Files==0)!=expected)throw new InvalidDataException("Original component integrity mismatch: "+name);
     }
     // Fingerprints are captured from authenticated staging before swapping directories.
     // Validate all installed replacements before accepting the new version marker.
@@ -48,43 +57,69 @@ sealed partial class Updater {
             CheckTree(p.Live);verify(p.Live,p.Name,version);RequireFingerprint(p.Live,p.Name,expected);
         }
     }
-    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
+    static void CheckRecovery((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null,ComponentFingerprint[]? replacements=null){
         // Validate ALL original components before removing any live directory.
         foreach(var p in parts){
-            var old=Path.Combine(backup,p.Name);var source=Directory.Exists(old)?old:p.Live;
-            CheckTree(source);verify(source,p.Name,previous);RequireFingerprint(source,p.Name,originals);
+            var old=Path.Combine(backup,p.Name);
+            var expected=originals?.Single(x=>x.Name==p.Name);
+            if(expected?.Absent==true){
+                if(!PathAbsent(old))throw new InvalidDataException("Unexpected backup for absent original");
+                if(!PathAbsent(p.Live)){
+                    if(replacements==null)throw new InvalidDataException("No authenticated replacement fingerprint");
+                    CheckTree(p.Live);verify(p.Live,p.Name,previous);RequireFingerprint(p.Live,p.Name,replacements);
+                }
+                continue;
+            }
+            var source=Directory.Exists(old)?old:p.Live;
+            CheckTree(source);
+            if(replacements==null||p.Name!="agent")verify(source,p.Name,previous);
+            RequireFingerprint(source,p.Name,originals);
         }
     }
-    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null){
-        CheckRecovery(parts,backup,previous,verify,originals);
+    static void RestoreComponents((string Name,string Live)[] parts,string backup,string previous,Action<string,string,string> verify,ComponentFingerprint[]? originals=null,ComponentFingerprint[]? replacements=null){
+        CheckRecovery(parts,backup,previous,verify,originals,replacements);
         foreach(var p in parts){
             var old=Path.Combine(backup,p.Name);
+            if(originals?.Single(x=>x.Name==p.Name).Absent==true){
+                if(!PathAbsent(p.Live)){
+                    RequireFingerprint(p.Live,p.Name,replacements);
+                    DeleteTree(p.Live);
+                }
+                continue;
+            }
             if(!Directory.Exists(old))continue;
             // Keep the original in backup until replacement deletion succeeds. A crash
             // before Directory.Move leaves a recoverable original; a crash afterward
             // is recognized by the validated previous version in the live directory.
             DeleteTree(p.Live);Directory.Move(old,p.Live);
         }
-        foreach(var p in parts){verify(p.Live,p.Name,previous);RequireFingerprint(p.Live,p.Name,originals);}
+        foreach(var p in parts){if(replacements==null||p.Name!="agent")verify(p.Live,p.Name,previous);RequireFingerprint(p.Live,p.Name,originals);}
     }
     static void ValidateTransaction(Transaction t){
         if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||(t.RepairId==null?Version.Parse(t.Version)<=Version.Parse(t.Previous):!Guid.TryParseExact(t.RepairId,"N",out _)||t.Version!=t.Previous||t.Originals==null))throw new IOException("Invalid recovery transaction");
         if(t.Originals!=null&&(t.Originals.Length!=Parts.Length||t.Originals.Any(x=>x==null||
-            !Parts.Any(p=>p.Name==x.Name)||x.Files is <1 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
+            !Parts.Any(p=>p.Name==x.Name)||x.Files is <0 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
+            (x.Absent||x.Files==0)&&(t.RepairId==null||t.Replacements==null||x.Name!="agent"||x.Bytes!=0)||
+            x.Absent&&(x.Files!=0||x.Sha256!=new string('0',64))||
             x.Sha256 is not {Length:64}||!x.Sha256.All(Uri.IsHexDigit))||
             t.Originals.Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=Parts.Length))
             throw new InvalidDataException("Invalid original component fingerprints");
+        if(t.Replacements!=null&&(t.RepairId==null||t.Replacements.Length!=Parts.Length||t.Replacements.Any(x=>x==null||x.Absent||
+            !Parts.Any(p=>p.Name==x.Name)||x.Files is <1 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
+            x.Sha256 is not {Length:64}||!x.Sha256.All(Uri.IsHexDigit))||
+            t.Replacements.Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=Parts.Length))
+            throw new InvalidDataException("Invalid replacement fingerprints");
     }
     static void VerifyRestored(Transaction t){
         ValidateTransaction(t);if(Package.ReadText(Current,256).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
-        foreach(var p in Parts){CheckTree(p.Live);Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
+        foreach(var p in Parts){CheckTree(p.Live);if(t.Replacements==null||p.Name!="agent")Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
     }
     static void RestoreLocal(Transaction t){
         ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
         using var gate=Lock(Path.Combine(Root,"operation.lock"));
-        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals);
-        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals);
-        AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
+        CheckRecovery(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements);
+        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements);
+        if(Directory.Exists(Agent))AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
         // Commit the local restore before waiting for remote confirmation. A later run
         // must not stop or swap the already restored service merely because the server is offline.
         VerifyRestored(t);Save(Tx,t with{Restored=true});
