@@ -21,7 +21,9 @@ internal sealed class GuestModel {
     internal bool MayBeLoaded=>mayBeLoaded;
     static string? Cli(){var p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".lmstudio","bin","lms.exe");return File.Exists(p)?p:null;}
     static async Task<string> Run(string exe,string[] args,TimeSpan timeout,CancellationToken ct){
+        ct.ThrowIfCancellationRequested();
         var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
+        ct.ThrowIfCancellationRequested();
         using var p=Process.Start(info)??throw new IOException("Не удалось запустить локальный инструмент.");p.StandardInput.Close();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(timeout);
         var output=p.StandardOutput.ReadToEndAsync(limit.Token);var errors=p.StandardError.ReadToEndAsync(limit.Token);
@@ -35,7 +37,7 @@ internal sealed class GuestModel {
                 status("Установка LM Studio…");var winget=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft","WindowsApps","winget.exe");
                 if(!File.Exists(winget))throw new IOException("WinGet недоступен. Сообщите администратору.");
                 await Run(winget,["install","--id","ElementLabs.LMStudio","--exact","--source","winget","--scope","user","--silent","--disable-interactivity","--accept-package-agreements","--accept-source-agreements"],TimeSpan.FromMinutes(20),ct);
-                if(Cli()==null){var app=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","LM Studio","LM Studio.exe");if(File.Exists(app))Process.Start(new ProcessStartInfo(app){UseShellExecute=true});for(var i=0;i<20&&Cli()==null;i++)await Task.Delay(1000,ct);}
+                if(Cli()==null){var app=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","LM Studio","LM Studio.exe");ct.ThrowIfCancellationRequested();if(File.Exists(app))Process.Start(new ProcessStartInfo(app){UseShellExecute=true});for(var i=0;i<20&&Cli()==null;i++)await Task.Delay(1000,ct);}
             }
             status("Проверка локальной модели…");var models=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
             if(!models.Contains(Name,StringComparison.OrdinalIgnoreCase)){status("Загрузка модели · около 1 ГБ…");await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);}

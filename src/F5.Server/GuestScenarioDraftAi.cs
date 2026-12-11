@@ -6,7 +6,7 @@ using F5.Shared;
 // Opt-in, local-only authoring assistant. Output is an unsigned proposal, never a job.
 internal static class GuestScenarioDraftAi {
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:1234/"),Timeout=TimeSpan.FromSeconds(25)};
-    static readonly SemaphoreSlim Gate=new(1,1);
+    static SemaphoreSlim Gate=>LocalAiRequestGate.Gate;
     internal sealed record Request(string Dialog,string Goal);
     static string? Model(){
         var value=Environment.GetEnvironmentVariable("F5_SCENARIO_AI_MODEL");

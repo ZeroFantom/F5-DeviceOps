@@ -36,7 +36,8 @@ sealed class GuestSupport {
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
     public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer){
         admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),networkTools=State(id).NetworkTools,uiAutomation=State(id).UiAutomation,displayChanges=State(id).DisplayChanges,peripheralChanges=State(id).PeripheralChanges,windowExploration=State(id).WindowExploration,sources=Sources()}):Results.NotFound());
-        admin.MapPost("/guest-support/config",(Config req)=>{
+        admin.MapPost("/guest-support/config",(HttpContext ctx,Config req)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
                 lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();

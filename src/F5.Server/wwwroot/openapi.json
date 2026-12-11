@@ -15116,6 +15116,2195 @@
         ]
       }
     },
+    "/api/v1/admin/diagnostics/ai-tools": {
+      "get": {
+        "summary": "Каталог инструментов Admin AI",
+        "description": "Только чтение; внутренние диагностические инструменты. Не является внешним MCP-транспортом. Query параметры запрещены.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические данные",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "description",
+                      "inputSchema",
+                      "annotations"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "enum": [
+                          "f5_admin_fleet_health",
+                          "f5_admin_workers",
+                          "f5_admin_diagnostics"
+                        ]
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "inputSchema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "type",
+                          "properties",
+                          "required",
+                          "additionalProperties"
+                        ],
+                        "properties": {
+                          "type": {
+                            "const": "object"
+                          },
+                          "properties": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [],
+                            "properties": {}
+                          },
+                          "required": {
+                            "type": "array",
+                            "maxItems": 0,
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": {
+                            "const": false
+                          }
+                        }
+                      },
+                      "annotations": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "readOnlyHint",
+                          "destructiveHint",
+                          "idempotentHint",
+                          "openWorldHint"
+                        ],
+                        "properties": {
+                          "readOnlyHint": {
+                            "const": true
+                          },
+                          "destructiveHint": {
+                            "const": false
+                          },
+                          "idempotentHint": {
+                            "const": true
+                          },
+                          "openWorldHint": {
+                            "const": false
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимые параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Неизвестный инструмент"
+          },
+          "500": {
+            "description": "Ошибка получения данных"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-tools/{name}": {
+      "get": {
+        "summary": "Вызов инструмента чтения Admin AI",
+        "description": "Только чтение; внутренние диагностические инструменты. Не является внешним MCP-транспортом. Query параметры запрещены.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "f5_admin_fleet_health",
+                "f5_admin_workers",
+                "f5_admin_diagnostics"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические данные",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "schema",
+                        "at",
+                        "source",
+                        "readOnly",
+                        "stations",
+                        "recommendations"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "type": "integer",
+                          "const": 1
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "source": {
+                          "type": "string",
+                          "const": "fleet-health"
+                        },
+                        "readOnly": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "stations": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "total",
+                            "bothOnline",
+                            "agentOnly",
+                            "serviceOnly",
+                            "neitherOnline",
+                            "healthGood",
+                            "healthAttention",
+                            "healthPoor",
+                            "healthUnknown",
+                            "equipmentChanged"
+                          ],
+                          "properties": {
+                            "total": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "bothOnline": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "agentOnly": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "serviceOnly": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "neitherOnline": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthGood": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthAttention": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthPoor": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "healthUnknown": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "equipmentChanged": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "recommendations": {
+                          "type": "array",
+                          "maxItems": 5,
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "total",
+                        "running",
+                        "registered",
+                        "failed",
+                        "stopped",
+                        "unknown",
+                        "withFailures"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "running": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "registered": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "stopped": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "withFailures": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "sampled",
+                        "errors",
+                        "warnings",
+                        "unknown",
+                        "droppedSinceStart",
+                        "retentionDays",
+                        "maxEntries",
+                        "mayBeIncomplete"
+                      ],
+                      "properties": {
+                        "sampled": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "errors": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "warnings": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "droppedSinceStart": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "retentionDays": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "maxEntries": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "mayBeIncomplete": {
+                          "const": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимые параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Неизвестный инструмент"
+          },
+          "500": {
+            "description": "Ошибка получения данных"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-performance/{id}/{gameKey}": {
+      "get": {
+        "summary": "Свидетельства игровой производительности выбранной станции",
+        "description": "Только чтение. FPS за 24 часа, сравнение 6/18 часов, агрегаты ресурсов за 24 UTC-часовые корзины и отдельный текущий снимок. Не устанавливает причину падения FPS.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "name": "gameKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Ключ известной игры из UsageCatalog, например cs2."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Диагностические измерения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema",
+                    "at",
+                    "game",
+                    "from",
+                    "recentFrom",
+                    "minimumSamples",
+                    "frameMetrics",
+                    "cpuPercent",
+                    "gpuPercent",
+                    "ramBytes",
+                    "hardware",
+                    "network",
+                    "limitations"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "game": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "recentFrom": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "minimumSamples": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "frameMetrics": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "samples",
+                        "fps",
+                        "low1Fps",
+                        "low01Fps",
+                        "meanFrameMs",
+                        "meanP99Ms",
+                        "recentSamples",
+                        "baselineSamples",
+                        "fpsChangePercent",
+                        "low1ChangePercent",
+                        "status"
+                      ],
+                      "properties": {
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "fps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "low1Fps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "low01Fps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "meanFrameMs": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "meanP99Ms": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "recentSamples": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "baselineSamples": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "fpsChangePercent": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "low1ChangePercent": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "no-data",
+                            "insufficient",
+                            "possible-drop",
+                            "no-drop-detected"
+                          ]
+                        }
+                      }
+                    },
+                    "cpuPercent": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "average",
+                        "peak",
+                        "samples"
+                      ],
+                      "properties": {
+                        "average": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "peak": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "gpuPercent": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "average",
+                        "peak",
+                        "samples"
+                      ],
+                      "properties": {
+                        "average": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "peak": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "ramBytes": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "average",
+                        "peak",
+                        "samples"
+                      ],
+                      "properties": {
+                        "average": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "peak": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "samples": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "hardware": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "at",
+                        "fresh",
+                        "cpuPercent",
+                        "gpuMaxPercent",
+                        "ramUsedPercent"
+                      ],
+                      "properties": {
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "fresh": {
+                          "type": "boolean"
+                        },
+                        "cpuPercent": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "gpuMaxPercent": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "ramUsedPercent": {
+                          "anyOf": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 100
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "network": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "at",
+                        "fresh",
+                        "downloadMbps",
+                        "uploadMbps"
+                      ],
+                      "properties": {
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "fresh": {
+                          "type": "boolean"
+                        },
+                        "downloadMbps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "uploadMbps": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "limitations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверная станция, игра или параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Ошибка получения измерений"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-station/{id}": {
+      "get": {
+        "summary": "Диагностический контекст отдельной станции для Admin AI",
+        "description": "Только чтение. События перезапуска не определяют причину и не являются количеством физических перезагрузок. Манифест игры не доказывает запуск. Query параметры запрещены.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ограниченный снимок свидетельств",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema",
+                    "at",
+                    "agentOnline",
+                    "serviceOnline",
+                    "healthState",
+                    "healthScore",
+                    "coverage",
+                    "restarts",
+                    "games",
+                    "limitations"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "agentOnline": {
+                      "type": "boolean"
+                    },
+                    "serviceOnline": {
+                      "type": "boolean"
+                    },
+                    "healthState": {
+                      "type": "string",
+                      "enum": [
+                        "good",
+                        "attention",
+                        "poor",
+                        "unknown"
+                      ]
+                    },
+                    "healthScore": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "coverage": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "restarts": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "sampled",
+                        "totalRetained",
+                        "unexpectedShutdownSignals",
+                        "kernelPowerSignals",
+                        "bugcheckSignals",
+                        "plannedSignals",
+                        "jobCorrelations",
+                        "mayBeIncomplete"
+                      ],
+                      "properties": {
+                        "sampled": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "totalRetained": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unexpectedShutdownSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "kernelPowerSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "bugcheckSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "plannedSignals": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "jobCorrelations": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "mayBeIncomplete": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "games": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "key",
+                          "state"
+                        ],
+                        "properties": {
+                          "key": {
+                            "type": "string",
+                            "enum": [
+                              "roblox",
+                              "pubg",
+                              "fortnite",
+                              "phasmophobia",
+                              "warzone"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "unknown",
+                              "manifest",
+                              "candidate",
+                              "not-detected"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "limitations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный ID или параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Ошибка получения измерений"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-readiness": {
+      "get": {
+        "summary": "Проверка локального AI без генерации",
+        "description": "Только при включённом Admin AI, ручной запрос к фиксированному loopback API /v1/models. Наличие модели в списке не подтверждает её загрузку или способность отвечать.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Результат проверки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "state",
+                    "at",
+                    "modelListed",
+                    "memory"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "not-configured",
+                        "busy",
+                        "unavailable",
+                        "invalid-response",
+                        "timeout",
+                        "model-listed",
+                        "model-not-listed"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "modelListed": {
+                      "type": "boolean"
+                    },
+                    "memory": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "state",
+                        "availableMiB",
+                        "outputTokens"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "unknown",
+                            "low-memory",
+                            "economy",
+                            "standard"
+                          ]
+                        },
+                        "availableMiB": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "outputTokens": {
+                          "type": "integer",
+                          "enum": [
+                            0,
+                            256,
+                            512
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Лишние параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Admin AI отключён"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-settings": {
+      "get": {
+        "summary": "Настройки Admin AI",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "200": {
+            "description": "Настройка локального Admin AI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "revision",
+                    "enabled",
+                    "configured",
+                    "canChange",
+                    "provider"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    },
+                    "provider": {
+                      "const": "local"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          }
+        }
+      },
+      "post": {
+        "summary": "Включение или выключение Admin AI старшим администратором",
+        "description": "Требуется личная сессия владельца. Настройка по умолчанию выключена. Не устанавливает ПО; отменяет текущий запрос при изменении ревизии.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "enabled",
+                  "confirm"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "confirm": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "200": {
+            "description": "Настройка локального Admin AI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "revision",
+                    "enabled",
+                    "configured",
+                    "canChange",
+                    "provider"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    },
+                    "provider": {
+                      "const": "local"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения или неверные параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Требуется старший администратор"
+          },
+          "409": {
+            "description": "Изменена ревизия"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-ask": {
+      "post": {
+        "summary": "Локальный диагностический ответ Admin AI",
+        "description": "Два ограниченных обращения к LM Studio на loopback, явное согласие, проверка авторизации между стадиями. Ответ модели не верифицирован, исходные свидетельства возвращаются отдельно. Нет исполняемых команд. Не отправляйте секреты.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "question",
+                  "confirmLocal"
+                ],
+                "properties": {
+                  "question": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 600
+                  },
+                  "confirmLocal": {
+                    "const": true
+                  },
+                  "stationId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{32}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "gameKey": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "200": {
+            "description": "Непроверенный ответ и фактические данные",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "answer",
+                    "evidence",
+                    "modelGenerated",
+                    "verified",
+                    "readOnly"
+                  ],
+                  "properties": {
+                    "answer": {
+                      "type": "string",
+                      "maxLength": 4000
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "source",
+                          "data"
+                        ],
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "f5_admin_fleet_health",
+                              "f5_admin_workers",
+                              "f5_admin_diagnostics",
+                              "station",
+                              "performance"
+                            ]
+                          },
+                          "data": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "schema",
+                                  "at",
+                                  "source",
+                                  "readOnly",
+                                  "stations",
+                                  "recommendations"
+                                ],
+                                "properties": {
+                                  "schema": {
+                                    "type": "integer",
+                                    "const": 1
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "source": {
+                                    "type": "string",
+                                    "const": "fleet-health"
+                                  },
+                                  "readOnly": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
+                                  "stations": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "total",
+                                      "bothOnline",
+                                      "agentOnly",
+                                      "serviceOnly",
+                                      "neitherOnline",
+                                      "healthGood",
+                                      "healthAttention",
+                                      "healthPoor",
+                                      "healthUnknown",
+                                      "equipmentChanged"
+                                    ],
+                                    "properties": {
+                                      "total": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "bothOnline": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "agentOnly": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "serviceOnly": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "neitherOnline": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "healthGood": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "healthAttention": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "healthPoor": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "healthUnknown": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "equipmentChanged": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      }
+                                    }
+                                  },
+                                  "recommendations": {
+                                    "type": "array",
+                                    "maxItems": 5,
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "total",
+                                  "running",
+                                  "registered",
+                                  "failed",
+                                  "stopped",
+                                  "unknown",
+                                  "withFailures"
+                                ],
+                                "properties": {
+                                  "total": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "running": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "registered": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "failed": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "stopped": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "unknown": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "withFailures": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "sampled",
+                                  "errors",
+                                  "warnings",
+                                  "unknown",
+                                  "droppedSinceStart",
+                                  "retentionDays",
+                                  "maxEntries",
+                                  "mayBeIncomplete"
+                                ],
+                                "properties": {
+                                  "sampled": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "errors": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "warnings": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "unknown": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "droppedSinceStart": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "retentionDays": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "maxEntries": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "mayBeIncomplete": {
+                                    "const": true
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "schema",
+                                  "at",
+                                  "agentOnline",
+                                  "serviceOnline",
+                                  "healthState",
+                                  "healthScore",
+                                  "coverage",
+                                  "restarts",
+                                  "games",
+                                  "limitations"
+                                ],
+                                "properties": {
+                                  "schema": {
+                                    "const": 1
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "agentOnline": {
+                                    "type": "boolean"
+                                  },
+                                  "serviceOnline": {
+                                    "type": "boolean"
+                                  },
+                                  "healthState": {
+                                    "type": "string",
+                                    "enum": [
+                                      "good",
+                                      "attention",
+                                      "poor",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "healthScore": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 100
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "coverage": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 100
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "restarts": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "sampled",
+                                      "totalRetained",
+                                      "unexpectedShutdownSignals",
+                                      "kernelPowerSignals",
+                                      "bugcheckSignals",
+                                      "plannedSignals",
+                                      "jobCorrelations",
+                                      "mayBeIncomplete"
+                                    ],
+                                    "properties": {
+                                      "sampled": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "totalRetained": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "unexpectedShutdownSignals": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "kernelPowerSignals": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "bugcheckSignals": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "plannedSignals": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "jobCorrelations": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "mayBeIncomplete": {
+                                        "const": true
+                                      }
+                                    }
+                                  },
+                                  "games": {
+                                    "type": "array",
+                                    "maxItems": 5,
+                                    "items": {
+                                      "type": "object",
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "key",
+                                        "state"
+                                      ],
+                                      "properties": {
+                                        "key": {
+                                          "type": "string",
+                                          "enum": [
+                                            "roblox",
+                                            "pubg",
+                                            "fortnite",
+                                            "phasmophobia",
+                                            "warzone"
+                                          ]
+                                        },
+                                        "state": {
+                                          "type": "string",
+                                          "enum": [
+                                            "unknown",
+                                            "manifest",
+                                            "candidate",
+                                            "not-detected"
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "limitations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "schema",
+                                  "at",
+                                  "game",
+                                  "from",
+                                  "recentFrom",
+                                  "minimumSamples",
+                                  "frameMetrics",
+                                  "cpuPercent",
+                                  "gpuPercent",
+                                  "ramBytes",
+                                  "hardware",
+                                  "network",
+                                  "limitations"
+                                ],
+                                "properties": {
+                                  "schema": {
+                                    "const": 1
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "game": {
+                                    "type": "string"
+                                  },
+                                  "from": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "recentFrom": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "minimumSamples": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "frameMetrics": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "samples",
+                                      "fps",
+                                      "low1Fps",
+                                      "low01Fps",
+                                      "meanFrameMs",
+                                      "meanP99Ms",
+                                      "recentSamples",
+                                      "baselineSamples",
+                                      "fpsChangePercent",
+                                      "low1ChangePercent",
+                                      "status"
+                                    ],
+                                    "properties": {
+                                      "samples": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "fps": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "low1Fps": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "low01Fps": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "meanFrameMs": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "meanP99Ms": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "recentSamples": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "baselineSamples": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "fpsChangePercent": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "low1ChangePercent": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "no-data",
+                                          "insufficient",
+                                          "possible-drop",
+                                          "no-drop-detected"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "cpuPercent": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "average",
+                                      "peak",
+                                      "samples"
+                                    ],
+                                    "properties": {
+                                      "average": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "peak": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "samples": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      }
+                                    }
+                                  },
+                                  "gpuPercent": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "average",
+                                      "peak",
+                                      "samples"
+                                    ],
+                                    "properties": {
+                                      "average": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "peak": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "samples": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      }
+                                    }
+                                  },
+                                  "ramBytes": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "average",
+                                      "peak",
+                                      "samples"
+                                    ],
+                                    "properties": {
+                                      "average": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "peak": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "samples": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      }
+                                    }
+                                  },
+                                  "hardware": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "at",
+                                      "fresh",
+                                      "cpuPercent",
+                                      "gpuMaxPercent",
+                                      "ramUsedPercent"
+                                    ],
+                                    "properties": {
+                                      "at": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date-time"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "fresh": {
+                                        "type": "boolean"
+                                      },
+                                      "cpuPercent": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "minimum": 0,
+                                            "maximum": 100
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "gpuMaxPercent": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "minimum": 0,
+                                            "maximum": 100
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "ramUsedPercent": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "minimum": 0,
+                                            "maximum": 100
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "network": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "at",
+                                      "fresh",
+                                      "downloadMbps",
+                                      "uploadMbps"
+                                    ],
+                                    "properties": {
+                                      "at": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date-time"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "fresh": {
+                                        "type": "boolean"
+                                      },
+                                      "downloadMbps": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "uploadMbps": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "limitations": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "modelGenerated": {
+                      "const": true
+                    },
+                    "verified": {
+                      "const": false
+                    },
+                    "readOnly": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверные данные или нет согласия"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Admin AI выключен или разрешение отозвано"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "429": {
+            "description": "Модель занята"
+          },
+          "503": {
+            "description": "Модель недоступна, отключена или ответ не принят"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-context": {
+      "get": {
+        "summary": "Диагностический контекст Admin AI",
+        "description": "Только агрегированные данные текущего сервера и фиксированные рекомендации. Не вызывает AI, внешние API или исполнителей действий. Неизвестное состояние не считается исправным.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Сводка парка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schema",
+                    "at",
+                    "source",
+                    "readOnly",
+                    "stations",
+                    "recommendations"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string",
+                      "const": "fleet-health"
+                    },
+                    "readOnly": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "stations": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "total",
+                        "bothOnline",
+                        "agentOnly",
+                        "serviceOnly",
+                        "neitherOnline",
+                        "healthGood",
+                        "healthAttention",
+                        "healthPoor",
+                        "healthUnknown",
+                        "equipmentChanged"
+                      ],
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "bothOnline": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "agentOnly": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "serviceOnly": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "neitherOnline": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthGood": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthAttention": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthPoor": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "healthUnknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "equipmentChanged": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "recommendations": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет доступа"
+          },
+          "500": {
+            "description": "Ошибка получения измерений"
+          }
+        }
+      }
+    },
     "/api/v1/admin/diagnostics/maintenance": {
       "get": {
         "summary": "Центр профилактического обслуживания клуба",

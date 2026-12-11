@@ -19,7 +19,9 @@ sealed class UsageCollector {
         if(!OperatingSystem.IsWindows())return null;
         try{
             using var self=Process.GetCurrentProcess();var session=self.SessionId;
-            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();frames.Reset();return new(run,++sequence,[],null,true);}
+            // Losing the console is a loss of observation, not evidence that applications closed.
+            // Reserve a sequence number so the server breaks the interval on the next sample.
+            if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();frames.Reset();sequence++;return null;}
             var input=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
             var idle=!GetLastInputInfo(ref input)||unchecked((uint)Environment.TickCount-input.Tick)>120000;
             GetWindowThreadProcessId(GetForegroundWindow(),out var foregroundPid);

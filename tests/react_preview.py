@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'active':False,'saved':False}
             fixtures = {
                 'admin/agents':[station],
+                'admin/diagnostics/ai-settings':{'enabled':False,'configured':True,'revision':0,'provider':'local','canChange':True},
                 'admin/station-compatibility':[{'id':pcid,'name':station['name'],'serviceOnline':True,'protection':'unknown','guestSession':'unknown','observation':None}],
                 'admin/station-compatibility/'+pcid+'/policy':{'policy':{'revision':0,'mode':'unknown'},'maintenance':None,'sessionState':'unknown'},
                 'admin/guest-accounts/stations/'+pcid+'/session':{'profile':None,'clubSession':'unknown'},
@@ -123,6 +124,18 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path == 'admin/diagnostics/ai-readiness' and method == 'GET':
+                    assert fixtures['admin/diagnostics/ai-settings']['enabled']
+                    return route.fulfill(json={'state':'model-listed','at':now,'modelListed':True,'memory':{'state':'economy','availableMiB':6144,'outputTokens':256}})
+                if path == 'admin/diagnostics/ai-settings' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'revision':fixtures[path]['revision'],'enabled':not fixtures[path]['enabled'],'confirm':True}
+                    fixtures[path]={**fixtures[path],'enabled':payload['enabled'],'revision':payload['revision']+1}
+                    return route.fulfill(json=fixtures[path])
+                if path == 'admin/diagnostics/ai-ask' and method == 'POST':
+                    assert fixtures['admin/diagnostics/ai-settings']['enabled']
+                    assert route.request.post_data_json=={'question':'Проверить FPS','confirmLocal':True,'stationId':pcid,'gameKey':'cs2'}
+                    return route.fulfill(json={'answer':'Fixture: недостаточно данных. <script>bad()</script>','evidence':[{'source':'performance','data':{'fps':None,'samples':0}}],'modelGenerated':True,'verified':False,'readOnly':True})
                 if path == 'admin/guest-accounts/end-session' and method == 'POST':
                     assert route.request.post_data_json=={'profileId':'1'*32,'sessionId':'2'*32,'confirmed':True}
                     fixtures['admin/guest-accounts'][0]['session']=None
@@ -211,8 +224,36 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
             assert page.locator('nav a').evaluate_all("nodes=>nodes.map(n=>n.getAttribute('href'))") == [
                 '#stations','#hardware','#incidents','#clubmap','#network','#webrules','#traffic','#analytics','#deployment','#storage',
-                '#assets','#studio','#releases','#operations','#gamerooms','#guests','#tickets','#integrations','#events','#telegram','#staff','#api'
+                '#assets','#studio','#releases','#operations','#gamerooms','#guests','#tickets','#integrations','#events','#telegram','#staff','#adminai','#aisettings','#api'
             ], 'Sidebar routes differ from the expected navigation contract'
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
+            page.get_by_role('heading',name='Admin AI выключен').wait_for()
+            assert page.get_by_role('button',name='Отправить').count()==0
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
+            page.get_by_role('switch',name='Разрешить Admin AI').click()
+            page.get_by_text('Режим разрешён.',exact=True).wait_for()
+            page.get_by_role('button',name='Проверить локальную модель',exact=True).click()
+            page.get_by_text(re.compile('Модель найдена в списке API')).wait_for()
+            page.get_by_text(re.compile('Экономичный режим.*256 токенов')).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
+            page.get_by_role('heading',name='Локальный помощник').wait_for()
+            page.get_by_label('Рабочая станция').select_option(pcid)
+            page.get_by_label('Игра',exact=True).select_option('cs2')
+            page.get_by_label('Вопрос',exact=True).fill('Проверить FPS')
+            assert page.get_by_role('button',name='Отправить',exact=True).is_disabled()
+            page.get_by_role('checkbox',name='Разрешаю передать этот запрос локальной модели на сервере.').check()
+            page.get_by_role('button',name='Отправить',exact=True).click()
+            page.get_by_text('Fixture: недостаточно данных. <script>bad()</script>',exact=True).wait_for()
+            assert page.locator('.ai-turn script').count()==0
+            page.get_by_text('Игровая производительность',exact=True).click()
+            assert '"samples": 0' in page.locator('.ai-evidence').inner_text()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
+            page.get_by_role('switch',name='Разрешить Admin AI').click()
+            page.get_by_text('Admin AI отключён.',exact=True).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
+            page.get_by_role('heading',name='Admin AI выключен').wait_for()
+            assert page.locator('.ai-turn').count()==0
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Рабочие станции',exact=True).click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='Аппаратное управление питанием').wait_for()
             page.get_by_text('WoL: Не настроен · ATX: Не настроен · Windows: На связи',exact=True).wait_for()
@@ -433,4 +474,4 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         server.shutdown()
         server.server_close()
-print('PASS: React RC7 hashed assets, CSP, session, SignalR, 19 routes, incident and SmartShell fixtures, batch request, NAS discovery, responsive keyboard navigation, reduced motion and logout')
+print('PASS: React RC7 hashed assets, CSP, session, SignalR, 24 routes, Admin AI settings and dialogue, incident and SmartShell fixtures, batch request, NAS discovery, responsive keyboard navigation, reduced motion and logout')

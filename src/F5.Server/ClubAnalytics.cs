@@ -364,6 +364,15 @@ sealed partial class ClubAnalytics {
                 a.ReadHeatmap([],"steam",false,7,180,heatNow).Cells.Length!=0||
                 a.ReadHeatmap([station],null,true,7,180,heatNow).Cells.Sum(x=>x.ActiveSeconds)!=10)
                 throw new Exception("Heatmap hour offset, game filter or station scope");
+            // A missing console observation reserves a sequence number; even a short
+            // gap must not be interpreted as measured running or active time.
+            var gapId=Guid.NewGuid().ToString("N");var gapRun=Guid.NewGuid().ToString("N");
+            var gapStation=new AgentView(gapId,"GAP","LAB",null,null,[],false);
+            a.Observe(gapId,new(gapRun,1,["steam"],"steam",false),frameAt);
+            a.Observe(gapId,new(gapRun,3,["steam"],"steam",false),frameAt.AddSeconds(20));
+            var gapRows=a.ReadSessions([gapStation],"steam",false,7,0,frameAt.AddSeconds(21)).Rows;
+            if(gapRows.Length!=2||gapRows[1].State!="gap"||gapRows.Any(x=>x.RunningSeconds!=0||x.ActiveSeconds!=0))
+                throw new Exception("Console observation sequence gap");
             var comparisonNow=frameAt.AddHours(24);var compareId=Guid.NewGuid().ToString("N");var emptyId=Guid.NewGuid().ToString("N");
             var comparePc=new AgentView(compareId,"COMPARE","LAB",null,null,[],false);
             var emptyPc=new AgentView(emptyId,"EMPTY","LAB",null,null,[],false);
