@@ -17,18 +17,19 @@ internal static class RestartEvidencePolicy {
         .DistinctBy(e=>(e.Provider,e.EventId,e.RecordId,e.At)).OrderByDescending(e=>e.At).ThenByDescending(e=>e.RecordId).Take(500).ToArray();
     internal static RestartEvidenceView Project(RestartEvidence evidence,IEnumerable<Job> jobs){
         // A Windows comment is not cryptographic proof. Only a matching delivered/finished server job is shown.
-        var j=evidence.JobId==null?null:jobs.FirstOrDefault(x=>x.Id==evidence.JobId&&MaintenanceJobs.Restart(x.Kind)&&x.State!="queued"&&
+        var j=evidence.JobId==null?null:jobs.FirstOrDefault(x=>x.Id==evidence.JobId&&MaintenanceJobs.Restart(x.Kind)&&(x.State is "delivered" or "completed" or "failed" or "declined")&&
             evidence.At>=x.Created.AddMinutes(-2)&&evidence.At<=x.Created.AddMinutes(5));
         return new(evidence,j?.Origin,j?.Actor,j?.State);
     }
     internal static void SelfTest(){
+        SmartShellIntegration.SelfTest();
         var now=DateTimeOffset.UtcNow;var id=Guid.NewGuid().ToString("N");
         var e=new RestartEvidence(1,now,"User32",1074,"shutdown.exe",id);
         var report=new WindowsEventHealth(now,null,[],[e],false);
         if(!Valid(report)||Valid(report with{RestartEvents=[e with{Provider="Other"}]})||Valid(report with{RestartEvents=[e with{Process="cmd.exe"}]})||
             Valid(report with{RestartEventsCapped=true})||Merge([e],[e],now).Length!=1||Merge([e with{At=now.AddDays(-8)}],[],now).Length!=0)throw new Exception("Restart evidence validation");
         var job=new Job(id,"restart-pc",now.AddSeconds(-1),"delivered",Origin:"telegram",Actor:"fixture");
-        if(Project(e,[job]).Origin!="telegram"||Project(e,[job with{State="queued"}]).Origin!=null||
+        if(Project(e,[job]).Origin!="telegram"||Project(e,[job with{State="queued"}]).Origin!=null||Project(e,[job with{State="expired"}]).Origin!=null||
             Project(e,[job with{Created=now.AddHours(-1)}]).Origin!=null||Project(e,[job with{Id=Guid.NewGuid().ToString("N")}]).Origin!=null)throw new Exception("Restart evidence correlation");
     }
 }

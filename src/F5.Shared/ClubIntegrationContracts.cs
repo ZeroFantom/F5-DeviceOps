@@ -4,7 +4,7 @@ namespace F5.Shared;
 [Flags]
 public enum ClubIntegrationCapabilities { None=0, Stations=1, Sessions=2, AdministrativeEvents=4 }
 public enum ClubSessionState { Unknown, Free, Occupied }
-public record ClubStationReference(string ExternalId,string? HostName);
+public record ClubStationReference(string ExternalId,string? HostName,string? DisplayName=null);
 public record ClubSessionObservation(string ExternalStationId,string? ExternalSessionId,ClubSessionState State,DateTimeOffset ObservedAt,DateTimeOffset? StartedAt=null);
 public record ClubAdministrativeEvent(string ExternalEventId,string ExternalStationId,DateTimeOffset At,string Kind,string? ExternalActorId=null);
 /// <summary>Ограниченная страница наблюдений; сбой провайдера не равен пустому успешному результату.</summary>

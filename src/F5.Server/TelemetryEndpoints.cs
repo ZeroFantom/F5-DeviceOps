@@ -22,6 +22,12 @@ internal static class TelemetryEndpoints
         admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
         admin.MapGet("/software/baselines", ()=>software.Baselines());
         admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
+        admin.MapGet("/incidents",(string? id,int? days,int? limit,int? offset,int? eventId,string? origin)=>{
+            if(eventId!=null&&eventId is not (41 or 1074 or 6008 or 1001)||origin!=null&&origin is not ("unknown" or "telegram" or "admin-api" or "local-service")||offset<0)return Results.BadRequest();
+            var stations=store.Views();
+            if(id!=null&&!stations.Any(a=>a.Id==id))return Results.NotFound();
+            return Results.Ok(hardware.ReadFleetRestarts(id==null?stations:stations.Where(a=>a.Id==id).ToArray(),days??7,limit??50,offset??0,eventId,origin,DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
         admin.MapPost("/agents/{id}/hardware/component-baseline", (string id,ComponentCaptureRequest req)=>{
             if(!req.Confirm)return Results.BadRequest(new {error="Требуется подтверждение сохранения эталона"});

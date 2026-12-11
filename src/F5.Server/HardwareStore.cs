@@ -77,6 +77,32 @@ sealed class HardwareStore(Database database) {
         return new(reading,[],inv,HealthAssessment.Evaluate(reading,inv,now,a.Jobs),Compare(a.Id,inv,now),CompareComponents(a,reading,now));
     }
     public HardwareView ReadStation(AgentView a){var data=Read(a.Id);var inv=Inventory(a);var now=DateTimeOffset.UtcNow;return data with{Inventory=inv,Health=HealthAssessment.Evaluate(data.Latest,inv,now,a.Jobs),PeripheralBaseline=Compare(a.Id,inv,now),ComponentBaseline=CompareComponents(a,data.Latest,now),EquipmentHistory=ReadEquipmentHistory(a.Id),RestartHistory=ReadRestartHistory(a,now)};}
+    internal sealed record FleetRestartRow(string StationId,string StationName,RestartEvidenceView Detail);
+    internal sealed record FleetRestartReport(FleetRestartRow[] Rows,int Total,int Limit,int Offset,DateTimeOffset From);
+    /// <summary>Сводка зарегистрированных станций без загрузки истории аппаратной телеметрии.</summary>
+    internal FleetRestartReport ReadFleetRestarts(AgentView[] agents,int days,int limit,int offset,int? eventId,string? origin,DateTimeOffset now){
+        var from=now.AddDays(-Math.Clamp(days,1,7));
+        limit=Math.Clamp(limit,1,200);offset=Math.Max(0,offset);
+        var rows=new List<FleetRestartRow>();
+        using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
+        foreach(var chunk in agents.Chunk(100)){
+            var byKey=chunk.ToDictionary(a=>RestartEvidencePolicy.Key(a.Id),StringComparer.Ordinal);
+            var args=byKey.Keys.Select((k,i)=>(Name:"$key"+i,Value:(object?)k)).ToArray();
+            using var cmd=Database.Command(c,t,"SELECT id,payload FROM settings WHERE id IN ("+string.Join(",",args.Select(x=>x.Name))+")",args);
+            using var r=cmd.ExecuteReader();
+            while(r.Read()){
+                var a=byKey[r.GetString(0)];
+                foreach(var e in Database.Decode<RestartEvidence[]>(r.GetString(1))){
+                    if(e.At<from||e.At>now.AddMinutes(2)||eventId!=null&&e.EventId!=eventId)continue;
+                    var detail=RestartEvidencePolicy.Project(e,a.Jobs);
+                    if(origin!=null&&(origin=="unknown"?detail.Origin!=null:detail.Origin!=origin))continue;
+                    rows.Add(new(a.Id,a.Name,detail));
+                }
+            }
+        }
+        t.Commit();
+        return new(rows.OrderByDescending(x=>x.Detail.Evidence.At).ThenBy(x=>x.StationId,StringComparer.Ordinal).ThenByDescending(x=>x.Detail.Evidence.RecordId).Skip(offset).Take(limit).ToArray(),rows.Count,limit,offset,from);
+    }
     RestartEvidenceView[] ReadRestartHistory(AgentView a,DateTimeOffset now){
         using var c=database.Open();
         var rows=EquipmentHistory.Read<RestartEvidence[]>(c,null,RestartEvidencePolicy.Key(a.Id))??[];
