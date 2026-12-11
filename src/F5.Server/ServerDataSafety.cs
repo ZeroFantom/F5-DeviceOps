@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using F5.Shared;
 
-internal static class ServerDataSafety {
+internal static partial class ServerDataSafety {
     internal static string DataDirectory()=>Path.GetFullPath(Environment.GetEnvironmentVariable("F5_DATA_DIR")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","server"));
     const string LockName=".server-instance.lock",Backups=".backups",Marker=".backup-complete.json";
     const long MaxMarkerBytes=16*1024*1024;

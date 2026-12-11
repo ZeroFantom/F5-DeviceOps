@@ -21,6 +21,11 @@ async function start(data){
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null||p.signalCode!==null)return;const done=once(p,'exit');p.kill();await done;}
 async function offline(data,...args){const p=spawn(exe,args,{cwd:dirname(exe),env:env(data),stdio:'inherit'});const [code]=await once(p,'exit');return code;}
+async function keyed(data,secret,...args){
+ const p=spawn(exe,args,{cwd:dirname(exe),env:env(data),stdio:['pipe','inherit','inherit']});
+ p.stdin.on('error',()=>{});p.stdin.end(secret.toString('base64')+'\n');
+ const [code]=await once(p,'exit');return code;
+}
 const backup=(data=root)=>offline(data,'--backup-data');
 const verify=data=>offline(data,'--verify-backup');
 const due=(data=root,hours='24')=>offline(data,'--backup-if-due',hours);
@@ -57,6 +62,20 @@ try{
  // Stage a verified backup into a new sibling of the live data directory.
  const stagingParent=await mkdtemp(join(tmpdir(),'f5-restore-staging-'));
  try{
+   const archive=join(stagingParent,'snapshot.f5backup'),secret=randomBytes(32);
+   assert.equal(await keyed(root,secret,'--export-encrypted-backup',snapshot,archive),0,'encrypted export failed');
+   assert.equal(await keyed(root,secret,'--verify-encrypted-backup',archive),0,'encrypted verification failed');
+   assert.notEqual(await keyed(root,randomBytes(32),'--verify-encrypted-backup',archive),0,'wrong key accepted');
+   const encryptedBytes=await readFile(archive);
+   assert(!encryptedBytes.includes(Buffer.from(guestCredentials.nick)),'guest nick exposed in ciphertext');
+   assert.notEqual(await keyed(root,secret,'--export-encrypted-backup',snapshot,archive),0,'encrypted archive overwritten');
+   assert.deepEqual(await readFile(archive),encryptedBytes);
+   const broken=join(stagingParent,'broken.f5backup');
+   const changed=Buffer.from(encryptedBytes);changed[changed.length-17]^=1;
+   for(const bad of [changed,encryptedBytes.subarray(0,-1),Buffer.concat([encryptedBytes,Buffer.from([0])])]){
+     await writeFile(broken,bad);
+     assert.notEqual(await keyed(root,secret,'--verify-encrypted-backup',broken),0,'invalid encrypted archive accepted');
+   }
    const staged=join(stagingParent,'staged');
    assert.equal(await offline(root,'--stage-backup',snapshot,staged),0,'verified snapshot staging failed');
    assert.equal(await verify(staged),0,'staged snapshot failed verification');
