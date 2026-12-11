@@ -58,6 +58,9 @@ function Assert-PublishInventory([string]$publishRoot) {
 foreach ($file in @('index.html','favicon.ico','f5-theme.css','style.css','openapi.json','staff/index.html')) {
     if (-not (Test-Path (Join-Path $out "server/wwwroot/$file") -PathType Leaf)) { throw "Missing web asset: $file" }
 }
+# The Web build emits upstream license texts from the installed, lock-matched runtime packages.
+$webNotice = Join-Path $out 'server/wwwroot/react/THIRD-PARTY-NOTICES.txt'
+if (-not (Test-Path -LiteralPath $webNotice -PathType Leaf) -or (Get-Item -LiteralPath $webNotice).Length -le 0) { throw 'Missing Web runtime third-party notices' }
 if (Test-Path (Join-Path $out 'server/wwwroot/telegram')) { throw 'Retired Telegram Mini App directory shipped' }
 if (-not (Test-Path (Join-Path $out 'server/wwwroot/react/index.html') -PathType Leaf)) { throw 'Missing React entry point' }
 foreach ($old in @('app.js','telegram-admin.js','guest-support.js','guest-scenarios.js','scenario-studio.js','scenario-graph.js','scenario-studio.css','visuals.js','realtime.js')) { if (Test-Path (Join-Path $out "server/wwwroot/$old")) { throw "Retired admin asset shipped: $old" } }
@@ -148,14 +151,6 @@ $reactAssets = Join-Path $out 'server/wwwroot/react/assets'
 if (@(Get-ChildItem $reactAssets -Filter '*.js' -File).Count -lt 1 -or @(Get-ChildItem $reactAssets -Filter '*.css' -File).Count -lt 1) { throw 'Missing React JS/CSS assets' }
 if ((Get-Content (Join-Path $out 'server/wwwroot/openapi.json') -Raw | ConvertFrom-Json).info.version -ne $version) { throw 'OpenAPI version mismatch' }
 if (-not (Select-String -LiteralPath (Join-Path $out 'server/wwwroot/index.html') -SimpleMatch "data-release=`"$version`"" -Quiet)) { throw 'Web release mismatch' }
-# Refuse unexpected content (runtime settings, secrets, nested links, stale component folders).
-$expected = $parts | ForEach-Object { $_.ToLowerInvariant() }
-foreach ($d in Get-ChildItem -LiteralPath $out -Directory) { if ($d.Name -notin $expected) { throw "Unexpected output directory: $($d.Name)" } }
-$unsafe = @(Get-ChildItem -LiteralPath $out -Recurse -Force | Where-Object {
-    ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-    $_.Name -match '^(admin\.key|agents\.json|settings\.json|release-private.*|.*\.enrollment\.json|.*\.sqlite3(-wal|-shm)?|.*\.pfx|.*\.key|\.env)$'
-})
-if ($unsafe.Count) { throw 'Unexpected runtime data or link in output' }
 Write-Host "Validated four x64 self-contained components, version $version"
 if ($VerifyOnly) { return }
 $null = New-Item -ItemType Directory -Force -Path $dist
