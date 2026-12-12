@@ -22,6 +22,6 @@ for group in ['Intent','Execution','Tests']:
 dispatcher=(a/'GuestMcp.cs').read_text(encoding='utf-8-sig')
 executor=(a/'GuestMcp.Execution.cs').read_text(encoding='utf-8-sig')
 assert 'approved.Name!=name' in dispatcher and '!allowed()' in dispatcher
-assert 'await Execute(approved,ct)' in dispatcher
+assert 'await Execute(approved,ct,allowed)' in dispatcher
 assert 'static async Task<GuestActionResult> Execute(' in executor
 assert 'async Task<JsonElement> Dispatch(' not in executor

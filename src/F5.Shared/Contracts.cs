@@ -7,11 +7,13 @@ public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null,string? OperatorNote=null,string? CancelledBy=null);
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false);
-public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null);
+public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null,string? OperatorNote=null);
+public record LocalPeripheralReport(string Id,string Session,JobResult Result);
 public record DiagnosticFinding(string Key,string State);
 public static class DiagnosticFindings {
+    public static bool ValidNote(string kind,JobResult result)=>result.OperatorNote==null||kind=="device-test-local"&&result.State=="completed"&&result.OperatorNote is {Length:>0 and <=500} n&&!string.IsNullOrWhiteSpace(n)&&!n.Any(char.IsControl);
     public static string[] Keys(string kind)=>kind switch {
         "device-test-local"=>["keyboard-input","mouse-buttons","button-hold","wheel-up","wheel-down","pointer-movement","audio-left","audio-right"],
         "fix-boot-diagnose"=>["boot-bcd","boot-efi","boot-winre"],
@@ -26,8 +28,8 @@ public static class DiagnosticFindings {
     public static bool Valid(string kind,DiagnosticFinding[]? data)=>data==null||data.Length<=Keys(kind).Length&&data.All(x=>x!=null&&Keys(kind).Contains(x.Key)&&x.State is "ok" or "attention" or "unknown")&&data.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==data.Length;
 }
 public record RegisterAgent(string Name, string Club="");
-public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool LauncherWorkflowReady=false);
-public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,WebsitePolicyReport? WebsitePolicyReport=null,StationCompatibilityObservation? Compatibility=null,bool RestartConsentReady=false,bool LauncherWorkflowReady=false);
+public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null);
+public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,WebsitePolicyReport? WebsitePolicyReport=null,StationCompatibilityObservation? Compatibility=null,bool RestartConsentReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null);
 public static class DeviceTests
 {
     public const string AutoLaunchAgentVersion = "0.3.1";
@@ -58,23 +60,20 @@ public static class MaintenanceJobs {
     public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
     public static bool Privileged(string kind) => kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
-    public static bool Valid(string? kind, string? color) => kind switch {
-        BrowserRollback=>Guid.TryParseExact(color,"N",out _),
-        PreparationRecheck=>color is null,
-        "rgb-signal-on" or "rgb-signal-off"=>color is null,
-        "rgb-signal-brightness"=>int.TryParse(color,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var brightness)&&brightness is >=0 and <=100,
-        "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),
-        "fix-boot-diagnose" or "fix-storage-health" or "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair" or "fix-windows-diagnose" or "fix-apex-warp" or "fix-network-stage-zapret" or "fix-apex-network" or "fix-apex-network-restart" or "fix-browser-privacy" or "fix-apex-diagnose" or "fix-game-network-diagnose" or "inventory" or "device-test" or "device-test-local" or "agent-fullscreen" or "restart-pc" or "restart-firmware" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
-        _ => LauncherWorkflow.FromKind(kind)!=null&&color is null
-    };
+    public static bool Valid(string? kind, string? color) => MaintenanceCommandCatalog.Valid(kind,color);
 }
 
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
     // Only the explicitly reviewed stable release is added; future versions require review.
-    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2";
+    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
-    public static bool UpdateCompatible(string? v)=>StableV1(v)||v!=null&&System.Text.RegularExpressions.Regex.IsMatch(v,@"\A0\.9\.\d{1,5}\z")&&Version.TryParse(v,out var n)&&n>=new Version(0,9,5)&&n.ToString(3)==v;
+    // Package protocol 1 is independent of the runtime API capability whitelist.
+    // Canonical 1.x.y releases use the same signed manifest contract; a new major
+    // or manifest schema still requires an explicitly compatible updater.
+    public static bool UpdateCompatible(string? v)=>
+        v!=null&&System.Text.RegularExpressions.Regex.IsMatch(v,@"\A(?:1\.\d{1,5}\.\d{1,5}|0\.9\.\d{1,5})\z")&&
+        Version.TryParse(v,out var n)&&n.ToString(3)==v&&(n.Major==1||n>=new Version(0,9,5));
 }
 
 public static class LauncherReview {

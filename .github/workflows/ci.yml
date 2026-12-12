@@ -137,6 +137,11 @@ jobs:
         run: |
           & ./out/server/F5.Server.exe --telegram-self-test
           if ($LASTEXITCODE -ne 0) { throw "Telegram signature validation failed" }
+      - name: Validate early server startup diagnostics
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --startup-diagnostics-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Startup diagnostics self-test failed' }
       - name: Validate shared software assessment
         shell: pwsh
         run: |
@@ -145,7 +150,11 @@ jobs:
       - name: Validate desktop grid geometry
         shell: pwsh
         run: |
-          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --desktop-layout-self-test -Wait -PassThru
+          $stdout=Join-Path $env:RUNNER_TEMP 'desktop-layout.stdout.log'
+          $stderr=Join-Path $env:RUNNER_TEMP 'desktop-layout.stderr.log'
+          $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --desktop-layout-self-test -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
           if ($test.ExitCode -ne 0) { throw "Desktop layout geometry failed: $($test.ExitCode)" }
       - name: Validate local inspector query and paging
         shell: pwsh

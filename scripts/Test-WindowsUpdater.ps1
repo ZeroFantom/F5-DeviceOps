@@ -4,8 +4,8 @@ Set-StrictMode -Version Latest
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Requires a disposable GitHub-hosted Windows runner'}
 $root=Split-Path $PSScriptRoot -Parent
 $version=([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
-$previous='1.1.1';$target=$version
-if($version -ne '1.1.2'){throw 'Review the upgrade fixture versions'}
+$previous='1.1.2';$target=$version
+if($version -ne '1.1.3'){throw 'Review the upgrade fixture versions'}
 $svc='F5DeviceOpsService'
 $serviceRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
 $agentRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'
@@ -17,7 +17,7 @@ $data=Join-Path $work 'server-data'
 $url='http://127.0.0.1:5275'
 $names=@('F5_DATA_DIR','F5_ADMIN_KEY','F5_VENDOR_CATALOG','F5_LAN_DISCOVERY')
 $saved=@{};foreach($n in $names){$saved[$n]=[Environment]::GetEnvironmentVariable($n,'Process')}
-$server=$null;$created=$false;$ownedService=$false;$ownedAgent=$false;$rsa=$null
+$server=$null;$created=$false;$ownedService=$false;$ownedAgent=$false;$rsa=$null;$ownedUpdaterTask=$false
 # Explicit scenario evidence. A successful step is not proof of a skipped swap.
 $coverage=[ordered]@{
     schema=1
@@ -29,6 +29,9 @@ $coverage=[ordered]@{
     scenarios=[ordered]@{
         signedUpgradeRollback='not-run'
         signedUpgradeAndRetry='not-run'
+        selfReleaseDistribution='not-run'
+        selfUpdaterTransition='not-run'
+        selfUpdaterCleanup='not-run'
         sameVersionMismatch='not-run'
         repairAuthorizationAndCorrelation='not-run'
         wtsGuard='not-run'
@@ -213,6 +216,82 @@ try{
     $coverage.scenarios.signedUpgradeAndRetry='pass'
     Write-Host "PASS: signed $previous to $target upgrade, real SCM heartbeat, preserved settings and verified same-version retry"
 
+    # Self-update uses a previous-version build of CURRENT source, not a published legacy binary.
+    # Preserve WTS admission; never bypass it merely to obtain coverage.
+    $selfDir=Join-Path $data 'updater-self-releases'
+    $null=New-Item -ItemType Directory -Path $selfDir
+    $signingKey=Join-Path $work 'ephemeral-transition-key.xml'
+    [IO.File]::WriteAllText($signingKey,$rsa.ToXmlString($true))
+    try{& (Join-Path $root 'scripts/New-UpdaterTransitionKit.ps1') -PrivateKeyFile $signingKey -OutputDirectory $selfDir}
+    finally{Remove-Item -LiteralPath $signingKey -Force}
+    $selfApi="$url/api/v1/service/$($a.id)/updater-release"
+    $serviceHeaders=@{Authorization="Bearer $($a.serviceToken)"}
+    $unauthorized=Invoke-WebRequest -Uri $selfApi -SkipHttpErrorCheck -TimeoutSec 15
+    Require ($unauthorized.StatusCode -eq 401) 'Self-release available without Service token'
+    $offerResponse=Invoke-WebRequest -Uri $selfApi -Headers $serviceHeaders -SkipHttpErrorCheck -TimeoutSec 20
+    Require ($offerResponse.StatusCode -eq 200) ("Self-release offer missing: HTTP "+$offerResponse.StatusCode)
+    $offer=$offerResponse.Content|ConvertFrom-Json
+    Require ($offer.version -eq $target -and $offer.protocol -eq 1) 'Self-release offer contract mismatch'
+    $wrongFile=Invoke-WebRequest -Uri "$selfApi/$target/bundle.zip" -Headers $serviceHeaders -SkipHttpErrorCheck -TimeoutSec 15
+    Require ($wrongFile.StatusCode -eq 404) 'Unexpected self-release filename accepted'
+    $metadata=Invoke-RestMethod -Uri "$selfApi/$target/transition.json" -Headers $serviceHeaders -TimeoutSec 20
+    if($metadata -is [string]){$metadata=$metadata|ConvertFrom-Json}
+    Require ($metadata.version -eq $target -and $metadata.purpose -eq 'f5-updater-transition') 'Self-release manifest response invalid'
+    $coverage.scenarios.selfReleaseDistribution='pass'
+    $session=Start-Process -FilePath (Join-Path $root 'out/updater/F5.Updater.exe') -ArgumentList '--session-evidence' -PassThru -Wait
+    try{$selfEvidence=$session.ExitCode}finally{$session.Dispose()}
+    Require ($selfEvidence -in @(0,4,5)) 'Invalid self-update WTS evidence'
+    if($selfEvidence -ne 0){
+        $coverage.scenarios.selfUpdaterTransition='blocked-wts'
+        $coverage.scenarios.selfUpdaterCleanup='blocked-wts'
+        Write-Host 'SKIP actual self-update handoff: interactive or unknown WTS sessions; signed distribution checked'
+    }else{
+        $liveUpdater=Join-Path $up 'bin'
+        & dotnet publish (Join-Path $root 'src/F5.Updater/F5.Updater.csproj') -c Release -r win-x64 --self-contained true --disable-build-servers -m:1 -o $liveUpdater "-p:Version=$previous" "-p:UseSharedCompilation=false" "-p:ArtifactsPath=$work/build-self-updater" "-p:UseArtifactsOutput=true" | Out-Host
+        Require ($LASTEXITCODE -eq 0) 'Synthetic previous updater publish failed'
+        $updaterExe=Join-Path $liveUpdater 'F5.Updater.exe'
+        Require ([Reflection.AssemblyName]::GetAssemblyName((Join-Path $liveUpdater 'F5.Updater.dll')).Version.ToString(3) -eq $previous) 'Synthetic updater version mismatch'
+        $taskName='F5DeviceOpsUpdater';$handoffName='F5DeviceOpsUpdaterHandoff'
+        Require (-not (Get-ScheduledTask -TaskName $taskName,$handoffName -ErrorAction SilentlyContinue)) 'Unexpected existing updater task'
+        $action=New-ScheduledTaskAction -Execute $updaterExe -WorkingDirectory $liveUpdater
+        $trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddDays(1)
+        $principal=New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $null=Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal
+        $ownedUpdaterTask=$true
+        Start-ScheduledTask -TaskName $taskName
+        $pending=Join-Path $up 'self-stage/pending'
+        for($i=0;$i -lt 180;$i++){
+            $handoff=Get-ScheduledTask -TaskName $handoffName -ErrorAction SilentlyContinue
+            if($handoff -and (Get-ScheduledTask -TaskName $taskName).State -ne 'Running'){break}
+            Start-Sleep -Seconds 1
+        }
+        Require ($null -ne $handoff -and (Test-Path (Join-Path $pending 'verified.json'))) 'Verified handoff not armed'
+        Require ($handoff.Actions.Count -eq 1 -and $handoff.Actions[0].Arguments -eq '--managed-updater-handoff') 'Unexpected handoff action'
+        Start-ScheduledTask -TaskName $handoffName
+        $resultPath=Join-Path $pending 'handoff-result.json'
+        for($i=0;$i -lt 180;$i++){if(Test-Path $resultPath){break};Start-Sleep -Seconds 1}
+        Require (Test-Path $resultPath) 'Self-update terminal result missing'
+        $result=Get-Content -LiteralPath $resultPath -Raw|ConvertFrom-Json
+        Require ($result.State -eq 'completed' -and $result.Version -eq $target) 'Self-update not completed'
+        Require ([Reflection.AssemblyName]::GetAssemblyName((Join-Path $liveUpdater 'F5.Updater.dll')).Version.ToString(3) -eq $target) 'Updater binary version not changed'
+        Require ((Get-FileHash -LiteralPath $updaterExe).Hash -eq (Get-FileHash -LiteralPath (Join-Path $root 'out/updater/F5.Updater.exe')).Hash) 'Updater launcher hash mismatch'
+        Require ((Get-FileHash -LiteralPath $settings).Hash -eq $settingsHash -and (Get-FileHash -LiteralPath $liveAgent).Hash -eq (Get-FileHash -LiteralPath (Join-Path $new 'agent/F5.Agent.exe')).Hash -and (Get-FileHash -LiteralPath $liveExe).Hash -eq (Get-FileHash -LiteralPath (Join-Path $new 'service/F5.Service.exe')).Hash) 'Self-update modified other components or registration'
+        $coverage.scenarios.selfUpdaterTransition='pass'
+        for($i=0;$i -lt 30;$i++){if((Get-ScheduledTask -TaskName $handoffName).State -ne 'Running'){break};Start-Sleep -Seconds 1}
+        Start-ScheduledTask -TaskName $taskName
+        for($i=0;$i -lt 90;$i++){
+            if(-not (Get-ScheduledTask -TaskName $handoffName -ErrorAction SilentlyContinue) -and -not (Test-Path $pending)){break}
+            Start-Sleep -Seconds 1
+        }
+        Require (-not (Get-ScheduledTask -TaskName $handoffName -ErrorAction SilentlyContinue) -and -not (Test-Path $pending)) 'Terminal handoff not cleaned'
+        Require (Test-Path (Join-Path $up 'self-stage/last-result.json')) 'Self-update result not retained'
+        $coverage.scenarios.selfUpdaterCleanup='pass'
+        for($i=0;$i -lt 30;$i++){if((Get-ScheduledTask -TaskName $taskName).State -ne 'Running'){break};Start-Sleep -Seconds 1}
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+        $ownedUpdaterTask=$false
+        Write-Host 'PASS: signed self-update from synthetic prior version and independent SYSTEM task cleanup'
+    }
+
     # Change an inactive Agent launcher only, leaving assembly identity and rollback structure intact.
     $goodAgent=(Get-FileHash -LiteralPath $liveAgent).Hash
     $goodService=(Get-FileHash -LiteralPath $liveExe).Hash
@@ -308,6 +387,11 @@ try{
     Write-Host 'PASS: offline Service and Agent directories restored; stopped-state rollback and original registration preserved'
 }finally{
     try{
+        if($ownedUpdaterTask){
+            foreach($name in @('F5DeviceOpsUpdaterHandoff','F5DeviceOpsUpdater')){
+                if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $name -Confirm:$false}
+            }
+        }
         if($created){
             Stop-Service -Name $svc -ErrorAction Stop
             & sc.exe delete $svc | Out-Null

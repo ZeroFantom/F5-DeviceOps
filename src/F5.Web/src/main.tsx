@@ -29,6 +29,7 @@ import {OperationsPanel} from './OperationsPanel';
 import {EventsPanel} from './EventsPanel';
 import {RealtimeProvider,RealtimeStatus} from './Realtime';
 import {InitializationWizard} from './InitializationWizard';
+import {FormValidationFeedback} from './FormValidation';
 import './style.css';
 
 type NavItem=[string,string,string];
@@ -44,13 +45,21 @@ function Icon({path}:{path:string}){return <svg aria-hidden="true" viewBox="0 0 
 function Brand(){return <div className="brand"><b>F5</b><div>DeviceOps<small>OPERATIONS CENTER</small></div></div>;}
 function Sidebar({route,open,setOpen}:{route:string;open:boolean;setOpen:Dispatch<SetStateAction<boolean>>}){
  const toggle=React.useRef<HTMLButtonElement>(null);
+ const [collapsed,setCollapsed]=useState<string[]>([]);
+ const activeGroup=groups.find(([,items])=>items.some(([id])=>id===route))?.[0];
+ // A deep link, browser history or profile shortcut must always reveal its current page.
+ useEffect(()=>{setCollapsed(previous=>previous.includes(activeGroup??'')?previous.filter(group=>group!==activeGroup):previous);},[activeGroup]);
+ function toggleGroup(group:string){if(group!==activeGroup)setCollapsed(previous=>previous.includes(group)?previous.filter(item=>item!==group):[...previous,group]);}
  useEffect(()=>{
   if(!open)return;
   const close=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!toggle.current?.getClientRects().length)return;e.preventDefault();setOpen(false);toggle.current.focus({preventScroll:true});};
   window.addEventListener('keydown',close);return()=>window.removeEventListener('keydown',close);
  },[open,setOpen]);
  function navigate(){setOpen(false);if(toggle.current?.getClientRects().length)document.getElementById('main-content')?.focus({preventScroll:true});}
- return <aside className="sidebar"><div className="sidebar-top"><Brand/><button ref={toggle} type="button" className="mobile-toggle secondary" aria-expanded={open} aria-controls="react-nav" onClick={()=>setOpen(v=>!v)}><Icon path={open?'M6 6l12 12M18 6 6 18':'M4 6h16M4 12h16M4 18h16'}/>Разделы</button></div><nav id="react-nav" className={open?'open':''} aria-label="Основные разделы">{groups.map(([group,items])=><section key={group}><h2>{group}</h2>{items.map(([id,label,icon])=><a key={id} href={'#'+id} aria-current={route===id?'page':undefined} onClick={navigate}><Icon path={icon}/><span>{label}</span></a>)}</section>)}</nav><div className="foot"><span>F5 · локальная панель</span></div></aside>;
+ return <aside className="sidebar"><div className="sidebar-top"><Brand/><button ref={toggle} type="button" className="mobile-toggle secondary" aria-expanded={open} aria-controls="react-nav" onClick={()=>setOpen(v=>!v)}><Icon path={open?'M6 6l12 12M18 6 6 18':'M4 6h16M4 12h16M4 18h16'}/>Разделы</button></div><nav id="react-nav" className={open?'open':''} aria-label="Основные разделы">{groups.map(([group,items],index)=>{
+  const active=group===activeGroup, expanded=active||!collapsed.includes(group), sectionId='react-nav-group-'+index;
+  return <section key={group}><h2><button type="button" className="nav-group-toggle" aria-expanded={expanded} aria-controls={sectionId} aria-disabled={active||undefined} onClick={()=>toggleGroup(group)}><span>{group}</span><Icon path={expanded?'M6 9l6 6 6-6':'M9 6l6 6-6 6'}/></button></h2><div id={sectionId} hidden={!expanded}>{items.map(([id,label,icon])=><a key={id} href={'#'+id} aria-current={route===id?'page':undefined} onClick={navigate}><Icon path={icon}/><span>{label}</span></a>)}</div></section>;
+ })}</nav><div className="foot"><span>F5 · локальная панель</span></div></aside>;
 }
 const descriptions:Record<string,string>={stations:'Состояние компьютеров, группы и команды обслуживания.',hardware:'Телеметрия, диагностика и контроль комплектации.',incidents:'Свидетельства перезагрузок по всему клубу.',integrations:'Проверка подключения внешних клубных систем.',clubmap:'Физическая планировка рабочих мест и слои мониторинга.',network:'Обнаружение устройств и доверенные каналы управления.',webrules:'Политики доступа к сайтам для выбранных станций.',traffic:'Скорость сети, история измерений и ограничения.',analytics:'Использование приложений, игр и сетевых ресурсов.',deployment:'Регистрация и установка компонентов F5.',storage:'Подключение сетевого хранилища и управление файлами.',assets:'Пакеты и сценарии обслуживания.',studio:'Визуальное создание, проверка и симуляция сценариев FlaUI.',releases:'Назначение версий и отслеживание обновлений.',operations:'Текущие и завершённые операции сервера.',gamerooms:'Создание игровых комнат на выбранном ПК, настройки и приглашения.',guests:'Учётные записи клуба, текущие ПК и гостевые сеансы.',tickets:'Запросы гостей и очередь обслуживания.',events:'Аудит и события компонентов.',telegram:'Уведомления и команды локального бота.',staff:'Личные аккаунты, доступ и привязка Telegram.',adminai:'Диагностика клуба с локальной моделью.',aisettings:'Локальный Admin AI и гостевая поддержка.',api:'Контракты REST API и структуры данных.'};
 const pages:Record<string,React.ComponentType<{session:Session;onExpire:()=>void}>>={stations:StationsPanel,hardware:HardwarePanel,incidents:IncidentsPanel,integrations:IntegrationsPanel,clubmap:ClubMapPanel,network:LanPanel,webrules:WebsitePanel,traffic:TrafficPanel,analytics:AnalyticsPanel,deployment:DeploymentPanel,storage:NasStoragePanel,assets:AssetsPanel,studio:ScenarioStudio,releases:ReleasesPanel,operations:OperationsPanel,gamerooms:GameRoomsPanel,guests:GuestAccountsPanel,tickets:TicketsPanel,events:EventsPanel,telegram:TelegramPanel,staff:StaffPanel,adminai:AdminAiPanel,aisettings:AiSettingsPanel,api:ApiPanel};
@@ -71,4 +80,4 @@ function App(){const [route,setRoute]=useState(getRoute),[open,setOpen]=useState
  return <RealtimeProvider session={session}><div className="shell"><a href="#main-content" className="skip-link" onClick={e=>{e.preventDefault();document.getElementById('main-content')?.focus();}}>К содержимому</a><Sidebar route={route} open={open} setOpen={setOpen}/><main id="main-content" tabIndex={-1}><header className="page-header"><div className="page-title"><div className="eyebrow"><span>F5 DEVICEOPS</span><span className="crumb-separator">/</span><span>{group}</span></div><h1>{title}</h1><p>{descriptions[route]}</p></div><div className="header-actions"><RealtimeStatus/><a className="profile-link" href="#staff" aria-label="Мой профиль"><Icon path="M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5 20v-2a7 7 0 0 1 14 0v2"/><span>{session.name||'Администратор'}</span></a><button className="secondary" onClick={signout}>Выйти</button></div></header>{error&&<p className="feedback error" role="alert">{error}</p>}<div className="page-content" key={route}>{Page&&<Page session={session} onExpire={expire}/>}</div></main></div></RealtimeProvider>;
 }
 const mount=document.getElementById('root');if(!mount)throw Error('Missing React root');// The server will expose /setup only during mandatory initialization. Do not mount ordinary session restoration here.
-createRoot(mount).render(location.pathname==='/setup'?<InitializationWizard onComplete={()=>location.replace('/')}/>:<App/>);
+createRoot(mount).render(<>{location.pathname==='/setup'?<InitializationWizard onComplete={()=>location.replace('/')}/>:<App/>}<FormValidationFeedback/></>);

@@ -15,7 +15,7 @@ internal class F5Dialog : Window {
         SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         var root=new Grid{RowDefinitions=new RowDefinitions("52,*")};var bar=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Margin=new Thickness(18,0,9,0)};
         var brand=Ui.Text("F5  /  "+title,17);brand.Foreground=Brush.Parse("#B3A0FF");brand.VerticalAlignment=VerticalAlignment.Center;brand.TextWrapping=TextWrapping.NoWrap;brand.TextTrimming=TextTrimming.CharacterEllipsis;brand.PointerPressed+=(_,e)=>{if(e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)BeginMoveDrag(e);};bar.Children.Add(brand);
-        var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Spacing=4};var min=Ui.CaptionButton("−","Свернуть");min.Click+=(_,_)=>WindowState=WindowState.Minimized;var max=Ui.CaptionButton("□","Развернуть или восстановить");max.Click+=(_,_)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;var close=Ui.CaptionButton("×","Закрыть");close.Click+=(_,_)=>Close();buttons.Children.Add(min);buttons.Children.Add(max);buttons.Children.Add(close);Grid.SetColumn(buttons,1);bar.Children.Add(buttons);root.Children.Add(bar);Grid.SetRow(body,1);root.Children.Add(body);shell=new Border{Background=Brush.Parse("#10101A"),BorderBrush=Brush.Parse("#38334B"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),ClipToBounds=true,Child=root};Content=shell;
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Spacing=4};var min=Ui.CaptionButton("−","Свернуть");min.Click+=(_,_)=>WindowState=WindowState.Minimized;var max=Ui.CaptionButton("□","Развернуть или восстановить");max.Click+=(_,_)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;var close=Ui.CaptionButton("×","Закрыть");close.Click+=(_,_)=>Close();buttons.Children.Add(min);buttons.Children.Add(max);buttons.Children.Add(close);Grid.SetColumn(buttons,1);bar.Children.Add(buttons);root.Children.Add(bar);Grid.SetRow(body,1);root.Children.Add(body);shell=new Border{Background=NeonUi.Canvas,BorderBrush=NeonUi.Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),ClipToBounds=true,Child=root};Content=shell;
         PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);max.Content=WindowState==WindowState.Maximized?"❐":"□";}};
         Opened+=(_,_)=>Ui.FitWindow(this);
     }
@@ -25,10 +25,10 @@ internal static class Ui {
     // Shared visual primitives; no authentication or execution logic belongs here.
     internal static Button ActionButton(string label,bool primary=false,bool wrap=false){
         var b=new Button{Content=wrap?new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap}:label,
-            CornerRadius=new CornerRadius(12),Padding=new Thickness(14,9),Margin=new Thickness(0,0,6,6),MinHeight=38,
+            CornerRadius=new CornerRadius(10),Padding=new Thickness(12,7),Margin=new Thickness(0,0,5,5),MinHeight=34,
             HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,
-            Background=Brush.Parse(primary?"#BCAEFF":"#242133"),Foreground=Brush.Parse(primary?"#101019":"#F0EFF7"),
-            BorderThickness=new Thickness(1),BorderBrush=Brush.Parse(primary?"#BCAEFF":"#393348")};
+            Background=primary?NeonUi.Selected():NeonUi.Raised,Foreground=NeonUi.Ink,
+            BorderThickness=new Thickness(1),BorderBrush=primary?NeonUi.Violet:NeonUi.Line};
         if(wrap)Avalonia.Automation.AutomationProperties.SetName(b,label);
         return b;
     }

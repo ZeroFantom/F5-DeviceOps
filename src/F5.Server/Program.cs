@@ -6,8 +6,10 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
 using F5.Shared;
+using F5.SharedStartup;
 
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
+if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
 if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}
 if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
@@ -50,8 +52,11 @@ if(args is ["--backup-if-due",var hoursText]){
     }catch(Exception e){Console.Error.WriteLine("Плановое копирование не выполнено: "+e.Message);Environment.ExitCode=1;}
     return;
 }
+var startupStage="launch-options";
+try{
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
 ServerWindowIcon.Apply();
+startupStage="https-configuration";
 var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal)||(args.Length==0&&OperatingSystem.IsWindows()&&File.Exists(ManagedServerSettings.SettingsPath));
 ManagedServerSettings? hosted=null;
 if(serviceMode){
@@ -59,25 +64,31 @@ if(serviceMode){
     hosted=JsonSerializer.Deserialize<ManagedServerSettings>(File.ReadAllText(ManagedServerSettings.SettingsPath))??throw new InvalidDataException("Нет конфигурации сервера.");
     if(!hosted.Valid())throw new InvalidDataException("Некорректная конфигурация HTTPS.");
 }
+startupStage="host-builder";
 var builder = serviceMode?WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory}):WebApplication.CreateBuilder(new WebApplicationOptions{Args=args,ContentRootPath=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"wwwroot"))?AppContext.BaseDirectory:null});
 
+startupStage="data-directory";
 var dataDir = ServerDataSafety.DataDirectory();
 FileStream dataLock;
 try{dataLock=ServerDataSafety.Lock(dataDir);}
 catch(Exception e) when(e is IOException or UnauthorizedAccessException){
+    StartupDiagnostics.Record(startupStage,e);
     Console.Error.WriteLine("Не удалось открыть каталог данных F5 Server. Закройте другие экземпляры сервера или резервное копирование и проверьте доступ к каталогу.");
     Environment.ExitCode=1;return;
 }
 using var ownedDataLock=dataLock;
+startupStage="admin-key";
 string key;
 try{
     var supplied=Environment.GetEnvironmentVariable("F5_ADMIN_KEY");
     key=string.IsNullOrWhiteSpace(supplied)?ServerAdminKey.LoadOrCreate(dataDir):supplied;
     if(key.Length<32)throw new InvalidDataException("Некорректный ключ администратора (минимум 32 символа).");
 }catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException){
+    StartupDiagnostics.Record(startupStage,e);
     Console.Error.WriteLine("Не удалось прочитать или создать admin.key. Закройте программу, удерживающую файл, и повторите запуск. Проверьте права доступа и целостность ключа. Не удаляйте существующий ключ.");
     Environment.ExitCode=1;return;
 }
+startupStage="database-and-services";
 var database = new Database(dataDir);
 var adminAiPolicy=new AdminAiPolicy(database);
 var rgbProfiles=new ClubRgbProfiles(database);
@@ -117,6 +128,7 @@ var guestFriends=new GuestFriends(database,guestAccounts);
 var guestLanRooms=new GuestLanRooms(store,guestSupport,new GamePresetLibrary(database),guestAccounts,guestFriends);
 var assets = new AssetStore(dataDir);
 var releases = new Releases(dataDir);
+var updaterSelfRelease=new UpdaterSelfRelease(dataDir);
 var hardware = new HardwareStore(database);
 var analytics=new ClubAnalytics(database);
 string? GameWindow(string id){
@@ -159,11 +171,12 @@ store.LauncherClientPilotReady=(id,kind)=>{
 var vendorCatalog = new VendorCatalog(initializationGate);
 builder.Services.AddSingleton(vendorCatalog);
 if (!string.Equals(Environment.GetEnvironmentVariable("F5_VENDOR_CATALOG"),"false",StringComparison.OrdinalIgnoreCase)) builder.Services.AddHostedService<VendorCatalog>(sp=>sp.GetRequiredService<VendorCatalog>());
+startupStage="https-certificates";
 AutomaticLocalHttps? automaticHttps=null;
 InitializationTls? initializationTls=null;
 if(hosted==null&&OperatingSystem.IsWindows()&&args.Length==0&&string.IsNullOrWhiteSpace(builder.Configuration["urls"])&&string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN"))&& !string.Equals(Environment.GetEnvironmentVariable("F5_AUTO_HTTPS"),"false",StringComparison.OrdinalIgnoreCase)){
     try{automaticHttps=AutomaticLocalHttps.Prepare(dataDir);}
-    catch(Exception e){Console.Error.WriteLine("Автоподготовка LAN HTTPS: "+e.GetType().Name);}
+    catch(Exception e){StartupDiagnostics.Record("automatic-https",e);Console.Error.WriteLine("Автоподготовка LAN HTTPS: "+e.GetType().Name);}
 }
 if(hosted is {} settings){
     using var certificates=new X509Store(StoreName.My,StoreLocation.LocalMachine);certificates.Open(OpenFlags.ReadOnly);
@@ -197,7 +210,9 @@ builder.Services.AddHostedService<AutomaticStationSshProbe>(sp=>new AutomaticSta
 builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+startupStage="host-build";
 var app = builder.Build();
+startupStage="endpoint-registration";
 var diagnosticStore = app.Services.GetRequiredService<DiagnosticStore>();
 var dependencyDiagnostics=app.Services.GetRequiredService<DependencyDiagnostics>();
 traffic.Diagnostics=dependencyDiagnostics;
@@ -535,6 +550,20 @@ admin.MapPost("/agents/{id}/ssh-candidate/diagnose",async Task<IResult>(string i
     }
     return await StationSshTrust.Diagnose(database,dataDir,id,req,CurrentPolicy,releases,ReferenceContext,ctx.RequestAborted);
 });
+admin.MapPost("/agents/{id}/updater-transition",async Task<IResult>(string id,StationSshTrust.UpdaterTransitionRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx)||!StaffOwner(ctx))return Results.StatusCode(403);
+    if(!store.Exists(id))return Results.NotFound();
+    if(!await deploymentGate.WaitAsync(0,ctx.RequestAborted))return Results.Conflict(new{error="Другое развёртывание выполняется."});
+    try{
+        SshProfile? CurrentPolicy(){
+            var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
+            return station!=null&&station.ServiceOnline&&policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)&&
+                !store.PcBusy(id)&&releases.Target(id)?.State is not ("queued" or "waiting" or "downloading" or "applying")?policy.Ssh:null;
+        }
+        string? CurrentKey()=>CurrentPolicy()!=null?bootstrap.RemoteDefaults()?.ReleasePublicKey:null;
+        return await StationSshTrust.TransitionUpdater(database,dataDir,id,req,CurrentPolicy,CurrentKey,ctx.RequestAborted);
+    }finally{deploymentGate.Release();}
+});
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);
 admin.MapGet("/peripheral-incidents",(string? id,int? days,int? limit,int? offset)=>{
@@ -566,6 +595,12 @@ admin.MapPost("/deployment/enroll", (EnrollmentRow[] rows) => {
 admin.MapPost("/agents/{id}/jobs/{kind}", (string id, string kind) => {
     if (kind is not ("inventory" or "device-test" or "agent-fullscreen")) return Results.BadRequest(new { error = "Неизвестный тип задачи" });
     return store.Queue(id, kind) switch { null => Results.NotFound(), { State: "busy" } => Results.Conflict(new { error = "У агента уже есть активная задача" }), { State: "offline" } => Results.Conflict(new { error = "Агент не в сети: запустите приложение в пользовательском сеансе." }), { State: "old-agent" } => Results.Conflict(new { error = "Требуется совместимая версия агента (полноэкранный режим: 0.9.2+)." }), var j => Results.Ok(j) };
+});
+admin.MapPost("/agents/{id}/jobs/{jobId}/cancel",(HttpContext ctx,string id,string jobId)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!Guid.TryParseExact(id,"N",out _)||!Guid.TryParseExact(jobId,"N",out _))return Results.BadRequest();
+    return store.CancelQueuedJob(id,jobId,adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key") switch {
+        null=>Results.NotFound(),{State:"cancelled"} j=>Results.Ok(j),_=>Results.Conflict(new{error="Задание уже передано, завершено или истекло. Отмена после доставки не гарантируется."})};
 });
 admin.MapGet("/agents/{id}/rgb-profiles",(string id)=>{
     var club=store.ClubOf(id);return club==null?Results.NotFound():Results.Ok(rgbProfiles.Read(club));
@@ -654,11 +689,14 @@ admin.MapPost("/agents/{id}/browser-privacy/rollback",(string id,BrowserRollback
     if(releases.Target(id)?.State=="applying")return Results.Conflict(new{error="На ПК применяется релиз F5"});
     return store.QueueBrowserRollback(id,req.BackupId) switch{null=>Results.NotFound(),{State:"busy"}=>Results.Conflict(new{error="ПК занят"}),{State:"old-service"}=>Results.Conflict(new{error="Требуется совместимая служба"}),{State:"not-ready"}=>Results.Conflict(new{error="Выберите последнюю успешную операцию приватности без последующих изменений или попыток отката"}),var j=>Results.Ok(j)};
 });
+admin.MapGet("/jobs/catalog",()=>Results.Ok(MaintenanceCommandCatalog.List()));
 admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.Kind==MaintenanceJobs.PreparationRecheck)return Results.BadRequest(new{error="Используйте отдельную проверку выбранной станции"});
     if(req.Kind==MaintenanceJobs.BrowserRollback)return Results.BadRequest(new{error="Используйте отдельную операцию отката"});
     if(MaintenanceJobs.SignalRgb(req.Kind))return Results.BadRequest(new {error="Используйте отдельную подтверждаемую операцию SignalRGB."});
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
+    var descriptor=MaintenanceCommandCatalog.Find(req.Kind)!;
+    if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.Servicing(req.Kind)&&(!req.ConfirmServicing||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Выберите один ПК и подтвердите окно системного обслуживания."});
     if(MaintenanceJobs.Servicing(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На ПК применяется релиз F5."});
     if(MaintenanceJobs.NetworkFix(req.Kind)&&!req.ConfirmNetwork)return Results.BadRequest(new {error="Требуется явное подтверждение сетевого фикса."});
@@ -673,6 +711,7 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(MaintenanceJobs.Restart(req.Kind)&&!req.ConfirmRestart)return Results.BadRequest(new {error="Требуется явное подтверждение перезагрузки."});
     if(MaintenanceJobs.Restart(req.Kind) && req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(req.Kind=="restart-firmware"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для входа в UEFI выберите ровно один ПК."});
+    if(req.Kind=="device-test-local"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для локальной диагностики периферии выберите ровно один ПК."});
     return Results.Ok(store.Batch(req,"admin-api",adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
 });
 admin.MapDelete("/agents/{id}", (string id) => {if(!guestAccounts.RemoveStation(id,()=>store.Remove(id)))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);compatibilityPolicy.Forget(id);compatibilityMonitor.Forget(id);return Results.NoContent();});
@@ -807,6 +846,7 @@ agent.MapPost("/admin-pin/game-update-permit/{jobId}",(HttpContext ctx,string id
     return store.ConsumeGameUpdatePermit(id,jobId,req.Session)?Results.NoContent():Results.StatusCode(403);
 });
 agent.MapPost("/admin-pin/software",(HttpContext ctx,string id,AdminPinSession req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():!store.PinStatus(id,req.Session).SessionValid?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
+agent.MapPost("/admin-pin/peripheral-report",(HttpContext ctx,string id,LocalPeripheralReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.SaveLocalPeripheralReport(id,req)?Results.NoContent():Results.StatusCode(403));
 agent.MapPost("/process-view", (HttpContext ctx,string id,ProcessReport req)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():live.Report(id,req)?Results.NoContent():Results.Conflict());
 agent.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId, JobResult req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
@@ -819,6 +859,24 @@ service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>s
     if(req.Kind==null||req.Kind==MaintenanceJobs.PreparationRecheck||MaintenanceJobs.GameNetwork(req.Kind)||MaintenanceJobs.Servicing(req.Kind)||MaintenanceJobs.PackageStage(req.Kind)||MaintenanceJobs.NetworkFix(req.Kind)||req.Kind=="restart-firmware"||!MaintenanceJobs.Privileged(req.Kind)||!MaintenanceJobs.Valid(req.Kind,null))return Results.BadRequest();
     return Results.Ok(store.Batch(new BatchJob([id],req.Kind,ConfirmRestart:true,ConfirmInstallation:true),"local-service"));
 }));
+// Service token and current club policy, not the guest or Agent token.
+string? UpdaterSelfKey(string id){
+    var policy=bootstrap.ReleaseDefaults();var club=store.ClubOf(id);
+    return policy!=null&&club!=null&&club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)?policy.ReleasePublicKey:null;
+}
+service.MapGet("/updater-release",(HttpContext ctx,string id)=>{
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    var key=UpdaterSelfKey(id);
+    if(key==null||!updaterSelfRelease.Ready(ReleaseVersion.Current,key))return Results.NoContent();
+    return Results.Ok(new{version=ReleaseVersion.Current,protocol=1,busy=store.PcBusy(id)});
+});
+service.MapGet("/updater-release/{version}/{name}",(HttpContext ctx,string id,string version,string name)=>{
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    var key=UpdaterSelfKey(id);
+    if(key==null||version!=ReleaseVersion.Current||!updaterSelfRelease.Ready(version,key))return Results.NotFound();
+    var stream=updaterSelfRelease.Open(version,name);
+    return stream==null?Results.NotFound():Results.File(stream,"application/octet-stream");
+});
 service.MapGet("/release", (HttpContext ctx,string id) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
     if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.NoContent();
@@ -847,7 +905,7 @@ service.MapPost("/software", (HttpContext ctx,string id,PcSoftware req)=>store.S
 }));
 service.MapPost("/network-traffic",(HttpContext ctx,string id,NetworkSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>!NetworkTrafficStore.Valid(sample)?Results.BadRequest():traffic.Append(id,ctx.Connection.RemoteIpAddress,sample)?Results.NoContent():Results.StatusCode(429)));
 service.MapPost("/peripheral-presence",(HttpContext ctx,string id,PeripheralPresenceSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>{
-    return peripheralPresence.Append(id,sample,DateTimeOffset.UtcNow) switch{
+    var outcome=peripheralPresence.Append(id,sample,DateTimeOffset.UtcNow);if(outcome=="ok")signals.Fleet();return outcome switch{
         "ok"=>Results.NoContent(),"missing"=>Results.NotFound(),"invalid"=>Results.BadRequest(),_=>Results.Conflict()};
 }));
 service.MapPost("/restart-evidence",(HttpContext ctx,string id,RestartEvidenceBatch batch)=>store.ServiceWrite(id,Bearer(ctx),()=>{
@@ -861,7 +919,7 @@ service.MapPost("/hardware", (HttpContext ctx,string id,HardwareSample sample) =
     if(ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} source&&SshManagement.OnLink(source.MapToIPv4().ToString())&&
        (sample.PreparationRecheck??sample.Preparation)!=null&&store.Auth(id,Bearer(ctx),true)&&bootstrap.RemoteDefaults() is {} policy&&
        store.Views().Any(a=>a.Id==id&&a.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))){sshSource=source.MapToIPv4().ToString();sshPolicy=policy.Ssh;}
-    return store.ServiceWrite(id,Bearer(ctx),()=>{if(!HardwareStore.Valid(sample)||sample.Preparation is {} initial&&(initial.StationId!=id||initial.At>DateTimeOffset.UtcNow.AddMinutes(2))||sample.PreparationRecheck is {} check&&(check.StationId!=id||check.At>DateTimeOffset.UtcNow.AddMinutes(2)||check.WindowsWakeAction!=null))return Results.BadRequest();var health=store.HealthContext(id);if(!hardware.Append(id,sample,health.Inventory,health.Jobs,sshSource,sshPolicy))return Results.StatusCode(429);return Results.NoContent();});
+    return store.ServiceWrite(id,Bearer(ctx),()=>{if(!HardwareStore.Valid(sample)||sample.Preparation is {} initial&&(initial.StationId!=id||initial.At>DateTimeOffset.UtcNow.AddMinutes(2))||sample.PreparationRecheck is {} check&&(check.StationId!=id||check.At>DateTimeOffset.UtcNow.AddMinutes(2)||check.WindowsWakeAction!=null))return Results.BadRequest();var health=store.HealthContext(id);if(!hardware.Append(id,sample,health.Inventory,health.Jobs,sshSource,sshPolicy))return Results.StatusCode(429);signals.Fleet();return Results.NoContent();});
 });
 service.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():events.Append(id,"service",batch)?Results.NoContent():Results.BadRequest());
 service.MapPost("/component-events/{source}",(HttpContext ctx,string id,string source,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():!ComponentEventSpool.SourceValid(source)?Results.BadRequest():events.Append(id,source,batch)?Results.NoContent():Results.BadRequest());
@@ -878,7 +936,12 @@ service.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobI
     return store.Complete(id, jobId, req, true) ? Results.Ok() : Results.NotFound();
 });
 app.MapGet("/api/openapi.json", () => Results.File(Path.Combine(app.Environment.WebRootPath, "openapi.json"), "application/json"));
+startupStage="listen-or-run";
 app.Run();
+}catch(Exception e){
+    StartupDiagnostics.Record(startupStage,e);
+    Environment.ExitCode=1;
+}
 static string Bearer(HttpContext c) { var h = c.Request.Headers.Authorization.ToString(); return h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..] : ""; }
 
 static class Secrets {

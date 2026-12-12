@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.2",
-    "description": "REST API 1.1.0: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.3",
+    "description": "REST API 1.1.3: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -109,6 +109,64 @@
                 "$ref": "#/components/schemas/StationRegistrationRequest"
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/jobs/{jobId}/cancel": {
+      "post": {
+        "summary": "Отменить недоставленное задание",
+        "description": "Только queued. Отмена и доставка сериализуются одной блокировкой. Повтор отменённого задания возвращает сохранённый результат. Для delivered или другого терминального состояния возвращается 409; выполнение не прерывается.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Задание отменено до доставки.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный ID."
+          },
+          "401": {
+            "description": "Нет авторизации."
+          },
+          "404": {
+            "description": "Станция или задание не найдено."
+          },
+          "409": {
+            "description": "Задание больше не находится в очереди."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
           }
         }
       }
@@ -428,7 +486,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Обновления NVIDIA/G HUB выполняются существующим FlaUI Worker. update-steam: экспериментальная установка по утверждённому сценарию, требует confirmInstallation=true и службу 0.8.3+."
+        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Обновления NVIDIA/G HUB выполняются существующим FlaUI Worker. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
       }
     },
     "/api/v1/service/{id}/heartbeat": {
@@ -962,6 +1020,129 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/v1/service/{id}/updater-release": {
+      "get": {
+        "summary": "Проверка отдельного канала самообновления Updater",
+        "description": "Только токен Service, политика того же клуба и отдельно опубликованный комплект текущей версии Server. Наличие ответа не означает установку.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Предложение пакета",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "busy": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "protocol",
+                    "busy"
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Нет предложения"
+          },
+          "401": {
+            "description": "Требуется токен Service"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/updater-release/{version}/{name}": {
+      "get": {
+        "summary": "Получение подписанных файлов самообновления Updater",
+        "description": "Только текущая версия Server и фиксированные имена. Updater самостоятельно проверяет подпись и полный архив.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transition.json",
+                "transition.sig",
+                "transition.zip"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Файл комплекта",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется токен Service"
+          },
+          "404": {
+            "description": "Нет соответствующего комплекта"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
       }
     },
     "/api/v1/service/{id}/release": {
@@ -10328,6 +10509,14 @@
                   "sourceId": {
                     "type": "string",
                     "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "includeContent": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Копирование ограниченного содержимого вместе с координатами; явное подтверждение обязательно."
+                  },
+                  "confirm": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -10390,6 +10579,11 @@
                   "confirm": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "includeContent": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Копирование ограниченного содержимого вместе с координатами; явное подтверждение обязательно."
                   }
                 },
                 "required": [
@@ -10428,8 +10622,8 @@
     },
     "/api/v1/admin/desktop/repair": {
       "post": {
-        "summary": "Восстановить расположение рабочего стола",
-        "description": "Подтверждённая очередь восстановления; до 100 станций.",
+        "summary": "Исправить ярлыки",
+        "description": "Подтверждённая очередь восстановления; до 100 станций. quarantineMissing=false: только исправление, без перемещения; требует текущий Agent. true или отсутствие поля: прежний режим с локальной резервной папкой.",
         "security": [
           {
             "bearerAuth": []
@@ -10453,6 +10647,11 @@
                   "confirm": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "quarantineMissing": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "false сохраняет ненайденные ярлыки на месте; true разрешает перемещение только подтверждённо отсутствующих целей в локальную резервную папку."
                   }
                 },
                 "required": [
@@ -10601,6 +10800,62 @@
                         }
                       }
                     }
+                  },
+                  "content": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "Только успешный capture-content. Максимум 500 объектов и 4 МиБ декодированного содержимого.",
+                    "properties": {
+                      "entries": {
+                        "type": "array",
+                        "maxItems": 500,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "path": {
+                              "type": "string",
+                              "maxLength": 220
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "directory",
+                                "file",
+                                "shortcut"
+                              ]
+                            },
+                            "data": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "contentEncoding": "base64"
+                            },
+                            "exe": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "parent": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "kind"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "entries"
+                    ]
                   }
                 },
                 "required": [
@@ -17349,6 +17604,100 @@
         }
       }
     },
+    "/api/v1/admin/agents/{id}/updater-transition": {
+      "post": {
+        "summary": "Одноразовая замена Updater зарегистрированной станции",
+        "description": "Только владелец, подтверждённая привязка SSH, подписанный комплект текущей версии, исходная версия и отпечаток ключа. Не выполняет первичную регистрацию. Не повторять при неподтверждённом результате.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  },
+                  "previous": {
+                    "type": "string"
+                  },
+                  "releaseFingerprint": {
+                    "type": "string",
+                    "pattern": "^[A-Fa-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "confirm",
+                  "fingerprint",
+                  "previous",
+                  "releaseFingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Замена и чтение версии подтверждены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "replaced"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "version"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "403": {
+            "description": "Требуется владелец и допустимый источник запроса"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Проверка или замена не подтверждена; не повторять автоматически"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
     "/api/v1/admin/agents/{id}/ssh-candidate/diagnose": {
       "post": {
         "summary": "Диагностика зарегистрированной станции через SSH (только чтение)",
@@ -21403,6 +21752,597 @@
           }
         }
       }
+    },
+    "/api/v1/agent/{id}/admin-pin/peripheral-report": {
+      "post": {
+        "summary": "Сохранить итог локальной проверки периферии",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "session",
+                  "result"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "session": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "$ref": "#/components/schemas/JobResultRequest"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет PIN-сеанса или недопустимый отчёт"
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера; итог не подтверждён."
+          }
+        },
+        "description": "Требуется действующий локальный PIN-сеанс этой станции. Повтор с тем же идентификатором и итогом не создаёт дубликат. Заключение администратора ограничено 500 символами; события ввода не передаются."
+      }
+    },
+    "/api/v1/admin/jobs/catalog": {
+      "get": {
+        "summary": "Прочитать каталог команд обслуживания",
+        "description": "Метаданные не предоставляют разрешения на исполнение.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Каталог",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string"
+                      },
+                      "executor": {
+                        "type": "string",
+                        "enum": [
+                          "agent",
+                          "service"
+                        ]
+                      },
+                      "argument": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "guid",
+                          "rgb",
+                          "brightness"
+                        ]
+                      },
+                      "route": {
+                        "type": "string"
+                      },
+                      "maxTargets": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "queueMinutes": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "confirmation": {
+                        "type": "string"
+                      },
+                      "legacy": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "executor",
+                      "argument",
+                      "route",
+                      "maxTargets",
+                      "queueMinutes",
+                      "confirmation",
+                      "legacy"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-support/{id}/browser-request": {
+      "get": {
+        "summary": "Прочитать состояние запроса браузера",
+        "description": "Ограниченный гостевой запрос; не удалённое исполнение браузера.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sessionId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "request": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "open_browser",
+                                "open_page",
+                                "browser_search",
+                                "browser_wiki_search",
+                                "browser_wiki_sections",
+                                "browser_wiki_section"
+                              ]
+                            },
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "expires": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "queued",
+                                "offered",
+                                "approved",
+                                "declined",
+                                "requested",
+                                "failed",
+                                "expired",
+                                "completed"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "kind",
+                            "expires",
+                            "state"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Нет запроса или решение принято"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет гостевого сеанса или поддержки"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      },
+      "post": {
+        "summary": "Предложить гостю действие браузера",
+        "description": "Ограниченный гостевой запрос; не удалённое исполнение браузера.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "open_browser",
+                      "open_page",
+                      "browser_search",
+                      "browser_wiki_search",
+                      "browser_wiki_sections",
+                      "browser_wiki_section"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "sessionId",
+                  "kind",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "open_browser",
+                        "open_page",
+                        "browser_search",
+                        "browser_wiki_search",
+                        "browser_wiki_sections",
+                        "browser_wiki_section"
+                      ]
+                    },
+                    "value": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expires": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "offered",
+                        "approved",
+                        "declined",
+                        "requested",
+                        "failed",
+                        "expired",
+                        "completed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "expires",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Нет запроса или решение принято"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет гостевого сеанса или поддержки"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/guest-browser-request/claim": {
+      "post": {
+        "summary": "Получить предложение текущему гостю",
+        "description": "Ограниченный гостевой запрос; не удалённое исполнение браузера.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успешно",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "open_browser",
+                        "open_page",
+                        "browser_search",
+                        "browser_wiki_search",
+                        "browser_wiki_sections",
+                        "browser_wiki_section"
+                      ]
+                    },
+                    "value": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expires": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "offered",
+                        "approved",
+                        "declined",
+                        "requested",
+                        "failed",
+                        "expired",
+                        "completed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "expires",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Нет запроса или решение принято"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет гостевого сеанса или поддержки"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/guest-browser-request/decision": {
+      "post": {
+        "summary": "Передать решение и результат гостя",
+        "description": "Ограниченный гостевой запрос; не удалённое исполнение браузера.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "approved",
+                      "declined",
+                      "requested",
+                      "failed",
+                      "completed"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "state"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Нет запроса или решение принято"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет гостевого сеанса или поддержки"
+          },
+          "404": {
+            "description": "Не найдено"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -24510,7 +25450,8 @@
               "completed",
               "failed",
               "declined",
-              "expired"
+              "expired",
+              "cancelled"
             ]
           },
           "result": {
@@ -24666,6 +25607,21 @@
                 "type": "null"
               }
             ]
+          },
+          "cancelledBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Администратор, отменивший недоставленное задание."
+          },
+          "operatorNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Явное заключение администратора о дефекте. Не данные ввода."
           }
         },
         "required": [
@@ -24702,6 +25658,14 @@
                 "type": "null"
               }
             ]
+          },
+          "operatorNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Явное заключение администратора о дефекте. Не данные ввода."
           }
         },
         "required": [
@@ -25048,6 +26012,45 @@
       "ServiceHeartbeatRequest": {
         "type": "object",
         "properties": {
+          "updater": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Версия DLL Updater и наблюдение локального журнала. Не подтверждает выполнение задачи или целостность всей установки.",
+            "properties": {
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "unconfirmed",
+                  "idle",
+                  "staged",
+                  "attempt-pending",
+                  "recovery-required",
+                  "completed",
+                  "rolled-back"
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
           "version": {
             "anyOf": [
               {
@@ -25146,6 +26149,42 @@
             "type": "boolean",
             "default": false,
             "description": "Новый изолированный Worker Launcher Manager готов; отсутствие означает false."
+          },
+          "browserModes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "state"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "edge",
+                    "yandex",
+                    "firefox",
+                    "chrome"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "disabled",
+                    "forced",
+                    "unknown"
+                  ]
+                }
+              }
+            },
+            "description": "Наблюдаемая машинная политика Windows, не подтверждение эффективного режима браузера."
           }
         },
         "required": []
@@ -25728,6 +26767,45 @@
       "AgentView": {
         "type": "object",
         "properties": {
+          "updater": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Версия DLL Updater и наблюдение локального журнала. Не подтверждает выполнение задачи или целостность всей установки.",
+            "properties": {
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "unconfirmed",
+                  "idle",
+                  "staged",
+                  "attempt-pending",
+                  "recovery-required",
+                  "completed",
+                  "rolled-back"
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-fA-F0-9]{32}$"
@@ -25861,6 +26939,42 @@
           "launcherWorkflowReady": {
             "type": "boolean",
             "description": "Свежий Service подтвердил готовность нового Worker."
+          },
+          "browserModes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "state"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "edge",
+                    "yandex",
+                    "firefox",
+                    "chrome"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "disabled",
+                    "forced",
+                    "unknown"
+                  ]
+                }
+              }
+            },
+            "description": "Наблюдаемая машинная политика Windows, не подтверждение эффективного режима браузера."
           }
         },
         "required": [
@@ -29993,6 +31107,14 @@
               }
             ],
             "description": "Только фиксированные категории завершённого локального теста; не события ввода."
+          },
+          "operatorNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Явное заключение администратора о дефекте. Не данные ввода."
           }
         },
         "required": [

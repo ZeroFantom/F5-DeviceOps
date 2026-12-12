@@ -25,10 +25,21 @@ public static class GuestGameHubCatalog {
     ];
     public static GuestGameGuide? Find(string? id)=>Games().FirstOrDefault(g=>g.Id==id);
     public static GuestGamingProfile Default(string game)=>new(1,Find(game)?.Id??"cs2",1920,1080,0,"native",800,1000,10,Find(game)?.Yaw!=null?1:null);
-    public static bool Valid(GuestGamingProfile? p)=>p!=null&&p.Version==1&&Find(p.Game)!=null&&p.Width is >=640 and <=7680&&p.Height is >=480 and <=4320&&
-        (p.Hz==0||p.Hz is >=50 and <=500)&&p.Scaling is ("native" or "stretch" or "aspect")&&p.Dpi is >=100 and <=40000&&
-        p.PollingRate is (125 or 250 or 500 or 1000 or 2000 or 4000 or 8000)&&p.PointerSpeed is >=1 and <=20&&
-        (p.Sensitivity==null||double.IsFinite(p.Sensitivity.Value)&&p.Sensitivity.Value is >=0.001 and <=100);
+    public static string? ValidationError(GuestGamingProfile? p){
+        if(p==null)return "Профиль отсутствует.";
+        if(p.Version!=1)return "Неподдерживаемая версия профиля.";
+        if(Find(p.Game)==null)return "Выберите поддерживаемую игру.";
+        if(p.Width is <640 or >7680)return "Ширина: от 640 до 7680 пикселей.";
+        if(p.Height is <480 or >4320)return "Высота: от 480 до 4320 пикселей.";
+        if(p.Hz!=0&&p.Hz is <50 or >500)return "Частота: 0 (автоматически) или от 50 до 500 Гц.";
+        if(p.Scaling is not ("native" or "stretch" or "aspect"))return "Выберите допустимое масштабирование.";
+        if(p.Dpi is <100 or >40000)return "DPI: от 100 до 40000.";
+        if(p.PollingRate is not (125 or 250 or 500 or 1000 or 2000 or 4000 or 8000))return "Частота опроса: 125, 250, 500, 1000, 2000, 4000 или 8000 Гц.";
+        if(p.PointerSpeed is <1 or >20)return "Скорость указателя: от 1 до 20.";
+        if(p.Sensitivity is {} s&&(!double.IsFinite(s)||s is <0.001 or >100))return "Чувствительность: от 0,001 до 100 либо пустое поле.";
+        return null;
+    }
+    public static bool Valid(GuestGamingProfile? p)=>ValidationError(p)==null;
     public static string Export(GuestGamingProfile p)=>Valid(p)?JsonSerializer.Serialize(p,Json):throw new InvalidDataException("Проверьте поля профиля.");
     public static GuestGamingProfile Import(string? json){
         if(string.IsNullOrWhiteSpace(json)||json.Length>Limit)throw new InvalidDataException("Недопустимый размер профиля.");
@@ -39,7 +50,7 @@ public static class GuestGameHubCatalog {
         string[] required=["version","game","width","height","hz","scaling","dpi","pollingRate","pointerSpeed","sensitivity"];
         if(names.Length!=required.Length||!names.ToHashSet(StringComparer.Ordinal).SetEquals(required))throw new InvalidDataException("Неизвестные, повторные или отсутствующие поля.");
         var p=JsonSerializer.Deserialize<GuestGamingProfile>(json,Json);
-        return Valid(p)?p!:throw new InvalidDataException("Проверьте поля профиля.");
+        return ValidationError(p) is {} reason?throw new InvalidDataException(reason):p!;
     }
     public static double? Edpi(GuestGamingProfile p)=>Valid(p)&&p.Sensitivity is {} sens?p.Dpi*sens:null;
     public static double? Cm360(GuestGamingProfile p)=>Valid(p)&&p.Sensitivity is {} sens&&Find(p.Game)?.Yaw is {} yaw?914.4/(p.Dpi*sens*yaw):null;
@@ -50,6 +61,7 @@ public static class GuestGameHubCatalog {
     }
     public static void SelfTest(){
         var p=Default("cs2") with{Width=1280,Height=960,Dpi=800,Sensitivity=1};
+        if(ValidationError(p)!=null||ValidationError(p with{Width=639})!="Ширина: от 640 до 7680 пикселей."||ValidationError(p with{Dpi=0})!="DPI: от 100 до 40000."||ValidationError(p with{Hz=0})!=null||ValidationError(p with{PollingRate=999})==null||ValidationError(p with{Sensitivity=double.NaN})==null)throw new Exception("Gaming field validation");
         if(Games().Length!=8||Games().Select(g=>g.Id).Distinct().Count()!=8||Import(Export(p))!=p||Math.Abs(Cm360(p)!.Value-51.95454545)>0.001||Math.Abs(Convert(p,"valorant",800)!.Value-0.314285714)>0.00001||Convert(p,"dota2",800)!=null||Valid(p with{Dpi=0})||Valid(p with{Sensitivity=double.NaN}))throw new Exception("Gaming profile contract");
         foreach(var bad in new[]{Export(p).Replace("\"version\":1","\"version\":1,\"version\":1"),Export(p).Replace("\"version\":1","\"version\":1,\"token\":\"x\""),Export(p).Replace("\"version\":1,",""),"{}",new string('x',Limit+1)}){
             bool rejected=false;try{Import(bad);}catch(Exception e) when(e is InvalidDataException or JsonException){rejected=true;}if(!rejected)throw new Exception("Invalid gaming profile accepted");

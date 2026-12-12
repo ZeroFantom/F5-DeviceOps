@@ -22,7 +22,7 @@ internal sealed partial class GuestExperience {
         if(!GuestSignedIn){ShowGuestAccount(true);return;}
         lanInvitationNotice?.Close();
         if(lanWindow is {} existing){if(inviteId!=null)existing.SelectInvitation(inviteId,launchOnAccept);existing.Activate();return;}
-        var window=new GuestLanWindow(send,()=>LanAvailable,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel);
+        var window=new GuestLanWindow(send,()=>LanAvailable,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub);
         lanWindow=window;
         window.Closed+=(_,_)=>{if(ReferenceEquals(lanWindow,window))lanWindow=null;};
         window.Show();window.Activate();

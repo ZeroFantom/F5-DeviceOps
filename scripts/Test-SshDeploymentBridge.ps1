@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Server/SshDeployment.cs') -Raw
-foreach($bridge in @('Bridge','ProbeBridge','DiagnosticBridge')){
+foreach($bridge in @('Bridge','ProbeBridge','DiagnosticBridge','UpdaterTransitionBridge')){
 $m=[regex]::Match($source,('(?s)const string '+$bridge+'="""\r?\n(.*?)\r?\n""";'))
 if(-not $m.Success){throw 'SSH bridge source missing'}
 $script=$m.Groups[1].Value

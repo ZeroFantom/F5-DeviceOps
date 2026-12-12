@@ -43,12 +43,13 @@ export function CommandPicker({entries,value,onChange,disabled=false}:{entries:r
  useEffect(()=>{setGroup(old=>old==='all'||old===category(value)?old:category(value));},[value]);
  const q=query.trim().toLowerCase();
  const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||(label+' '+key+' '+description(key)).toLowerCase().includes(q)));
- const current=entries.find(x=>x[1]===value);
+ const current=entries.find(x=>x[1]===value);const [expanded,setExpanded]=useState(false);const shown=expanded||q?found:found.slice(0,6);
  return <div className="command-picker">
   <div className="command-picker-header"><div><span className="eyebrow">КАТАЛОГ ДЕЙСТВИЙ</span><h3>Что выполнить?</h3></div><input aria-label="Поиск команды" type="search" placeholder="Найти действие…" value={query} onChange={e=>setQuery(e.target.value)}/></div>
-  <div className="command-categories" role="group" aria-label="Категории команд">{categories.map(([id,label,path])=><button type="button" className="command-category" key={id} aria-pressed={!q&&group===id} disabled={disabled} onClick={()=>{setGroup(id);setQuery('');}}><Glyph path={path}/><span>{label}</span></button>)}</div>
+  <div className="command-categories" role="group" aria-label="Категории команд">{categories.map(([id,label,path])=><button type="button" className="command-category" key={id} aria-pressed={!q&&group===id} disabled={disabled} onClick={()=>{setGroup(id);setQuery('');setExpanded(false);}}><Glyph path={path}/><span>{label}</span></button>)}</div>
   {q&&<small>Найдено: {found.length}</small>}
-  <div className="command-grid" role="group" aria-label="Выбор команды">{found.map(([label,key])=><button type="button" key={key} className="command-card" aria-label={label} aria-pressed={key===value} disabled={disabled} onClick={()=>onChange(key)}><span className="command-glyph"><Glyph path={categories.find(x=>x[0]===category(key))![2]}/></span><span className="command-text"><strong>{label}</strong><small>{description(key)}</small></span><span className="command-check" aria-hidden="true">{value===key?'✓':''}</span></button>)}</div>
+  <div className="command-grid" role="group" aria-label="Выбор команды">{shown.map(([label,key])=><button type="button" key={key} className="command-card" aria-label={label} aria-pressed={key===value} disabled={disabled} onClick={()=>onChange(key)}><span className="command-glyph"><Glyph path={categories.find(x=>x[0]===category(key))![2]}/></span><span className="command-text"><strong>{label}</strong>{key===value&&<small className="command-description">{description(key)}</small>}</span><span className="command-check" aria-hidden="true">{value===key?'✓':''}</span></button>)}</div>
+  {!q&&found.length>6&&<button type="button" className="secondary" onClick={()=>setExpanded(v=>!v)}>{expanded?'Свернуть':'Все действия · '+found.length}</button>}
   {!found.length&&<p>Ничего не найдено. Попробуйте другое название команды.</p>}
   <div className="command-selection"><small>Выбранное действие</small><strong>{current?.[0]||'Выберите команду'}</strong></div>
  </div>;

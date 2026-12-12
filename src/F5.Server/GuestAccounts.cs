@@ -128,6 +128,7 @@ sealed class GuestAccounts(Database db){
     internal GuestAccountView? Current(string station){
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return ScopeAllows(station,now)?active.GetValueOrDefault(station)?.Profile:null;}
     }
+    internal string? BrowserRequestSession(string station){lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return ScopeAllows(station,now)?active.GetValueOrDefault(station)?.Id:null;}}
     // A login has its own generation, even when the same person logs in again.
     internal Dictionary<string,string> Presence(){
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return active.Where(x=>ScopeAllows(x.Key,now)).ToDictionary(x=>x.Key,x=>x.Value.Hash,StringComparer.Ordinal);}

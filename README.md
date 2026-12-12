@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.2%20candidate-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.3%20candidate-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -28,7 +28,7 @@
 Проект имеет собственную идентичность F5: графитовая палитра, фиолетовые акценты, фирменный коралловый цвет, плавные переходы и понятная обратная связь. Это независимый проект, не часть MysticEgo.
 
 > [!IMPORTANT]
-> **v1.1.1 опубликован; v1.1.2 — кандидат исправлений трея, SSH и интерфейса ([PR №30](https://github.com/ZeroFantom/F5-DeviceOps/pull/30)).** Telegram остаётся необязательным. Доступность проверяйте в [Releases](https://github.com/ZeroFantom/F5-DeviceOps/releases). Физический пилот необходим.
+> **v1.1.2 опубликован; v1.1.3 — кандидат F5 Neon и исправлений RGB/браузеров ([PR №31](https://github.com/ZeroFantom/F5-DeviceOps/pull/31)).** Публикация не разрешена до проверки точного SHA. Telegram остаётся необязательным. [Releases](https://github.com/ZeroFantom/F5-DeviceOps/releases) · [Матрица приёмки 1.1.3](docs/RELEASE-GATE-1.1.3.md). Физический пилот необходим.
 
 ## Возможности
 
@@ -38,7 +38,7 @@
 | **Оборудование** | Информация о системе, CPU, RAM, GPU, диагностика периферии |
 | **Подсветка** | Адаптеры MSI Mystic Light и Logitech G HUB, управление цветом |
 | **Программы и игры** | Инвентаризация C/D, единый Launcher Manager для восьми клиентов, целевой ремонт/обновление выбранной игры; без фонового управления игровым контентом D: |
-| **Обслуживание Windows** | Перезагрузка, политики Chrome/Edge, просмотр процессов по запросу и штатное закрытие окон |
+| **Обслуживание Windows** | Перезагрузка, независимые машинные политики Chrome, Edge, Firefox и Яндекс Браузера, просмотр процессов по запросу и штатное закрытие окон |
 | **Автоматизация** | Scenario Studio, подписанные сценарии FlaUI, изолированный worker, watchdog, согласие гостя и журнал этапов; экспериментальный режим до физической приёмки |
 | **Подготовка станций** | Одноразовый отчёт, доверие SSH, диагностика BIOS/NIC, WoL, явная перепроверка и подтверждаемое восстановление |
 | **Локальный AI и MCP** | Guest Support и Admin AI, роли, ограниченные инструменты и локальные модели; не облачный AI |

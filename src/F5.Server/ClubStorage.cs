@@ -312,7 +312,15 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
             await SaveCore(new Config(club,ConfiguredDefaultRoot(),DefaultUser,password),ct,progress);
         }finally{configWrites.Release();}
     }
-    async Task SaveCore(Config req,CancellationToken ct,Action<string,int?> progress){WindowsOnly();var club=ClubName(req.Club);var root=Root(req.Root);if(string.IsNullOrWhiteSpace(req.User)||req.User.Length>256||req.User.Any(char.IsControl)||req.User.Count(c=>c=='\\')>1||req.User.StartsWith('\\')||req.User.EndsWith('\\')||string.IsNullOrEmpty(req.Password)||req.Password.Length>512)throw new InvalidDataException("Введите логин и пароль SMB.");var cfg=new Saved(club,root,req.User.Trim(),protector.Protect(req.Password),DateTimeOffset.UtcNow);
+    internal static string? ConfigurationError(string? root,string? user,string? password){
+        try{_=Root(root);}catch(InvalidDataException e){return e.Message;}
+        if(string.IsNullOrWhiteSpace(user))return "Введите логин SMB.";
+        if(user.Length>256||user.Any(char.IsControl)||user.Count(c=>c=='\\')>1||user.StartsWith('\\')||user.EndsWith('\\'))return "Некорректный логин SMB. Используйте имя пользователя или ДОМЕН\\пользователь (до 256 символов).";
+        if(string.IsNullOrEmpty(password))return "Введите пароль SMB.";
+        if(password.Length>512)return "Пароль SMB должен содержать не более 512 символов.";
+        return null;
+    }
+    async Task SaveCore(Config req,CancellationToken ct,Action<string,int?> progress){WindowsOnly();var club=ClubName(req.Club);if(ConfigurationError(req.Root,req.User,req.Password) is {} error)throw new InvalidDataException(error);var root=Root(req.Root);var cfg=new Saved(club,root,req.User.Trim(),protector.Protect(req.Password),DateTimeOffset.UtcNow);
         // NEW_CREDENTIALS alone does not validate the credentials. Test actual directory access before saving.
         progress("Проверка учётных данных и доступа к SMB",10);
         await Run(cfg,req.Password,effective=>{
