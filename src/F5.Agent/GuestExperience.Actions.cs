@@ -109,12 +109,24 @@ internal sealed partial class GuestExperience {
             return await GuestDisplayPreview.Run(action.Value,()=>displayChanges&&CanPlan(),ConfirmDisplay,ct);
         }finally{displayRunning=false;}
     }
-    void ClearAction(){pendingAction=null;pendingUntil=default;displayConsent?.TrySetResult(false);explorationConsent?.TrySetResult(false);UpdateButtons();}
+    bool browserRequestPolling;
+    async Task PollBrowserRequest(){
+        if(browserRequestPolling||working||preparing||unloading||pendingAction!=null||!CanExecute(new("open_browser",null,"")))return;
+        browserRequestPolling=true;var epoch=accountEpoch;
+        try{using var response=await send(HttpMethod.Post,"guest-browser-request/claim",new{});if(response.StatusCode!=System.Net.HttpStatusCode.OK)return;
+            var request=await response.Content.ReadFromJsonAsync<GuestBrowserRequest>();if(request==null||request.State!="offered"||request.Expires<=DateTimeOffset.UtcNow||epoch!=accountEpoch||pendingAction!=null||working||!GuestBrowserCommands.Valid(request.Kind,request.Value))return;
+            var action=new GuestAction(request.Kind,request.Value,"Администратор предлагает: "+GuestBrowserCommands.Label(request.Kind,request.Value),request.Id);
+            if(CanExecute(action)){Offer(action);if(pendingUntil>request.Expires)pendingUntil=request.Expires;}
+        }catch{}finally{browserRequestPolling=false;}
+    }
+    async Task<bool> BrowserDecision(string id,string state){try{using var response=await send(HttpMethod.Post,"guest-browser-request/decision",new GuestBrowserDecision(id,state));return response.IsSuccessStatusCode;}catch{return false;}}
+    void ClearAction(bool report=true){if(report&&pendingAction?.RemoteId is {} remote)_=BrowserDecision(remote,"declined");pendingAction=null;pendingUntil=default;displayConsent?.TrySetResult(false);explorationConsent?.TrySetResult(false);UpdateButtons();}
     async Task RunAction(){
-        var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction();if(DateTimeOffset.UtcNow>=expires)return;
+        var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction(false);if(DateTimeOffset.UtcNow>=expires)return;
         if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
         working=true;ActionRunning=true;activityStage="Выполняем действие";active=new();UpdateButtons();
-        try{var result=action.Name==GuestFaceitRepair.ActionName?await GuestFaceitRepair.Run(action,()=>CanExecute(action),active.Token):action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.GraphPlaybackAction?await RunSignedGraph(action,active.Token):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
+        try{if(action.RemoteId is {} remoteId){var epoch=accountEpoch;if(!await BrowserDecision(remoteId,"approved")||epoch!=accountEpoch||DateTimeOffset.UtcNow>=expires||!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · Запрос администратора больше не доступен.";return;}}
+            var result=action.Name==GuestFaceitRepair.ActionName?await GuestFaceitRepair.Run(action,()=>CanExecute(action),active.Token):action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.GraphPlaybackAction?await RunSignedGraph(action,active.Token):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(action.RemoteId is {} remoteResult)await BrowserDecision(remoteResult,result.Ok?"requested":"failed");if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
         catch(OperationCanceledException){}catch{if(history!=null)history.Text+="\n\nF5 · AI: "+GuestPrompt.UnknownReply;}
         finally{working=false;ActionRunning=false;active.Dispose();active=null;UpdateButtons();}
     }

@@ -90,6 +90,7 @@ internal sealed partial class GuestExperience {
         if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||(a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
         if(!state.Enabled){gameHub?.Close();lastUiResult=null;lastUiResultAt=default;guestTimer.Stop();CloseLanSurfaces();accountWindow?.Close();if(guestAccount!=null)_=LeaveGuestAccount();}
         if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
+        await PollBrowserRequest();
         foreach(var n in (state.Notices??[]).OrderByDescending(n=>n.Kind=="center")){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){
             if(n.Kind is not ("center" or "toast"))continue;
             if(n.Kind=="center"&&notice!=null&&!noticeCentral)notice.Close();

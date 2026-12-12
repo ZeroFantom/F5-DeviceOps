@@ -25,7 +25,7 @@ async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==
 const guestSessions=new Map();
 async function call(path,method='GET',auth=key,body,expected=200,guestToken=undefined){
     const [,station,route]=path.split('/');
-    const scoped=path.startsWith('agent/')&&['game-rooms','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
+    const scoped=path.startsWith('agent/')&&['game-rooms','guest-browser-request','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
     const token=guestToken===undefined?(scoped?guestSessions.get(station):undefined):guestToken;
     const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(token?{'X-F5-Guest-Session':token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
     const raw=await res.text();assert.equal(res.status,expected,method+' '+path+' '+raw.slice(0,500));
@@ -193,6 +193,23 @@ try{
     await call(guestPath(a)+'guest-account/register','POST',b.token,guestCredentials,401);
     const guestProfile=await call(guestPath(a)+'guest-account/register','POST',a.token,guestCredentials);
     assert.equal(guestProfile.profile.nick,'TestPlayer');
+    await agent(a,{});
+    const browserRequestPath='admin/guest-support/'+a.id+'/browser-request',browserClaim=guestPath(a)+'guest-browser-request/claim',browserDecision=guestPath(a)+'guest-browser-request/decision';
+    const browserSession=(await call(browserRequestPath)).sessionId;
+    assert(browserSession);
+    const browserBody={sessionId:browserSession,kind:'open_page',value:'https://example.com/',confirm:true};
+    await call(browserRequestPath,'POST',a.token,browserBody,401);
+    await call(browserRequestPath,'POST',key,{...browserBody,value:'file:///C:/Windows'},400);
+    await call(browserRequestPath,'POST',key,{...browserBody,sessionId:uuid()},409);
+    const browserRequest=await call(browserRequestPath,'POST',key,browserBody);
+    await call(browserClaim,'POST',a.token,{},403,null);
+    assert.equal((await call(browserClaim,'POST',a.token,{})).id,browserRequest.id);
+    await call(browserClaim,'POST',a.token,{},204);
+    await call(browserDecision,'POST',a.token,{id:browserRequest.id,state:'requested'},409);
+    await call(browserDecision,'POST',a.token,{id:browserRequest.id,state:'approved'},204);
+    await call(browserDecision,'POST',a.token,{id:browserRequest.id,state:'approved'},409);
+    await call(browserDecision,'POST',a.token,{id:browserRequest.id,state:'requested'},204);
+    assert.equal((await call(browserRequestPath)).request.state,'requested');
     assert.equal((await call('admin/game-rooms/control')).stations.find(s=>s.id===a.id).guest.id,guestProfile.profile.id);
     // PIN verification remains independent of the guest profile. Existing PIN tests cover the admin path.
     {
