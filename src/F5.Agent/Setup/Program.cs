@@ -16,6 +16,7 @@ internal static class Program {
     [STAThread] internal static int RunMode(string[] args){
         if(args.Length==2&&args[0]=="--managed-install")return SetupForm.ManagedInstall(args[1]).GetAwaiter().GetResult();
         if(args is ["--managed-install-stdin"])return SetupForm.ManagedInstallFromStdin().GetAwaiter().GetResult();
+        if(args is ["--managed-updater-replace",var id,var previous,var keyFingerprint,var kitHash])return SetupForm.ManagedUpdaterReplace(id,previous,keyFingerprint,kitHash).GetAwaiter().GetResult();
         if(args.Length!=0)return 2;
         return EntryPoint.RunWindow(()=>new SetupForm());
     }

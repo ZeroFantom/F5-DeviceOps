@@ -100,21 +100,78 @@ sealed partial class SetupForm {
         var description=original.Absent?"отсутствует":original.Incomplete?"неполный, версия не подтверждена":original.Version;
         if(!await Confirm("Восстановить/обновить только Updater ("+description+" → "+target+") из проверенного локального комплекта? Служба, агент, настройки и ключ выпуска останутся без изменений. При откате неполный оригинал не будет запущен."))return;
         var targetEnabled=enabled||await Confirm("После успешного самотеста включить ранее отключённую задачу Updater?");
+        var plan=await ApplyUpdaterReplacement(source,original,target,enabled,targetEnabled,UpdaterHash(source),false);
+        Say("Updater заменён; самотест пройден. Прежние файлы и журнал обслуживания: "+RepairFolder(plan));
+    }
+    // Shared local and managed maintenance transaction. Neither path writes registration,
+    // component version marker, service binaries, release key or task definition.
+    static async Task<UpdaterRepairPlan> ApplyUpdaterReplacement(string source,(string Version,string Hash,bool Incomplete,bool Absent) original,
+        string target,bool enabled,bool targetEnabled,string expectedHash,bool rollbackOnFailure){
+        using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();
         if(File.Exists(UpdaterRepairMarker)||File.Exists(MigrationMarker))throw new IOException("Есть незавершённое обслуживание.");
+        var live=Path.Combine(UpdaterRoot,"bin");
         if(ObserveUpdaterOriginal(live)!=original||VerifiedUpdaterTask()!=enabled)throw new IOException("Исходное состояние изменилось");
-        var plan=new UpdaterRepairPlan(Guid.NewGuid().ToString("N"),original.Version,target,original.Hash,UpdaterHash(source),enabled,original.Incomplete,original.Absent,targetEnabled);
+        CheckUpdaterHash(source,target,expectedHash);
+        var plan=new UpdaterRepairPlan(Guid.NewGuid().ToString("N"),original.Version,target,original.Hash,expectedHash,enabled,original.Incomplete,original.Absent,targetEnabled);
         var dir=RepairFolder(plan);Directory.CreateDirectory(dir);Protect(dir);var stage=Path.Combine(dir,"stage");
         await Task.Run(()=>CopyTree(source,stage));CheckUpdaterHash(stage,target,plan.TargetHash);await TestUpdater(stage);
         WriteMigration(UpdaterRepairMarker,plan);
-        try{SetTask(UpdaterTask,false);CheckUpdaterIdle();CheckUpdaterOriginal(live,plan);
+        try{
+            SetTask(UpdaterTask,false);CheckUpdaterIdle();CheckUpdaterOriginal(live,plan);
             if(plan.PreviousAbsent)Directory.Move(stage,live);
             else DirectorySwap.Apply(live,stage,Path.Combine(dir,"backup"));
             CheckUpdaterHash(live,target,plan.TargetHash);await TestUpdater(live);
-            SetTask(UpdaterTask,plan.TargetEnabled??plan.Enabled);File.Delete(UpdaterRepairMarker);Say("Updater заменён; самотест пройден. Прежние файлы и журнал обслуживания: "+dir);
-        }catch{Say("Замена не подтверждена. Используйте восстановление Updater; задача приостановлена, если журнал сохранён.");throw;}
+            SetTask(UpdaterTask,plan.TargetEnabled??plan.Enabled);File.Delete(UpdaterRepairMarker);
+            return plan;
+        }catch{
+            if(rollbackOnFailure&&!plan.PreviousIncomplete){
+                // If recovery cannot be confirmed, keep the journal and task disabled.
+                SetTask(UpdaterTask,false);CheckUpdaterIdle();
+                RestoreUpdaterOriginal(live,Path.Combine(dir,"backup"),Path.Combine(dir,"failed"),plan,path=>CheckUpdaterHash(path,plan.Target,plan.TargetHash));
+                await TestUpdater(live);SetTask(UpdaterTask,plan.Enabled);File.Delete(UpdaterRepairMarker);
+            }
+            throw;
+        }
+    }
+    sealed record ManagedUpdaterIdentity(string Id);
+    static bool ManagedUpdaterRequestValid(string id,string previous,string keyFingerprint,string kitHash)=>
+        Guid.TryParseExact(id,"N",out var guid)&&guid.ToString("N")==id&&ReleaseVersion.UpdateCompatible(previous)&&
+        Version.Parse(previous)<Version.Parse(ReleaseVersion.Current)&&keyFingerprint.Length==64&&keyFingerprint.All(Uri.IsHexDigit)&&kitHash.Length==64&&kitHash.All(Uri.IsHexDigit);
+    // This is an administrative, headless entry point for a separately authenticated and
+    // verified external kit. It deliberately does not download, enroll, or accept a path.
+    internal static async Task<int> ManagedUpdaterReplace(string id,string previous,string keyFingerprint,string kitHash){
+        try{
+            RequireAdmin();RequireExternalKit();
+            if(!ManagedUpdaterRequestValid(id,previous,keyFingerprint,kitHash))throw new InvalidDataException("Invalid managed updater request");
+            CheckTree(Root);CheckTree(Agent);CheckNoMigration();CheckUpdaterIdle();
+            if(File.Exists(UpdaterRepairMarker))throw new IOException("Updater recovery required");
+            var identity=JsonSerializer.Deserialize<ManagedUpdaterIdentity>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+            if(identity?.Id!=id)throw new InvalidDataException("Station identity mismatch");
+            var key=ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384);
+            if(!ReleaseTrust.Fingerprint(key).Equals(keyFingerprint,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Release trust mismatch");
+            var source=Path.Combine(Kit,"updater");var live=Path.Combine(UpdaterRoot,"bin");
+            var original=ObserveUpdaterOriginal(live);var target=UpdaterBuild(source);var enabled=VerifiedUpdaterTask();
+            if(original.Incomplete||original.Absent||original.Version!=previous||target!=ReleaseVersion.Current||!enabled)
+                throw new IOException("Original updater or enabled task not confirmed");
+            // Existing healthy installation only. No repair of incomplete components or implicit task enable.
+            var installed=ReadMigrationText(UpdaterVersion,256).Trim();
+            if(!ReleaseVersion.UpdateCompatible(installed)||VersionAt(Path.Combine(Root,"bin"))!=installed||VersionAt(Agent)!=installed)
+                throw new IOException("Installed component versions disagree");
+            await ApplyUpdaterReplacement(source,original,target,enabled,enabled,kitHash.ToUpperInvariant(),true);
+            Console.WriteLine("F5:UPDATER-REPLACED|"+target);return 0;
+        }catch(Exception e){
+            Console.Error.WriteLine("F5:UPDATER-NOT-CONFIRMED|"+e.GetType().Name);return 1;
+        }
     }
     static void UpdaterRepairMetadataSelfTest(string root){
+        var requestId=Guid.NewGuid().ToString("N");var hash=new string('A',64);
+        if(!ManagedUpdaterRequestValid(requestId,"1.1.2",hash,hash)||
+            ManagedUpdaterRequestValid("other","1.1.2",hash,hash)||
+            ManagedUpdaterRequestValid(requestId,ReleaseVersion.Current,hash,hash)||
+            ManagedUpdaterRequestValid(requestId,"1.1.2","invalid",hash)||
+            ManagedUpdaterRequestValid(requestId,"1.1.2",hash,"invalid"))
+            throw new Exception("Managed updater replacement admission");
         var fixture=Path.Combine(root,"updater-repair");Directory.CreateDirectory(fixture);
         var live=Path.Combine(fixture,"live");var old=Path.Combine(fixture,"old");var failed=Path.Combine(fixture,"failed");
         var original=ObserveUpdaterOriginal(live);
