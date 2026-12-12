@@ -50,7 +50,8 @@ static class Operations {
             if(paths.Count==0)throw new InvalidOperationException("Неизвестный браузер");
             if(scope is "all" or "firefox"){
                 using var firefox=h.OpenSubKey(@"SOFTWARE\Policies\Mozilla\Firefox");
-                if(firefox?.GetValue("DisablePrivateBrowsing") is int legacy&&legacy!=0)throw new IOException("Firefox: действует прежняя политика DisablePrivateBrowsing. Требуется проверка администратора; существующая политика не изменена.");
+                var legacy=firefox?.GetValue("DisablePrivateBrowsing",null,RegistryValueOptions.DoNotExpandEnvironmentNames);
+                if(legacy!=null&&(legacy is not int n||n!=0||firefox!.GetValueKind("DisablePrivateBrowsing")!=RegistryValueKind.DWord))throw new IOException("Firefox: действует прежняя политика DisablePrivateBrowsing. Требуется проверка администратора; существующая политика не изменена.");
             }
         }
         if(privacy)foreach(var path in new[]{@"SOFTWARE\Policies\Google\Chrome",@"SOFTWARE\Policies\Microsoft\Edge"}){

@@ -37,6 +37,7 @@ internal static class RgbLocal {
         using var patch=new HttpRequestMessage(HttpMethod.Patch,"lighting/"+attribute){Content=JsonContent.Create(new Dictionary<string,object>{{attribute,expected}})};
         using var response=await Http.SendAsync(patch,ct);using var applied=await Read(response);
         using var afterResponse=await Http.GetAsync("lighting",ct);using var after=await Read(afterResponse);
+        if(!Allowed())throw new OperationCanceledException("Разрешение отозвано до подтверждения результата SignalRGB; изменение могло быть применено.");
         var actual=after.RootElement.GetProperty("data").GetProperty("attributes").GetProperty(attribute);
         if(mode=="brightness"?actual.GetInt32()!=value:actual.GetBoolean()!=(mode=="on"))throw new InvalidOperationException("SignalRGB: новое состояние не подтверждено чтением.");
         return "SignalRGB API подтвердил "+(mode=="brightness"?"яркость "+value+"%":mode=="on"?"включение":"выключение")+" для всех управляемых устройств. Проверьте визуально.";

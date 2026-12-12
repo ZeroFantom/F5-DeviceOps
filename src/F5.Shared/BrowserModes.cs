@@ -24,6 +24,14 @@ public static class BrowserModes {
         return false;
     }
     public static string State(int? value)=>value switch{null or 0=>"normal",1=>"disabled",2=>"forced",_=>"unknown"};
+    // A non-DWORD or conflicting legacy Firefox policy is not safe to treat as normal.
+    public static string ObservedState(object? raw,bool dword,object? legacy=null,bool legacyDword=true){
+        if(legacy!=null&&(!legacyDword||legacy is not int l||l is not (0 or 1)))return "unknown";
+        if(raw!=null&&(!dword||raw is not int))return "unknown";
+        var state=State(raw as int?);
+        if(legacy is int n&&n==1)return state=="forced"||state=="unknown"?"unknown":"disabled";
+        return state;
+    }
     public static bool Valid(BrowserMode[]? rows)=>rows is {Length:4}&&rows.All(r=>r!=null&&Browsers.Any(b=>b.Key==r.Key)&&r.State is "normal" or "disabled" or "forced" or "unknown")&&rows.Select(r=>r.Key).Distinct().Count()==4;
     public static BrowserMode[] Read(){
         if(!OperatingSystem.IsWindows())return Browsers.Select(b=>new BrowserMode(b.Key,"unknown")).ToArray();
@@ -32,10 +40,10 @@ public static class BrowserModes {
             return Browsers.Select(b=>{
                 try{
                     using var key=root.OpenSubKey(b.Path);
-                    var raw=key?.GetValue(b.Name);
-                    if(b.Key=="firefox"&&key?.GetValue("DisablePrivateBrowsing") is int legacy&&legacy!=0)
-                        return new BrowserMode(b.Key,"disabled");
-                    return new BrowserMode(b.Key,raw==null?"normal":raw is int n?State(n):"unknown");
+                    var raw=key?.GetValue(b.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    var legacy=b.Key=="firefox"?key?.GetValue("DisablePrivateBrowsing",null,RegistryValueOptions.DoNotExpandEnvironmentNames):null;
+                    return new BrowserMode(b.Key,ObservedState(raw,raw==null||key!.GetValueKind(b.Name)==RegistryValueKind.DWord,
+                        legacy,legacy==null||key!.GetValueKind("DisablePrivateBrowsing")==RegistryValueKind.DWord));
                 }catch{return new BrowserMode(b.Key,"unknown");}
             }).ToArray();
         }catch{return Browsers.Select(b=>new BrowserMode(b.Key,"unknown")).ToArray();}
@@ -46,6 +54,9 @@ public static class BrowserModes {
                !TryCommand("browser-"+b+"-normal",out key,out mode)||key!=b||mode!=0)throw new Exception("Browser command mapping");
         }
         if(Command("browser-other-force")||Command("browser-all-disabled")||State(1)!="disabled"||State(2)!="forced"||State(null)!="normal"||Valid([]))throw new Exception("Browser mode validation");
+        if(ObservedState(null,true)!="normal"||ObservedState(2,true)!="forced"||ObservedState("2",false)!="unknown"||
+           ObservedState(0,true,1,true)!="disabled"||ObservedState(2,true,1,true)!="unknown"||
+           ObservedState(0,true,"1",false)!="unknown"||ObservedState(0,true,3,true)!="unknown")throw new Exception("Browser observed policy validation");
         Console.WriteLine("PASS: fixed browser scopes and explicit desired policy");
     }
 }
