@@ -210,14 +210,14 @@ try{
     await call(browserDecision,'POST',a.token,{id:browserRequest.id,state:'approved'},409);
     await call(browserDecision,'POST',a.token,{id:browserRequest.id,state:'requested'},204);
     assert.equal((await call(browserRequestPath)).request.state,'requested');
-    const catalog=await call('admin/jobs/catalog');
-    assert.equal(new Set(catalog.map(x=>x.kind)).size,catalog.length);
-    assert.equal(catalog.find(x=>x.kind==='device-test-local').maxTargets,1);
-    assert.equal(catalog.find(x=>x.kind==='fix-windows-sfc-repair').queueMinutes,2);
-    assert.equal(catalog.find(x=>x.kind==='rgb-pc').argument,'rgb');
-    assert.equal(catalog.find(x=>x.kind==='update-launcher-gog').executor,'service');
-    assert.equal(catalog.find(x=>x.kind==='browser-firefox-normal').executor,'service');
-    assert(!catalog.some(x=>x.kind==='browser_search'));
+    const maintenanceCatalog=await call('admin/jobs/catalog');
+    assert.equal(new Set(maintenanceCatalog.map(x=>x.kind)).size,maintenanceCatalog.length);
+    assert.equal(maintenanceCatalog.find(x=>x.kind==='device-test-local').maxTargets,1);
+    assert.equal(maintenanceCatalog.find(x=>x.kind==='fix-windows-sfc-repair').queueMinutes,2);
+    assert.equal(maintenanceCatalog.find(x=>x.kind==='rgb-pc').argument,'rgb');
+    assert.equal(maintenanceCatalog.find(x=>x.kind==='update-launcher-gog').executor,'service');
+    assert.equal(maintenanceCatalog.find(x=>x.kind==='browser-firefox-normal').executor,'service');
+    assert(!maintenanceCatalog.some(x=>x.kind==='browser_search'));
     await call('admin/jobs/catalog','GET',a.token,undefined,401);
     assert.equal((await call('admin/game-rooms/control')).stations.find(s=>s.id===a.id).guest.id,guestProfile.profile.id);
     // PIN verification remains independent of the guest profile. Existing PIN tests cover the admin path.
