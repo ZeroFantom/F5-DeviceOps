@@ -250,3 +250,8 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .integration-session{margin-top:8px;overflow-wrap:anywhere}
 
 .updater-transition td{vertical-align:top}.updater-transition td:last-child{min-width:220px;overflow-wrap:anywhere}.updater-transition code{overflow-wrap:anywhere}
+
+/* Native form constraints retain focus and expose a Russian reason without field values. */
+[data-f5-invalid=true],input:user-invalid,select:user-invalid,textarea:user-invalid{outline:2px solid #ff8190;outline-offset:2px}
+.form-validation-feedback{position:fixed;z-index:1000;inset:auto 12px 12px auto;width:min(420px,calc(100% - 24px));display:grid;gap:8px;padding:14px;background:#222a46;color:#f1f4ff;border:1px solid #ff8190;border-radius:12px;box-shadow:0 12px 36px #0006;overflow-wrap:anywhere}
+.form-validation-feedback strong{color:#ffb4be}.form-validation-feedback button{justify-self:end}
