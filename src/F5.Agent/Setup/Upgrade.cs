@@ -90,7 +90,8 @@ sealed partial class SetupForm {
         var parts=UpgradeParts(p);foreach(var part in parts){var source=Path.Combine(Kit,part.Name);CheckTree(source);if(VersionAt(source)!=p.Target||!File.Exists(Path.Combine(source,"F5."+part.Name+".exe")))throw new IOException("Неполный комплект "+part.Name);}
         if(!Idle()||!await Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? ПК должен быть свободен, задания на сервере завершены, агент и Worker закрыты. Сохраняются настройки и токены. Старый Worker будет отключён; настройте его заново после перехода."))return;
         using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));CheckNoMigration();
-        using var runLock=hasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
+        using var runLock=hasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();
+        if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Сначала завершите самообновление Updater.");if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(VersionAt(Path.Combine(Root,"bin"))!=previous||VersionAt(Agent)!=previous)throw new IOException("Версия изменилась во время подготовки");
         var backup=BackupOf(p);var stage=Path.Combine(backup,"stage");Directory.CreateDirectory(stage);Protect(backup);
         Stage(0,"1/6. Подготовка копии компонентов…");

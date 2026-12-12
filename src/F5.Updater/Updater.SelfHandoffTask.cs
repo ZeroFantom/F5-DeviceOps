@@ -32,9 +32,9 @@ sealed partial class Updater {
             }
         return null;
     }
-    static bool TerminalValid(HandoffResult r)=>r.Schema==1&&ReleaseVersion.UpdateCompatible(r.Version)&&
-        (r.State=="completed"&&r.Version==ReleaseVersion.Current||
-         r.State=="rolled-back"&&NewerSelfVersion(r.Version,ReleaseVersion.Current));
+    static bool TerminalValid(HandoffResult r,string current)=>r.Schema==1&&ReleaseVersion.UpdateCompatible(r.Version)&&
+        (r.State=="completed"&&r.Version==current||
+         r.State=="rolled-back"&&NewerSelfVersion(r.Version,current));
     // Called with run.lock held; the separate task may exist after a restart.
     // Never let an Agent/Service rollout race an armed handoff.
     static bool HandoffBlocksRollout(){
@@ -44,7 +44,7 @@ sealed partial class Updater {
         dynamic? existing=ExistingHandoff(folder);
         if(!File.Exists(SelfResult))return existing!=null||File.Exists(Path.Combine(SelfPending,"attempt.json"));
         var result=Package.Read<HandoffResult>(SelfResult);
-        if(!TerminalValid(result))throw new InvalidDataException("Self-update result not confirmed");
+        if(!TerminalValid(result,ReleaseVersion.Current))throw new InvalidDataException("Self-update result not confirmed");
         var receipt=Package.Read<SelfStage>(Path.Combine(SelfPending,"verified.json"));
         if(receipt.Schema!=1||receipt.Version!=result.Version)throw new InvalidDataException("Self-update result mismatch");
         if(existing!=null){
@@ -52,7 +52,7 @@ sealed partial class Updater {
             // and wait for the next ordinary poll before deleting its files.
             existing.Enabled=false;
             existing=ExistingHandoff(folder);
-            if(existing!=null&&(int)existing.State is 2 or 4)return true;
+            if(existing!=null&&((int)existing.GetInstances(0).Count!=0||(int)existing.State is 2 or 4))return true;
             if(existing!=null)folder.DeleteTask(HandoffTaskName,0);
             if(ExistingHandoff(folder)!=null)throw new IOException("Handoff task cleanup not confirmed");
         }

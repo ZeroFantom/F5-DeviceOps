@@ -108,9 +108,10 @@ sealed partial class SetupForm {
     // Shared local and managed maintenance transaction. Neither path writes registration,
     // component version marker, service binaries, release key or task definition.
     static async Task<UpdaterRepairPlan> ApplyUpdaterReplacement(string source,(string Version,string Hash,bool Incomplete,bool Absent) original,
-        string target,bool enabled,bool targetEnabled,string expectedHash,bool rollbackOnFailure){
+        string target,bool enabled,bool targetEnabled,string expectedHash,bool rollbackOnFailure,bool fromHandoff=false){
         using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();
+        if(!fromHandoff&&ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Automatic updater handoff pending");
         if(File.Exists(UpdaterRepairMarker)||File.Exists(MigrationMarker))throw new IOException("Есть незавершённое обслуживание.");
         var live=Path.Combine(UpdaterRoot,"bin");
         if(ObserveUpdaterOriginal(live)!=original||VerifiedUpdaterTask()!=enabled)throw new IOException("Исходное состояние изменилось");
@@ -254,7 +255,7 @@ sealed partial class SetupForm {
             // Attempt marker precedes the shared repair transaction. A restart
             // between markers leaves the original intact and is not retried.
             WriteMigration(attempted,new SelfHandoffAttempt(1,station.Id,original.Version,m.Version,original.Hash,m.UpdaterHash));
-            await ApplyUpdaterReplacement(source,original,m.Version,true,true,m.UpdaterHash,true);
+            await ApplyUpdaterReplacement(source,original,m.Version,true,true,m.UpdaterHash,true,fromHandoff:true);
             Finish("completed");return 0;
         }catch(Exception e){
             Console.Error.WriteLine("F5:UPDATER-HANDOFF-NOT-CONFIRMED|"+e.GetType().Name);return 1;

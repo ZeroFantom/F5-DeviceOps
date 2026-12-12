@@ -62,6 +62,10 @@ sealed partial class Updater {
         }finally{DeleteTree(work);}
     }
     internal static void SelfVersionTest(){
+        if(!TerminalValid(new(1,"1.1.4","completed"),"1.1.4")||!TerminalValid(new(1,"1.1.4","rolled-back"),"1.1.3")||
+            TerminalValid(new(1,"1.1.4","completed"),"1.1.3")||TerminalValid(new(1,"1.1.4","rolled-back"),"1.1.4")||
+            TerminalValid(new(1,"1.1.4","unconfirmed"),"1.1.3")||TerminalValid(new(2,"1.1.4","completed"),"1.1.4"))
+            throw new InvalidOperationException("Self-update terminal result contract");
         if(!NewerSelfVersion("1.2.0","1.1.3")||!NewerSelfVersion("1.1.4","1.1.3")||
             NewerSelfVersion("1.1.3","1.1.3")||NewerSelfVersion("1.1.2","1.1.3")||
             NewerSelfVersion("2.0.0","1.1.3")||NewerSelfVersion("1.01.4","1.1.3")||
