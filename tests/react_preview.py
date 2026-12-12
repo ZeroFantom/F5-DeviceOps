@@ -280,6 +280,9 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.ai-turn script').count()==0
             page.get_by_text('Игровая производительность',exact=True).click()
             assert '"samples": 0' in page.locator('.ai-evidence').inner_text()
+            page.get_by_text('Нет замеров FPS. Это не означает нулевой FPS или нормальную производительность.',exact=True).wait_for()
+            assert page.locator('.ai-source-metrics div').filter(has_text='Средний FPS').locator('dd').inner_text()=='—'
+            assert page.locator('.ai-source-metrics div').filter(has_text='Замеров FPS').locator('dd').inner_text()=='0'
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
             page.get_by_role('switch',name='Разрешить Admin AI').click()
             page.get_by_text('Admin AI отключён.',exact=True).wait_for()

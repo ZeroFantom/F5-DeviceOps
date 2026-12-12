@@ -230,3 +230,13 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .studio-trace{display:grid;gap:6px;max-height:300px;overflow:auto}
 .studio-trace button{justify-content:flex-start;text-align:left;white-space:normal}
 .studio-canvas-tools{flex-wrap:wrap}
+
+/* Read-only Admin AI evidence cards: values are observations, never inferred diagnoses. */
+.ai-source{padding:10px 12px;border:1px solid var(--line);border-radius:var(--f5-radius);background:var(--inset)}
+.ai-source summary{cursor:pointer;font-weight:600}
+.ai-source-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:12px 0}
+.ai-source-metrics div{min-width:0;background:var(--raised);border-radius:var(--f5-control-radius);padding:10px}
+.ai-source-metrics dt{font-size:12px;color:var(--muted)}
+.ai-source-metrics dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
+.ai-source-notes{margin:10px 0;color:var(--muted)}
+.ai-readiness{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
