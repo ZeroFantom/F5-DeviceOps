@@ -20,7 +20,20 @@ internal static class EntryPoint {
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
-        if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();Ui.LayoutSelfTest();NeonUi.SelfTest();return 0;}
+        if(args is ["--desktop-layout-self-test"]){
+            var stage="shared desktop layout";
+            try{
+                F5.Shared.DesktopLayout.SelfTest();
+                stage="window placement";Ui.LayoutSelfTest();
+                // Geometry.Parse uses the platform render interface. Initialise Avalonia
+                // without the desktop lifetime, so no Agent window or tray is created.
+                stage="Avalonia platform initialization";
+                AppBuilder.Configure<AgentApplication>().UsePlatformDetect().SetupWithoutStarting();
+                stage="Neon vector icons";NeonUi.SelfTest();
+                Console.WriteLine("PASS: Neon vector icons");
+                return 0;
+            }catch(Exception e){Console.Error.WriteLine($"FAIL: {stage}: {e}");return 1;}
+        }
         if(args is ["--guest-ai-capabilities"]){GuestCapabilityInventory.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-fixtures"]){GuestAiAudit.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])
