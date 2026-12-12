@@ -20,7 +20,7 @@ internal static class EntryPoint {
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
-        if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();Ui.LayoutSelfTest();return 0;}
+        if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();Ui.LayoutSelfTest();NeonUi.SelfTest();return 0;}
         if(args is ["--guest-ai-capabilities"]){GuestCapabilityInventory.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-fixtures"]){GuestAiAudit.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])

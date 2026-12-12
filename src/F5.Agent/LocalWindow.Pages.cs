@@ -79,13 +79,13 @@ internal sealed partial class LocalWindow {
         var processes=New("Процессы");processes.Children.Add(Btn("Обновить процессы",()=>Local("Читаем процессы",ReadProcesses),true));processes.Children.Add(processesList.View);processesList.SelectionChanged+=()=>confirmClose.IsChecked=false;processes.Children.Add(confirmClose);processes.Children.Add(Btn("Закрыть окно",()=>Local("Закрываем окно",async()=>{var r=processesList.Selected;if(confirmClose.IsChecked!=true||r==null||!r.CanClose)throw new InvalidOperationException("Выберите доступное окно и подтвердите закрытие.");var epoch=lockEpoch;var ct=adminActions.Token;confirmClose.IsChecked=false;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",new ProcessClose(Guid.NewGuid().ToString("N"),r.Pid,r.StartedUtcTicks)),true,ct));if(!Unlocked||epoch!=lockEpoch)return;detail.Text=result.Result;RenderProcesses(result.Processes);journal.Add("process-close-request");})));processes.Children.Add(allowClose);
     }
 
-    Action? refreshBrowserModes;
+    Action? refreshBrowserModes,resetMaintenanceConsent;
     void BuildMaintenance(){
         var view=New("Обслуживание");
         view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Обслуживание",Message="Для системных изменений требуется свободный ПК и подтверждение Windows.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
         var confirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
         view.Children.Add(confirm);
-        var browserConfirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
+        var browserConfirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};resetMaintenanceConsent=()=>{confirm.IsChecked=false;browserConfirm.IsChecked=false;};
         async Task Run(string kind){
             var confirmation=BrowserModes.Command(kind)?browserConfirm:confirm;
             if(confirmation.IsChecked!=true)throw new InvalidOperationException("Подтвердите, что ПК свободен.");
@@ -101,15 +101,23 @@ internal sealed partial class LocalWindow {
         var browserPanel=new StackPanel{Spacing=8};
         browserPanel.Children.Add(Label("Принудительный приватный режим",19,Ink));
         browserPanel.Children.Add(Label("Выключение возвращает обычный режим. Изменения подтверждаются чтением политики; может потребоваться перезапуск браузера.",12,Muted));
-        var browserButtons=new List<(string Key,Button Button,TextBlock Status)>();
+        var browserButtons=new List<(string Key,ToggleSwitch Button,TextBlock Status)>();bool renderingBrowser=false,changingBrowser=false;
         foreach(var key in BrowserModes.Browsers.Select(b=>b.Key).Prepend("all")){
             var label=key=="all"?"Все браузеры":BrowserModes.Browsers.Single(b=>b.Key==key).Label;
             var state=Label("Читаем политику…",12,Muted);
-            var button=Btn("Включить",async()=>{
-                var rows=BrowserModes.Read().Where(r=>key=="all"||r.Key==key).ToArray();
-                if(rows.Any(r=>r.State=="unknown"))throw new IOException("Состояние политики не подтверждено");
-                await Run("browser-"+key+(rows.All(r=>r.State=="forced")?"-normal":"-force"));
-            });
+            var button=new ToggleSwitch{OnContent="Выключить",OffContent="Включить",VerticalAlignment=VerticalAlignment.Center};
+            button.IsCheckedChanged+=async(_,_)=>{
+                if(renderingBrowser||changingBrowser)return;changingBrowser=true;
+                try{
+                    RequirePin();
+                    var rows=BrowserModes.Read().Where(r=>key=="all"||r.Key==key).ToArray();
+                    if(rows.Any(r=>r.State=="unknown"))throw new IOException("Состояние политики не подтверждено");
+                    // Restore observed state before the asynchronous command. No optimistic success.
+                    renderingBrowser=true;try{button.IsChecked=rows.All(r=>r.State=="forced");}finally{renderingBrowser=false;}
+                    await Run("browser-"+key+(rows.All(r=>r.State=="forced")?"-normal":"-force"));
+                }catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}
+                finally{changingBrowser=false;refreshBrowserModes?.Invoke();}
+            };
             var row=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=12};
             row.Children.Add(new StackPanel{Spacing=3,Children={Label(label,15,Ink),state}});
             Grid.SetColumn(button,1);row.Children.Add(button);browserPanel.Children.Add(row);
@@ -122,8 +130,8 @@ internal sealed partial class LocalWindow {
                 var selected=rows.Where(r=>key=="all"||r.Key==key).ToArray();
                 var unknown=selected.Any(r=>r.State=="unknown");var forced=selected.All(r=>r.State=="forced");
                 status.Text=unknown?"Неизвестно":forced?"Принудительно":selected.All(r=>r.State=="normal")?"Обычный режим":selected.All(r=>r.State=="disabled")?"Запрещено политикой":"Смешанное состояние";
-                var text=forced?"Выключить":"Включить";button.Content=text;Avalonia.Automation.AutomationProperties.SetName(button,text+" · "+key);
-                button.IsEnabled=!unknown&&!localBusy&&active==null&&serviceJob==null;
+                var text=forced?"Выключить":"Включить";renderingBrowser=true;try{button.IsChecked=forced;}finally{renderingBrowser=false;}Avalonia.Automation.AutomationProperties.SetName(button,text+" · "+key);
+                button.IsEnabled=!unknown&&!localBusy&&!changingBrowser&&active==null&&serviceJob==null;
             }
         };
         browserView.Children.Add(NeonUi.Section("Приватность",browserPanel,"Браузеры"));

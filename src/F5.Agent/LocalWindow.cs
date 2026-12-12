@@ -47,6 +47,8 @@ internal sealed partial class LocalWindow : Window {
     readonly ProgressBar progress=new(){Minimum=0,Maximum=100,Height=5,IsVisible=false};
     readonly StackPanel nav=new(){Spacing=3}, page=new(){Spacing=10};
     readonly LocalUsageChart usageChart=new(){Height=105};
+    readonly StackPanel overviewPeripheralRows=new(){Spacing=5};
+    Snapshot? overviewInventory;
     readonly TextBlock usageLabel=Label("Нет свежих замеров игр и лаунчеров",12,Muted),overviewPin=Label("Заблокирован",18,Muted);
     readonly ScrollViewer pageScroll;
     string? currentPage;
@@ -113,23 +115,27 @@ internal sealed partial class LocalWindow : Window {
         Grid.SetRow(pinOverlay,1);Grid.SetRowSpan(pinOverlay,2);root.Children.Add(pinOverlay);
         var overview=New("Обзор");
         overview.Children.Add(NeonUi.Panel(new StackPanel{Spacing=4,Children={Label("ЛОКАЛЬНАЯ СТАНЦИЯ  /  v"+ReleaseVersion.Current,11,Muted),Label(Environment.MachineName,25,Ink),Label("Состояние и быстрый переход к функциям",12,Muted)}},NeonUi.Gradient("#443071","#182B50"),14));
-        var healthGrid=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12,RowSpacing=12};
-        healthGrid.Children.Add(OverviewCard("Сеть",overviewConnection,overviewEndpoint,overviewLastSeen));
+        var healthGrid=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=10,RowSpacing=10};
+        var connectionCard=OverviewCard("Сеть",overviewConnection,overviewEndpoint,overviewLastSeen);healthGrid.Children.Add(connectionCard);
         var devicesCard=OverviewCard("Устройства",overviewDevices,overviewDeviceNote);Grid.SetColumn(devicesCard,1);healthGrid.Children.Add(devicesCard);
         var pinStatusCard=OverviewCard("PIN",overviewPin);var activityCard=OverviewCard("Обслуживание",overviewActivity,detail);
         Grid.SetRow(pinStatusCard,1);Grid.SetRow(activityCard,1);Grid.SetColumn(activityCard,1);healthGrid.Children.Add(pinStatusCard);healthGrid.Children.Add(activityCard);healthGrid.RowDefinitions=new RowDefinitions("Auto,Auto");
-        bool? compactLayout=null;
+        int layoutColumns=0;
         void AdaptLayout(double width){
-            var compact=width<900;if(compactLayout==compact)return;compactLayout=compact;
+            var compact=width<900;var columns=compact?1:width>=1180?4:2;
+            if(layoutColumns==columns)return;layoutColumns=columns;
             body.ColumnDefinitions=new ColumnDefinitions(compact?"154,*":"192,*");
-            pageScroll.Margin=compact?new Thickness(12,10):new Thickness(20,12,20,10);
-            healthGrid.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*");
-            healthGrid.RowDefinitions=new RowDefinitions(compact?"Auto,Auto,Auto,Auto":"Auto,Auto");
-            Grid.SetColumn(devicesCard,compact?0:1);Grid.SetRow(devicesCard,compact?1:0);Grid.SetRow(pinStatusCard,compact?2:1);Grid.SetColumn(activityCard,compact?0:1);Grid.SetRow(activityCard,compact?3:1);
+            pageScroll.Margin=compact?new Thickness(12,10):new Thickness(18,10,18,8);
+            healthGrid.ColumnDefinitions=new ColumnDefinitions(string.Join(",",Enumerable.Repeat("*",columns)));
+            healthGrid.RowDefinitions=new RowDefinitions(string.Join(",",Enumerable.Repeat("Auto",(4+columns-1)/columns)));
+            var cards=new[]{connectionCard,devicesCard,pinStatusCard,activityCard};
+            for(int i=0;i<cards.Length;i++){Grid.SetColumn(cards[i],i%columns);Grid.SetRow(cards[i],i/columns);}
         }
         SizeChanged+=(_,_)=>AdaptLayout(Bounds.Width);
         Opened+=(_,_)=>{Ui.FitWindow(this);AdaptLayout(Width);};
         overview.Children.Add(healthGrid);
+        var openDevices=Btn("Открыть периферию",()=>{Navigate("Периферия");return Task.CompletedTask;});
+        overview.Children.Add(NeonUi.Section("Подключённые устройства",new StackPanel{Spacing=7,Children={overviewPeripheralRows,openDevices}},"Периферия"));
         overview.Children.Add(NeonUi.Section("Активность игр и лаунчеров · 5 мин",new StackPanel{Spacing=6,Children={usageLabel,usageChart,Label("ЦП — фиолетовый · GPU — бирюзовый. Только наблюдаемые приложения, не загрузка всего ПК.",11,Muted)}},"Процессы"));
         var quick=new WrapPanel{Orientation=Orientation.Horizontal};
         quick.Children.Add(Btn("Тест периферии",async()=>{Navigate("Периферия");await OpenPeripheralHealth();},true));
@@ -165,6 +171,14 @@ internal sealed partial class LocalWindow : Window {
         overviewLastSeen.Text=lastHeartbeatSuccess is {} t?"Последний обмен: "+t.ToLocalTime().ToString("HH:mm:ss"):"Последний обмен: —";
         overviewDevices.Text=snapshot?.InventoryError!=null?"—":snapshot?.Devices.Length.ToString()??"—";
         overviewDeviceNote.Text=snapshot==null?"Ожидание инвентаризации":snapshot.InventoryError!=null?"Проверка не завершена":"Последняя проверка: "+lastScan.ToLocalTime().ToString("HH:mm:ss");
+        if(!ReferenceEquals(overviewInventory,snapshot)||overviewPeripheralRows.Children.Count==0){overviewInventory=snapshot;overviewPeripheralRows.Children.Clear();
+            foreach(var (label,classes) in new[]{("Клавиатура",new[]{"Keyboard"}),("Мышь",new[]{"Mouse"}),("Аудио",new[]{"AudioEndpoint","MEDIA"}),("Дисплей",new[]{"Monitor"})}){
+                var devices=snapshot?.Devices.Where(d=>classes.Contains(d.Class,StringComparer.OrdinalIgnoreCase)).ToArray()??[];
+                var title=Label(label,13,Ink);var observed=snapshot==null||snapshot.InventoryError!=null?"Нет данных":devices.Length==0?"Не обнаружено":string.Join(" · ",devices.Take(2).Select(d=>d.Name))+(devices.Length>2?" +"+(devices.Length-2):"");
+                var info=Label(observed,12,Muted);info.MaxLines=1;info.TextTrimming=TextTrimming.CharacterEllipsis;ToolTip.SetTip(info,observed);
+                var line=new Grid{ColumnDefinitions=new ColumnDefinitions("105,*"),ColumnSpacing=10};line.Children.Add(title);Grid.SetColumn(info,1);line.Children.Add(info);overviewPeripheralRows.Children.Add(line);
+            }
+        }
         overviewActivity.Text=stage.Text??"Готов к работе";overviewPin.Text=Unlocked?"Подтверждён":"Заблокирован";overviewPin.Foreground=Unlocked?Green:Muted;
     }
     static TextBlock Label(string text,double size,IBrush brush)=>new(){Text=text,FontSize=size,Foreground=brush,TextWrapping=TextWrapping.Wrap};

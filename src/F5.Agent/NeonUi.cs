@@ -40,6 +40,7 @@ internal static class NeonUi {
         _=>"M4 4 H20 V20 H4 Z M8 8 H16 M8 12 H16"
     };
     internal static Control Icon(string name,IBrush color)=>new Avalonia.Controls.Shapes.Path{Data=Geometry.Parse(Shape(name)),Stroke=color,StrokeThickness=1.6,Stretch=Stretch.Uniform,Width=18,Height=18,VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+    internal static void SelfTest(){foreach(var name in new[]{"Обзор","Периферия","Подсветка","Обслуживание","Браузеры","ПО и игры","Процессы","Журнал","Передача файлов","Настройки","Сеть","PIN","Комнаты","Друзья"})if(Geometry.Parse(Shape(name))==null)throw new InvalidOperationException("Neon icon geometry: "+name);}
     internal static void Animate(Control control){
         control.Transitions=null;control.Opacity=.88;
         control.Transitions=new Transitions{new DoubleTransition{Property=Visual.OpacityProperty,Duration=TimeSpan.FromMilliseconds(150)}};
