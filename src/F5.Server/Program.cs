@@ -851,7 +851,7 @@ service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>s
 }));
 // Service token and current club policy, not the guest or Agent token.
 string? UpdaterSelfKey(string id){
-    var policy=bootstrap.RemoteDefaults();var club=store.ClubOf(id);
+    var policy=bootstrap.ReleaseDefaults();var club=store.ClubOf(id);
     return policy!=null&&club!=null&&club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)?policy.ReleasePublicKey:null;
 }
 service.MapGet("/updater-release",(HttpContext ctx,string id)=>{

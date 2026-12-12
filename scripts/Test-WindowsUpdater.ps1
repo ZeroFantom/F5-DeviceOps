@@ -228,8 +228,10 @@ try{
     $serviceHeaders=@{Authorization="Bearer $($a.serviceToken)"}
     $unauthorized=Invoke-WebRequest -Uri $selfApi -SkipHttpErrorCheck -TimeoutSec 15
     Require ($unauthorized.StatusCode -eq 401) 'Self-release available without Service token'
-    $offer=Invoke-RestMethod -Uri $selfApi -Headers $serviceHeaders -TimeoutSec 20
-    Require ($offer.version -eq $target -and $offer.protocol -eq 1) 'Self-release offer missing'
+    $offerResponse=Invoke-WebRequest -Uri $selfApi -Headers $serviceHeaders -SkipHttpErrorCheck -TimeoutSec 20
+    Require ($offerResponse.StatusCode -eq 200) ("Self-release offer missing: HTTP "+$offerResponse.StatusCode)
+    $offer=$offerResponse.Content|ConvertFrom-Json
+    Require ($offer.version -eq $target -and $offer.protocol -eq 1) 'Self-release offer contract mismatch'
     $wrongFile=Invoke-WebRequest -Uri "$selfApi/$target/bundle.zip" -Headers $serviceHeaders -SkipHttpErrorCheck -TimeoutSec 15
     Require ($wrongFile.StatusCode -eq 404) 'Unexpected self-release filename accepted'
     $metadata=Invoke-RestMethod -Uri "$selfApi/$target/transition.json" -Headers $serviceHeaders -TimeoutSec 20
