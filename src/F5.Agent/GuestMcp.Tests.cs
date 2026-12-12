@@ -25,11 +25,15 @@ internal sealed partial class GuestMcp {
             throw new Exception("Invalid MCP metadata accepted");
         }
         RejectMetadata<DuplicateMetadata>();RejectMetadata<MissingMetadata>();RejectMetadata<InvalidArgumentMetadata>();
-        Assert(Catalog.Length==10&&Catalog.Count(x=>x.NetworkRequired)==5);
+        Assert(Catalog.Length==11&&Catalog.Count(x=>x.NetworkRequired)==5);
         Assert(Catalog.Count(x=>x.Risk==McpRisk.NetworkChange)==5);
         Assert(Catalog.Single(x=>x.Name=="open_page").ArgumentKind==McpArgumentKind.HttpsUrl);
         Assert(Catalog.Single(x=>x.Name=="rgb_pc").ArgumentKind==McpArgumentKind.RgbColor);
         Assert(Interpret("Открой браузер").Action?.Name=="open_browser");
+        Assert(Interpret("Открой YouTube").Action?.Value=="https://www.youtube.com/");
+        Assert(Interpret("Найди в интернете настройки CS2").Action?.Value=="настройки CS2");
+        Assert(GuestBrowserCommands.Url("browser_search","a & b")=="https://www.google.com/search?q=a%20%26%20b");
+        Assert(!GuestBrowserCommands.ValidSearch(new string('x',161))&&!GuestBrowserCommands.ValidSearch("a\nb"));
         Assert(Interpret("Запусти Apex").Action?.Name=="apex_launch");
         Assert(Interpret("Apex не запускается").Message==ApexHelp);
         Assert(Interpret("Apex не подключается к серверам").Action?.Name=="apex_network_fix");
@@ -107,7 +111,7 @@ internal sealed partial class GuestMcp {
         Assert(!Tools(false).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains("warp_connect")));
         var fixtures=new (string Name,string? Arg,string? Value,bool Network)[]{
             ("open_browser",null,null,false),("apex_launch",null,null,false),
-            ("open_page","url","https://example.com/",false),("rgb_pc","color","#FF0000",false),("rgb_mouse","color","#00FF00",false),
+            ("open_page","url","https://example.com/",false),("browser_search","query","CS2 settings",false),("rgb_pc","color","#FF0000",false),("rgb_mouse","color","#00FF00",false),
             ("warp_connect",null,null,true),("fixnet_launch",null,null,true),("zapret_start",null,null,true),
             ("apex_network_fix",null,null,true),("apex_warp",null,null,true)
         };
@@ -140,6 +144,6 @@ internal sealed partial class GuestMcp {
         }
         var fresh=new GuestMcp();
         Assert((await fresh.Dispatch(call,rgb,false,()=>true,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32002);
-        Console.WriteLine("PASS: private MCP lifecycle, all ten tool schemas, role gate, exact consent and denied restart");
+        Console.WriteLine("PASS: private MCP lifecycle, all eleven tool schemas, role gate, exact consent and denied restart");
     }
 }

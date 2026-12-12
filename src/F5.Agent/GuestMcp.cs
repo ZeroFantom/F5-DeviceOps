@@ -7,7 +7,7 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 
-internal sealed record GuestAction(string Name,string? Value,string Label);
+internal sealed record GuestAction(string Name,string? Value,string Label,string? RemoteId=null);
 internal sealed record GuestActionResult(bool Ok,string Message);
 
 // Private in-process MCP tools bridge. No socket, external client, service token,
@@ -25,6 +25,7 @@ internal sealed partial class GuestMcp {
     static bool Allowed(GuestAction a,bool network)=>a.Name switch {
         "open_browser" or "apex_launch"=>a.Value==null,
         "open_page"=>ValidUrl(a.Value),
+        "browser_search"=>GuestBrowserCommands.ValidSearch(a.Value),
         "rgb_pc" or "rgb_mouse"=>MaintenanceJobs.Valid(a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",a.Value),
         "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp"=>network&&a.Value==null,
         _=>false
@@ -34,6 +35,7 @@ internal sealed partial class GuestMcp {
         [McpCommand("open_browser","Открыть браузер")] Browser,
         [McpCommand("apex_launch","Запросить запуск установленной Apex Legends через Steam")] Apex,
         [McpCommand("open_page","Открыть публичную HTTPS-страницу",Argument="url",ArgumentKind=McpArgumentKind.HttpsUrl)] Page,
+        [McpCommand("browser_search","Найти в интернете",Argument="query",ArgumentKind=McpArgumentKind.Text)] Search,
         [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] PcRgb,
         [McpCommand("rgb_mouse","Цвет мыши",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] MouseRgb,
         [McpCommand("warp_connect","Включить WARP",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Warp,

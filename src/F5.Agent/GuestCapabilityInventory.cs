@@ -39,8 +39,8 @@ internal static class GuestCapabilityInventory {
         var root=doc.RootElement;
         var entries=root.GetProperty("capabilities").EnumerateArray().ToArray();
         if(root.GetProperty("authorization").GetBoolean()||root.GetProperty("complete").GetBoolean()||
-            entries.Length!=23||entries.Select(x=>x.GetProperty("name").GetString()).Distinct(StringComparer.Ordinal).Count()!=23||
-            entries.Count(x=>x.GetProperty("mcpTool").GetBoolean())!=10||
+            entries.Length!=24||entries.Select(x=>x.GetProperty("name").GetString()).Distinct(StringComparer.Ordinal).Count()!=24||
+            entries.Count(x=>x.GetProperty("mcpTool").GetBoolean())!=11||
             entries.Count(x=>x.GetProperty("transport").GetString()=="host-proposal")!=13||
             entries.Any(x=>x.GetProperty("confirmation").GetString()!="host-policy"))
             throw new InvalidOperationException("Guest capability inventory scope");

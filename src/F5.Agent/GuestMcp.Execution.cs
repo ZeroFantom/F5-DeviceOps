@@ -28,7 +28,8 @@ internal sealed partial class GuestMcp {
                 }
                 case "open_browser":
                 case "open_page":
-                    Process.Start(new ProcessStartInfo(a.Name=="open_browser"?"https://f5center.com/":a.Value!){UseShellExecute=true})?.Dispose();
+                case "browser_search":
+                    Process.Start(new ProcessStartInfo(GuestBrowserCommands.Url(a.Name,a.Value)){UseShellExecute=true})?.Dispose();
                     return new(true,"Открываю браузер. Пожалуйста, проверьте окно.");
                 case "rgb_pc":
                 case "rgb_mouse":
