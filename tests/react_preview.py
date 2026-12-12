@@ -319,12 +319,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
             assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
+            page.get_by_role('button',name='К командам · 1',exact=True).click()
+            fleet_tabs=page.get_by_role('tablist',name='Рабочее пространство парка')
+            assert fleet_tabs.get_by_role('tab',name='Команды',exact=True).get_attribute('aria-selected')=='true'
+            assert page.locator('.fleet-list').count()==0
             page.locator('.compact-station-picker summary').click()
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
             page.locator('.compact-station-picker summary').click()
             assert page.get_by_role('button',name='Инвентаризация',exact=True).count()==0
             assert page.get_by_role('button',name='Проверка устройств',exact=True).count()==0
+            page.locator('.operations-info summary').click()
             page.get_by_text('Игры на подменяемом диске D: обновляет сервер клуба.',exact=False).wait_for()
+            page.locator('.operations-info summary').click()
+            fleet_tabs.get_by_role('tab',name='Станции',exact=True).click()
+            assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
             assert len(commands)==0
@@ -342,6 +350,7 @@ with tempfile.TemporaryDirectory() as temp:
             sort_field.press('Escape')
             assert sort_field.get_attribute('aria-expanded')=='false'
             assert sort_field.evaluate('el=>document.activeElement===el')
+            fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
             assert picker.locator('.command-card').count()==35
@@ -385,6 +394,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
+            fleet_tabs.get_by_role('tab',name='Политики и доступ',exact=True).click()
+            assert page.locator('.command-picker').count()==0
             page.locator('.browser-controls summary').click()
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).click()
             page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).wait_for()
@@ -395,6 +406,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).wait_for()
             assert [c['kind'] for c in commands[2:]]==['browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
             page.locator('.browser-controls summary').click()
+            fleet_tabs.get_by_role('tab',name='Группы и зоны',exact=True).click()
+            page.get_by_role('heading',name='Группы ПК',exact=True).wait_for()
+            fleet_tabs.get_by_role('tab',name='Рабочий стол',exact=True).click()
+            page.get_by_role('heading',name='Рабочий стол',exact=True).wait_for()
+            fleet_tabs.get_by_role('tab',name='Станции',exact=True).click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('heading',name='Температуры · °C').wait_for()

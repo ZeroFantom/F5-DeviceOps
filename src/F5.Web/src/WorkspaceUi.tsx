@@ -63,7 +63,7 @@ export function WorkspaceTabs<T extends string>({id,label,tabs,value,onChange}:{
   const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:e.key==='ArrowRight'?(i+1)%tabs.length:e.key==='ArrowLeft'?(i+tabs.length-1)%tabs.length:-1;
   if(next<0)return;e.preventDefault();onChange(tabs[next][0]);buttons.current[next]?.focus();
  }
- return <div className="ui-tabs" role="tablist" aria-label={label}>{tabs.map(([key,name],i)=><button type="button" key={key} id={id+'-tab-'+key} ref={el=>{buttons.current[i]=el;}} role="tab" aria-selected={key===value} aria-controls={id+'-panel-'+key} tabIndex={key===value?0:-1} onClick={()=>onChange(key)} onKeyDown={e=>keys(e,i)}>{name}</button>)}</div>;
+ return <div className="ui-tabs" role="tablist" aria-label={label}>{tabs.map(([key,name],i)=><button type="button" key={key} id={id+'-tab-'+key} ref={el=>{buttons.current[i]=el;}} role="tab" aria-selected={key===value} aria-controls={key===value?id+'-panel-'+key:undefined} tabIndex={key===value?0:-1} onClick={()=>onChange(key)} onKeyDown={e=>keys(e,i)}>{name}</button>)}</div>;
 }
 export function WorkspaceTabPanel({id,value,children}:{id:string;value:string;children:ReactNode}){
  return <div className="ui-tab-panel" role="tabpanel" id={id+'-panel-'+value} aria-labelledby={id+'-tab-'+value} tabIndex={0}>{children}</div>;
