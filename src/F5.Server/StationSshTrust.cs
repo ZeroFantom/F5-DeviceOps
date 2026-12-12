@@ -181,6 +181,30 @@ internal static class StationSshTrust {
             return Results.Ok(View(db,id));
         }finally{Probes.Release();}
     }
+    internal record UpdaterTransitionRequest(bool Confirm,string? Fingerprint,string? Previous,string? ReleaseFingerprint);
+    internal static async Task<IResult> TransitionUpdater(Database db,string dataDir,string id,UpdaterTransitionRequest req,
+        Func<SshProfile?> currentPolicy,Func<string?> currentKey,CancellationToken ct){
+        if(req is not {Confirm:true,Fingerprint:{Length:>0 and <=128},Previous:{},ReleaseFingerprint:{Length:64}}||
+            !ReleaseVersion.UpdateCompatible(req.Previous)||Version.Parse(req.Previous)>=Version.Parse(ReleaseVersion.Current))
+            return Results.BadRequest(new{error="Подтвердите станцию, версию Updater и ключ выпуска."});
+        if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая операция SSH выполняется."});
+        try{
+            Candidate? Target(){using var c=db.Open();return MaintenanceTarget(c,null,id,currentPolicy(),DateTimeOffset.UtcNow);}
+            var row=Target();var key=currentKey();
+            if(row==null||key==null||Fingerprint(row.HostPublicKey)!=req.Fingerprint||
+                !ReleaseTrust.Fingerprint(key).Equals(req.ReleaseFingerprint,StringComparison.OrdinalIgnoreCase))
+                return Results.Conflict(new{error="Нет свежей SSH-привязки, свободной станции или совпадающего ключа выпуска."});
+            bool Allowed()=>Target() is {} current&&current.Id==row.Id&&current.Ip==row.Ip&&current.Machine==row.Machine&&current.HostPublicKey==row.HostPublicKey&&current.AdminUser==row.AdminUser&&current.ServerPublicKey==row.ServerPublicKey&&currentKey()==key;
+            var evidence=await SshDeployment.DiagnoseCandidate(dataDir,row,ct);
+            if(evidence is not {Service:"running",AgentFiles:"present",ServiceFiles:"present",InteractiveLogons:"not-observed"}||evidence.UpdaterVersion!=req.Previous||!Allowed())
+                return Results.Conflict(new{error="Исходная установка или отсутствие интерактивных сеансов не подтверждены."});
+            try{
+                if(await SshDeployment.ReplaceUpdater(dataDir,row,req.Previous,key,Allowed,ct))
+                    return Results.Ok(new{state="replaced",version=ReleaseVersion.Current});
+            }catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException or CryptographicException or JsonException or OperationCanceledException){ }
+            return Results.Conflict(new{error="Замена не подтверждена. Проверьте станцию и журнал перед повторной попыткой.",state="unconfirmed"});
+        }finally{Probes.Release();}
+    }
     internal record DiagnosticRequest(bool Confirm,string? Fingerprint);
     internal record ReleaseContext(string? AgentVersion,string? ServiceVersion,string PublicKey);
     internal static async Task<IResult> Diagnose(Database db,string dataDir,string id,DiagnosticRequest req,Func<SshProfile?> currentPolicy,Releases releases,Func<ReleaseContext?> referenceContext,CancellationToken ct){

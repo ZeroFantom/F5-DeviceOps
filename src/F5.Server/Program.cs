@@ -549,6 +549,20 @@ admin.MapPost("/agents/{id}/ssh-candidate/diagnose",async Task<IResult>(string i
     }
     return await StationSshTrust.Diagnose(database,dataDir,id,req,CurrentPolicy,releases,ReferenceContext,ctx.RequestAborted);
 });
+admin.MapPost("/agents/{id}/updater-transition",async Task<IResult>(string id,StationSshTrust.UpdaterTransitionRequest req,HttpContext ctx)=>{
+    if(!AdminSessions.SameOrigin(ctx)||!StaffOwner(ctx))return Results.StatusCode(403);
+    if(!store.Exists(id))return Results.NotFound();
+    if(!await deploymentGate.WaitAsync(0,ctx.RequestAborted))return Results.Conflict(new{error="Другое развёртывание выполняется."});
+    try{
+        SshProfile? CurrentPolicy(){
+            var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.RemoteDefaults();
+            return station!=null&&station.ServiceOnline&&policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)&&
+                !store.PcBusy(id)&&releases.Target(id)?.State is not ("queued" or "waiting" or "downloading" or "applying")?policy.Ssh:null;
+        }
+        string? CurrentKey()=>CurrentPolicy()!=null?bootstrap.RemoteDefaults()?.ReleasePublicKey:null;
+        return await StationSshTrust.TransitionUpdater(database,dataDir,id,req,CurrentPolicy,CurrentKey,ctx.RequestAborted);
+    }finally{deploymentGate.Release();}
+});
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);
 admin.MapGet("/peripheral-incidents",(string? id,int? days,int? limit,int? offset)=>{

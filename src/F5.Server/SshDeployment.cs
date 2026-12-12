@@ -87,11 +87,11 @@ sealed class SshDeployment {
     }
     internal static bool Trusted(string ip){try{return Pins(ip,File.ReadLines(Settings().KnownHosts)).Length==1;}catch{return false;}}
     internal static string[] TrustedHosts(string[] candidates){try{var lines=File.ReadAllLines(Settings().KnownHosts);return candidates.Where(ip=>Pins(ip,lines).Length==1).ToArray();}catch{return [];}}
-    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false,bool diagnostics=false){
+    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false,bool diagnostics=false,bool updaterTransition=false){
         if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,19}\z")||!SshManagement.PrivateIp(ip))throw new InvalidDataException("Некорректный SSH адрес или пользователь.");
         var p=new ProcessStartInfo(cfg.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false)};
         string path=pinned.Replace('\\','/');
-        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,"powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(diagnostics?DiagnosticBridge:probe?ProbeBridge:Bridge))})p.ArgumentList.Add(a);
+        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,"powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(updaterTransition?UpdaterTransitionBridge:diagnostics?DiagnosticBridge:probe?ProbeBridge:Bridge))})p.ArgumentList.Add(a);
         return p;
     }
     internal static async Task<string> Probe(string dataDir,string ip,string machine,string user,CancellationToken ct){
@@ -223,6 +223,52 @@ sealed class SshDeployment {
             await proc.WaitForExitAsync(ct.Token);await output;_ = await errors;return proc.ExitCode;
         }catch{try{if(!proc.HasExited)proc.Kill(true);}catch{}throw;}
     }
+    // The local archive remains open without write sharing from verification through delivery.
+    internal static async Task<bool> ReplaceUpdater(string dataDir,StationSshTrust.Candidate row,string previous,string key,Func<bool> allowed,CancellationToken ct){
+        if(!allowed()||!SshManagement.OnLink(row.Ip)||!Guid.TryParseExact(row.Id,"N",out _)||
+            StationPreparation.NormalizeHost(new(row.Machine,row.HostPublicKey,row.ServerPublicKey,row.AdminUser))==null)return false;
+        if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_SSH_KNOWN_HOSTS_FILE")))return false;
+        var cfg=Settings();
+        if(SuggestedPublicKey()!=row.ServerPublicKey||!CandidateCompatible(row.Ip,row.HostPublicKey,File.ReadLines(cfg.KnownHosts)))return false;
+        var dir=Path.Combine(dataDir,"updater-transitions",ReleaseVersion.Current);
+        byte[] Metadata(string name,int max){
+            var path=Path.Combine(dir,name);
+            for(string? p=Path.GetFullPath(path);p!=null;p=Path.GetDirectoryName(p))
+                if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition file");
+            using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(f.Length<1||f.Length>max)throw new IOException("Transition metadata size");
+            var bytes=new byte[(int)f.Length];f.ReadExactly(bytes);return bytes;
+        }
+        var manifest=Metadata("transition.json",16384);var signature=Metadata("transition.sig",1024);
+        var m=UpdaterTransitionKit.VerifyManifest(manifest,signature,key,ReleaseVersion.Current);
+        var archivePath=Path.Combine(dir,"transition.zip");
+        if((File.GetAttributes(archivePath)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition archive");
+        using var archive=new FileStream(archivePath,FileMode.Open,FileAccess.Read,FileShare.Read);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(25));var token=timeout.Token;
+        await Task.Run(()=>UpdaterTransitionKit.VerifyArchive(archive,m,token),token);
+        if(!allowed())return false;
+        var stage=Path.Combine(dataDir,"deployment-stage","updater-transition-"+Guid.NewGuid().ToString("N"));
+        try{
+            Directory.CreateDirectory(stage);var pinned=Path.Combine(stage,"known-hosts");
+            File.WriteAllText(pinned,row.Ip+" "+row.HostPublicKey+Environment.NewLine,new UTF8Encoding(false));
+            using var proc=Process.Start(Start(cfg,pinned,row.Ip,row.AdminUser,updaterTransition:true))??throw new IOException("SSH unavailable");
+            var errors=ProbeOutput(proc.StandardError,token);
+            async Task Line(string line)=>await proc.StandardInput.WriteLineAsync(line.AsMemory(),token);
+            try{
+                await Line(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new{stationId=row.Id,machine=row.Machine,ip=row.Ip,previous,version=m.Version,keyFingerprint=ReleaseTrust.Fingerprint(key),size=m.Size},Json)));
+                await proc.StandardInput.FlushAsync(token);
+                if(await proc.StandardOutput.ReadLineAsync(token)!="F5:UPDATER-IDENTITY"||!allowed())return false;
+                await Line(Convert.ToBase64String(manifest));await Line(Convert.ToBase64String(signature));
+                var buffer=new byte[48*1024];int n;while((n=await archive.ReadAsync(buffer,token))>0)await Line(Convert.ToBase64String(buffer,0,n));
+                await Line("F5:END");await proc.StandardInput.FlushAsync(token);
+                if(await proc.StandardOutput.ReadLineAsync(token)!="F5:UPDATER-VERIFIED"||!allowed())return false;
+                await Line("F5:APPLY");proc.StandardInput.Close();
+                var result=ProbeOutput(proc.StandardOutput,token);
+                await proc.WaitForExitAsync(token);
+                return proc.ExitCode==0&&(await result)?.Trim()=="F5:UPDATER-REPLACED|"+m.Version&&await errors!=null;
+            }finally{try{if(!proc.HasExited)proc.Kill(true);}catch{}}
+        }finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
+    }
     internal static void SelfTest(){
         var b=new byte[51];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b,11);Encoding.ASCII.GetBytes("ssh-ed25519").CopyTo(b,4);System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(15),32);RandomNumberGenerator.Fill(b.AsSpan(19));
         var key="ssh-ed25519 "+Convert.ToBase64String(b);var ip="192.168.10.21";
@@ -345,6 +391,543 @@ try{
     }else{[Console]::WriteLine('F5:READ-ONLY')}
     exit 0
 }catch{exit 1}
+""";
+    const string UpdaterTransitionBridge="""
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1;$rsa=$null
+try{
+    function Frame([int]$max){
+        $line=[Console]::In.ReadLine()
+        if(-not $line -or $line.Length -gt $max){throw 'Invalid frame'}
+        return ,([Convert]::FromBase64String($line))
+    }
+    function SafePath([string]$path){
+        $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked path'}
+        return $item
+    }
+    function Hex([byte[]]$bytes){return [BitConverter]::ToString($bytes).Replace('-','')}
+    $r=[Text.Encoding]::UTF8.GetString((Frame 4096))|ConvertFrom-Json
+    if($r.stationId -cnotmatch '^[a-f0-9]{32}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or $r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or
+       $r.previous -notmatch '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or $r.version -notmatch '^1\.[0-9]{1,5}\.[0-9]{1,5}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or
+       [version]$r.previous -ge [version]$r.version -or $r.keyFingerprint -notmatch '^[A-Fa-f0-9]{64}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid request'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Administrator required'}
+    $root=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
+    $up=Join-Path $root 'updater';$bin=Join-Path $up 'bin';$settings=Join-Path $root 'settings.json';$keyPath=Join-Path $up 'release-public.xml'
+    foreach($p in @($env:ProgramFiles,$root,$up,$bin,$settings,$keyPath,(Join-Path $bin 'F5.Updater.dll'))){$null=SafePath $p}
+    if((Get-Item -LiteralPath $settings).Length -gt 16384 -or (Get-Item -LiteralPath $keyPath).Length -gt 4096){throw 'Metadata size'}
+    if((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).id -cne $r.stationId){throw 'Registration mismatch'}
+    if([Reflection.AssemblyName]::GetAssemblyName((Join-Path $bin 'F5.Updater.dll')).Version.ToString(3) -cne $r.previous){throw 'Previous version changed'}
+    $key=Get-Content -LiteralPath $keyPath -Raw
+    $xmlSettings=[Xml.XmlReaderSettings]::new();$xmlSettings.DtdProcessing=[Xml.DtdProcessing]::Prohibit;$xmlSettings.XmlResolver=$null;$xmlSettings.MaxCharactersInDocument=4096
+    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($key),$xmlSettings)
+    try{$xml=[Xml.XmlDocument]::new();$xml.XmlResolver=$null;$xml.Load($reader)}finally{$reader.Dispose()}
+    $nodes=@($xml.DocumentElement.ChildNodes | Where-Object NodeType -eq 'Element')
+    if($xml.DocumentElement.Name -cne 'RSAKeyValue' -or $nodes.Count -ne 2 -or @($nodes|Where-Object Name -ceq 'Modulus').Count -ne 1 -or @($nodes|Where-Object Name -ceq 'Exponent').Count -ne 1){throw 'Public key required'}
+    $rsa=[Security.Cryptography.RSACryptoServiceProvider]::new(3072);$rsa.PersistKeyInCsp=$false;$rsa.FromXmlString($xml.OuterXml)
+    if(-not $rsa.PublicOnly -or $rsa.KeySize -lt 3072 -or $rsa.KeySize -gt 4096){throw 'Invalid public key'}
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{if((Hex ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($rsa.ToXmlString($false))))) -ine $r.keyFingerprint){throw 'Release key mismatch'}}finally{$sha.Dispose()}
+    [Console]::WriteLine('F5:UPDATER-IDENTITY')
+    $metadata=Frame 22000;$signature=Frame 1400
+    if($metadata.Length -gt 16384 -or $signature.Length -gt 1024 -or -not $rsa.VerifyData($metadata,[Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'),$signature)){throw 'Transition signature'}
+    $m=[Text.Encoding]::UTF8.GetString($metadata)|ConvertFrom-Json
+    if($m.schema -ne 1 -or $m.purpose -cne 'f5-updater-transition' -or $m.version -cne $r.version -or $m.architecture -cne 'win-x64' -or $m.size -ne $r.size -or $m.sha256 -notmatch '^[A-Fa-f0-9]{64}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+ -or $m.updaterHash -notmatch '^[A-Fa-f0-9]{64}
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage=$null;$rc=1
+try{
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 8192){throw 'Invalid metadata'}
+    $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
+    if($r.id -cnotmatch '^[a-f0-9]{32}$' -or $r.sha -notmatch '^[a-f0-9]{64}$' -or $r.size -lt 1 -or $r.size -gt 1073741824){throw 'Invalid package'}
+    if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
+    if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
+    if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
+    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $admin=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    $acl.SetOwner($admin)
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null
+    $stage=$path
+    [Console]::WriteLine('F5:IDENTITY')
+    $line=[Console]::In.ReadLine()
+    if(-not $line -or $line.Length -gt 32768){throw 'Invalid enrollment'}
+    $enrollment=[Convert]::FromBase64String($line)
+    $zip=Join-Path $stage 'kit.zip'
+    $f=[IO.File]::Open($zip,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $r.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $r.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    [Console]::WriteLine('F5:VERIFY')
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $r.sha){throw 'Hash mismatch'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    [Console]::WriteLine('F5:INSTALL')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    if($enrollment.Length -lt 5 -or $enrollment.Length -gt 8196){throw 'Invalid installation frame'}
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$setup
+    $start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments='--managed-install-stdin'
+    $start.UseShellExecute=$false
+    $start.RedirectStandardInput=$true
+    $p=[Diagnostics.Process]::Start($start)
+    try{
+      $p.StandardInput.BaseStream.Write($enrollment,0,$enrollment.Length)
+      $p.StandardInput.BaseStream.Flush()
+      $p.StandardInput.Close()
+      $p.WaitForExit()
+      $rc=$p.ExitCode
+    }finally{[Array]::Clear($enrollment,0,$enrollment.Length);$p.Dispose()}
+}catch{$rc=1}finally{
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop;if($rc -eq 0){[Console]::WriteLine('F5:CLEANUP')}}catch{$rc=1}}
+}
+exit ([int]$rc)
+""";
+}
+){throw 'Invalid signed manifest'}
+    $path=Join-Path $env:ProgramFiles ('F5-Updater-Transition-'+[guid]::NewGuid().ToString('N'))
+    if(Test-Path -LiteralPath $path){throw 'Existing stage'}
+    $acl=[Security.AccessControl.DirectorySecurity]::new();$acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+    [IO.Directory]::CreateDirectory($path,$acl)|Out-Null;$stage=$path
+    $zip=Join-Path $stage 'transition.zip'
+    $f=[IO.File]::Open($zip,'CreateNew','Write','None')
+    try{
+        while($true){
+            $line=[Console]::In.ReadLine()
+            if($line -eq 'F5:END'){break}
+            if(-not $line -or $line.Length -gt 65536){throw 'Invalid chunk'}
+            $bytes=[Convert]::FromBase64String($line)
+            if($f.Length+$bytes.Length -gt $m.size){throw 'Size exceeded'}
+            $f.Write($bytes,0,$bytes.Length)
+        }
+        if($f.Length -ne $m.size){throw 'Size mismatch'}
+    }finally{$f.Dispose()}
+    if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $m.sha256){throw 'Archive digest'}
+    # The server has independently checked paths and tree digest in these exact signed bytes.
+    [Console]::WriteLine('F5:UPDATER-VERIFIED')
+    if([Console]::In.ReadLine() -cne 'F5:APPLY'){throw 'No final authorization'}
+    Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $stage 'kit')
+    $setup=Join-Path $stage 'kit\agent\F5.Agent.exe'
+    $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$setup;$start.WorkingDirectory=[IO.Path]::GetDirectoryName($setup)
+    $start.Arguments="--managed-updater-replace $($r.stationId) $($r.previous) $($r.keyFingerprint) $($m.updaterHash)"
+    $start.UseShellExecute=$false
+    $p=[Diagnostics.Process]::Start($start)
+    try{if(-not $p.WaitForExit(600000)){throw 'Unknown replacement outcome'};if($p.ExitCode -ne 0){throw 'Replacement not confirmed'}}finally{$p.Dispose()}
+    if([Reflection.AssemblyName]::GetAssemblyName((Join-Path $bin 'F5.Updater.dll')).Version.ToString(3) -cne $r.version){throw 'Readback mismatch'}
+    [Console]::WriteLine('F5:UPDATER-REPLACED|'+$r.version);$rc=0
+}catch{$rc=1}finally{
+    if($rsa){$rsa.Dispose()}
+    if($stage){try{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop}catch{$rc=1}}
+}
+exit ([int]$rc)
 """;
     const string Bridge="""
 $ErrorActionPreference='Stop'

@@ -17349,6 +17349,100 @@
         }
       }
     },
+    "/api/v1/admin/agents/{id}/updater-transition": {
+      "post": {
+        "summary": "Одноразовая замена Updater зарегистрированной станции",
+        "description": "Только владелец, подтверждённая привязка SSH, подписанный комплект текущей версии, исходная версия и отпечаток ключа. Не выполняет первичную регистрацию. Не повторять при неподтверждённом результате.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  },
+                  "previous": {
+                    "type": "string"
+                  },
+                  "releaseFingerprint": {
+                    "type": "string",
+                    "pattern": "^[A-Fa-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "confirm",
+                  "fingerprint",
+                  "previous",
+                  "releaseFingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Замена и чтение версии подтверждены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "const": "replaced"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "version"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "403": {
+            "description": "Требуется владелец и допустимый источник запроса"
+          },
+          "404": {
+            "description": "ПК не найден"
+          },
+          "409": {
+            "description": "Проверка или замена не подтверждена; не повторять автоматически"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
     "/api/v1/admin/agents/{id}/ssh-candidate/diagnose": {
       "post": {
         "summary": "Диагностика зарегистрированной станции через SSH (только чтение)",
