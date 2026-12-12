@@ -1,10 +1,11 @@
 /* Shared F5 visual language, inspired by MysticEgo's local workspace surfaces.
    No external fonts, assets or network dependencies. */
 :root {
- --f5-canvas:#0b0e16;--f5-rail:#111522;--f5-surface:#151a29;--f5-raised:#202639;--f5-inset:#101522;
- --f5-line:#30394e;--f5-text:#e6eaf3;--f5-muted:#a2adc4;--f5-accent:#ac9bff;--f5-accent-strong:#7564dc;--f5-accent-ink:#16112b;
- --f5-good:#79dbb8;--f5-danger:#ff9eac;--f5-warn:#edbd87;--f5-focus:#d0c5ff;
- --f5-radius:18px;--f5-control-radius:11px;--f5-ease:cubic-bezier(.2,.78,.22,1);
+ /* Core semantic values match assets/design/tokens.json and NeonUi.cs. */
+ --f5-canvas:#101426;--f5-rail:#111522;--f5-surface:#181E34;--f5-raised:#222A46;--f5-inset:#101522;
+ --f5-line:#303A58;--f5-text:#F1F4FF;--f5-muted:#A5AEC9;--f5-accent:#C09AFF;--f5-accent-strong:#7564dc;--f5-accent-ink:#16112b;
+ --f5-good:#67E5B1;--f5-cyan:#42DCEB;--f5-brand:#F54927;--f5-danger:#ff9eac;--f5-warn:#edbd87;--f5-focus:#d0c5ff;
+ --f5-radius:14px;--f5-control-radius:10px;--f5-ease:cubic-bezier(.2,.78,.22,1);
  --f5-shadow:0 3px 10px #08071725,0 14px 35px #08071722;
  --f5-atmosphere:radial-gradient(ellipse at 92% 0%,#5746ac17,transparent 46%),radial-gradient(ellipse at 5% 90%,#286c7e0e,transparent 48%),var(--f5-canvas);
 }

@@ -239,7 +239,27 @@ with tempfile.TemporaryDirectory() as temp:
                 '#stations','#hardware','#incidents','#clubmap','#network','#webrules','#traffic','#analytics','#deployment','#storage',
                 '#assets','#studio','#releases','#operations','#gamerooms','#guests','#tickets','#integrations','#events','#telegram','#staff','#adminai','#aisettings','#api'
             ], 'Sidebar routes differ from the expected navigation contract'
-            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
+            nav=page.get_by_role('navigation',name='Основные разделы')
+            assert nav.locator('.nav-group-toggle').count()==4
+            active=nav.get_by_role('button',name='Парк компьютеров',exact=True)
+            assert active.get_attribute('aria-expanded')=='true' and active.get_attribute('aria-disabled')=='true'
+            infrastructure=nav.get_by_role('button',name='Инфраструктура',exact=True)
+            infrastructure.focus()
+            page.keyboard.press('Enter')
+            assert infrastructure.get_attribute('aria-expanded')=='false'
+            assert nav.locator('a[href="#network"]').is_hidden()
+            assert infrastructure.evaluate('el=>document.activeElement===el')
+            page.keyboard.press('Space')
+            assert infrastructure.get_attribute('aria-expanded')=='true'
+            assert nav.locator('a[href="#network"]').is_visible()
+            integrations=nav.get_by_role('button',name='Интеграции',exact=True)
+            integrations.click()
+            assert nav.locator('a[href="#adminai"]').is_hidden()
+            page.evaluate("location.hash='adminai'")
+            nav.locator('a[href="#adminai"][aria-current="page"]').wait_for()
+            assert integrations.get_attribute('aria-expanded')=='true'
+            assert integrations.get_attribute('aria-disabled')=='true'
+            assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--f5-canvas').trim().toLowerCase()==='#101426'")
             page.get_by_role('heading',name='Admin AI выключен').wait_for()
             assert page.get_by_role('button',name='Отправить').count()==0
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
