@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent,ReactNode} from 'react';
 import './initialization.css';
-import {TelegramProxyFields,readTelegramProxy} from './TelegramProxyFields';
+import {TelegramProxyFields,readTelegramProxy,telegramProxyError,botTokenError} from './TelegramProxyFields';
 import {UNC_EXAMPLE,uncRootError,smbUserError,fieldError,clearCustomErrors} from './FormValidation';
 
 interface Grant {token:string;expiresAt:string}
@@ -37,6 +37,7 @@ function Confirm({children,name='confirm'}:{children:ReactNode;name?:string}){re
 function ActionForm({busy,children,submit,onSubmit}:{busy:boolean;children:ReactNode;submit:string;onSubmit:(data:FormData)=>Promise<void>}){
  async function send(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy)return;const form=e.currentTarget;const data=new FormData(form);
  const fail=(name:string,error:string)=>fieldError(form,name,error);
+ if(data.has('proxyMode')){const issue=telegramProxyError(data);if(issue&&fail(issue.field,issue.message))return;const token=form.elements.namedItem('token');if(token instanceof HTMLInputElement&&fail('token',botTokenError(str(data,'token'),token.required)))return;}
  if(data.has('root')&&(fail('root',uncRootError(str(data,'root')))||fail('user',smbUserError(str(data,'user')))))return;
  if(data.has('repeatPassword')&&str(data,'password')!==str(data,'repeatPassword')&&fail('repeatPassword','Пароли не совпадают.'))return;
  if(data.has('repeatPin')&&str(data,'pin')!==str(data,'repeatPin')&&fail('repeatPin','PIN не совпадают.'))return;
