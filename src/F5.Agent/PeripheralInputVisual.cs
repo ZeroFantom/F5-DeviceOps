@@ -9,7 +9,7 @@ namespace F5.AgentInternal;
 /// <summary>Visual feedback from the focused test only; no hooks, logging or transport.</summary>
 internal sealed class PeripheralInputVisual {
     readonly Dictionary<string,(Border Box,TextBlock Text)> keys=new(StringComparer.Ordinal);
-    readonly IBrush idle=Brush.Parse("#272439"),held=Brush.Parse("#BCAEFF"),tested=Brush.Parse("#28534C"),ink=Brush.Parse("#F4F1FF"),dark=Brush.Parse("#15121D");
+    readonly IBrush idle=NeonUi.Raised,held=NeonUi.Violet,tested=Brush.Parse("#28534C"),attention=Brush.Parse("#81502D"),ink=NeonUi.Ink,dark=NeonUi.Canvas;
     readonly Border wheel;
     readonly TextBlock wheelText,last=Label("Ожидаем нажатие");
     long wheelUntil;
@@ -46,17 +46,18 @@ internal sealed class PeripheralInputVisual {
         content.Children.Add(Label("Клавиатура · расположение условное",13));
         content.Children.Add(new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Child=keyboard});
         content.Children.Add(new Border{Background=Brush.Parse("#1D1A2B"),CornerRadius=new CornerRadius(24),Padding=new Thickness(12),HorizontalAlignment=HorizontalAlignment.Center,Child=mouse});
-        content.Children.Add(last);content.Children.Add(Label("Фиолетовый — удерживается · зелёный — отпускание зарегистрировано",11));
+        content.Children.Add(last);content.Children.Add(Label("Фиолетовый — удерживается · зелёный — отпускание зарегистрировано · янтарный — быстрый повтор (не диагноз)",11));
         View=content;
     }
     internal void Update(PeripheralTestCounters counters,long now){
         foreach(var (key,cell) in keys){
             var isHeld=counters.IsHeld(key);var seen=counters.Counts.TryGetValue(key,out var count)&&count.Releases>0;
-            var brush=isHeld?held:seen?tested:idle;if(!ReferenceEquals(cell.Box.Background,brush))cell.Box.Background=brush;
+            var brush=isHeld?held:count?.RapidRepeats>0?attention:seen?tested:idle;if(!ReferenceEquals(cell.Box.Background,brush))cell.Box.Background=brush;
             cell.Text.Foreground=isHeld?dark:ink;
         }
         if(now>=wheelUntil){wheel.Background=idle;wheelText.Text="Колесо ↑ ↓";wheelText.Foreground=ink;}
     }
+    internal void Reset(PeripheralTestCounters counters,long now){wheelUntil=0;last.Text="Ожидаем нажатие";Update(counters,now);}
     internal void Event(string name,PeripheralTestCounters counters,long now){last.Text=name+(counters.IsHeld(name)?" · удерживается":" · отпущено");Update(counters,now);}
     internal void Scroll(double x,double y,long now){wheelUntil=now+180;wheel.Background=held;wheelText.Foreground=dark;wheelText.Text=y>0?"↑":y<0?"↓":x>0?"→":"←";}
 }
