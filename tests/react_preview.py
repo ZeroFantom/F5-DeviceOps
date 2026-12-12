@@ -164,7 +164,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=plan)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','rgb-pc','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind'].startswith('browser-'):
@@ -280,14 +280,18 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
             assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
+            page.locator('.compact-station-picker summary').click()
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
+            page.locator('.compact-station-picker summary').click()
+            assert page.get_by_role('button',name='Инвентаризация',exact=True).count()==0
+            assert page.get_by_role('button',name='Проверка устройств',exact=True).count()==0
             page.get_by_text('Игры на подменяемом диске D: обновляет сервер клуба.',exact=False).wait_for()
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
             assert len(commands)==0
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
-            assert len(commands)==1
+            assert len(commands)==1 and commands[0]['kind']=='agent-fullscreen'
             station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.2','maintenanceAllowed':True,'devices':[]}
             page.get_by_role('button',name='Подсветка',exact=True).click()
             page.get_by_role('button',name='Подсветка ПК',exact=True).click()

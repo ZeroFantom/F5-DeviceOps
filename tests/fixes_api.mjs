@@ -101,6 +101,17 @@ try{
  assert.equal(reviewed.gameReview.outcome,'stopped-unverified');
  await call(compatibility+'/maintenance/'+window.id,'DELETE',key,undefined,204);
  console.log('PASS: game recovery maintenance window, PIN, single delivery and review');
+ const localReport=a+'/admin-pin/peripheral-report';
+ const report={id:'e'.repeat(32),session:pin,result:{state:'completed',summary:'Локальный тест периферии: оператор отметил замечания. Требуется проверка. Нажатия и аудио не сохранены.',findings:[{key:'mouse-buttons',state:'attention'}],operatorNote:'Мышь: срыв удержания ЛКМ'}};
+ await call(localReport,'POST',pc.token,{...report,session:'invalid'},403);
+ await call(localReport,'POST',pc.serviceToken,report,401);
+ await call(localReport,'POST',pc.token,{...report,result:{...report.result,operatorNote:'x'.repeat(501)}},403);
+ await call(localReport,'POST',pc.token,report,204);
+ await call(localReport,'POST',pc.token,report,204);
+ await call(localReport,'POST',pc.token,{...report,result:{...report.result,operatorNote:'Different note'}},403);
+ const savedReport=(await call('admin/agents')).find(x=>x.id===pc.id).jobs.filter(j=>j.id===report.id);
+ assert.equal(savedReport.length,1);assert.equal(savedReport[0].operatorNote,report.result.operatorNote);
+ console.log('PASS: PIN-bound local peripheral report, note validation and idempotent storage');
  const sig='admin/agents/'+pc.id+'/signal-rgb', rgb={at:new Date().toISOString(),processes:['ghub','msi','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:key==='signalrgb'?'observed':'not-observed'}))};
  await call(sig,'POST',pc.token,{mode:'off',confirm:true},401);
  await call(sig,'POST',key,{mode:'brightness',brightness:101,confirm:true},400);
