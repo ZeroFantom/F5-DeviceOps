@@ -25343,6 +25343,45 @@
       "ServiceHeartbeatRequest": {
         "type": "object",
         "properties": {
+          "updater": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Версия DLL Updater и наблюдение локального журнала. Не подтверждает выполнение задачи или целостность всей установки.",
+            "properties": {
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "unconfirmed",
+                  "idle",
+                  "staged",
+                  "attempt-pending",
+                  "recovery-required",
+                  "completed",
+                  "rolled-back"
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
           "version": {
             "anyOf": [
               {
@@ -26059,6 +26098,45 @@
       "AgentView": {
         "type": "object",
         "properties": {
+          "updater": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Версия DLL Updater и наблюдение локального журнала. Не подтверждает выполнение задачи или целостность всей установки.",
+            "properties": {
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "unconfirmed",
+                  "idle",
+                  "staged",
+                  "attempt-pending",
+                  "recovery-required",
+                  "completed",
+                  "rolled-back"
+                ]
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-fA-F0-9]{32}$"
