@@ -40,7 +40,7 @@ internal sealed partial class LocalWindow {
         var previousSession=adminSession;
         recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;closingRecovery?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
         rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;
-        adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;guest.SetAdministratorMode(false);
+        usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;guest.SetAdministratorMode(false);
         adminActions.Cancel();adminActions.Dispose();adminActions=new();software.Text="Получите снимок программ и игр";softwareList.Clear();gameList.Clear();logs.Clear();logStatus.Text="Журнал ещё не открыт";processesList.Clear();confirmClose.IsChecked=false;transfers?.Locked();
         if(testing){if(testResumeUntil==default)testResumeUntil=DateTimeOffset.UtcNow.AddMinutes(5);}
         else{testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;}
