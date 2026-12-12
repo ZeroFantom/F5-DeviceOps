@@ -40,7 +40,33 @@ internal static class NeonUi {
         _=>"M4 4 H20 V20 H4 Z M8 8 H16 M8 12 H16"
     };
     internal static Control Icon(string name,IBrush color)=>new Avalonia.Controls.Shapes.Path{Data=Geometry.Parse(Shape(name)),Stroke=color,StrokeThickness=1.6,Stretch=Stretch.Uniform,Width=18,Height=18,VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
-    internal static void SelfTest(){foreach(var name in new[]{"Обзор","Периферия","Подсветка","Обслуживание","Браузеры","ПО и игры","Процессы","Журнал","Передача файлов","Настройки","Сеть","PIN","Комнаты","Друзья"})try{if(Geometry.Parse(Shape(name))==null)throw new InvalidOperationException("Empty geometry");}catch(Exception e){throw new InvalidOperationException("Neon icon geometry: "+name,e);}}
+    // Use the available content width, not the physical monitor or outer window.
+    internal static int GridColumns(double width,int count,double minimum,double gap=10){
+        if(count<1||minimum<=0||gap<0)throw new ArgumentOutOfRangeException();
+        if(!double.IsFinite(width)||width<=0)return 1;
+        return (int)Math.Clamp(Math.Floor((width+gap)/(minimum+gap)),1,count);
+    }
+    internal static Grid AdaptiveGrid(double minimum,params Control[] cards){
+        var grid=new Grid{ColumnSpacing=10,RowSpacing=10};
+        foreach(var card in cards)grid.Children.Add(card);
+        int previous=0;
+        void Apply(double width){
+            var columns=GridColumns(width,cards.Length,minimum);
+            if(previous==columns)return;
+            previous=columns;
+            grid.ColumnDefinitions=new ColumnDefinitions(string.Join(",",Enumerable.Repeat("*",columns)));
+            grid.RowDefinitions=new RowDefinitions(string.Join(",",Enumerable.Repeat("Auto",(cards.Length+columns-1)/columns)));
+            for(int i=0;i<cards.Length;i++){Grid.SetColumn(cards[i],i%columns);Grid.SetRow(cards[i],i/columns);}
+        }
+        Apply(0);
+        grid.SizeChanged+=(_,_)=>Apply(grid.Bounds.Width);
+        return grid;
+    }
+    internal static void SelfTest(){
+        if(GridColumns(0,4,210)!=1||GridColumns(429,4,210)!=1||GridColumns(430,4,210)!=2||
+           GridColumns(650,4,210)!=3||GridColumns(870,4,210)!=4||GridColumns(2000,3,210)!=3||
+           GridColumns(double.NaN,3,210)!=1)throw new InvalidOperationException("Neon responsive grid breakpoints");
+        foreach(var name in new[]{"Обзор","Периферия","Подсветка","Обслуживание","Браузеры","ПО и игры","Процессы","Журнал","Передача файлов","Настройки","Сеть","PIN","Комнаты","Друзья"})try{if(Geometry.Parse(Shape(name))==null)throw new InvalidOperationException("Empty geometry");}catch(Exception e){throw new InvalidOperationException("Neon icon geometry: "+name,e);}}
     internal static void Animate(Control control){
         control.Transitions=null;control.Opacity=.88;
         control.Transitions=new Transitions{new DoubleTransition{Property=Visual.OpacityProperty,Duration=TimeSpan.FromMilliseconds(150)}};

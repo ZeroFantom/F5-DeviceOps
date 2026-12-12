@@ -115,28 +115,23 @@ internal sealed partial class LocalWindow : Window {
         Grid.SetRow(pinOverlay,1);Grid.SetRowSpan(pinOverlay,2);root.Children.Add(pinOverlay);
         var overview=New("Обзор");
         overview.Children.Add(NeonUi.Panel(new StackPanel{Spacing=4,Children={Label("ЛОКАЛЬНАЯ СТАНЦИЯ  /  v"+ReleaseVersion.Current,11,Muted),Label(Environment.MachineName,25,Ink),Label("Состояние и быстрый переход к функциям",12,Muted)}},NeonUi.Gradient("#443071","#182B50"),14));
-        var healthGrid=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=10,RowSpacing=10};
-        var connectionCard=OverviewCard("Сеть",overviewConnection,overviewEndpoint,overviewLastSeen);healthGrid.Children.Add(connectionCard);
-        var devicesCard=OverviewCard("Устройства",overviewDevices,overviewDeviceNote);Grid.SetColumn(devicesCard,1);healthGrid.Children.Add(devicesCard);
-        var pinStatusCard=OverviewCard("PIN",overviewPin);var activityCard=OverviewCard("Обслуживание",overviewActivity,detail);
-        Grid.SetRow(pinStatusCard,1);Grid.SetRow(activityCard,1);Grid.SetColumn(activityCard,1);healthGrid.Children.Add(pinStatusCard);healthGrid.Children.Add(activityCard);healthGrid.RowDefinitions=new RowDefinitions("Auto,Auto");
-        int layoutColumns=0;
+        var healthGrid=NeonUi.AdaptiveGrid(210,
+            OverviewCard("Сеть",overviewConnection,overviewEndpoint,overviewLastSeen),
+            OverviewCard("Устройства",overviewDevices,overviewDeviceNote),
+            OverviewCard("PIN",overviewPin),OverviewCard("Обслуживание",overviewActivity,detail));
+        bool? compactLayout=null;
         void AdaptLayout(double width){
-            var compact=width<900;var columns=compact?1:width>=1180?4:2;
-            if(layoutColumns==columns)return;layoutColumns=columns;
+            var compact=width<900;
+            if(compactLayout==compact)return;compactLayout=compact;
             body.ColumnDefinitions=new ColumnDefinitions(compact?"154,*":"192,*");
             pageScroll.Margin=compact?new Thickness(12,10):new Thickness(18,10,18,8);
-            healthGrid.ColumnDefinitions=new ColumnDefinitions(string.Join(",",Enumerable.Repeat("*",columns)));
-            healthGrid.RowDefinitions=new RowDefinitions(string.Join(",",Enumerable.Repeat("Auto",(4+columns-1)/columns)));
-            var cards=new[]{connectionCard,devicesCard,pinStatusCard,activityCard};
-            for(int i=0;i<cards.Length;i++){Grid.SetColumn(cards[i],i%columns);Grid.SetRow(cards[i],i/columns);}
         }
         SizeChanged+=(_,_)=>AdaptLayout(Bounds.Width);
         Opened+=(_,_)=>{Ui.FitWindow(this);AdaptLayout(Width);};
         overview.Children.Add(healthGrid);
         var openDevices=Btn("Открыть периферию",()=>{Navigate("Периферия");return Task.CompletedTask;});
-        overview.Children.Add(NeonUi.Section("Подключённые устройства",new StackPanel{Spacing=7,Children={overviewPeripheralRows,openDevices}},"Периферия"));
-        overview.Children.Add(NeonUi.Section("Активность игр и лаунчеров · 5 мин",new StackPanel{Spacing=6,Children={usageLabel,usageChart,Label("ЦП — фиолетовый · GPU — бирюзовый. Только наблюдаемые приложения, не загрузка всего ПК.",11,Muted)}},"Процессы"));
+        var peripherals=NeonUi.Section("Подключённые устройства",new StackPanel{Spacing=7,Children={overviewPeripheralRows,openDevices}},"Периферия");
+        var usage=NeonUi.Section("Активность игр и лаунчеров · 5 мин",new StackPanel{Spacing=6,Children={usageLabel,usageChart,Label("ЦП — фиолетовый · GPU — бирюзовый. Только наблюдаемые приложения, не загрузка всего ПК.",11,Muted)}},"Процессы");
         var quick=new WrapPanel{Orientation=Orientation.Horizontal};
         quick.Children.Add(Btn("Тест периферии",async()=>{Navigate("Периферия");await OpenPeripheralHealth();},true));
         quick.Children.Add(Btn("ПО и игры",()=>{Navigate("ПО и игры");return Task.CompletedTask;}));
@@ -144,6 +139,7 @@ internal sealed partial class LocalWindow : Window {
         quick.Children.Add(Btn("Браузеры",()=>{Navigate("Браузеры");return Task.CompletedTask;}));
         quick.Children.Add(Btn("Обслуживание",()=>{Navigate("Обслуживание");return Task.CompletedTask;}));
         overview.Children.Add(NeonUi.Section("Быстрые действия",quick,"Обслуживание"));
+        overview.Children.Add(NeonUi.AdaptiveGrid(330,peripherals,usage));
         var devices=New("Периферия");devices.Children.Add(inventory);devices.Children.Add(deviceList.View);devices.Children.Add(Btn("Локальная диагностика периферии",OpenPeripheralHealth,true));devices.Children.Add(new Expander{Header="Дополнительные внешние тесты",Content=Btn("Открыть все четыре теста",OpenTests)});
         for(int i=0;i<checks.Length;i++){int index=i;var line=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=10};var test=Btn(DeviceTests.Names[i],()=>{Open(DeviceTests.Urls[index]);return Task.CompletedTask;});test.HorizontalAlignment=HorizontalAlignment.Stretch;test.Margin=new Thickness(0);line.Children.Add(test);checks[i].MinWidth=0;checks[i].HorizontalAlignment=HorizontalAlignment.Stretch;Grid.SetColumn(checks[i],1);line.Children.Add(checks[i]);checks[i].SelectionChanged+=(_,_)=>RefreshActivity();devices.Children.Add(line);}
         submit=Btn("Завершить проверку",FinishTests,true);decline=Btn("Отклонить серверное задание",async()=>{if(active?.Kind=="device-test"){testing=false;pending=new("declined","Отклонено локальным оператором");await Tick();}});devices.Children.Add(submit);devices.Children.Add(decline);

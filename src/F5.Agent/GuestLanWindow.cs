@@ -68,7 +68,7 @@ internal sealed class GuestLanWindow : Window {
         b.Click+=async(_,_)=>{if(busy)return;busy=true;b.IsEnabled=false;try{if(!allowed()){status.Text="Гостевой режим отключён или нет свежей связи.";return;}await run();}catch{status.Text="Операция не подтверждена. Проверьте связь и параметры.";}finally{busy=false;b.IsEnabled=true;RefreshPeerSelection();}};
         return b;
     }
-    readonly TextBlock guestIdentity=Label("Гость");
+    readonly TextBlock guestIdentity=Label("Гость"),homeRoom=Label("Ожидание данных"),homeCommunity=Label("Ожидание данных");
     readonly Func<string>? accountLabel;
     public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null,bool launchOnAccept=false,Action? openAccount=null,Func<string>? accountLabel=null,Func<Window,Task>? openHub=null){
         this.accountLabel=accountLabel;
@@ -122,9 +122,14 @@ internal sealed class GuestLanWindow : Window {
         var home=new StackPanel{Spacing=12};
         var homeActions=new WrapPanel();homeActions.Children.Add(Button("Найти комнату",()=>{tabs.SelectedIndex=1;return Task.CompletedTask;}));homeActions.Children.Add(Button("Мои друзья",()=>{tabs.SelectedIndex=5;return Task.CompletedTask;}));if(openHub!=null)homeActions.Children.Add(Button("Game Studio",()=>openHub(this)));
         home.Children.Add(NeonUi.Panel(new StackPanel{Spacing=7,Children={Label("ИГРАЙ ВМЕСТЕ",12),Label("Твоя игра начинается здесь",25),Label("Создай комнату, присоединись к друзьям или настрой игровой профиль.",13),homeActions}},NeonUi.Gradient("#573084","#153D61"),18));
-        var homeGames=new WrapPanel{Orientation=Orientation.Horizontal};foreach(var id in new[]{"cs2","dota2","minecraft"}){var key=id;var tile=NeonUi.GameTile(GuestLanGames.Label(key),key=="cs2"?"Локальный матч":key=="dota2"?"Лобби":"Совместный мир",key,Button("Настроить комнату",()=>{game.SelectedItem=key;tabs.SelectedIndex=2;return Task.CompletedTask;}));tile.MinWidth=176;tile.Margin=new Thickness(0,0,8,8);homeGames.Children.Add(tile);}
-        home.Children.Add(NeonUi.Section("Игры · LAN",homeGames,"Игры"));
-        home.Children.Add(NeonUi.Section("Клубное сообщество",Label("Комнаты, приглашения и друзья обновляются автоматически, пока доступен гостевой сеанс. Доступность игры проверяйте на этой станции.",13),"Друзья"));
+        var homeGames=new[]{"cs2","dota2","minecraft"}.Select(key=>NeonUi.GameTile(
+            GuestLanGames.Label(key),key=="cs2"?"Локальный матч":key=="dota2"?"Лобби":"Совместный мир",key,
+            Button("Настроить комнату",()=>{game.SelectedItem=key;tabs.SelectedIndex=2;return Task.CompletedTask;}))).ToArray();
+        home.Children.Add(NeonUi.Section("Игры · LAN",NeonUi.AdaptiveGrid(180,homeGames),"Игры"));
+        home.Children.Add(NeonUi.AdaptiveGrid(220,
+            NeonUi.Section("Моя комната",new StackPanel{Spacing=8,Children={homeRoom,Button("Управление комнатой",()=>{tabs.SelectedIndex=3;return Task.CompletedTask;})}},"Комнаты"),
+            NeonUi.Section("Клубное сообщество",new StackPanel{Spacing=8,Children={homeCommunity,Button("Открыть каталог",()=>{tabs.SelectedIndex=1;return Task.CompletedTask;})}},"Друзья")));
+        home.Children.Add(NeonUi.Text("Доступность игры проверяйте на этой станции. Каталог не подтверждает, что игра установлена.",12,NeonUi.Muted));
         tabs.Items.Add(new TabItem{Header="Главная",Content=home});
         tabs.Items.Add(new TabItem{Header="Комнаты",Content=Card(left)});
         tabs.Items.Add(new TabItem{Header="Создать",Content=Card(right)});
@@ -280,13 +285,16 @@ internal sealed class GuestLanWindow : Window {
             }
         }catch{friendRows=[];friendCards.Children.Clear();friendCards.Children.Add(Label("Список друзей недоступен. Повторяем подключение."));}
     }
+    void MarkLobbyStale(){
+        lobbyFresh=false;ClearChat();counts.Text="Комнаты · —";homeRoom.Text="Нет свежих данных о комнате";homeCommunity.Text="Нет свежих данных о каталоге и приглашениях";
+    }
     async Task RefreshLive(){
         if(busy||closed)return;
         guestIdentity.Text=accountLabel?.Invoke()??"Гость";
-        if(!allowed()){lobbyFresh=false;ClearChat();connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
+        if(!allowed()){MarkLobbyStale();connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
         busy=true;
         try{await Refresh();if(tabs.SelectedIndex==5)await RefreshFriends();}
-        catch{if(!closed){lobbyFresh=false;ClearChat();connection.Text="Нет свежих данных · повторяем подключение";connection.Foreground=Brush.Parse("#E5BA87");if(inviteButton!=null)inviteButton.IsEnabled=false;}}
+        catch{if(!closed){MarkLobbyStale();connection.Text="Нет свежих данных · повторяем подключение";connection.Foreground=Brush.Parse("#E5BA87");if(inviteButton!=null)inviteButton.IsEnabled=false;}}
         finally{busy=false;RefreshPeerSelection();}
         if(!closed&&allowed()&&lobbyFresh&&pendingInvitation is {} id){
             pendingInvitation=null;var launch=pendingAutoJoin;pendingAutoJoin=false;
@@ -321,7 +329,8 @@ internal sealed class GuestLanWindow : Window {
         if(changed||!peerRows.SequenceEqual(lobby.Peers)||peerList.Children.Count==0){peerRows=lobby.Peers;RenderPeers();}
         var own=allRooms.FirstOrDefault(x=>x.HostId==selfId);
         ownRoom.Text=own==null?"Нет опубликованной комнаты":own.Name+" · "+GuestLanGames.Label(own.Game)+" · до "+own.Expires.ToLocalTime().ToString("HH:mm");
-        counts.Text="Комнат: "+allRooms.Length+"  ·  Друзей в сети: "+peerRows.Length+"  ·  Приглашений: "+inviteRows.Length;
+        counts.Text="Комнат: "+allRooms.Length+"  ·  Приглашений: "+inviteRows.Length;
+        homeRoom.Text=ownRoom.Text;homeCommunity.Text=counts.Text;
         connection.Text="● На связи · "+DateTime.Now.ToString("HH:mm:ss");connection.Foreground=Brush.Parse("#79DBB8");
         // Refresh completes under the busy gate; enable only after release.
         if(tabs.SelectedIndex==4)await ReadChat();
