@@ -30,14 +30,26 @@ try{
  assert.equal(address.address,null);
  const snapshot={machine:'FIXES-MOCK',os:'Windows fixture',devices:[{class:'Mouse',name:'Test mouse',status:'OK'}],agentVersion:'0.3.1',maintenanceAllowed:true,elevated:false};
  await call(a+'/heartbeat','POST',pc.token,{snapshot});
+ const queued=await call('admin/agents/'+pc.id+'/jobs/inventory','POST');
+ const cancelPath='admin/agents/'+pc.id+'/jobs/'+queued.id+'/cancel';
+ await call(cancelPath,'POST',pc.token,undefined,401);
+ await call('admin/agents/'+pc.id+'/jobs/invalid/cancel','POST',key,undefined,400);
+ await call('admin/agents/'+pc.id+'/jobs/'+'0'.repeat(32)+'/cancel','POST',key,undefined,404);
+ const cancelled=await call(cancelPath,'POST');assert.equal(cancelled.state,'cancelled');assert.equal(cancelled.cancelledBy,'server-key');checkResponse('post','/api/v1/admin/agents/{id}/jobs/{jobId}/cancel',cancelled);
+ assert.deepEqual(await call(cancelPath,'POST'),cancelled);
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
+ await call(a+'/jobs/'+queued.id+'/result','POST',pc.token,{state:'completed',summary:'Invalid late result'},404);
  const job=await call('admin/agents/'+pc.id+'/jobs/device-test','POST');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job.id,job.id);
+ await call('admin/agents/'+pc.id+'/jobs/'+job.id+'/cancel','POST',key,undefined,409);
  const result={state:'completed',summary:'Mock device result'};
  await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
  await call(a+'/jobs/'+job.id+'/result','POST',pc.token,result);
  let fleet=await call('admin/agents');assert(Array.isArray(fleet));checkResponse('get','/api/v1/admin/agents',fleet);let view=fleet.find(x=>x.id===pc.id);
  assert(view?.online,'heartbeat');assert.equal(view.snapshot.devices[0].name,'Test mouse');assert.equal(view.jobs.at(-1).state,'completed');assert.equal(view.jobs.at(-1).result,result.summary);
- console.log('PASS: independent JSON fleet snapshot and job persistence');
+ assert.equal(view.jobs.find(j=>j.id===queued.id).state,'cancelled');
+ await call('admin/agents/'+pc.id+'/jobs/'+job.id+'/cancel','POST',key,undefined,409);
+ console.log('PASS: independent JSON fleet snapshot, cancellation and job persistence');
  const rollback='admin/agents/'+pc.id+'/browser-privacy/rollback';
  await call(rollback,'POST',pc.token,{backupId:'0'.repeat(32),confirm:true},401);
  await call(rollback,'POST',key,{backupId:'../invalid',confirm:true},400);
@@ -57,6 +69,30 @@ try{
  await call(s+'/jobs/'+rb.id+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture rollback'});
  await call(rollback,'POST',key,{backupId:privacy.jobId,confirm:true},409);
  console.log('PASS: browser rollback authorization, backup selection and service capability');
+ const browserModes=['edge','yandex','firefox','chrome'].map(key=>({key,state:'normal'}));
+ assert.equal((await call('admin/jobs/batch','POST',key,batch('browser-edge-force')))[0].status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes});
+ for(const target of ['all','edge','yandex','firefox','chrome']){
+   for(const mode of ['force','normal']){
+     const kind='browser-'+target+'-'+mode;
+     const command=(await call('admin/jobs/batch','POST',key,batch(kind)))[0];assert.equal(command.status,'queued');
+     assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+     const poll=await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes});
+     assert.equal(poll.job.kind,kind);assert.equal(poll.job.id,command.jobId);
+     await call(s+'/jobs/'+command.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture browser policy'});
+   }
+ }
+ assert.deepEqual((await call('admin/agents')).find(x=>x.id===pc.id).browserModes,browserModes);
+ await call('admin/jobs/batch','POST',key,batch('browser-unknown-force'),400);
+ await call('admin/jobs/batch','POST',key,{agentIds:[pc.id,pc.id],kind:'device-test-local'},400);
+ const partialModes=browserModes.map(b=>({...b,state:b.key==='firefox'?'unknown':'normal'}));
+ await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes:partialModes});
+ for(const kind of ['browser-all-force','browser-firefox-normal'])assert.equal((await call('admin/jobs/batch','POST',key,batch(kind)))[0].status,'not-ready');
+ const edge=(await call('admin/jobs/batch','POST',key,batch('browser-edge-force')))[0];assert.equal(edge.status,'queued');
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes:partialModes})).job.id,edge.jobId);
+ await call(s+'/jobs/'+edge.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture partial browser policy'});
+ await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes});
+ console.log('PASS: explicit browser scopes, service routing and reported policy');
  const recovery='admin/agents/'+pc.id+'/game-recovery/pubg';
  await call(recovery,'POST',pc.token,{confirm:true},401);
  await call(recovery,'POST',key,{confirm:false},400);
@@ -85,6 +121,17 @@ try{
  assert.equal(reviewed.gameReview.outcome,'stopped-unverified');
  await call(compatibility+'/maintenance/'+window.id,'DELETE',key,undefined,204);
  console.log('PASS: game recovery maintenance window, PIN, single delivery and review');
+ const localReport=a+'/admin-pin/peripheral-report';
+ const report={id:'e'.repeat(32),session:pin,result:{state:'completed',summary:'Локальный тест периферии: оператор отметил замечания. Требуется проверка. Нажатия и аудио не сохранены.',findings:[{key:'mouse-buttons',state:'attention'}],operatorNote:'Мышь: срыв удержания ЛКМ'}};
+ await call(localReport,'POST',pc.token,{...report,session:'invalid'},403);
+ await call(localReport,'POST',pc.serviceToken,report,401);
+ await call(localReport,'POST',pc.token,{...report,result:{...report.result,operatorNote:'x'.repeat(501)}},403);
+ await call(localReport,'POST',pc.token,report,204);
+ await call(localReport,'POST',pc.token,report,204);
+ await call(localReport,'POST',pc.token,{...report,result:{...report.result,operatorNote:'Different note'}},403);
+ const savedReport=(await call('admin/agents')).find(x=>x.id===pc.id).jobs.filter(j=>j.id===report.id);
+ assert.equal(savedReport.length,1);assert.equal(savedReport[0].operatorNote,report.result.operatorNote);
+ console.log('PASS: PIN-bound local peripheral report, note validation and idempotent storage');
  const sig='admin/agents/'+pc.id+'/signal-rgb', rgb={at:new Date().toISOString(),processes:['ghub','msi','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:key==='signalrgb'?'observed':'not-observed'}))};
  await call(sig,'POST',pc.token,{mode:'off',confirm:true},401);
  await call(sig,'POST',key,{mode:'brightness',brightness:101,confirm:true},400);

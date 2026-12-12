@@ -3,6 +3,7 @@ import type {FormEvent} from 'react';
 import {readAdmin,writeAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
 import {NasFiles} from './NasFiles';
+import {uncRootError,smbUserError,fieldError,clearCustomErrors} from './FormValidation';
 
 interface NasProfile { root:string;user:string;serverPasswordAvailable:boolean }
 interface NasConfig { club:string;root:string;user:string;updated:string }
@@ -27,7 +28,7 @@ export function NasStoragePanel({session,onExpire}:Props){
   },[session,onExpire]);
   useEffect(()=>{
     request.current?.abort();
-    if(!/^\\\\[^\\]+\\[^\\]+$/.test(root.trim())){setSearch({kind:'idle'});return;}
+    if(uncRootError(root)){setSearch({kind:'idle'});return;}
     const c=new AbortController();request.current=c;
     setSearch({kind:'searching'});
     const timer=window.setTimeout(async()=>{
@@ -46,6 +47,7 @@ export function NasStoragePanel({session,onExpire}:Props){
     setRoot('\\\\'+address+'\\'+share);
   }
   async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy||!club?.name||club.conflict)return;
+    if(fieldError(e.currentTarget,'root',uncRootError(root))||fieldError(e.currentTarget,'user',smbUserError(user)))return;
     const secret=password.current?.value||'';if(password.current)password.current.value='';
     setBusy(true);setError('');setNotice('');
     try{await writeAdmin<null>('/storage',session,{club:club.name,root:root.trim(),user:user.trim(),password:secret});
@@ -58,9 +60,9 @@ export function NasStoragePanel({session,onExpire}:Props){
     catch(e){handleError(e);}finally{setBusy(false);}
   }
   return <div className="settings-stack"><section className="panel nas-panel"><header><div><h2>Сетевое хранилище</h2><p>F5 Server сам определяет адрес NAS через локальную сеть. Fixnet отключать не нужно.</p></div></header>
-    {loading?<p role="status">Загрузка настроек…</p>:<form onSubmit={save} className="nas-form">
+    {loading?<p role="status">Загрузка настроек…</p>:<form onSubmit={save} onInput={e=>clearCustomErrors(e.currentTarget)} onChange={e=>clearCustomErrors(e.currentTarget)} className="nas-form">
       <p>Клуб: {club?.name||'не выбран'} · {saved?'Настройки сохранены':'Первичное подключение'}</p>
-      <label>Сетевая папка<input value={root} onChange={e=>setRoot(e.target.value)} placeholder="\\truenas\SMBAdmin" required disabled={busy}/></label>
+      <label>Сетевая папка<input name="root" maxLength={260} value={root} onChange={e=>setRoot(e.target.value)} placeholder="\\truenas\SMBAdmin" required disabled={busy}/></label>
       <div className="nas-detection" aria-live="polite">
         {search.kind==='searching'&&<p role="status">Определяем адрес NAS через LAN…</p>}
         {search.kind==='found'&&<p className="online">Найден локальный IP: {search.address}. TCP 445 доступен.</p>}
@@ -69,7 +71,7 @@ export function NasStoragePanel({session,onExpire}:Props){
         {search.kind==='error'&&<p role="alert">{search.message}</p>}
         <button type="button" className="secondary" disabled={busy||search.kind==='searching'} onClick={()=>setRetry(x=>x+1)}>Найти NAS</button>
       </div>
-      <label>Пользователь SMB<input value={user} onChange={e=>setUser(e.target.value)} required disabled={busy}/></label>
+      <label>Пользователь SMB<input name="user" maxLength={256} value={user} onChange={e=>setUser(e.target.value)} required disabled={busy}/></label>
       <label>Пароль<input ref={password} type="password" autoComplete="new-password" required disabled={busy}/></label>
       <div className="toolbar"><button disabled={busy||!club?.name||club.conflict}>{busy?'Подключение…':'Проверить и сохранить'}</button>
       {!saved&&profile?.serverPasswordAvailable&&root===profile.root&&user===profile.user&&<button type="button" className="secondary" onClick={useDefault} disabled={busy||!club?.name||club.conflict}>Использовать серверный пароль</button>}

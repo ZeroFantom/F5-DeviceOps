@@ -17,6 +17,11 @@ assert 'NamedPipeClientStream' in (agent/'LocalWindow.Transport.cs').read_text(e
 assert 'NamedPipeClientStream' not in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
 assert 'Ui.ActionButton(label,primary,wrap:true)' in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
 assert 'Ui.LayoutSelfTest()' in (agent/'EntryPoint.cs').read_text(encoding='utf-8-sig')
+assert 'NeonUi.SelfTest()' in (agent/'EntryPoint.cs').read_text(encoding='utf-8-sig')
+assert 'NeonUi.IconLabel(name' in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
+assert 'New("Браузеры")' in (agent/'LocalWindow.Pages.cs').read_text(encoding='utf-8-sig')
+assert 'Header="Главная"' in (agent/'GuestLanWindow.cs').read_text(encoding='utf-8-sig')
+assert 'usageChart.Record(usage)' in (agent/'LocalWindow.Polling.cs').read_text(encoding='utf-8-sig')
 assert 'SubscribeRelay' in (p/'src/F5.Server/Realtime.cs').read_text()
 service=p/'src/F5.Service'
 assert 'relay:true' in (service/'Worker.cs').read_text()
@@ -30,7 +35,10 @@ for method in ['MonitorHardware','MonitorNetwork','RefreshSoftware','MonitorSoft
 assert 'kit\\agent\\F5.Agent.exe' in (p/'src/F5.Server/RemoteDeployment.cs').read_text()
 updater=p/'src/F5.Updater'
 assert 'static readonly string[] Parts=["agent","service"]' in (updater/'Package.cs').read_text()
-assert 'Package.SelfTest(); Updater.RecoverySelfTest()' in (updater/'Program.cs').read_text()
+entry=(updater/'Program.cs').read_text()
+for selftest in ['Package.SelfTest()', 'Updater.RecoverySelfTest()', 'Updater.SelfVersionTest()']:
+ assert selftest in entry
+assert 'UpdaterTransitionKit.ExtractVerified(' in (updater/'Updater.SelfUpdate.cs').read_text()
 assert 'await ConfirmRollback(' in (updater/'Updater.cs').read_text()
 assert 'static void RestoreComponents(' in (updater/'Updater.Recovery.cs').read_text()
 assert 'static void Service(bool start)' in (updater/'Updater.Windows.cs').read_text()
@@ -38,3 +46,26 @@ assert 'static void Atomic(' in (updater/'Updater.Files.cs').read_text()
 assert 'WindowsPrincipal' in (p/'src/F5.Service/LocalAgentBridge.cs').read_text()
 assert not list(p.rglob('*.bat'))
 print('PASS: unified source/packaging contract (4 runtime projects + shared library; standalone server; IPC relay; no BAT)')
+
+# Desktop repair mode is explicit across both admin UIs and the agent dispatcher.
+import json
+repair_spec=json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text(encoding='utf-8-sig'))['paths']['/api/v1/admin/desktop/repair']['post']['requestBody']['content']['application/json']['schema']['properties']['quarantineMissing']
+assert repair_spec['type']=='boolean' and repair_spec['default'] is True
+for path in ('src/F5.Web/src/DesktopPanel.tsx','src/F5.Server/wwwroot/app.js'):
+    source=(p/path).read_text(encoding='utf-8-sig')
+    assert 'quarantineMissing:false' in source and 'quarantineMissing:true' in source
+assert 'r.TaskKind()' in (p/'src/F5.Server/DesktopLayouts.cs').read_text(encoding='utf-8-sig')
+assert 'quarantine:job.Kind=="repair"' in (agent/'LocalWindow.Maintenance.cs').read_text(encoding='utf-8-sig')
+assert 'else if(quarantine&&confirmedAbsent)' in (agent/'DesktopShortcutRepair.cs').read_text(encoding='utf-8-sig')
+
+# Current batch catalog parity: dedicated browser switches in React, explicit scopes in fallback.
+import re
+react=(p/'src/F5.Web/src/StationsPanel.tsx').read_text(encoding='utf-8-sig')
+html=(p/'src/F5.Server/wwwroot/index.html').read_text(encoding='utf-8-sig')
+entries=react.split('const commands=[',1)[1].split('] as const;',1)[0]
+main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
+legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
+scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}
+assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))
+assert set(legacy_ids)==set(main_ids)|scopes, 'Batch catalog mismatch between primary and fallback UI'
+assert 'update-steam' not in legacy_ids and 'device-test' not in legacy_ids

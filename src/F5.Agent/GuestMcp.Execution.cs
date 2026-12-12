@@ -9,7 +9,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestMcp {
     // Исполняет только фиксированные действия после проверки в основном MCP-диспетчере.
-    static async Task<GuestActionResult> Execute(GuestAction a,CancellationToken ct){
+    static async Task<GuestActionResult> Execute(GuestAction a,CancellationToken ct,Func<bool> allowed){
         try{
             ct.ThrowIfCancellationRequested();
             var pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -26,9 +26,14 @@ internal sealed partial class GuestMcp {
                     Process.Start(new ProcessStartInfo("steam://run/1172470"){UseShellExecute=true})?.Dispose();
                     return new(true,"Запрос на запуск Apex передан Steam. Если игра не открылась, сообщите код ошибки.");
                 }
+                case "browser_wiki_search":
+                case "browser_wiki_sections":
+                case "browser_wiki_section":
+                    return await GuestBrowserPilot.Run(a.Name,a.Value!,allowed,ct);
                 case "open_browser":
                 case "open_page":
-                    Process.Start(new ProcessStartInfo(a.Name=="open_browser"?"https://f5center.com/":a.Value!){UseShellExecute=true})?.Dispose();
+                case "browser_search":
+                    Process.Start(new ProcessStartInfo(GuestBrowserCommands.Url(a.Name,a.Value)){UseShellExecute=true})?.Dispose();
                     return new(true,"Открываю браузер. Пожалуйста, проверьте окно.");
                 case "rgb_pc":
                 case "rgb_mouse":

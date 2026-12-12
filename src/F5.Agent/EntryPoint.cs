@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
-using Avalonia.Themes.Fluent;
+using FluentAvalonia.Styling;
 
 namespace F5.AgentInternal;
 internal static class EntryPoint {
@@ -20,7 +20,20 @@ internal static class EntryPoint {
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
-        if(args is ["--desktop-layout-self-test"]){F5.Shared.DesktopLayout.SelfTest();Ui.LayoutSelfTest();return 0;}
+        if(args is ["--desktop-layout-self-test"]){
+            var stage="shared desktop layout";
+            try{
+                F5.Shared.DesktopLayout.SelfTest();
+                stage="window placement";Ui.LayoutSelfTest();
+                // Geometry.Parse uses the platform render interface. Initialise Avalonia
+                // without the desktop lifetime, so no Agent window or tray is created.
+                stage="Avalonia platform initialization";
+                AppBuilder.Configure<AgentApplication>().UsePlatformDetect().SetupWithoutStarting();
+                stage="Neon vector icons";NeonUi.SelfTest();
+                Console.WriteLine("PASS: Neon vector icons");
+                return 0;
+            }catch(Exception e){Console.Error.WriteLine($"FAIL: {stage}: {e}");return 1;}
+        }
         if(args is ["--guest-ai-capabilities"]){GuestCapabilityInventory.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-fixtures"]){GuestAiAudit.Export(Console.Out);return 0;}
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])
@@ -32,8 +45,8 @@ internal static class EntryPoint {
                 GuestSteamLan.SelfTest();GuestScenarioClient.SelfTest();Setup.GuestScenarioTrust.SelfTest();GuestScenarioRecorder.SelfTest();F5.Shared.GuestPresetExchange.SelfTest();return GuestProfile.SelfTest();
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }
-        if(args is ["--migration-self-test"]){LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
-        if(args is ["--scenario-self-test"]){Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
+        if(args is ["--migration-self-test"]){LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.UpdaterTransitionKit.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
+        if(args is ["--scenario-self-test"]){Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();RgbSdkProvisioning.SelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(()=>new GuestScenarioRecorder()):3;
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
@@ -45,7 +58,7 @@ internal static class EntryPoint {
             if(Directory.Exists(installed)||File.Exists(registered)){using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))return 3;}
             return Setup.Program.RunMode([]);
         }
-        if(args is ["--managed-install",_] or ["--managed-install-stdin"])return Setup.Program.RunMode(args);
+        if(args is ["--managed-install",_] or ["--managed-install-stdin"] or ["--managed-updater-replace",_,_,_,_] or ["--managed-updater-handoff"])return Setup.Program.RunMode(args);
         if(args.Any(x=>x is not ("--tray" or "--managed")))return 2;
         Tray=args.Contains("--tray");Managed=args.Contains("--managed");
         using var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\F5DeviceOpsAgent.Reveal");
@@ -58,7 +71,7 @@ internal static class EntryPoint {
 }
 public sealed class AgentApplication : Avalonia.Application {
     RegisteredWaitHandle? revealWait;
-    public override void Initialize(){RequestedThemeVariant=ThemeVariant.Dark;Styles.Add(new FluentTheme());}
+    public override void Initialize(){RequestedThemeVariant=ThemeVariant.Dark;Styles.Add(new FluentAvaloniaTheme{CustomAccentColor=Avalonia.Media.Color.Parse("#BCAEFF")});}
     public override void OnFrameworkInitializationCompleted(){
         if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){if(EntryPoint.WindowFactory!=null){desktop.MainWindow=EntryPoint.WindowFactory();}else{var window=new LocalWindow(desktop);desktop.MainWindow=window;window.InitTray();if(EntryPoint.RevealSignal is {} signal){revealWait=ThreadPool.RegisterWaitForSingleObject(signal,(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(window.Reveal),null,Timeout.Infinite,false);desktop.Exit+=(_,_)=>revealWait?.Unregister(null);}if(EntryPoint.Tray&&window.HasTray){void HideOnFirstOpen(object? sender,EventArgs args){window.Opened-=HideOnFirstOpen;window.Hide();}window.Opened+=HideOnFirstOpen;}}}
         base.OnFrameworkInitializationCompleted();

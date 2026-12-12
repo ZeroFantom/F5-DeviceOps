@@ -49,7 +49,7 @@ sealed partial class Updater {
     internal static void RecoverySelfTest(){
         SessionEvidenceSelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-updater-recovery-"+Guid.NewGuid().ToString("N"));
-        const string previous="1.1.2",target="1.1.4";
+        const string previous="1.1.4",target="1.1.5";
         var parts=new[]{("service",Path.Combine(root,"live-service")),("agent",Path.Combine(root,"live-agent"))};
         var backup=Path.Combine(root,"backup");var settings=Path.Combine(root,"settings.json");
         void Fixture(string path,string version){Directory.CreateDirectory(path);File.WriteAllText(Path.Combine(path,"version.fixture"),version);}

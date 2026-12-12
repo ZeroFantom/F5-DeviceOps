@@ -23,10 +23,10 @@ internal sealed partial class GuestExperience {
         if(!visible){if(activityNotice is {} old){activityNotice=null;activityText=null;old.Close();}return;}
         string message=maintenanceActive?"Выполняется обслуживание ПК":explorationConsent!=null||displayConsent!=null?"Ожидаем подтверждения":unloading?"Освобождаем ресурсы":preparing?"Подготавливаем помощника":activityStage;
         if(activityNotice==null){
-            var w=WindowBase(322,108,true);w.ShowActivated=false;w.Focusable=false;
-            var header=Text("F5 · Агент работает",16);header.Foreground=Violet;
-            activityText=Text(message,13);
-            w.Content=Card(new StackPanel{Spacing=7,Children={header,activityText,new ProgressBar{Height=3,IsIndeterminate=true}}},14);
+            var w=WindowBase(264,64,true);w.ShowActivated=false;w.Focusable=false;
+            activityText=Text(message,12);activityText.MaxLines=2;activityText.TextTrimming=TextTrimming.CharacterEllipsis;
+            var panel=new StackPanel{Spacing=5,Children={activityText,new ProgressBar{Height=3,IsIndeterminate=true}}};
+            w.Content=new Border{Background=Bg,BorderBrush=Brush.Parse("#514566"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(10,8),Child=panel};
             activityNotice=w;w.Closed+=(_,_)=>{if(ReferenceEquals(activityNotice,w)){activityNotice=null;activityText=null;}};
             w.Show();GuestFloating.NoActivate(w);Place(w,top:true);
             if(notice?.IsVisible==true&&!noticeCentral){var p=w.Position;var scale=w.Screens.Primary?.Scaling??1;w.Position=GuestFloating.Fit(w,new PixelPoint(p.X,p.Y+(int)Math.Ceiling(196*scale)));}

@@ -7,7 +7,7 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 
-internal sealed record GuestAction(string Name,string? Value,string Label);
+internal sealed record GuestAction(string Name,string? Value,string Label,string? RemoteId=null);
 internal sealed record GuestActionResult(bool Ok,string Message);
 
 // Private in-process MCP tools bridge. No socket, external client, service token,
@@ -25,6 +25,7 @@ internal sealed partial class GuestMcp {
     static bool Allowed(GuestAction a,bool network)=>a.Name switch {
         "open_browser" or "apex_launch"=>a.Value==null,
         "open_page"=>ValidUrl(a.Value),
+        "browser_search" or "browser_wiki_search" or "browser_wiki_sections" or "browser_wiki_section"=>GuestBrowserCommands.Valid(a.Name,a.Value),
         "rgb_pc" or "rgb_mouse"=>MaintenanceJobs.Valid(a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",a.Value),
         "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp"=>network&&a.Value==null,
         _=>false
@@ -34,6 +35,10 @@ internal sealed partial class GuestMcp {
         [McpCommand("open_browser","Открыть браузер")] Browser,
         [McpCommand("apex_launch","Запросить запуск установленной Apex Legends через Steam")] Apex,
         [McpCommand("open_page","Открыть публичную HTTPS-страницу",Argument="url",ArgumentKind=McpArgumentKind.HttpsUrl)] Page,
+        [McpCommand("browser_search","Найти в интернете",Argument="query",ArgumentKind=McpArgumentKind.Text)] Search,
+        [McpCommand("browser_wiki_search","Найти в Википедии через отдельный Chrome (пилот Selenium)",Argument="query",ArgumentKind=McpArgumentKind.Text)] WikiSearch,
+        [McpCommand("browser_wiki_sections","Показать оглавление публичной статьи Википедии",Argument="url",ArgumentKind=McpArgumentKind.HttpsUrl,Risk=McpRisk.ReadOnly)] WikiSections,
+        [McpCommand("browser_wiki_section","Перейти по ссылке раздела Википедии (URL | точное название)",Argument="target",ArgumentKind=McpArgumentKind.Text)] WikiSection,
         [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] PcRgb,
         [McpCommand("rgb_mouse","Цвет мыши",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] MouseRgb,
         [McpCommand("warp_connect","Включить WARP",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Warp,
@@ -101,7 +106,7 @@ internal sealed partial class GuestMcp {
             // Re-evaluate the host-owned permission only after matching the exact approved arguments.
             if(!allowed())return ToolResult(id,new(false,Denied));
             ct.ThrowIfCancellationRequested();
-            return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct));
+            return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct,allowed));
         }catch(OperationCanceledException){throw;}catch{return Error(id,-32602,"Invalid parameters");}
     }
     static bool EmptyParams(JsonElement request)=>!request.TryGetProperty("params",out var p)||p.ValueKind==JsonValueKind.Null||

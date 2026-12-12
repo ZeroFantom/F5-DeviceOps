@@ -18,7 +18,7 @@ internal static class RgbLocal {
     static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
     static bool NativeAllowed(RgbWatch w,string key)=>Clear(w,"signalrgb")&&Clear(w,"openrgb")&&(key!="msi"||Clear(w,"fury-ctrl"));
     internal static Task<string> Native(string key,Func<Task<string>> apply){
-        if(!NativeAllowed(Observe(),key))throw new InvalidOperationException("Возможен конфликт RGB-контроллеров. Проверьте владельца устройств; автоматического переключения нет.");
+        var watch=Observe();if(!NativeAllowed(watch,key))throw new InvalidOperationException("Конфликт RGB-контроллеров: "+string.Join(", ",watch.Processes.Where(p=>p.Key!=key&&p.State!="not-observed").Select(p=>p.Key+"="+p.State))+". Закройте конфликтующий контроллер штатно; автоматического переключения нет.");
         return apply();
     }
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:16038/api/v1/"),Timeout=TimeSpan.FromSeconds(4),MaxResponseContentBufferSize=65536};
@@ -37,6 +37,7 @@ internal static class RgbLocal {
         using var patch=new HttpRequestMessage(HttpMethod.Patch,"lighting/"+attribute){Content=JsonContent.Create(new Dictionary<string,object>{{attribute,expected}})};
         using var response=await Http.SendAsync(patch,ct);using var applied=await Read(response);
         using var afterResponse=await Http.GetAsync("lighting",ct);using var after=await Read(afterResponse);
+        if(!Allowed())throw new OperationCanceledException("Разрешение отозвано до подтверждения результата SignalRGB; изменение могло быть применено.");
         var actual=after.RootElement.GetProperty("data").GetProperty("attributes").GetProperty(attribute);
         if(mode=="brightness"?actual.GetInt32()!=value:actual.GetBoolean()!=(mode=="on"))throw new InvalidOperationException("SignalRGB: новое состояние не подтверждено чтением.");
         return "SignalRGB API подтвердил "+(mode=="brightness"?"яркость "+value+"%":mode=="on"?"включение":"выключение")+" для всех управляемых устройств. Проверьте визуально.";

@@ -4,8 +4,8 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 internal static class DesktopShortcutRepair {
-    static bool Local(string p)=>Path.IsPathFullyQualified(p)&&!p.StartsWith(@"\\",StringComparison.Ordinal)&&Path.GetPathRoot(p) is {} root&&root.Length==3&&DriveInfo.GetDrives().Any(d=>d.IsReady&&d.DriveType==DriveType.Fixed&&d.Name.Equals(root,StringComparison.OrdinalIgnoreCase));
-    static bool NoLinks(string p){try{for(string? q=p;q!=null;q=Path.GetDirectoryName(q))if((File.GetAttributes(q)&FileAttributes.ReparsePoint)!=0)return false;return true;}catch{return false;}}
+    internal static bool Local(string p)=>Path.IsPathFullyQualified(p)&&!p.StartsWith(@"\\",StringComparison.Ordinal)&&Path.GetPathRoot(p) is {} root&&root.Length==3&&DriveInfo.GetDrives().Any(d=>d.IsReady&&d.DriveType==DriveType.Fixed&&d.Name.Equals(root,StringComparison.OrdinalIgnoreCase));
+    internal static bool NoLinks(string p){try{for(string? q=p;q!=null;q=Path.GetDirectoryName(q))if((File.GetAttributes(q)&FileAttributes.ReparsePoint)!=0)return false;return true;}catch{return false;}}
     static IEnumerable<string> Roots(){
         foreach(var p in new[]{Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs")})if(Directory.Exists(p))yield return p;
         foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed&&d.IsReady))foreach(var name in new[]{"Games","SteamLibrary","Epic Games","Battle.net","Riot Games","Program Files","Program Files (x86)"}){var p=Path.Combine(d.RootDirectory.FullName,name);if(Directory.Exists(p))yield return p;}
@@ -24,7 +24,31 @@ internal static class DesktopShortcutRepair {
         }
         return(matches.ToArray(),complete);
     }
-    internal static string Run(string folder,string jobId){
+    // Prefer a registered App Paths entry or installed product path. No guessing
+    // when several equally plausible local executables are present.
+    internal static string? Resolve(string name,string parent,(string[] matches,bool complete)? search=null)=>Resolve(name,parent,search,out _);
+    static string? Resolve(string name,string parent,(string[] matches,bool complete)? search,out bool confirmedAbsent){
+        confirmedAbsent=false;
+        if(!DesktopContentRules.Segment(name)||!name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||!DesktopContentRules.Segment(parent))return null;
+        var registry=new HashSet<string>(StringComparer.OrdinalIgnoreCase);bool registryComplete=true;
+        foreach(var hive in new[]{Microsoft.Win32.RegistryHive.LocalMachine,Microsoft.Win32.RegistryHive.CurrentUser})
+            foreach(var view in new[]{Microsoft.Win32.RegistryView.Registry64,Microsoft.Win32.RegistryView.Registry32})
+                try{
+                    using var root=Microsoft.Win32.RegistryKey.OpenBaseKey(hive,view);
+                    using var key=root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\"+name);
+                    if(key?.GetValue(null) is string value){
+                        var p=Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
+                        if(Local(p)&&File.Exists(p)&&NoLinks(p)&&Path.GetFileName(p).Equals(name,StringComparison.OrdinalIgnoreCase))registry.Add(p);
+                    }
+                }catch{registryComplete=false;}
+        if(registry.Count==1)return registry.Single();
+        if(registry.Count>1)return null;
+        var found=search??Find(name);if(!found.complete)return null;
+        confirmedAbsent=registryComplete&&found.matches.Length==0;
+        var preferred=found.matches.Where(p=>Path.GetFileName(Path.GetDirectoryName(p)).Equals(parent,StringComparison.OrdinalIgnoreCase)).ToArray();
+        return preferred.Length==1?preferred[0]:preferred.Length==0&&found.matches.Length==1?found.matches[0]:null;
+    }
+    internal static string Run(string folder,string jobId,bool quarantine=false){
         var desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);if(!Local(desktop)||!NoLinks(desktop))throw new IOException("Рабочий стол не является доступной локальной папкой.");
         var backup=Path.Combine(folder,"shortcut-backups",jobId);if(Directory.Exists(backup))throw new IOException("Предыдущая попытка уже сохранена.");Directory.CreateDirectory(backup);
         var shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true)!)!;int repaired=0,removed=0,skipped=0,healthy=0;var report=new List<object>();var deadline=DateTime.UtcNow.AddSeconds(40);
@@ -37,18 +61,20 @@ internal static class DesktopShortcutRepair {
                     dynamic s=shortcut=((dynamic)shell).CreateShortcut(link);
                     string old=Environment.ExpandEnvironmentVariables((string)s.TargetPath);
                     if(!Local(old)||!Path.GetExtension(old).Equals(".exe",StringComparison.OrdinalIgnoreCase)){skipped++;continue;}
-                    if(File.Exists(old)){healthy++;continue;}
+                    if(File.Exists(old)&&NoLinks(old)){healthy++;continue;}
                     var name=Path.GetFileName(old);if(!TransferSafeName(name)){skipped++;continue;}
                     if(!cache.TryGetValue(name,out var found))cache[name]=found=Find(name);
                     if(!DesktopShell.Idle()){skipped++;break;}
-                    var parent=Path.GetFileName(Path.GetDirectoryName(old));var candidates=found.matches.Where(p=>Path.GetFileName(Path.GetDirectoryName(p)).Equals(parent,StringComparison.OrdinalIgnoreCase)).ToArray();
+                    var parent=Path.GetFileName(Path.GetDirectoryName(old));
                     var dest=Path.Combine(backup,Path.GetFileName(link));
-                    if(candidates.Length==1&&found.complete){
+                    var resolved=Resolve(name,parent??"",found,out var confirmedAbsent);
+                    if(!DesktopShell.Idle()){skipped++;break;}
+                    if(resolved!=null){
                         File.Copy(link,dest,false);
-                        try{string wd=(string)s.WorkingDirectory;s.TargetPath=candidates[0];if(string.Equals(Environment.ExpandEnvironmentVariables(wd),Path.GetDirectoryName(old),StringComparison.OrdinalIgnoreCase))s.WorkingDirectory=Path.GetDirectoryName(candidates[0]);s.Save();if(!File.Exists(candidates[0]))throw new IOException("Цель исчезла.");}
+                        try{string wd=(string)s.WorkingDirectory;s.TargetPath=resolved;if(string.Equals(Environment.ExpandEnvironmentVariables(wd),Path.GetDirectoryName(old),StringComparison.OrdinalIgnoreCase))s.WorkingDirectory=Path.GetDirectoryName(resolved);s.Save();if(!File.Exists(resolved))throw new IOException("Цель исчезла.");}
                         catch{File.Copy(dest,link,true);throw;}
-                        repaired++;report.Add(new{name=Path.GetFileName(link),state="repaired",old,target=candidates[0]});
-                    }else if(found.complete&&found.matches.Length==0){
+                        repaired++;report.Add(new{name=Path.GetFileName(link),state="repaired",old,target=resolved});
+                    }else if(quarantine&&confirmedAbsent){
                         // Move only the dead .lnk, never the application or any document.
                         File.Move(link,dest,false);removed++;report.Add(new{name=Path.GetFileName(link),state="quarantined",old});
                     }else skipped++;
@@ -57,5 +83,5 @@ internal static class DesktopShortcutRepair {
         }finally{if(Marshal.IsComObject(shell))Marshal.ReleaseComObject(shell);File.WriteAllText(Path.Combine(backup,"report.json"),JsonSerializer.Serialize(report));}
         return $"Исправлено: {repaired}; убрано в резервную папку: {removed}; исправных: {healthy}; пропущено: {skipped}. Общий рабочий стол, интернет-ссылки, MSI и неоднозначные цели не изменялись.";
     }
-    static bool TransferSafeName(string s)=>s.Length is >4 and <=180&&s.IndexOfAny(Path.GetInvalidFileNameChars())<0&&!s.Contains('*')&&!s.Contains('?');
+    internal static bool TransferSafeName(string s)=>s.Length is >4 and <=180&&s.IndexOfAny(Path.GetInvalidFileNameChars())<0&&!s.Contains('*')&&!s.Contains('?');
 }

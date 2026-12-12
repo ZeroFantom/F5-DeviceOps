@@ -119,6 +119,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
         }));
         setup.MapPost("/nas",(HttpContext ctx,NasRequest req)=>Run(ctx,true,async ct=>{
             if(!req.Confirm)return Error("Подтвердите настройку NAS.");
+            if(ClubStorage.ConfigurationError(req.Root,req.User,req.Password) is {} reason)return Error(reason);
             await storage.Save(new(store.RequireClub(),req.Root,req.User,req.Password),ct,(_,_)=>{});
             return Results.NoContent();
         }));

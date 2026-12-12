@@ -39,8 +39,8 @@ internal sealed partial class LocalWindow {
         peripheralHealthDialog?.Close();
         var previousSession=adminSession;
         recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;closingRecovery?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
-        rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;
-        adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;guest.SetAdministratorMode(false);
+        rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;resetMaintenanceConsent?.Invoke();
+        usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;guest.SetAdministratorMode(false);
         adminActions.Cancel();adminActions.Dispose();adminActions=new();software.Text="Получите снимок программ и игр";softwareList.Clear();gameList.Clear();logs.Clear();logStatus.Text="Журнал ещё не открыт";processesList.Clear();confirmClose.IsChecked=false;transfers?.Locked();
         if(testing){if(testResumeUntil==default)testResumeUntil=DateTimeOffset.UtcNow.AddMinutes(5);}
         else{testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;}
@@ -51,13 +51,13 @@ internal sealed partial class LocalWindow {
         if(checkingPin||!desktopAvailable)return;checkingPin=true;var epoch=lockEpoch;var code=pinBox.Text??"";pinBox.Text="";
         try{
             if(cfg==null){pinHint.Text="Станция не зарегистрирована. Требуется техническая настройка.";return;}
-            if(code.Length is <6 or >10||!code.All(ch=>ch is >= '0' and <= '9')){pinHint.Text="Введите 6–10 цифр.";return;}
+            if(code.Length is <6 or >10||!code.All(ch=>ch is >= '0' and <= '9')){pinHint.Text="PIN: от 6 до 10 цифр, без букв и пробелов.";pinBox.Focus();return;}
             using var response=await Send(HttpMethod.Post,"admin-pin/verify",new AdminPinAttempt(code));
             if((epoch!=lockEpoch||!IsVisible)&&!response.IsSuccessStatusCode)return;
             if((int)response.StatusCode==429){pinHint.Text="Слишком много попыток. Повторите через 5 минут.";return;}
             if(!response.IsSuccessStatusCode){pinHint.Text="PIN не принят или не назначен.";return;}
             var grant=await response.Content.ReadFromJsonAsync<AdminPinGrant>();
-            if(grant==null||grant.Session.Length!=64||grant.ExpiresAt<=DateTimeOffset.UtcNow)return;
+            if(grant==null||grant.Session.Length!=64||grant.ExpiresAt<=DateTimeOffset.UtcNow){pinHint.Text="Сервер не подтвердил действующий сеанс. Повторите вход.";return;}
             if(epoch!=lockEpoch||!IsVisible){_=RevokePin(grant.Session);return;}
             adminSession=grant.Session;adminExpires=grant.ExpiresAt;pinConfigured=true;
             guest.SetAdministratorMode(true);

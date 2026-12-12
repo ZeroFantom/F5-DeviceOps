@@ -32,7 +32,7 @@ namespace F5.AgentInternal;
 /// <summary>Регистрация станции и проверка локальных настроек.</summary>
 internal sealed partial class LocalWindow {
     DateTimeOffset nextRegistrationCheck;
-    string? lastRegistrationFailure;
+    string? lastRegistrationFailure,registrationFieldError;
     void TryLoadRegistration(){
         if(cfg!=null||DateTimeOffset.UtcNow<nextRegistrationCheck)return;
         nextRegistrationCheck=DateTimeOffset.UtcNow.AddSeconds(5);
@@ -40,16 +40,23 @@ internal sealed partial class LocalWindow {
         // Import only the protected grant for the current machine and Windows SID.
         string? failure=null;
         try{ManagedEnrollment.Import(folder);}catch(Exception e){failure=e.GetType().Name;}
-        try{LoadSettings();}catch(Exception e){failure=e.GetType().Name;}
+        registrationFieldError=null;try{LoadSettings();}catch(Exception e){failure=e.GetType().Name;}
         if(failure!=null&&failure!=lastRegistrationFailure)WriteLog("Registration: "+failure);
         lastRegistrationFailure=failure;
         // No user-facing import; managed provisioning and legacy migration are internal.
         if(cfg!=null){status.Text="Регистрация сохранена · подключение";pinConnection.Text="● Подключение к серверу";}
-        else if(failure!=null){status.Text="Подключение станции не завершено";pinConnection.Text="● Проверьте службу F5 и учётную запись Windows";}
+        else if(failure!=null){status.Text="Подключение станции не завершено";pinConnection.Text=registrationFieldError??"● Проверьте службу F5 и учётную запись Windows";}
         else{status.Text="Ожидание автоматического подключения";pinConnection.Text="● Ожидание настройки службы F5";}
     }
-    void LoadSettings(){var path=Path.Combine(folder,"settings.json");if(!File.Exists(path))return;cfg=JsonSerializer.Deserialize<Settings>(File.ReadAllText(path));if(cfg!=null&&!Valid(cfg))cfg=null;if(cfg!=null){journal.Bind(cfg.Id);rgbRecovery.Bind(folder,cfg.Id);if(rgbRecovery.Persistent)rgbRecoveryLabel.Text="Watchdog: сохранённое разрешение";}}
-    static bool Valid(Settings c)=>Uri.TryCreate(c.Server,UriKind.Absolute,out var u)&&(u.Scheme is "https" or "http")&&(u.Scheme=="https"||u.IsLoopback)&&u.AbsolutePath=="/"&&u.UserInfo.Length==0&&u.Query.Length==0&&u.Fragment.Length==0&&Guid.TryParseExact(c.Id,"N",out _)&&c.Token is {Length:64}&&c.Token.All(Uri.IsHexDigit)&&LocalTls.ValidPin(c.TlsPin)&&(c.TlsPin==null||u.Scheme=="https");
+    void LoadSettings(){var path=Path.Combine(folder,"settings.json");if(!File.Exists(path))return;cfg=JsonSerializer.Deserialize<Settings>(File.ReadAllText(path));if(cfg!=null&&RegistrationError(cfg) is {} reason){cfg=null;registrationFieldError=reason;throw new InvalidDataException(reason);}if(cfg!=null){journal.Bind(cfg.Id);rgbRecovery.Bind(folder,cfg.Id);if(rgbRecovery.Persistent)rgbRecoveryLabel.Text="Watchdog: сохранённое разрешение";}}
+    static string? RegistrationError(Settings c){
+        if(!Uri.TryCreate(c.Server,UriKind.Absolute,out var u)||u.Scheme is not ("https" or "http")||u.Scheme!="https"&&!u.IsLoopback||u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0)return "Адрес Server: требуется HTTPS без пути и реквизитов (HTTP только loopback).";
+        if(!Guid.TryParseExact(c.Id,"N",out _))return "ID станции: некорректный GUID.";
+        if(c.Token is not {Length:64}||!c.Token.All(Uri.IsHexDigit))return "Токен Agent: некорректный формат.";
+        if(!LocalTls.ValidPin(c.TlsPin)||c.TlsPin!=null&&u.Scheme!="https")return "TLS: некорректный отпечаток или протокол.";
+        return null;
+    }
+    static bool Valid(Settings c)=>RegistrationError(c)==null;
     /// <summary>Синхронизирует адрес прямых загрузок с Service, не меняя закреплённый сертификат или токен.</summary>
     void ApplyRecoveredOrigin(Settings current,string? origin){
         if(cfg!=current||LocalTransport.RecoveredOrigin(current.Server,current.TlsPin,origin) is not {} next)return;

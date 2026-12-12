@@ -26,13 +26,13 @@ internal sealed class GuestGameHubWindow:Window {
     TaskCompletionSource<bool>? decision;
     bool busy;
     static TextBlock Label(string text,double size=14)=>new(){Text=text,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
-    static Border Card(Control c)=>new(){Background=Brush.Parse("#242133"),CornerRadius=new CornerRadius(16),Padding=new Thickness(16),BorderBrush=Brush.Parse("#393348"),BorderThickness=new Thickness(1),Child=c};
+    static Border Card(Control c)=>NeonUi.Panel(c);
     static void Field(StackPanel panel,string title,Control control){panel.Children.Add(Label(title));panel.Children.Add(control);}
     static Button Btn(string label,Action action){var b=Ui.ActionButton(label,wrap:true);b.Click+=(_,_)=>action();return b;}
     Button Work(string label,Func<Task> work)=>Btn(label,async()=>{
         if(busy||!allowed()){status.Text="Нет свежего разрешения гостевого режима либо уже выполняется действие.";return;}
         busy=true;form.IsEnabled=false;
-        try{await work();}catch(Exception){status.Text="Проверьте введённые параметры и разрешения клуба. Автоматического повтора нет.";}
+        try{await work();}catch(FieldValidationException e){status.Text=e.Message;}catch(Exception){status.Text="Операция не подтверждена. Проверьте разрешения клуба и подключение. Автоматического повтора нет.";}
         finally{busy=false;form.IsEnabled=true;}
     });
     sealed record ModeChoice(int Width,int Height,int Hz){
@@ -40,8 +40,8 @@ internal sealed class GuestGameHubWindow:Window {
     }
     public GuestGameHubWindow(Func<bool> allowed,Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run){
         this.allowed=allowed;this.send=send;this.run=run;
-        Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
-        var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(Label("F5 / GAME HUB",28));root.Children.Add(Label("Подготовьте игровой профиль перед запуском игры. Никаких изменений игровых процессов, файлов аккаунта или античита."));
+        Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=NeonUi.Canvas;
+        var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(NeonUi.Panel(new StackPanel{Spacing=5,Children={Label("Game Studio",24),Label("Настройте экран и мышь перед игрой. Без изменения игровых процессов и античита.",12)}},NeonUi.Gradient("#443071","#182B50")));
         var body=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};
         var left=new StackPanel{Spacing=8};var right=new StackPanel{Spacing=8};
         game.ItemsSource=games.Select(g=>g.Title).ToArray();game.SelectedIndex=1;Field(left,"Игра",game);left.Children.Add(guide);
@@ -94,12 +94,16 @@ internal sealed class GuestGameHubWindow:Window {
         }catch{screen.Text="Не удалось прочитать режимы дисплея.";}};
         Closed+=(_,_)=>{lifetime.Cancel();decision?.TrySetResult(false);exchange.Text="";transferCode.Text="";};
     }
-    static int Number(TextBox b)=>int.TryParse(b.Text,NumberStyles.None,CultureInfo.InvariantCulture,out var n)?n:throw new InvalidDataException("Число");
+    sealed class FieldValidationException(string message):Exception(message);
+    static int Number(TextBox b,string label,int min,int max,bool allowZero=false){
+        if(int.TryParse(b.Text,NumberStyles.None,CultureInfo.InvariantCulture,out var n)&&(n>=min&&n<=max||allowZero&&n==0))return n;
+        throw new FieldValidationException(label+": введите целое число от "+min+" до "+max+(allowZero?" или 0 (автоматически).":"."));
+    }
     GuestGamingProfile Profile(){
-        if(game.SelectedIndex<0||game.SelectedIndex>=games.Length||scale.SelectedIndex<0||scale.SelectedIndex>=scaleKeys.Length)throw new InvalidDataException("Выберите игру и масштабирование.");
-        double? s=null;if(!string.IsNullOrWhiteSpace(sens.Text)){if(!double.TryParse(sens.Text.Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new InvalidDataException("Чувствительность");s=value;}
-        var p=new GuestGamingProfile(1,games[game.SelectedIndex].Id,Number(width),Number(height),Number(hz),scaleKeys[scale.SelectedIndex],Number(dpi),Number(polling),Number(pointer),s);
-        return GuestGameHubCatalog.Valid(p)?p:throw new InvalidDataException("Профиль");
+        if(game.SelectedIndex<0||game.SelectedIndex>=games.Length||scale.SelectedIndex<0||scale.SelectedIndex>=scaleKeys.Length)throw new FieldValidationException("Выберите игру и масштабирование.");
+        double? s=null;if(!string.IsNullOrWhiteSpace(sens.Text)){if(!double.TryParse(sens.Text.Replace(',','.'),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new FieldValidationException("Чувствительность: введите число от 0,001 до 100 либо оставьте поле пустым.");s=value;}
+        var p=new GuestGamingProfile(1,games[game.SelectedIndex].Id,Number(width,"Ширина",640,7680),Number(height,"Высота",480,4320),Number(hz,"Частота экрана",50,500,true),scaleKeys[scale.SelectedIndex],Number(dpi,"DPI",100,40000),Number(polling,"Частота опроса",125,8000),Number(pointer,"Скорость указателя",1,20),s);
+        return GuestGameHubCatalog.ValidationError(p) is {} reason?throw new FieldValidationException(reason):p;
     }
     void Fill(GuestGamingProfile p){
         game.SelectedIndex=Array.FindIndex(games,g=>g.Id==p.Game);scale.SelectedIndex=Array.IndexOf(scaleKeys,p.Scaling);
@@ -112,11 +116,11 @@ internal sealed class GuestGameHubWindow:Window {
         }
         try{
             var p=Profile();var cm=GuestGameHubCatalog.Cm360(p);var targetGame=games.FirstOrDefault(g=>g.Title==target.SelectedItem as string);
-            var converted=targetGame==null?null:GuestGameHubCatalog.Convert(p,targetGame.Id,Number(targetDpi));
+            var converted=targetGame==null?null:GuestGameHubCatalog.Convert(p,targetGame.Id,Number(targetDpi,"Целевой DPI",100,40000));
             calculation.Text=(GuestGameHubCatalog.Edpi(p) is {} e?"eDPI: "+e.ToString("0.##",CultureInfo.InvariantCulture)+" (только внутри одной игры). ":"")+
                 (cm is {} c?"cm/360°: "+c.ToString("0.00",CultureInfo.InvariantCulture)+" · стандартный yaw; без учёта ADS и ускорения. ":"cm/360° не рассчитывается для этой игры. ")+
                 (converted is {} v?"Целевая чувствительность ≈ "+v.ToString("0.0000",CultureInfo.InvariantCulture)+". Проверьте в игре.":"");
-        }catch{calculation.Text="Введите корректные числовые параметры.";}
+        }catch(FieldValidationException e){calculation.Text=e.Message;}catch{calculation.Text="Не удалось рассчитать чувствительность.";}
     }
     void FitScreen(){
         var display=Screens.Primary;if(display==null)return;var area=display.WorkingArea;var factor=display.Scaling;
@@ -161,7 +165,7 @@ internal sealed class GuestGameHubWindow:Window {
         transferCode.Text=code.Code;status.Text="Код действует до "+code.Expires.ToLocalTime().ToString("HH:mm:ss")+". Введите его на другом ПК клуба.";
     }
     async Task RedeemCode(){
-        var code=transferCode.Text?.Trim()??"";if(code.Length is <24 or >29){status.Text="Введите одноразовый код.";return;}
+        var code=transferCode.Text?.Trim()??"";if(code.Length is <24 or >29){status.Text="Код переноса должен содержать от 24 до 29 символов.";transferCode.Focus();return;}
         using var r=await send(HttpMethod.Post,"gaming-profile/redeem",new GuestGamingRedeem(code,true));
         if(lifetime.IsCancellationRequested)return;
         if(!r.IsSuccessStatusCode){status.Text="Код недействителен, уже использован, истёк или недоступен в этом клубе.";return;}
@@ -176,5 +180,5 @@ internal sealed class GuestGameHubWindow:Window {
     }
     async Task MouseAction(string action,string? value=null){var result=await run(new(action,value,"Настройка указателя"),Confirm,lifetime.Token);status.Text=result.Message;}
     Task ReadPointer()=>MouseAction(GuestMouseTuning.Check);
-    Task ApplyPointer()=>MouseAction(GuestMouseTuning.Speed,Number(pointer).ToString(CultureInfo.InvariantCulture));
+    Task ApplyPointer()=>MouseAction(GuestMouseTuning.Speed,Number(pointer,"Скорость указателя",1,20).ToString(CultureInfo.InvariantCulture));
 }

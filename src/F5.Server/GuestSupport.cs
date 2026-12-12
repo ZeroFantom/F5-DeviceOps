@@ -6,6 +6,7 @@ using F5.Shared;
 
 sealed class GuestSupport {
     readonly object gate=new();
+    readonly GuestBrowserRequests browserRequests=new();
     readonly string configPath,knowledgePath,networkPath,automationPath,displayPath,peripheralPath,explorationPath;
     readonly HashSet<string> uiAutomation,displayChanges,peripheralChanges,windowExploration;
     readonly HashSet<string> networkTools;
@@ -35,6 +36,7 @@ sealed class GuestSupport {
     void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
     public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer,GuestAccounts accounts){
+        browserRequests.Map(admin,agent,store,accounts,Enabled,bearer);
         admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),networkTools=State(id).NetworkTools,uiAutomation=State(id).UiAutomation,displayChanges=State(id).DisplayChanges,peripheralChanges=State(id).PeripheralChanges,windowExploration=State(id).WindowExploration,sources=Sources()}):Results.NotFound());
         admin.MapPost("/guest-support/config",(HttpContext ctx,Config req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();

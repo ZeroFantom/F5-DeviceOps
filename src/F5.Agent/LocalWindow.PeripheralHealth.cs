@@ -8,6 +8,11 @@ internal sealed partial class LocalWindow {
     Window? peripheralHealthDialog;
     async Task OpenPeripheralHealth(){
         RequirePin();var result=await RunPeripheralHealth(null);detail.Text=result.Summary;
+        if(result.State!="completed")return;
+        if(!Unlocked||adminSession is not {} session){detail.Text="Итог не сохранён: PIN-сеанс завершён.";return;}
+        var report=new LocalPeripheralReport(Guid.NewGuid().ToString("N"),session,result);
+        try{using var response=await Send(System.Net.Http.HttpMethod.Post,"admin-pin/peripheral-report",report);response.EnsureSuccessStatusCode();detail.Text="Заключение сохранено на сервере. "+result.Summary;}
+        catch(Exception e){detail.Text="Заключение не подтверждено сервером. "+result.Summary+" "+result.OperatorNote;WriteLog("Peripheral report: "+e.GetType().Name);}
     }
     async Task<JobResult> RunPeripheralHealth(Job? job){
         if(!Unlocked||!IsActive||peripheralHealthDialog!=null||localBusy||serviceJob!=null||guest.ActionRunning||

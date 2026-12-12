@@ -9,16 +9,23 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestMcp {
     // Разбор намерений и проверка адресов; не выдаёт разрешения на действие.
-    internal static bool ValidUrl(string? value){
-        if(value==null||value.Length>500||value.Any(char.IsControl)||value.Contains('\\')||!Uri.TryCreate(value,UriKind.Absolute,out var u)||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.HostNameType!=UriHostNameType.Dns||u.IsLoopback)return false;
-        var host=u.IdnHost.TrimEnd('.');return host.Contains('.')&&!IPAddress.TryParse(host,out _)&&!new[]{".local",".localhost",".internal",".lan",".home",".test",".invalid",".onion"}.Any(s=>host.EndsWith(s,StringComparison.OrdinalIgnoreCase))&&!host.Equals("localhost",StringComparison.OrdinalIgnoreCase);
-    }
+    internal static bool ValidUrl(string? value)=>GuestBrowserCommands.ValidUrl(value);
     internal static bool Network(string name)=>name is "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp";
     internal static (GuestAction? Action,string? Message) Interpret(string text){
         try{
             var s=text.Trim().ToLowerInvariant();
             if(Block.IsMatch(s))return (null,Denied);
             if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
+            var sections=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:покажи(?:те)?|прочитай(?:те)?)\s+(?:разделы|оглавление)\s+(?:статьи\s+)?(https://\S+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(sections.Success){var url=sections.Groups[1].Value;if(!GuestBrowserCommands.WikiArticle(url))return (null,"Укажите HTTPS-адрес публичной статьи русской Википедии.");return (new("browser_wiki_sections",url,GuestBrowserCommands.Label("browser_wiki_sections",url)),null);}
+            var section=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?открой(?:те)?\s+раздел\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(section.Success){var target=section.Groups[1].Value;if(!GuestBrowserCommands.TrySection(target,out _,out _))return (null,"Укажите: Открой раздел HTTPS-адрес статьи | точное название раздела.");return (new("browser_wiki_section",target,GuestBrowserCommands.Label("browser_wiki_section",target)),null);}
+            var wiki=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+в\s+википедии\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(wiki.Success&&GuestBrowserCommands.ValidSearch(wiki.Groups[1].Value.Trim())){var query=wiki.Groups[1].Value.Trim();return (new("browser_wiki_search",query,GuestBrowserCommands.Label("browser_wiki_search",query)),null);}
+            var search=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+(?:в интернете|в браузере|в гугле)\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(search.Success&&GuestBrowserCommands.ValidSearch(search.Groups[1].Value.Trim())){var query=search.Groups[1].Value.Trim();return (new("browser_search",query,GuestBrowserCommands.Label("browser_search",query)),null);}
+            var site=Regex.Match(s,@"^(?:пожалуйста,?\s*)?открой(?:те)?\s+(?:сайт\s+)?(youtube|ютуб|discord|дискорд|google|гугл|яндекс|steam|стим|twitch|твич|вконтакте|вк)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(site.Success){var url=site.Groups[1].Value switch{"youtube" or "ютуб"=>"https://www.youtube.com/","discord" or "дискорд"=>"https://discord.com/","google" or "гугл"=>"https://www.google.com/","яндекс"=>"https://ya.ru/","steam" or "стим"=>"https://store.steampowered.com/","twitch" or "твич"=>"https://www.twitch.tv/",_=>"https://vk.com/"};return (new("open_page",url,"Открыть "+url),null);}
             if(GuestFaceitRepair.MissingFiles(s))return (new(GuestFaceitRepair.ActionName,null,GuestFaceitRepair.Label),null);
             if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
                 return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
