@@ -426,6 +426,8 @@ admin.MapPost("/releases/assign", (ReleaseAssignment req) => {
     if(!Releases.ValidVersion(req.Version)||req.AgentIds is null||req.AgentIds.Length is <1 or >100||req.AgentIds.Any(id=>!Guid.TryParseExact(id,"N",out _)))return Results.BadRequest();
     var ids=req.AgentIds.Distinct().ToArray();var known=store.Views();if(ids.Any(id=>!known.Any(a=>a.Id==id)))return Results.BadRequest(new {error="Неизвестный ПК"});
     if(ids.Any(id=>{var current=known.First(a=>a.Id==id).ServiceVersion;return !Version.TryParse(current,out var cv)||((cv>=new Version(0,9,5))!=(Version.Parse(req.Version)>=new Version(0,9,5)));}))return Results.Conflict(new {error="Переход между старым и объединённым комплектом требует отдельной миграции."});
+    if(known.Any(a=>ids.Contains(a.Id)&&Version.TryParse(a.ServiceVersion,out var current)&&current>Version.Parse(req.Version)))
+        return Results.Conflict(new {error="Нельзя понизить версию Service. Выберите более новый выпуск или исключите обновлённые станции."});
     try{releases.Assign(req.Version,ids);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}
 });
 admin.MapPost("/releases/repair/{id}",async Task<IResult>(string id,ReleaseRepairRequest req,HttpContext ctx)=>{

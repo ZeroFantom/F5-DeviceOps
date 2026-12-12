@@ -162,6 +162,9 @@ with tempfile.TemporaryDirectory() as temp:
                     plan={**payload,'id':'d'*32,'expires':now}
                     fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
                     return route.fulfill(json=plan)
+                if path == 'admin/agents/'+pcid+'/hardware/preparation-recheck' and method == 'POST':
+                    assert route.request.post_data_json=={'confirm':True}
+                    return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'c'*32}])
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
                     assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc','update-software-scan')
@@ -281,6 +284,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Игры на подменяемом диске D: обновляет сервер клуба.',exact=False).wait_for()
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
+            page.keyboard.press('Control+k')
+            switcher=page.get_by_role('dialog',name='Переход к разделу')
+            switcher.get_by_role('searchbox').fill('stations')
+            assert switcher.get_by_role('link').count()==1
+            page.keyboard.press('Escape')
+            switcher.wait_for(state='hidden')
             assert len(commands)==0
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
@@ -292,6 +301,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
+            search=page.get_by_role('searchbox',name='Поиск команды')
+            search.fill('bios ssh')
+            search.press('Enter')
+            page.locator('.command-selection').get_by_text('Проверить SSH, BIOS и WoL').wait_for()
+            page.get_by_role('button',name='Выполнить · 1 ПК').click()
+            page.get_by_text('Проверка подготовки назначена.',exact=False).wait_for()
+            assert len(commands)==2
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
@@ -341,6 +357,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^Только Service')).click()
             page.get_by_text('Показано 12 из 13',exact=False).wait_for()
             assert page.locator('.fleet-tile[data-connection="service"]').count()==12
+            assert page.locator('.compact-fleet .fleet-tile').first.bounding_box()['height']<120
+            page.get_by_role('button',name='Карточки',exact=True).click()
+            page.locator('.fleet-card-grid:not(.compact-fleet)').wait_for()
             # Cards in one row must share action baselines; partial pages retain the same width.
             first_width=page.locator('.fleet-tile').first.bounding_box()['width']
             assert page.locator('.fleet-tile').evaluate_all("""nodes=>{const rows=new Map();for(const n of nodes){const top=Math.round(n.getBoundingClientRect().top);const y=n.querySelector('.fleet-tile-actions').getBoundingClientRect().top;if(rows.has(top)&&Math.abs(rows.get(top)-y)>2)return false;rows.set(top,y);}return true;}""")

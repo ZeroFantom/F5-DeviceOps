@@ -110,7 +110,7 @@ internal static class FirstRun {
                 finally{p.StandardInput.Close();}
             }
             await p.WaitForExitAsync();
-            Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":"Установка не подтверждена. Код "+p.ExitCode);
+            Console.WriteLine(p.ExitCode==0?"Служба подключена; запуск агента запрошен в пользовательском сеансе.":InstallationStatus.Describe(p.ExitCode));
             var preparation=StationPreparation.Read(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service"),grant.Id);
             if(StationPreparation.ManualGuidance(preparation) is {} guidance)Console.WriteLine("После установки: "+guidance);
             if(preparation?.WindowsWakeAction=="configured-pending")Console.WriteLine("Magic Packet настроен в драйвере без перезапуска адаптера. Проверьте применение в окно обслуживания.");

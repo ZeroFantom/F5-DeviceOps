@@ -115,7 +115,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
             var input=JsonSerializer.Serialize(new{hostname=req.Hostname,ip=plan.Ip,machine=plan.Machine,username=req.Username,password=req.Password,archive,sha,operation=id,enrollment},Json);
             operations.Update(id,overSsh?"Подключение SSH":"Подключение WinRM HTTPS",20);
             var exit=overSsh?await SshDeployment.Run(stage,archive,sha,id,plan.Ip,plan.Machine,sshUser!,enrollment,(message,percent)=>operations.Update(id,message,percent),()=>!StationSshTrust.BlocksFreshInstall(database,plan.Ip,plan.Machine)):await RunBridge(input,id);
-            if(exit!=0)throw new IOException("Графический комплект не подтвердил установку");
+            if(exit!=0)throw new InvalidDataException(InstallationStatus.Describe(exit));
             operations.Update(id,"Проверка heartbeat на сервере",90);
             for(int i=0;i<30;i++){if(store.PcServiceOnline(r.Id,ReleaseVersion.Current)){done=true;detail=req.AgentUser==null?"Служба в сети; подключите агент в пользовательском сеансе.":"Служба в сети; автозапуск агента подготовлен для указанного пользователя. Ожидается его вход и отдельный heartbeat.";if(releaseKey!=null)detail+=" Updater установлен с утверждённым ключом выпуска.";if(overSsh)detail+=" Существующий OpenSSH сохранён.";break;}await Task.Delay(2000);}
             if(!done)detail="Установщик завершился, но heartbeat не подтверждён; требуется ручная проверка.";

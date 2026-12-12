@@ -4,8 +4,8 @@ Set-StrictMode -Version Latest
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Requires a disposable GitHub-hosted Windows runner'}
 $root=Split-Path $PSScriptRoot -Parent
 $version=([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
-$previous='1.1.1';$target=$version
-if($version -ne '1.1.2'){throw 'Review the upgrade fixture versions'}
+$previous='1.1.2';$target=$version
+if($version -ne '1.1.4'){throw 'Review the upgrade fixture versions'}
 $svc='F5DeviceOpsService'
 $serviceRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
 $agentRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'

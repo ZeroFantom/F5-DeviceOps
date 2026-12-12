@@ -201,6 +201,12 @@ $r|ConvertTo-Json -Compress -Depth 4
         return null;
     }
     static bool Text(string? s)=>s==null||s.Length<=256&&!s.Any(char.IsControl);
+    // Local evidence is not a successful remote login. The server verifies the pinned host separately.
+    public static bool ConfirmsLocalSsh(StationPreparationReport? report,SshProfile policy,string machine)=>
+        report is {SshPolicy:"configured",SshService:"running",SshHost:{} host}&&Valid(report)&&
+        string.Equals(host.Machine,machine,StringComparison.OrdinalIgnoreCase)&&
+        host.AdminUser==policy.AdminUser&&host.ServerPublicKey==policy.PublicKey;
+
     public static SshHostObservation? NormalizeHost(SshHostObservation? h){
         if(h==null||h.Machine==null||!System.Text.RegularExpressions.Regex.IsMatch(h.Machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z"))return null;
         try{
@@ -364,6 +370,14 @@ $r|ConvertTo-Json -Compress -Depth 4
            Valid(r with{WindowsWakeAction="configured-pending"})||
            Valid(r with{WindowsWakeAdapters=[nic with{MagicPacket="disabled"}],WindowsWakeAction="configured-pending"})||
            Valid(r with{WindowsWakeAdapters=[nic],WindowsWakeAction="ready"}))throw new Exception("Windows wake action evidence");
+        var evidence=r with{SshHost=host,SshPolicy="configured"};
+        var expectedProfile=new SshProfile(host.AdminUser,host.ServerPublicKey);
+        if(!ConfirmsLocalSsh(evidence,expectedProfile,host.Machine)||
+           ConfirmsLocalSsh(evidence,expectedProfile,"OTHER-PC")||
+           ConfirmsLocalSsh(evidence,expectedProfile with{PublicKey=host.HostPublicKey},host.Machine)||
+           ConfirmsLocalSsh(evidence with{SshPolicy="failed"},expectedProfile,host.Machine)||
+           ConfirmsLocalSsh(evidence with{SshHost=null},expectedProfile,host.Machine))
+            throw new Exception("Local SSH preparation proof mismatch");
         var good=r with{SshHost=host,WindowsWakeAdapters=[nic],WindowsWakeAction="configured-pending"};
         var badNic=good with{WindowsWakeAdapters=[nic,nic with{Name="ethernet"}]};
         var normalized=NormalizeLocalObservation(badNic);

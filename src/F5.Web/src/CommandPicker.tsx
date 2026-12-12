@@ -19,7 +19,7 @@ function category(key:string):Category {
  if(key.startsWith('browser-')||key==='fix-browser-privacy')return 'browser';
  if(key.includes('apex')||key.includes('network'))return 'network';
  if(key.startsWith('fix-windows-')&&key!=='fix-windows-diagnose')return 'windows';
- if(key.startsWith('fix-'))return 'health';
+ if(key.startsWith('fix-')||key==='preparation-recheck')return 'health';
  return 'basic';
 }
 function description(key:string){
@@ -31,6 +31,9 @@ function description(key:string){
  if(key.startsWith('update-')&&!key.endsWith('check')&&!key.endsWith('scan'))return 'Установка обновления';
  if(key.startsWith('fix-apex-')&&!key.endsWith('diagnose'))return 'Изменение сетевого профиля';
  if(key.includes('diagnose')||key.includes('health')||key.includes('check')||key.includes('scan'))return 'Проверка состояния';
+ if(key==='preparation-recheck')return 'Только чтение · SSH, BIOS и Wake-on-LAN одной станции';
+ if(key==='device-test-local')return 'Один свободный ПК · требуется PIN в Agent';
+ if(key==='fix-network-stage-zapret')return 'Проверка пакета без применения профиля';
  if(key==='inventory')return 'Обновить информацию об оборудовании';
  if(key==='device-test')return 'Проверить подключённые устройства';
  if(key==='agent-fullscreen')return 'Показать локальный интерфейс F5';
@@ -42,10 +45,14 @@ export function CommandPicker({entries,value,onChange,disabled=false}:{entries:r
  const [group,setGroup]=useState<Category>(()=>category(value)),[query,setQuery]=useState('');
  useEffect(()=>{setGroup(old=>old==='all'||old===category(value)?old:category(value));},[value]);
  const q=query.trim().toLowerCase();
- const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||(label+' '+key+' '+description(key)).toLowerCase().includes(q)));
+ const terms=q.split(/\s+/);
+ const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||terms.every(term=>(label+' '+key+' '+description(key)).toLowerCase().includes(term))));
  const current=entries.find(x=>x[1]===value);
  return <div className="command-picker">
-  <div className="command-picker-header"><div><span className="eyebrow">КАТАЛОГ ДЕЙСТВИЙ</span><h3>Что выполнить?</h3></div><input aria-label="Поиск команды" type="search" placeholder="Найти действие…" value={query} onChange={e=>setQuery(e.target.value)}/></div>
+  <div className="command-picker-header"><div><span className="eyebrow">КАТАЛОГ ДЕЙСТВИЙ</span><h3>Что выполнить?</h3></div><input aria-label="Поиск команды" type="search" placeholder="Найти действие…" disabled={disabled} onKeyDown={e=>{
+    if(e.key==='Escape')setQuery('');
+    if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();if(found.length===1){onChange(found[0][1]);setQuery('');}}
+   }} value={query} onChange={e=>setQuery(e.target.value)}/></div>
   <div className="command-categories" role="group" aria-label="Категории команд">{categories.map(([id,label,path])=><button type="button" className="command-category" key={id} aria-pressed={!q&&group===id} disabled={disabled} onClick={()=>{setGroup(id);setQuery('');}}><Glyph path={path}/><span>{label}</span></button>)}</div>
   {q&&<small>Найдено: {found.length}</small>}
   <div className="command-grid" role="group" aria-label="Выбор команды">{found.map(([label,key])=><button type="button" key={key} className="command-card" aria-label={label} aria-pressed={key===value} disabled={disabled} onClick={()=>onChange(key)}><span className="command-glyph"><Glyph path={categories.find(x=>x[0]===category(key))![2]}/></span><span className="command-text"><strong>{label}</strong><small>{description(key)}</small></span><span className="command-check" aria-hidden="true">{value===key?'✓':''}</span></button>)}</div>

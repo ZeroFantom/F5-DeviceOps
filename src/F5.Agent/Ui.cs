@@ -25,10 +25,10 @@ internal static class Ui {
     // Shared visual primitives; no authentication or execution logic belongs here.
     internal static Button ActionButton(string label,bool primary=false,bool wrap=false){
         var b=new Button{Content=wrap?new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap}:label,
-            CornerRadius=new CornerRadius(12),Padding=new Thickness(14,9),Margin=new Thickness(0,0,6,6),MinHeight=38,
+            CornerRadius=new CornerRadius(9),Padding=new Thickness(12,7),Margin=new Thickness(0,0,6,6),MinHeight=35,
             HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,
-            Background=Brush.Parse(primary?"#BCAEFF":"#242133"),Foreground=Brush.Parse(primary?"#101019":"#F0EFF7"),
-            BorderThickness=new Thickness(1),BorderBrush=Brush.Parse(primary?"#BCAEFF":"#393348")};
+            Background=Brush.Parse(primary?"#AC9BFF":"#202639"),Foreground=Brush.Parse(primary?"#101019":"#F0EFF7"),
+            BorderThickness=new Thickness(1),BorderBrush=Brush.Parse(primary?"#AC9BFF":"#35405A")};
         if(wrap)Avalonia.Automation.AutomationProperties.SetName(b,label);
         return b;
     }

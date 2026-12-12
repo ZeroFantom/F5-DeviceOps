@@ -13,10 +13,43 @@ using F5.Shared;
 
 // Локальные самотесты восстановления и целостности; не запускают реальную службу.
 sealed partial class Updater {
+    sealed class DownloadFixture(params HttpResponseMessage[] responses):HttpMessageHandler {
+        internal int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)=>
+            Task.FromResult(responses[Calls++]);
+    }
+    internal static async Task DownloadSelfTest(){
+        var requested=new Target("1.1.4","queued",false);
+        var current=requested with{State="downloading"};
+        if(!StillAssigned(requested,current)||StillAssigned(requested,requested)||
+           StillAssigned(requested,current with{Version="1.1.2"})||
+           StillAssigned(requested,current with{RepairId=Guid.NewGuid().ToString("N")}))
+            throw new Exception("Stale deployment assignment");
+        var dir=Directory.CreateTempSubdirectory("f5-fetch-");
+        try{
+            var path=Path.Combine(dir.FullName,"bundle");
+            var shortBody=new ByteArrayContent([1]);
+            shortBody.Headers.ContentLength=3;
+            var handler=new DownloadFixture(new(HttpStatusCode.OK){Content=shortBody},
+                new(HttpStatusCode.OK){Content=new ByteArrayContent([2,3,4])},
+                new(HttpStatusCode.Forbidden),new(HttpStatusCode.OK){Content=new ByteArrayContent([1,2,3,4])});
+            using var http=new HttpClient(handler){BaseAddress=new Uri("https://fixture.invalid/")};
+            Task<bool> Fetch()=>ReleaseDownload.Fetch(http,"bundle",path,3,CancellationToken.None);
+            if(!await Fetch()||!File.ReadAllBytes(path).SequenceEqual(new byte[]{2,3,4})||handler.Calls!=2)
+                throw new Exception("Truncated release download");
+            File.Delete(path);
+            try{await Fetch();throw new Exception("Denied release accepted");}
+            catch(HttpRequestException e) when(e.StatusCode==HttpStatusCode.Forbidden){}
+            try{await Fetch();throw new Exception("Oversized release accepted");}
+            catch(InvalidDataException){}
+            if(handler.Calls!=4||dir.EnumerateFiles().Any())throw new Exception("Unexpected retry or partial release");
+        }finally{dir.Delete(true);}
+        Console.WriteLine("PASS: release retry, size, access and assignment checks");
+    }
     internal static void RecoverySelfTest(){
         SessionEvidenceSelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-updater-recovery-"+Guid.NewGuid().ToString("N"));
-        const string previous="1.1.1",target="1.1.2";
+        const string previous="1.1.2",target="1.1.4";
         var parts=new[]{("service",Path.Combine(root,"live-service")),("agent",Path.Combine(root,"live-agent"))};
         var backup=Path.Combine(root,"backup");var settings=Path.Combine(root,"settings.json");
         void Fixture(string path,string version){Directory.CreateDirectory(path);File.WriteAllText(Path.Combine(path,"version.fixture"),version);}

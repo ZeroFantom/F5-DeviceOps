@@ -72,7 +72,7 @@ public static class MaintenanceJobs {
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
     // Only the explicitly reviewed stable release is added; future versions require review.
-    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2";
+    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.4";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
     public static bool UpdateCompatible(string? v)=>StableV1(v)||v!=null&&System.Text.RegularExpressions.Regex.IsMatch(v,@"\A0\.9\.\d{1,5}\z")&&Version.TryParse(v,out var n)&&n>=new Version(0,9,5)&&n.ToString(3)==v;
 }

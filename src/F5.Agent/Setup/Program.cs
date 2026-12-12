@@ -44,6 +44,7 @@ sealed partial class SetupForm : F5Dialog {
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
+        Add("Проверить SSH и обновления",CheckReadiness);
         Add("Проверить переход со старой версии",MigrationCheck);
         Add("Обновить или восстановить компоненты из комплекта",Upgrade);
         Add("Восстановить прерванную миграцию",RecoverMigration);
@@ -81,7 +82,7 @@ sealed partial class SetupForm : F5Dialog {
     static Enrollment ReadEnrollment(string p){if(new FileInfo(p).Length>8192)throw new InvalidDataException("Файл регистрации слишком большой");var c=JsonSerializer.Deserialize<Enrollment>(File.ReadAllText(p),Json)??throw new InvalidDataException("Некорректный файл");if(c.Schema!=1||c.Role!="service"||!string.Equals(c.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(c.Id,"N",out _)||c.Token is not {Length:64}||!c.Token.All(Uri.IsHexDigit)||!Uri.TryCreate(c.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||(u.Scheme!="https"&&!(u.IsLoopback&&c.AllowInsecureLab))||u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Неверный ПК, роль, токен или адрес сервера");return c;}
     // Only the administrator of the target may invoke the headless installation.
     // The enrollment is machine-bound and read from a protected temporary directory.
-    public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c,null)?0:20;}catch{return 1;}}
+    public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c);}catch{return 1;}}
     /// <summary>Получает полномочия от повышенного Updater через унаследованный stdin, без временного файла.</summary>
     internal static async Task<int> ManagedInstallFromStdin(){
         try{
@@ -91,37 +92,70 @@ sealed partial class SetupForm : F5Dialog {
             var grant=await ManagedInstallChannel.ReadAsync(input,Environment.MachineName,timeout.Token);
             var c=new Enrollment(1,"service",grant.Machine,grant.Server,grant.Id,grant.ServiceToken,false,
                 grant.AgentUser,grant.AgentToken,grant.ReleasePublicKey,Ssh:grant.Ssh,TlsPin:grant.TlsPin);
-            return await InstallCore(c,null)?0:20;
+            return await InstallCore(c);
         }catch{return 1;}
     }
-    static async Task<bool> InstallCore(Enrollment c,Action<string>? report){
+    static async Task<int> InstallCore(Enrollment c){
         RequireAdmin();if(!LocalTls.ValidPin(c.TlsPin)||c.TlsPin!=null&&!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Invalid server TLS pin");SecurityIdentifier? agentSid=null;if(c.AgentUser!=null||c.AgentToken!=null){if(c.AllowInsecureLab||c.AgentUser==null||c.AgentToken is not {Length:64}||!c.AgentToken.All(Uri.IsHexDigit)||c.AgentToken==c.Token)throw new InvalidDataException("Некорректная отдельная регистрация агента");agentSid=ResolveAgentUser(c.AgentUser);}
-        string? releaseKey=null;if(c.ReleasePublicKey!=null){if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Updater требует доверенного HTTPS.");releaseKey=ReleaseTrust.PublicKey(c.ReleasePublicKey);var source=Path.Combine(Kit,"updater");if(!File.Exists(Path.Combine(source,"F5.Updater.exe"))||AssemblyName.GetAssemblyName(Path.Combine(source,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new InvalidDataException("Неполный комплект Updater");CheckTree(source);}
-        string? sshIp=null;var sshProfile=c.Ssh==null?null:SshManagement.Validate(c.Ssh);if(sshProfile!=null){using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(45));sshIp=await SshManagement.Discover(new Uri(c.Server),c.Id,c.Token,ct.Token,c.TlsPin)??throw new IOException("Доверенный сервер не найден в локальной сети. SSH не настроен.");}
-        if(Directory.Exists(Root)||Directory.Exists(Agent))throw new IOException("Найдена существующая установка. Не перезаписываю её; используйте миграцию или восстановление.");
+        string? releaseKey=null;if(c.ReleasePublicKey!=null){if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Updater требует доверенного HTTPS.");releaseKey=ReleaseTrust.PublicKey(c.ReleasePublicKey);var source=Path.Combine(Kit,"updater");if(UpdaterBuild(source)!=ReleaseVersion.Current)return InstallationStatus.UpdaterSetup;}
+        if(Directory.Exists(Root)||Directory.Exists(Agent))return InstallationStatus.StationExists;
+        string? sshIp=null;
+        var sshProfile=c.Ssh==null?null:SshManagement.Validate(c.Ssh);
+        if(sshProfile!=null){
+            using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            try{
+                for(int attempt=0;attempt<3&&sshIp==null;attempt++){
+                    if(attempt>0)await Task.Delay(TimeSpan.FromSeconds(attempt),ct.Token);
+                    try{sshIp=await SshManagement.Discover(new Uri(c.Server),c.Id,c.Token,ct.Token,c.TlsPin);}
+                    catch(System.Net.Sockets.SocketException) when(attempt<2){/* DNS is not ready yet. */}
+                }
+            }
+            catch(Exception e) when(e is OperationCanceledException or System.Net.Sockets.SocketException or System.Net.NetworkInformation.NetworkInformationException){
+                return InstallationStatus.ManagementAddress;
+            }
+            if(sshIp==null)return InstallationStatus.ManagementAddress;
+        }
         foreach(var part in new[]{"service","agent"}){var dir=Path.Combine(Kit,part);if(!File.Exists(Path.Combine(dir,"F5."+part+".exe"))||AssemblyName.GetAssemblyName(Path.Combine(dir,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new InvalidDataException("Неполный комплект или несовпадение версий: "+part);CheckTree(dir);}
         Directory.CreateDirectory(Root);Protect(Root);Directory.CreateDirectory(Agent);Protect(Agent,true);
         await Task.Run(()=>{CopyTree(Path.Combine(Kit,"service"),Path.Combine(Root,"bin"));CopyTree(Path.Combine(Kit,"agent"),Agent);foreach(var part in new[]{"packages","journal","automation"})Directory.CreateDirectory(Path.Combine(Root,part));File.WriteAllText(Path.Combine(Root,"settings.json"),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false,c.TlsPin}));});
-        var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await ConfigureServiceRecovery();await Run("sc.exe","start",ServiceName);if(agentSid!=null){ProvisionAgent(c,agentSid);TryStartManagedAgent();}if(releaseKey!=null)await ProvisionInitialUpdater(releaseKey);string sshPolicy="not-requested";
-        try{if(sshProfile!=null){sshPolicy="failed";report?.Invoke("Настройка OpenSSH");await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);sshPolicy="configured";}}
-        finally{
-            try{
-                report?.Invoke("Одноразовая подготовка SSH, Windows Wake-on-LAN и проверка BIOS");
-                var readiness=await StationPreparation.CaptureInitial(Root,c.Id,sshPolicy,CancellationToken.None);
-                if(StationPreparation.ManualGuidance(readiness) is {} guidance)report?.Invoke(guidance);
-                if(readiness?.WindowsWakeAction=="configured-pending")report?.Invoke("Magic Packet настроен в драйвере. Перезапуск адаптера не выполнялся; требуется проверка при обслуживании.");
-                else if(readiness?.WindowsWakeAction=="uncertain")report?.Invoke("Результат настройки Magic Packet не подтверждён; повторная автоматическая запись запрещена.");
-                if(readiness==null)report?.Invoke("Не удалось сохранить отчёт подготовки.");
-            }catch(Exception){report?.Invoke("Отчёт подготовки недоступен; BIOS не изменён.");}
+        var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await ConfigureServiceRecovery();await Run("sc.exe","start",ServiceName);
+        if(agentSid!=null){
+            try{ProvisionAgent(c,agentSid);TryStartManagedAgent();}
+            catch(Exception){return InstallationStatus.AgentSetup;}
         }
-        report?.Invoke("Служба зарегистрирована. Ожидание связи…");
-        for(int i=0;i<30;i++){await Task.Delay(2000);if(Healthy()){if(agentSid!=null)TryStartManagedAgent();return true;}}return false;
+
+        // SSH can take longer than the updater interval. Finish the one-shot probe
+        // before registering the scheduled task, even on a partial installation.
+        int sshStatus=0;
+        if(sshProfile!=null){
+            try{await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);}
+            catch(SshSetupException e){sshStatus=e.Code;}
+            catch(Exception){sshStatus=InstallationStatus.SshSetup;}
+        }
+        var policy=sshProfile==null?"not-requested":sshStatus==0?"configured":"failed";
+        StationPreparationReport? readiness=null;
+        try{readiness=await StationPreparation.CaptureInitial(Root,c.Id,policy,CancellationToken.None);}
+        catch(Exception e){Trace.TraceWarning("Station preparation: {0}",e.GetType().Name);}
+        if(sshProfile!=null&&sshStatus==0&&!StationPreparation.ConfirmsLocalSsh(readiness,sshProfile,Environment.MachineName))
+            sshStatus=InstallationStatus.SshEvidence;
+
+        if(releaseKey!=null){
+            try{await ProvisionInitialUpdater(releaseKey);}
+            catch(Exception){return InstallationStatus.UpdaterSetup;}
+        }
+        for(int i=0;i<30;i++){
+            if(Healthy()){if(agentSid!=null)TryStartManagedAgent();return sshStatus;}
+            await Task.Delay(2000);
+        }
+        return InstallationStatus.Heartbeat;
     }
     static async Task ProvisionInitialUpdater(string key){
         var dir=Path.Combine(Root,"updater");if(Directory.Exists(dir))throw new IOException("Updater уже существует");
         Directory.CreateDirectory(dir);NoLink(dir);File.WriteAllText(Path.Combine(dir,"release-public.xml"),key);File.WriteAllText(Path.Combine(dir,"version.txt"),ReleaseVersion.Current);
         var bin=Path.Combine(dir,"bin");CopyTree(Path.Combine(Kit,"updater"),bin);var task="\""+Path.Combine(bin,"F5.Updater.exe")+"\"";
+        if(UpdaterBuild(bin)!=ReleaseVersion.Current)throw new IOException("Версия Updater не совпадает.");
         await Run("schtasks.exe","/Create","/TN","F5DeviceOpsUpdater","/TR",task,"/SC","MINUTE","/MO","5","/RU","SYSTEM","/RL","HIGHEST");
+        if(!VerifiedUpdaterTask())throw new IOException("Задача Updater отключена.");
     }
     static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
     async Task ReviewAutomation(){RequireAdmin();var q=Path.Combine(Root,"automation");if(!Directory.Exists(q))throw new IOException("Worker не установлен");CheckTree(q);var claims=Directory.EnumerateFiles(q,"*.claimed.json").Concat(File.Exists(Path.Combine(q,"studio.claim"))?new[]{Path.Combine(q,"studio.claim")}:Array.Empty<string>()).ToArray();if(claims.Length==0){Say("Незавершённых записей нет.");return;}

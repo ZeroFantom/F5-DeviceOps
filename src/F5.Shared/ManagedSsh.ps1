@@ -65,10 +65,10 @@ if($r.mode -eq 'refresh'){
 if($r.mode -ne 'install'){throw 'Invalid mode'}
 $p=$r.profile
 if($p.adminUser -cnotmatch '^[a-z0-9][a-z0-9_.-]{0,19}$' -or $p.publicKey -cnotmatch '^ssh-ed25519 [A-Za-z0-9+/]{68}$'){throw 'Invalid SSH profile'}
-$account=Get-LocalUser -Name $p.adminUser
-if(-not $account.Enabled -or -not @(Get-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')) | Where-Object {$_.SID -eq $account.SID}).Count){throw 'Existing enabled local administrator required'}
-if((Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $ssh) -or (Test-Path -LiteralPath $marker)){throw 'Existing OpenSSH installation; not modified'}
-foreach($n in @($rule,$guard,'OpenSSH-Server-In-TCP','sshd')){if(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue){throw 'Existing firewall rule; review required'}}
+$account=Get-LocalUser -Name $p.adminUser -ErrorAction SilentlyContinue
+if(-not $account.Enabled -or -not @(Get-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')) | Where-Object {$_.SID -eq $account.SID}).Count){exit 27}
+if((Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $ssh) -or (Test-Path -LiteralPath $marker)){exit 28}
+foreach($n in @($rule,$guard,'OpenSSH-Server-In-TCP','sshd')){if(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue){exit 28}}
 Guard
 try{
     $bin=Join-Path $env:SystemRoot 'System32\OpenSSH'

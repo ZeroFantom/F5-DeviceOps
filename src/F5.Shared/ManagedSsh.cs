@@ -2,6 +2,9 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 namespace F5.Shared;
+public sealed class SshSetupException(int code):IOException(InstallationStatus.Describe(code)){
+    public int Code {get;}=code;
+}
 public static class ManagedSsh {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public static async Task Run(string root,string mode,string? ip,SshProfile? profile,CancellationToken ct){
@@ -17,8 +20,10 @@ public static class ManagedSsh {
         try{
             var output=process.StandardOutput.ReadToEndAsync(timeout.Token);var errors=process.StandardError.ReadToEndAsync(timeout.Token);
             await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new{mode,ip,profile,root,machine=Environment.MachineName}).AsMemory(),timeout.Token);process.StandardInput.Close();
-            await process.WaitForExitAsync(timeout.Token);_ = await output;var err=await errors;
-            if(process.ExitCode!=0)throw new IOException("OpenSSH configuration not confirmed: "+(err.Length>1000?err[..1000]:err));
+            await process.WaitForExitAsync(timeout.Token);_ = await output;_=await errors;
+            if(mode=="install"&&process.ExitCode!=0)
+                throw new SshSetupException(process.ExitCode is InstallationStatus.SshAccount or InstallationStatus.SshConflict?process.ExitCode:InstallationStatus.SshSetup);
+            if(process.ExitCode!=0)throw new IOException("OpenSSH: операция не подтверждена, код "+process.ExitCode);
         }catch{try{if(!process.HasExited)process.Kill(true);}catch{}throw;}
     }
 }

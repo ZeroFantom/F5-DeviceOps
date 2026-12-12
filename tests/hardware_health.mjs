@@ -251,4 +251,27 @@ try{
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:prep}});assert.equal((await call(ai)).runtime.preparation.profile,'balanced');
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,ai:{...prep,preparation:{...prep.preparation,state:'arbitrary'}}}},400);
  console.log('PASS: adaptive AI policy authorization, persistence, runtime and aggregate inference telemetry');
+ // Independent station: the telemetry ingestion rate limit applies per station.
+ const probe=await call('admin/agents','POST',key,{name:'PREP-MOCK-'+Date.now(),club:'LAB'});
+ try{
+ const service='service/'+probe.id;
+ const release='1.1.4';
+ await call(service+'/heartbeat','POST',probe.serviceToken,{version:release});
+ await call('admin/releases/assign','POST',key,{version:'1.1.2',agentIds:[probe.id]},409);
+ const check='admin/agents/'+probe.id+'/hardware/preparation-recheck';
+ await call(check,'POST',probe.token,{confirm:true},401);
+ await call(check,'POST',key,{confirm:false},400);
+ await call(check,'POST',key,{confirm:true},409);
+ await call(service+'/hardware','POST',probe.serviceToken,{...sample,preparationSupported:true},204);
+ await call('admin/jobs/batch','POST',key,{kind:'preparation-recheck',agentIds:[probe.id]},400);
+ const [queuedCheck]=await call(check,'POST',key,{confirm:true});
+ assert.equal(queuedCheck.id,probe.id);
+ assert.equal(queuedCheck.status,'queued');
+ const [duplicateCheck]=await call(check,'POST',key,{confirm:true});
+ assert.equal(duplicateCheck.status,'busy');
+ const delivery=await call(service+'/heartbeat','POST',probe.serviceToken,{version:release});
+ assert.equal(delivery.job.id,queuedCheck.jobId);
+ assert.equal(delivery.job.kind,'preparation-recheck');
+ console.log('PASS: downgrade refused, preparation requires confirmation and capability, single service delivery');
+ }finally{await call('admin/agents/'+probe.id,'DELETE',key,undefined,204);}
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

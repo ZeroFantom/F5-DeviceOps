@@ -17,6 +17,9 @@ sealed partial class Updater {
     static readonly string Agent=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent");
     static readonly string Up=Path.Combine(Root,"updater"), Stage=Path.Combine(Up,"stage"), Backup=Path.Combine(Up,"backup"), Tx=Path.Combine(Up,"transaction.json"), Current=Path.Combine(Up,"version.txt"), Result=Path.Combine(Up,"result.json");
     static readonly (string Name,string Live)[] Parts=[("service",Path.Combine(Root,"bin")),("agent",Agent)];
+    static bool StillAssigned(Target requested,Target current)=>
+        current.State=="downloading"&&current.Version==requested.Version&&current.RepairId==requested.RepairId;
+
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
         if(File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
         // Recovery is local and must not depend on network availability.
@@ -24,7 +27,10 @@ sealed partial class Updater {
         else if(File.Exists(PausePath))ResumeAgent();
         var cfg=Package.Read<Config>(Path.Combine(Root,"settings.json"));if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var uri)||uri.Scheme is not ("https" or "http")||(uri.Scheme!="https"&&!(uri.IsLoopback&&cfg.AllowInsecureLab))||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid service settings");
         using var http=new HttpClient(LocalTls.Handler(uri,cfg.TlsPin)){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);http.DefaultRequestHeaders.Add("X-F5-Repair-Protocol","2");
-        async Task<bool> Fetch(string path,string file,long limit){using var cts=new CancellationTokenSource(TimeSpan.FromMinutes(15));using var r=await http.GetAsync(path,HttpCompletionOption.ResponseHeadersRead,cts.Token);if(r.StatusCode==HttpStatusCode.NoContent)return false;r.EnsureSuccessStatusCode();if(r.Content.Headers.ContentLength>limit)throw new IOException("Download exceeds limit");await using var src=await r.Content.ReadAsStreamAsync(cts.Token);await using var dst=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);var buf=new byte[131072];long n=0;int count;while((count=await src.ReadAsync(buf,cts.Token))>0){n+=count;if(n>limit)throw new IOException("Download exceeds limit");await dst.WriteAsync(buf.AsMemory(0,count),cts.Token);}return true;}
+        async Task<bool> Fetch(string path,string file,long limit){
+            using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(15));
+            return await ReleaseDownload.Fetch(http,path,file,limit,timeout.Token);
+        }
         async Task Send(Report r,bool terminal=false){ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",r,Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
         async Task Flush(){if(!File.Exists(Result))return;await Send(Package.ReadTerminalReport(Result),true);File.Delete(Result);}
         await Flush();DeleteTree(Stage);Directory.CreateDirectory(Stage);var targetPath=Path.Combine(Stage,"target.json");if(!await Fetch("../release",targetPath,8192))return;var target=Package.ReadTarget(targetPath);var v=target.Version;if(!Package.ValidVersion(v))throw new InvalidDataException("Invalid target version");var previous=Package.ReadText(Current,256).Trim();if(!Package.ValidVersion(previous))throw new InvalidDataException("Invalid installed version");
@@ -49,6 +55,13 @@ sealed partial class Updater {
                 await Finish("completed","Already installed; signed core files and service heartbeat confirmed");
                 DeleteTree(Stage);return;
             }
+            // The assignment may have been withdrawn or changed during a long download.
+            // Never pause the desktop for a stale target or report failure against its replacement.
+            var latestPath=Path.Combine(Stage,"current-target.json");
+            if(!await Fetch("../release",latestPath,8192))return;
+            var latest=Package.ReadTarget(latestPath);
+            if(!StillAssigned(target,latest))return;
+            if(latest.Busy){await Send(new(v,"waiting","Station became busy during download",target.RepairId));return;}
             if(repair&&!RepairSessionClear()){await Send(new(v,"waiting","Interactive user session present or WTS unavailable",target.RepairId));return;}
             pauseRequested=Busy();if(!await PauseAgent()){await Send(new(v,"waiting","Agent is active, a game or local maintenance is running",target.RepairId));return;}
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}catch(IOException){await Send(new(v,"waiting","Service busy",target.RepairId));return;}if(Busy()){await Send(new(v,"waiting","Interactive components active",target.RepairId));return;}
