@@ -8,7 +8,7 @@ internal static class GuestCapabilityInventory {
     internal readonly record struct Availability(bool SessionReady,bool Gaming,bool NetworkTools,bool UiReady,bool DisplayChanges,bool PeripheralChanges,bool BrowserPilot=false) {
         internal bool CanOffer(string name){
             if(!SessionReady)return false;
-            if(name=="browser_wiki_search")return UiReady&&!Gaming&&BrowserPilot;
+            if(F5.Shared.GuestBrowserCommands.Pilot(name))return UiReady&&!Gaming&&BrowserPilot;
             if(GuestMcp.IsCatalogTool(name))return !GuestMcp.Network(name)||NetworkTools&&!Gaming;
             return GuestPlanner.IsPlanned(name)&&UiReady&&!Gaming&&
                 (name!=GuestPlanner.DisplayPreview||DisplayChanges)&&
@@ -41,8 +41,8 @@ internal static class GuestCapabilityInventory {
         var root=doc.RootElement;
         var entries=root.GetProperty("capabilities").EnumerateArray().ToArray();
         if(root.GetProperty("authorization").GetBoolean()||root.GetProperty("complete").GetBoolean()||
-            entries.Length!=25||entries.Select(x=>x.GetProperty("name").GetString()).Distinct(StringComparer.Ordinal).Count()!=25||
-            entries.Count(x=>x.GetProperty("mcpTool").GetBoolean())!=12||
+            entries.Length!=27||entries.Select(x=>x.GetProperty("name").GetString()).Distinct(StringComparer.Ordinal).Count()!=27||
+            entries.Count(x=>x.GetProperty("mcpTool").GetBoolean())!=14||
             entries.Count(x=>x.GetProperty("transport").GetString()=="host-proposal")!=13||
             entries.Any(x=>x.GetProperty("confirmation").GetString()!="host-policy"))
             throw new InvalidOperationException("Guest capability inventory scope");

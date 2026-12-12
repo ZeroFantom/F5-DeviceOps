@@ -21944,7 +21944,9 @@
                                 "open_browser",
                                 "open_page",
                                 "browser_search",
-                                "browser_wiki_search"
+                                "browser_wiki_search",
+                                "browser_wiki_sections",
+                                "browser_wiki_section"
                               ]
                             },
                             "value": {
@@ -21966,7 +21968,8 @@
                                 "declined",
                                 "requested",
                                 "failed",
-                                "expired"
+                                "expired",
+                                "completed"
                               ]
                             }
                           },
@@ -22045,7 +22048,9 @@
                       "open_browser",
                       "open_page",
                       "browser_search",
-                      "browser_wiki_search"
+                      "browser_wiki_search",
+                      "browser_wiki_sections",
+                      "browser_wiki_section"
                     ]
                   },
                   "value": {
@@ -22084,7 +22089,9 @@
                         "open_browser",
                         "open_page",
                         "browser_search",
-                        "browser_wiki_search"
+                        "browser_wiki_search",
+                        "browser_wiki_sections",
+                        "browser_wiki_section"
                       ]
                     },
                     "value": {
@@ -22106,7 +22113,8 @@
                         "declined",
                         "requested",
                         "failed",
-                        "expired"
+                        "expired",
+                        "completed"
                       ]
                     }
                   },
@@ -22190,7 +22198,9 @@
                         "open_browser",
                         "open_page",
                         "browser_search",
-                        "browser_wiki_search"
+                        "browser_wiki_search",
+                        "browser_wiki_sections",
+                        "browser_wiki_section"
                       ]
                     },
                     "value": {
@@ -22212,7 +22222,8 @@
                         "declined",
                         "requested",
                         "failed",
-                        "expired"
+                        "expired",
+                        "completed"
                       ]
                     }
                   },
@@ -22295,7 +22306,8 @@
                       "approved",
                       "declined",
                       "requested",
-                      "failed"
+                      "failed",
+                      "completed"
                     ]
                   }
                 },

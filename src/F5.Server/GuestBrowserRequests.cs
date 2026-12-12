@@ -42,8 +42,8 @@ sealed class GuestBrowserRequests {
             if(!Guid.TryParseExact(req.Id,"N",out _))return Results.BadRequest();
             lock(gate){var e=Current(id,session);if(e==null||e.Request.Id!=req.Id)return Results.NotFound();
                 var state=e.Request.State;
-                if(state==req.State&&state is ("declined" or "requested" or "failed"))return Results.NoContent();
-                if(!(state=="offered"&&req.State is ("approved" or "declined")||state=="approved"&&req.State is ("requested" or "failed")))return Results.Conflict();
+                if(state==req.State&&state is ("declined" or "requested" or "completed" or "failed"))return Results.NoContent();
+                if(!(state=="offered"&&req.State is ("approved" or "declined")||state=="approved"&&(req.State=="failed"||(e.Request.Kind=="browser_wiki_sections"?req.State=="completed":req.State=="requested"))))return Results.Conflict();
                 rows[id]=e with{Request=e.Request with{State=req.State}};return Results.NoContent();}
         });
     }

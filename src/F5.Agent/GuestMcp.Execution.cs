@@ -27,7 +27,9 @@ internal sealed partial class GuestMcp {
                     return new(true,"Запрос на запуск Apex передан Steam. Если игра не открылась, сообщите код ошибки.");
                 }
                 case "browser_wiki_search":
-                    return await GuestBrowserPilot.Run(a.Value!,allowed,ct);
+                case "browser_wiki_sections":
+                case "browser_wiki_section":
+                    return await GuestBrowserPilot.Run(a.Name,a.Value!,allowed,ct);
                 case "open_browser":
                 case "open_page":
                 case "browser_search":

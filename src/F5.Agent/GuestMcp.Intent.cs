@@ -16,6 +16,10 @@ internal sealed partial class GuestMcp {
             var s=text.Trim().ToLowerInvariant();
             if(Block.IsMatch(s))return (null,Denied);
             if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
+            var sections=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:покажи(?:те)?|прочитай(?:те)?)\s+(?:разделы|оглавление)\s+(?:статьи\s+)?(https://\S+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(sections.Success){var url=sections.Groups[1].Value;if(!GuestBrowserCommands.WikiArticle(url))return (null,"Укажите HTTPS-адрес публичной статьи русской Википедии.");return (new("browser_wiki_sections",url,GuestBrowserCommands.Label("browser_wiki_sections",url)),null);}
+            var section=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?открой(?:те)?\s+раздел\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(section.Success){var target=section.Groups[1].Value;if(!GuestBrowserCommands.TrySection(target,out _,out _))return (null,"Укажите: Открой раздел HTTPS-адрес статьи | точное название раздела.");return (new("browser_wiki_section",target,GuestBrowserCommands.Label("browser_wiki_section",target)),null);}
             var wiki=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+в\s+википедии\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
             if(wiki.Success&&GuestBrowserCommands.ValidSearch(wiki.Groups[1].Value.Trim())){var query=wiki.Groups[1].Value.Trim();return (new("browser_wiki_search",query,GuestBrowserCommands.Label("browser_wiki_search",query)),null);}
             var search=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+(?:в интернете|в браузере|в гугле)\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));

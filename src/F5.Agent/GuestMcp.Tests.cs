@@ -25,7 +25,7 @@ internal sealed partial class GuestMcp {
             throw new Exception("Invalid MCP metadata accepted");
         }
         RejectMetadata<DuplicateMetadata>();RejectMetadata<MissingMetadata>();RejectMetadata<InvalidArgumentMetadata>();
-        Assert(Catalog.Length==12&&Catalog.Count(x=>x.NetworkRequired)==5);
+        Assert(Catalog.Length==14&&Catalog.Count(x=>x.NetworkRequired)==5);
         Assert(Catalog.Count(x=>x.Risk==McpRisk.NetworkChange)==5);
         Assert(Catalog.Single(x=>x.Name=="open_page").ArgumentKind==McpArgumentKind.HttpsUrl);
         Assert(Catalog.Single(x=>x.Name=="rgb_pc").ArgumentKind==McpArgumentKind.RgbColor);
@@ -34,6 +34,13 @@ internal sealed partial class GuestMcp {
         Assert(Interpret("Найди в интернете настройки CS2").Action?.Value=="настройки CS2");
         Assert(Interpret("Найди в Википедии историю шахмат").Action?.Name=="browser_wiki_search");
         Assert(GuestBrowserCommands.WikiPage("https://ru.wikipedia.org/wiki/Chess")&&!GuestBrowserCommands.WikiPage("https://ru.wikipedia.org.evil.example/wiki/Chess")&&!GuestBrowserCommands.WikiPage("https://ru.wikipedia.org:8080/wiki/Chess"));
+        const string article="https://ru.wikipedia.org/wiki/Chess";
+        Assert(GuestBrowserCommands.WikiArticle(article)&&!GuestBrowserCommands.WikiArticle(article+"?action=edit")&&!GuestBrowserCommands.WikiArticle("https://ru.wikipedia.org/wiki/Special%3ALogin")&&!GuestBrowserCommands.WikiArticle(article+"#x"));
+        Assert(GuestBrowserCommands.TrySection(article+" | History",out var u,out var heading)&&u==article&&heading=="History");
+        Assert(!GuestBrowserCommands.TrySection(article+" | A | B",out _,out _));
+        Assert(GuestBrowserCommands.SectionTarget(article,article+"#History","History")&&!GuestBrowserCommands.SectionTarget(article,article+"?a=b#History","History")&&!GuestBrowserCommands.SectionTarget(article,"https://ru.wikipedia.org/wiki/Other#History","History"));
+        Assert(Interpret("Покажи разделы статьи "+article).Action?.Name=="browser_wiki_sections");
+        Assert(Interpret("Открой раздел "+article+" | History").Action?.Name=="browser_wiki_section");
         GuestBrowserPilot.SelfTest();
         Assert(GuestBrowserCommands.Url("browser_search","a & b")=="https://www.google.com/search?q=a%20%26%20b");
         Assert(!GuestBrowserCommands.ValidSearch(new string('x',161))&&!GuestBrowserCommands.ValidSearch("a\nb"));
@@ -114,7 +121,7 @@ internal sealed partial class GuestMcp {
         Assert(!Tools(false).Select(t=>JsonSerializer.Serialize(t)).Any(s=>s.Contains("warp_connect")));
         var fixtures=new (string Name,string? Arg,string? Value,bool Network)[]{
             ("open_browser",null,null,false),("apex_launch",null,null,false),
-            ("open_page","url","https://example.com/",false),("browser_search","query","CS2 settings",false),("browser_wiki_search","query","Chess",false),("rgb_pc","color","#FF0000",false),("rgb_mouse","color","#00FF00",false),
+            ("open_page","url","https://example.com/",false),("browser_search","query","CS2 settings",false),("browser_wiki_search","query","Chess",false),("browser_wiki_sections","url","https://ru.wikipedia.org/wiki/Chess",false),("browser_wiki_section","target","https://ru.wikipedia.org/wiki/Chess | History",false),("rgb_pc","color","#FF0000",false),("rgb_mouse","color","#00FF00",false),
             ("warp_connect",null,null,true),("fixnet_launch",null,null,true),("zapret_start",null,null,true),
             ("apex_network_fix",null,null,true),("apex_warp",null,null,true)
         };
@@ -139,7 +146,7 @@ internal sealed partial class GuestMcp {
                 if(f.Arg!=null)Assert(schema.GetProperty("required")[0].GetString()==f.Arg&&schema.GetProperty("properties").GetProperty(f.Arg).GetProperty("type").GetString()=="string");
                 if(f.Arg=="url")Assert(schema.GetProperty("properties").GetProperty("url").GetProperty("format").GetString()=="uri");
                 if(f.Arg=="color")Assert(schema.GetProperty("properties").GetProperty("color").GetProperty("pattern").GetString()=="^#[0-9A-Fa-f]{6}$");
-                Assert(!listed.EnumerateArray().Single(x=>x.GetProperty("name").GetString()==f.Name).GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+                Assert(listed.EnumerateArray().Single(x=>x.GetProperty("name").GetString()==f.Name).GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==(f.Name=="browser_wiki_sections"));
                 Assert((await m.Dispatch(request,action,network,()=>false,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
                 values["unexpected"]="fixture";
                 Assert((await m.Dispatch(Request("tools/call",new{name=f.Name,arguments=values}),action,network,()=>true,ct,true)).GetProperty("result").GetProperty("isError").GetBoolean());
@@ -147,6 +154,6 @@ internal sealed partial class GuestMcp {
         }
         var fresh=new GuestMcp();
         Assert((await fresh.Dispatch(call,rgb,false,()=>true,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32002);
-        Console.WriteLine("PASS: private MCP lifecycle, all twelve tool schemas, role gate, exact consent and denied restart");
+        Console.WriteLine("PASS: private MCP lifecycle, all fourteen tool schemas, role gate, exact consent and denied restart");
     }
 }
