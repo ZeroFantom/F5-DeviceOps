@@ -1,3 +1,4 @@
+import {SelectField} from './WorkspaceUi';
 import {useId,useRef,useState} from 'react';
 import * as Checkbox from '@radix-ui/react-checkbox';
 import {ApiError,messageOf} from './api';
@@ -14,7 +15,7 @@ export function Feedback({error,notice}:{error?:string;notice?:string}){return <
 export function BlockReason({reason}:{reason?:string|null}){return reason?<p className="action-block-reason" role="status">{reason}</p>:null;}
 export function Pagination({total,page,size,onPage,onSize,label='Страницы'}:{total:number;page:number;size:number;onPage:(p:number)=>void;onSize?:(n:number)=>void;label?:string}){
  const pages=Math.max(1,Math.ceil(total/size)),current=Math.min(page,pages-1);
- return <div className="pagination" role="group" aria-label={label}><span>{total?current*size+1:0}–{Math.min(total,(current+1)*size)} из {total}</span><div className="pagination-buttons"><button type="button" className="secondary" aria-label="Предыдущая страница" disabled={current===0} onClick={()=>onPage(current-1)}>‹</button><strong>{current+1} / {pages}</strong><button type="button" className="secondary" aria-label="Следующая страница" disabled={current+1>=pages} onClick={()=>onPage(current+1)}>›</button></div>{onSize&&<label>На странице<select aria-label="Количество на странице" value={size} onChange={e=>onSize(Number(e.target.value))}>{[12,24,48].map(n=><option key={n}>{n}</option>)}</select></label>}</div>;
+ return <div className="pagination" role="group" aria-label={label}><span>{total?current*size+1:0}–{Math.min(total,(current+1)*size)} из {total}</span><div className="pagination-buttons"><button type="button" className="secondary" aria-label="Предыдущая страница" disabled={current===0} onClick={()=>onPage(current-1)}>‹</button><strong>{current+1} / {pages}</strong><button type="button" className="secondary" aria-label="Следующая страница" disabled={current+1>=pages} onClick={()=>onPage(current+1)}>›</button></div>{onSize&&<SelectField label="Количество на странице" value={String(size)} onChange={v=>onSize(Number(v))} options={[12,24,48].map(n=>({value:String(n),label:String(n)}))}/>}</div>;
 }
 export function StationPicker({stations,selected,onChange,disabled=false,max=100}:{stations:Station[];selected:string[];onChange:(ids:string[])=>void;disabled?:boolean;max?:number}){
  const prefix=useId();const [query,setQuery]=useState(''),[page,setPage]=useState(0);const size=12;const rows=stations.filter(s=>[s.name,s.club].some(x=>x.toLowerCase().includes(query.toLowerCase())));const current=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)),visible=rows.slice(current*size,(current+1)*size);

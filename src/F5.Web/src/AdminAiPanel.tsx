@@ -1,3 +1,4 @@
+import {SelectField} from './WorkspaceUi';
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent} from 'react';
 import {ApiError,messageOf,writeAdmin} from './api';
@@ -72,7 +73,7 @@ function AdminAiChat(props:PageProps){
  return <div className="settings-stack admin-ai-chat">
  <section className="panel"><div className="section-heading"><div><h2>Локальный помощник</h2><p>Только чтение · ответы не проверены · без запуска команд</p></div><a href="#aisettings">Настройки AI</a></div>
  <div className="toolbar"><StationSelect stations={stations} value={station} onChange={v=>{setStation(v);setGame('');setConsent(false);}} all disabled={busy}/>
- <label>Игра<select aria-label="Игра" value={game} disabled={busy||!station||!validScope} onChange={e=>{setGame(e.target.value);setConsent(false);}}><option value="">Без выбора игры</option>{gameOptions.map(([key,title])=><option key={key} value={key}>{title}</option>)}</select></label></div>
+ <SelectField label="Игра" value={game} disabled={busy||!station||!validScope} onChange={v=>{setGame(v);setConsent(false);}} options={[{value:'',label:'Без выбора игры'},...gameOptions.map(([value,label])=>({value,label}))]}/></div>
  {fleet.error&&<p role="alert">Список станций недоступен: {fleet.error}</p>}{!validScope&&<p role="alert">Выберите зарегистрированную станцию заново.</p>}
  <p>Каждый вопрос анализируется отдельно. Вопрос и выбранные измерения передаются локальной модели на сервере. Не вводите пароли или персональные данные.</p></section>
  <section className="panel ai-conversation" aria-label="История Admin AI"><div className="section-heading"><h2>Диалог</h2><button className="secondary" type="button" disabled={busy||!turns.length} onClick={()=>setTurns([])}>Очистить историю</button></div>

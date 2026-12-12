@@ -117,7 +117,7 @@ internal sealed partial class LocalWindow : Window {
         pinOverlay=new Border{Background=new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),GradientStops=new GradientStops{new GradientStop(Color.Parse("#201A37"),0),new GradientStop(Color.Parse("#0B0E16"),.6),new GradientStop(Color.Parse("#10212A"),1)}},Child=new ScrollViewer{Content=pinCard,VerticalAlignment=VerticalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center}};
         Grid.SetRow(pinOverlay,1);Grid.SetRowSpan(pinOverlay,2);root.Children.Add(pinOverlay);
         var overview=New("Обзор");
-        overview.Children.Add(NeonUi.Panel(new StackPanel{Spacing=4,Children={Label("ЛОКАЛЬНАЯ СТАНЦИЯ  /  v"+ReleaseVersion.Current,11,Muted),Label(Environment.MachineName,25,Ink),Label("Состояние и быстрый переход к функциям",12,Muted)}},NeonUi.Gradient("#443071","#182B50"),14));
+        overview.Children.Add(NeonUi.Panel(new StackPanel{Spacing=4,Children={Label("ЛОКАЛЬНАЯ СТАНЦИЯ  /  v"+ReleaseVersion.Current,11,Muted),Label(Environment.MachineName,25,Ink)}},NeonUi.Gradient("#443071","#182B50"),14));
         var healthGrid=NeonUi.AdaptiveGrid(210,
             OverviewCard("Сеть",overviewConnection,overviewEndpoint,overviewLastSeen),
             OverviewCard("Устройства",overviewDevices,overviewDeviceNote),
@@ -215,7 +215,7 @@ internal sealed partial class LocalWindow : Window {
                 var devices=snapshot?.Devices.Where(d=>classes.Contains(d.Class,StringComparer.OrdinalIgnoreCase)).ToArray()??[];
                 var title=Label(label,13,Ink);var observed=snapshot==null||snapshot.InventoryError!=null?"Нет данных":devices.Length==0?"Не обнаружено":string.Join(" · ",devices.Take(2).Select(d=>d.Name))+(devices.Length>2?" +"+(devices.Length-2):"");
                 var info=Label(observed,12,Muted);info.MaxLines=1;info.TextTrimming=TextTrimming.CharacterEllipsis;ToolTip.SetTip(info,observed);
-                var line=new Grid{ColumnDefinitions=new ColumnDefinitions("105,*"),ColumnSpacing=10};line.Children.Add(title);Grid.SetColumn(info,1);line.Children.Add(info);overviewPeripheralRows.Children.Add(line);
+                var line=new Grid{ColumnDefinitions=new ColumnDefinitions("125,*"),ColumnSpacing=10};line.Children.Add(NeonUi.IconLabel(label,title,devices.Length>0?NeonUi.Cyan:Muted));Grid.SetColumn(info,1);line.Children.Add(info);overviewPeripheralRows.Children.Add(line);
             }
         }
         overviewActivity.Text=stage.Text??"Готов к работе";overviewPin.Text=Unlocked?"Подтверждён":"Заблокирован";overviewPin.Foreground=Unlocked?Green:Muted;

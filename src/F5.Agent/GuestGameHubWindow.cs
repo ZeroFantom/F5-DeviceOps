@@ -42,10 +42,9 @@ internal sealed class GuestGameHubWindow:Window {
         this.allowed=allowed;this.send=send;this.run=run;
         Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=NeonUi.Canvas;
         var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(NeonUi.Panel(new StackPanel{Spacing=5,Children={Label("Game Studio",24),Label("Настройте экран и мышь перед игрой. Без изменения игровых процессов и античита.",12)}},NeonUi.Gradient("#443071","#182B50")));
-        var body=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};
         var left=new StackPanel{Spacing=8};var right=new StackPanel{Spacing=8};
         game.ItemsSource=games.Select(g=>g.Title).ToArray();game.SelectedIndex=1;Field(left,"Игра",game);left.Children.Add(guide);
-        left.Children.Add(Label("Display Studio",20));left.Children.Add(screen);Field(left,"Поддерживаемые драйвером режимы одного монитора",mode);
+        left.Children.Add(NeonUi.IconLabel("Дисплей",Label("Экран",20)));left.Children.Add(screen);Field(left,"Поддерживаемые драйвером режимы одного монитора",mode);
         var preset=new ComboBox{ItemsSource=new[]{"1920 × 1080 (16:9)","1440 × 1080 (4:3)","1280 × 960 (4:3)","1024 × 768 (4:3)","1280 × 1024 (5:4)","1080 × 1080 (1:1)","800 × 600 (только игра)"}};
         (int W,int H)[] dimensions=[(1920,1080),(1440,1080),(1280,960),(1024,768),(1280,1024),(1080,1080),(800,600)];
         Field(left,"Популярные игровые разрешения · не гарантия поддержки",preset);
@@ -57,7 +56,7 @@ internal sealed class GuestGameHubWindow:Window {
         left.Children.Add(Work("Пробно применить режим",ApplyDisplay));
         left.Children.Add(Work("Вернуть сохранённый режим Windows",RestoreDisplay));
         left.Children.Add(Label("Возвращается режим из системных настроек Windows, если он поддерживается. Это не гарантированно утверждённый стандарт клуба; подтверждение и откат обязательны."));
-        right.Children.Add(Label("Mouse Studio",20));Field(right,"DPI (ввод с мыши или программы производителя)",dpi);Field(right,"Polling rate, Гц (предпочтение)",polling);Field(right,"Скорость указателя Windows, 1–20",pointer);
+        right.Children.Add(NeonUi.IconLabel("Мышь",Label("Мышь",20)));Field(right,"DPI (ввод с мыши или программы производителя)",dpi);Field(right,"Polling rate, Гц (предпочтение)",polling);Field(right,"Скорость указателя Windows, 1–20",pointer);
         right.Children.Add(Work("Проверить скорость указателя",ReadPointer));right.Children.Add(Work("Изменить скорость указателя Windows",ApplyPointer));
         right.Children.Add(Work("Выключить ускорение указателя",()=>MouseAction(GuestMouseTuning.AccelerationOff)));
         right.Children.Add(Work("Вернуть исходные параметры мыши F5",()=>MouseAction(GuestMouseTuning.Restore)));
@@ -77,7 +76,7 @@ internal sealed class GuestGameHubWindow:Window {
         buttons.Children.Add(Work("Копировать",async()=>{var json=GuestGameHubCatalog.Export(Profile());if(Clipboard!=null){await Clipboard.SetTextAsync(json);status.Text="Скопировано. Удалите профиль из буфера обмена после переноса.";}else status.Text="Буфер обмена недоступен.";}));right.Children.Add(buttons);
         right.Children.Add(Label("Перенос на другой ПК клуба",18));right.Children.Add(Label("Одноразовый код действует 5 минут. Передавайте только своему другому ПК. Новый код отменяет предыдущий. Профиль хранится в памяти сервера, после получения не применяется автоматически."));
         right.Children.Add(transferCode);var move=new WrapPanel();move.Children.Add(Work("Создать код",IssueCode));move.Children.Add(Work("Получить профиль",RedeemCode));right.Children.Add(move);
-        var l=Card(left);body.Children.Add(l);var r=Card(right);Grid.SetColumn(r,1);body.Children.Add(r);form.Children.Add(body);root.Children.Add(form);
+        form.Children.Add(NeonUi.AdaptiveGrid(340,Card(left),Card(right)));root.Children.Add(form);
         confirmation.Children.Add(Label("Новый режим временно установлен. Видите изображение?",18));
         var accept=new WrapPanel();accept.Children.Add(Btn("Сохранить",()=>decision?.TrySetResult(true)));accept.Children.Add(Btn("Вернуть",()=>decision?.TrySetResult(false)));confirmation.Children.Add(accept);confirmation.Margin=new Thickness(16,12);status.Margin=new Thickness(16,8);
         // Confirmation is fixed above the scrollable editor, not below the fold.

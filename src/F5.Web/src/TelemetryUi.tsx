@@ -1,3 +1,4 @@
+import {SelectField} from './WorkspaceUi';
 import {useEffect,useState} from 'react';
 import {readAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
@@ -28,8 +29,7 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
  return {data:result?.path===path?result.data:null,error,loading,refresh:()=>setEpoch(x=>x+1)};
 }
 export function StationSelect({stations,value,onChange,all=false,disabled=false}:{stations:Station[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean}){
- return <label className="station-select">Рабочая станция<select value={value} onChange={e=>onChange(e.target.value)} disabled={disabled}>
- <option value="">{all?'Весь клуб':'Выберите ПК'}</option>{stations.map(s=><option key={s.id} value={s.id}>{s.name}{s.online?'':s.serviceOnline?' · только служба':' · офлайн'}</option>)}</select></label>;
+ return <SelectField label="Рабочая станция" value={value} onChange={onChange} disabled={disabled} options={[{value:'',label:all?'Весь клуб':'Выберите ПК'},...stations.map(s=>({value:s.id,label:s.name,detail:s.online?'Agent на связи':s.serviceOnline?'Только служба':'Офлайн'}))]}/>;
 }
 export const number=(n:number|null|undefined,suffix='')=>n==null||!Number.isFinite(n)?'—':n.toLocaleString('ru-RU',{maximumFractionDigits:1})+suffix;
 export const date=(v:string|null|undefined)=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString('ru-RU'):'—';

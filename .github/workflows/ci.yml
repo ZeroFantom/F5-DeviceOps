@@ -343,6 +343,25 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  selenium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: browser-actions/setup-chrome@v2
+        id: chrome
+        with:
+          chrome-version: '159.0.8154.59'
+          install-chromedriver: true
+      - name: Test Agent wiki search and sections with the real WebDriver
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          DRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: dotnet run --project tests/WikiBrowser -- "$CHROME" "$DRIVER"
+
   browser-navigation:
     runs-on: ubuntu-latest
     timeout-minutes: 10

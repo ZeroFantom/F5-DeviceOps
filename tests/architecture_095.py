@@ -67,5 +67,7 @@ main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
 legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
 scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}
 assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))
-assert set(legacy_ids)==set(main_ids)|scopes, 'Batch catalog mismatch between primary and fallback UI'
+# preparation-recheck uses its own single-station read-only endpoint.
+assert 'preparation-recheck' in main_ids and '/hardware/preparation-recheck' in react
+assert set(legacy_ids)==(set(main_ids)-{'preparation-recheck'})|scopes, 'Batch catalog mismatch between primary and fallback UI'
 assert 'update-steam' not in legacy_ids and 'device-test' not in legacy_ids

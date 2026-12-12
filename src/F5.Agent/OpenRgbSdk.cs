@@ -70,11 +70,63 @@ internal static class OpenRgbSdk {
         if(!System.Text.RegularExpressions.Regex.IsMatch(hex,@"\A#[0-9a-fA-F]{6}\z")||!chosen.Public.Direct||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: требуется Direct Mode, PIN и отсутствие других контроллеров");
         uint x=Convert.ToUInt32(hex[1..],16);uint rgb=((x>>16)&255)|(x&0xff00)|((x&255)<<16);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));var ct=timeout.Token;using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(IPAddress.Loopback,6742,ct);using var s=tcp.GetStream();await Init(s,ct);
-        var devices=await Enumerate(s,ct);var matches=devices.Where(d=>d.Identity==chosen.Identity).ToArray();if(matches.Length!=1||!matches[0].Public.Direct||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: устройство или режим изменились");
-        var target=matches[0];var confirmed=Parse(target.Index,await Query(s,(uint)target.Index,1,Word(Protocol),ct));if(confirmed.Identity!=target.Identity||!confirmed.Public.Direct||confirmed.Public.Leds!=target.Public.Leds||!permitted()||!RgbLocal.OpenRgbExclusive()||tcp.Available!=0)throw new InvalidOperationException("OpenRGB: состояние изменилось перед записью");await Send(s,(uint)target.Index,1050,ColorPacket(target.Public.Leds,rgb),ct);
-        var read=Parse(target.Index,await Query(s,(uint)target.Index,1,Word(Protocol),ct));
-        if(read.Identity!=target.Identity||!read.Public.Direct||read.Colors.Length!=target.Public.Leds||read.Colors.Any(v=>(v&0xffffff)!=rgb))throw new IOException("OpenRGB: цвет не подтверждён SDK; проверьте визуально");
+        return await WriteAndVerify(s,chosen,rgb,hex,()=>permitted()&&RgbLocal.OpenRgbExclusive()&&tcp.Available==0,ct);
+    }
+    static async Task<string> WriteAndVerify(Stream s,Device chosen,uint rgb,string hex,Func<bool> permitted,CancellationToken ct){
+        var matches=(await Enumerate(s,ct)).Where(d=>d.Identity==chosen.Identity).ToArray();
+        if(matches.Length!=1||!matches[0].Public.Direct||!permitted())
+            throw new InvalidOperationException("OpenRGB: устройство или режим изменились");
+        var target=matches[0];
+        var confirmed=Parse(target.Index,await Query(s,(uint)target.Index,1,Word(Protocol),ct));
+        if(confirmed.Identity!=target.Identity||!confirmed.Public.Direct||confirmed.Public.Leds!=target.Public.Leds||!permitted())
+            throw new InvalidOperationException("OpenRGB: состояние изменилось перед записью");
+        await Send(s,(uint)target.Index,1050,ColorPacket(target.Public.Leds,rgb),ct);
+        // Some controllers update their SDK cache asynchronously. Never repeat the write.
+        for(int attempt=0;;attempt++){
+            var read=Parse(target.Index,await Query(s,(uint)target.Index,1,Word(Protocol),ct));
+            if(!permitted()||read.Identity!=target.Identity||!read.Public.Direct||read.Colors.Length!=target.Public.Leds)
+                throw new IOException("OpenRGB: состояние изменилось до подтверждения цвета");
+            if(read.Colors.All(v=>(v&0xffffff)==rgb))break;
+            if(attempt==2)throw new IOException("OpenRGB: цвет не подтверждён SDK; проверьте визуально");
+            await Task.Delay(100,ct);
+        }
         return "OpenRGB: SDK подтвердил цвет "+hex+" · "+target.Public.Name+". Проверьте физическую подсветку.";
+    }
+    static async Task WireSelfTest(byte[] descriptor,Device target){
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ct=limit.Token;
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        using var client=new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback,((IPEndPoint)listener.LocalEndpoint).Port,ct);
+        using var peer=await listener.AcceptTcpClientAsync(ct);
+        int descriptors=0;
+        async Task Serve(){
+            var remote=peer.GetStream();
+            uint requested=0x00563412;
+            foreach(uint packet in new uint[]{40,50,0,1,1,1050,1,1}){
+                var header=new byte[16];await remote.ReadExactlyAsync(header,ct);
+                if(!header.AsSpan(0,4).SequenceEqual("ORGB"u8)||U32(header,4)!=0||U32(header,8)!=packet||U32(header,12)>128)
+                    throw new InvalidDataException("OpenRGB fixture: unexpected wire header");
+                var body=new byte[U32(header,12)];await remote.ReadExactlyAsync(body,ct);
+                if(packet==50){if(Encoding.UTF8.GetString(body)!="F5 DeviceOps\0")throw new Exception("Client name");continue;}
+                if(packet==1050){
+                    if(!body.SequenceEqual(ColorPacket(1,requested)))throw new Exception("OpenRGB LED write");
+                    continue;
+                }
+                if((packet==1||packet==40)&&!body.SequenceEqual(Word(4)))throw new Exception("Protocol negotiation");
+                var payload=packet switch{40=>Word(4),0=>Word(1),_=>descriptor};
+                await Send(remote,0,packet,payload,ct);
+                // The first read after the write still reports the old value.
+                if(packet==1&&++descriptors==3)
+                    BinaryPrimitives.WriteUInt32LittleEndian(descriptor.AsSpan(descriptor.Length-4),requested);
+            }
+        }
+        var server=Serve();
+        using var stream=client.GetStream();
+        await Init(stream,ct);
+        await WriteAndVerify(stream,target,0x00563412,"#123456",()=>true,ct);
+        await server;
     }
     internal static void SelfTest(){
         using var m=new MemoryStream();using var w=new BinaryWriter(m);
@@ -86,6 +138,7 @@ internal static class OpenRgbSdk {
         if(!d.Public.Direct||d.Public.Zones.Single()!="Zone"||d.Colors.Single()!=0x00332211u||U32(p)!=10||U32(p,6)!=0x00332211u||d.Public.Name!="Test mouse")throw new Exception("OpenRGB packet fixture");
         bool rejected=false;try{Parse(0,data[..^1]);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("OpenRGB truncated packet accepted");
         var token=Target(d.Identity);if(!OpenRgbCommand.Decode(token+":#112233",out var key,out var color)||key!=token||color!="#112233"||Target("different")==token||OpenRgbCommand.Decode(token+":#123",out _,out _))throw new Exception("OpenRGB target contract");
+        WireSelfTest(data,d).GetAwaiter().GetResult();
         Console.WriteLine("PASS: OpenRGB protocol 4 descriptor, color packet and opaque target");
     }
 }

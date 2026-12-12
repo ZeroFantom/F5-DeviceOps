@@ -39,7 +39,7 @@ static class Lighting {
     const int AllLightingCapabilities=7,MouseDeviceType=3;
     static (byte R,byte G,byte B) ParseColor(string hex){if(hex.Length!=7||hex[0]!='#')throw new FormatException("Ожидается #RRGGBB");return (Convert.ToByte(hex.Substring(1,2),16),Convert.ToByte(hex.Substring(3,2),16),Convert.ToByte(hex.Substring(5,2),16));}
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiInit();
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiDevices([MarshalAs(UnmanagedType.SafeArray,SafeArraySubType=VarEnum.VT_BSTR)]out string[] types,[MarshalAs(UnmanagedType.SafeArray,SafeArraySubType=VarEnum.VT_I4)]out int[] counts);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiDevices([MarshalAs(UnmanagedType.SafeArray,SafeArraySubType=VarEnum.VT_BSTR)]out string[] types,[MarshalAs(UnmanagedType.SafeArray,SafeArraySubType=VarEnum.VT_BSTR)]out string[] counts);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiSet([MarshalAs(UnmanagedType.BStr)]string type,uint index,uint r,uint g,uint b);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiGet([MarshalAs(UnmanagedType.BStr)]string type,uint index,out uint r,out uint g,out uint b);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] [return:MarshalAs(UnmanagedType.I1)] delegate bool LogiInit();
@@ -72,14 +72,33 @@ static class Lighting {
     }
     static void RequirePermission(Func<bool>? permitted){if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; дальнейшие изменения остановлены.");}
     static void Check(int code,string stage){if(code!=0)throw new InvalidOperationException($"Mystic Light: {stage}, код {code}");}
+    // Mystic Light SDK 1.0.0.08 returns BOTH arrays as SAFEARRAY(BSTR).
+    static int ZoneCount(string text){
+        if(!int.TryParse(text,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var n)||n is <0 or >128)
+            throw new InvalidDataException("Mystic Light: некорректное число зон.");
+        return n;
+    }
+    static int Percentage(byte value)=>(int)Math.Round(value*100.0/255);
+    internal static void SdkContractSelfTest(){
+        var countParameter=typeof(MsiDevices).GetMethod("Invoke")!.GetParameters()[1];
+        if(countParameter.ParameterType!=typeof(string[]).MakeByRefType()||ZoneCount("12")!=12||ZoneCount("0")!=0)
+            throw new InvalidOperationException("Mystic Light LED count contract");
+        foreach(var invalid in new[]{"","-1","129","1,5"}){
+            try{ZoneCount(invalid);}catch(InvalidDataException){continue;}
+            throw new InvalidOperationException("Invalid LED count accepted");
+        }
+        if(MouseDeviceType!=3||AllLightingCapabilities!=7||Percentage(0)!=0||Percentage(128)!=50||Percentage(255)!=100)
+            throw new InvalidOperationException("Logitech RGB channel contract");
+    }
     public static string Msi(string hex,Func<bool>? permitted=null){
-        var c=ParseColor(hex);var h=Load("MysticLight_SDK_x64.dll");bool initialized=false;
+        RequirePermission(permitted);var c=ParseColor(hex);var h=Load("MysticLight_SDK_x64.dll");bool initialized=false;
         try{Check(Export<MsiInit>(h,"MLAPI_Initialize")(),"инициализация");initialized=true;Check(Export<MsiDevices>(h,"MLAPI_GetDeviceInfo")(out var types,out var counts),"список устройств");
             if(types==null||counts==null||types.Length!=counts.Length)throw new InvalidOperationException("Некорректный ответ SDK");
             // Only motherboard-connected and internal components, never Logitech mouse/keyboard.
             var allow=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"MB","Motherboard","DRAM","VGA","GPU","FAN","LEDSTRIP"};
             var config=Path.Combine(Sdk,"msi-targets.txt");if(File.Exists(config))allow=new HashSet<string>(File.ReadAllLines(config).Select(x=>x.Trim()).Where(x=>x.Length>0&&!x.StartsWith('#')),StringComparer.OrdinalIgnoreCase);
-            var set=Export<MsiSet>(h,"MLAPI_SetLedColor");var get=Export<MsiGet>(h,"MLAPI_GetLedColor");int ok=0;var errors=new List<string>();for(int i=0;i<types.Length;i++){if(!allow.Contains(types[i]))continue;for(uint k=0;k<Math.Clamp(counts[i],0,128);k++){RequirePermission(permitted);var rc=set(types[i],k,c.R,c.G,c.B);if(rc!=0){errors.Add($"{types[i]}:{k}: запись={rc}");continue;}bool verified=false;for(int retry=0;retry<3;retry++){RequirePermission(permitted);if(get(types[i],k,out var r,out var g,out var b)==0&&r==c.R&&g==c.G&&b==c.B){verified=true;break;}Thread.Sleep(100);}if(verified)ok++;else errors.Add($"{types[i]}:{k}: цвет не подтверждён чтением");}}
+            var zoneCounts=counts.Select(ZoneCount).ToArray();
+            var set=Export<MsiSet>(h,"MLAPI_SetLedColor");var get=Export<MsiGet>(h,"MLAPI_GetLedColor");int ok=0;var errors=new List<string>();for(int i=0;i<types.Length;i++){if(!allow.Contains(types[i]))continue;for(uint k=0;k<zoneCounts[i];k++){RequirePermission(permitted);var rc=set(types[i],k,c.R,c.G,c.B);if(rc!=0){errors.Add($"{types[i]}:{k}: запись={rc}");continue;}bool verified=false;for(int retry=0;retry<3;retry++){RequirePermission(permitted);if(get(types[i],k,out var r,out var g,out var b)==0&&r==c.R&&g==c.G&&b==c.B){verified=true;break;}Thread.Sleep(100);}if(verified)ok++;else errors.Add($"{types[i]}:{k}: цвет не подтверждён чтением");}}
             if(ok==0||errors.Count>0)throw new InvalidOperationException($"Mystic Light: принято {ok}; типы: {string.Join(", ",types)}; ошибки: {string.Join(", ",errors.Take(20))}. Уточните совместимость и msi-targets.txt.");return $"Mystic Light SDK подтвердил чтением цвет {hex} для {ok} зон ПК. Проверьте визуально; текущий эффект может менять цвет.";
         }finally{try{if(initialized&&NativeLibrary.TryGetExport(h,"MLAPI_Release",out var release))Marshal.GetDelegateForFunctionPointer<MsiInit>(release)();}finally{NativeLibrary.Free(h);}}
     }
@@ -98,8 +117,7 @@ static class Lighting {
             RequirePermission(permitted);
             if(!Export<LogiTarget>(logi,"LogiLedSetTargetDevice")(AllLightingCapabilities))throw new InvalidOperationException("G HUB LED SDK: выбор возможностей подсветки отклонён.");
             var set=Export<LogiSet>(logi,"LogiLedSetLightingForTargetZone");
-            int P(byte v)=>(int)Math.Round(v*100.0/255);
-            int ok=0;for(int z=0;z<3;z++){RequirePermission(permitted);if(set(MouseDeviceType,z,P(c.R),P(c.G),P(c.B)))ok++;}
+            int ok=0;for(int z=0;z<3;z++){RequirePermission(permitted);if(set(MouseDeviceType,z,Percentage(c.R),Percentage(c.G),Percentage(c.B)))ok++;}
             if(ok==0)throw new InvalidOperationException("G HUB LED SDK отклонил все зоны мыши. Проверьте G HUB, устройство и разрешения SDK.");
             return $"G HUB SDK принял {hex}: {ok}/3 вызовов зон мыши. Неподдерживаемые зоны могут быть отклонены; физическое изменение цвета не подтверждается этим API.";
         }catch{ReleaseMouseCore();throw;}finally{MouseGate.Release();}

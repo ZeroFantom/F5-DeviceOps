@@ -278,7 +278,7 @@ with tempfile.TemporaryDirectory() as temp:
             nav.locator('a[href="#adminai"][aria-current="page"]').wait_for()
             assert integrations.get_attribute('aria-expanded')=='true'
             assert integrations.get_attribute('aria-disabled')=='true'
-            assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--f5-canvas').trim().toLowerCase()==='#101426'")
+            assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--f5-canvas').trim().toLowerCase()==='#101218'")
             page.get_by_role('heading',name='Admin AI выключен').wait_for()
             assert page.get_by_role('button',name='Отправить').count()==0
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
@@ -289,8 +289,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text(re.compile('Экономичный режим.*256 токенов')).wait_for()
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
             page.get_by_role('heading',name='Локальный помощник').wait_for()
-            page.get_by_label('Рабочая станция').select_option(pcid)
-            page.get_by_label('Игра',exact=True).select_option('cs2')
+            page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
+            page.get_by_role('option',name=re.compile('^LAB-01')).click()
+            page.get_by_role('combobox',name='Игра',exact=True).click()
+            page.get_by_role('option',name=re.compile('Counter-Strike|CS2',re.I)).click()
             page.get_by_label('Вопрос',exact=True).fill('Проверить FPS')
             assert page.get_by_role('button',name='Отправить',exact=True).is_disabled()
             page.get_by_role('checkbox',name='Разрешаю передать этот запрос локальной модели на сервере.').check()
@@ -322,12 +324,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
             assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
+            page.get_by_role('button',name='К командам · 1',exact=True).click()
+            fleet_tabs=page.get_by_role('tablist',name='Рабочее пространство парка')
+            assert fleet_tabs.get_by_role('tab',name='Команды',exact=True).get_attribute('aria-selected')=='true'
+            assert page.locator('.fleet-list').count()==0
             page.locator('.compact-station-picker summary').click()
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
             page.locator('.compact-station-picker summary').click()
             assert page.get_by_role('button',name='Инвентаризация',exact=True).count()==0
             assert page.get_by_role('button',name='Проверка устройств',exact=True).count()==0
+            page.locator('.operations-info summary').click()
             page.get_by_text('Игры на подменяемом диске D: обновляет сервер клуба.',exact=False).wait_for()
+            page.locator('.operations-info summary').click()
+            fleet_tabs.get_by_role('tab',name='Станции',exact=True).click()
+            assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
             page.keyboard.press('Control+k')
@@ -337,6 +347,40 @@ with tempfile.TemporaryDirectory() as temp:
             page.keyboard.press('Escape')
             switcher.wait_for(state='hidden')
             assert len(commands)==0
+            sort_field=page.locator('.fleet-filters').get_by_role('combobox',name='Сортировка',exact=True)
+            sort_field.click()
+            assert sort_field.get_attribute('aria-expanded')=='true'
+            sort_field.press('End')
+            sort_field.press('Enter')
+            assert 'Здоровье' in sort_field.inner_text()
+            sort_field.press('ArrowDown')
+            sort_field.press('Home')
+            sort_field.press('Enter')
+            assert 'По имени' in sort_field.inner_text()
+            sort_field.click()
+            sort_field.press('Escape')
+            assert sort_field.get_attribute('aria-expanded')=='false'
+            assert sort_field.evaluate('el=>document.activeElement===el')
+            fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
+            picker=page.locator('.command-picker')
+            picker.get_by_role('button',name='Все команды',exact=True).click()
+            assert picker.locator('.command-card').count()==36
+            def command_bounds():
+                assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+            for width in (1440,1024,768,390,320):
+                page.set_viewport_size({'width':width,'height':850})
+                command_bounds()
+            page.set_viewport_size({'width':1440,'height':850})
+            picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
+            assert picker.locator('.command-card').count()==8
+            picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
+            assert picker.locator('.command-card').count()==3
+            picker.get_by_role('button',name='Рабочий стол',exact=True).click()
+            assert picker.get_by_role('button',name='Открыть агент',exact=True).get_attribute('aria-pressed')=='true'
+            assert page.locator('.table-scroll').first.evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
+            assert page.locator('.compact-station-picker summary').evaluate("n=>getComputedStyle(n).listStyleType==='none'")
+            page.screenshot(path=str(root/'react-commands.png'),full_page=True)
             preflight=page.get_by_role('region',name='Предварительная проверка команды')
             preflight.get_by_text('Доступен по каналу',exact=True).wait_for()
             preflight.get_by_text('Нет активных заданий',exact=True).wait_for()
@@ -364,10 +408,12 @@ with tempfile.TemporaryDirectory() as temp:
             search=page.get_by_role('searchbox',name='Поиск команды')
             search.fill('bios ssh')
             search.press('Enter')
-            page.locator('.command-selection').get_by_text('Проверить SSH, BIOS и WoL').wait_for()
+            assert picker.get_by_role('button',name='Проверить SSH, BIOS и WoL',exact=True).get_attribute('aria-pressed')=='true'
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('Проверка подготовки назначена.',exact=False).wait_for()
             assert len(commands)==2
+            fleet_tabs.get_by_role('tab',name='Политики и доступ',exact=True).click()
+            assert page.locator('.command-picker').count()==0
             page.locator('.browser-controls summary').click()
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).click()
             page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).wait_for()
@@ -378,10 +424,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).wait_for()
             assert [c['kind'] for c in commands[2:]]==['browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
             page.locator('.browser-controls summary').click()
+            fleet_tabs.get_by_role('tab',name='Группы и зоны',exact=True).click()
+            page.get_by_role('heading',name='Группы ПК',exact=True).wait_for()
+            fleet_tabs.get_by_role('tab',name='Рабочий стол',exact=True).click()
+            page.get_by_role('heading',name='Рабочий стол',exact=True).wait_for()
+            fleet_tabs.get_by_role('tab',name='Станции',exact=True).click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
-            page.get_by_role('button',name='Программы и игры',exact=True).click()
+            tabs=page.get_by_role('tablist',name='Разделы компьютера')
+            tabs.get_by_role('tab',name='Обзор и графики').focus()
+            tabs.get_by_role('tab',name='Обзор и графики').press('ArrowRight')
+            assert tabs.get_by_role('tab',name='Функции и AI').get_attribute('aria-selected')=='true'
+            tabs.get_by_role('tab',name='Функции и AI').press('ArrowRight')
+            assert tabs.get_by_role('tab',name='Программы и игры').get_attribute('aria-selected')=='true'
             page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()
             page.get_by_role('heading',name='EA app',exact=True).wait_for()
             page.get_by_role('heading',name='Ubisoft Connect',exact=True).wait_for()
@@ -411,13 +467,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Проверить ПО',exact=True).click()
             page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
             assert commands[-1]['kind']=='update-software-scan'
-            page.get_by_role('button',name='Функции и AI',exact=True).click()
+            page.get_by_role('tab',name='Функции и AI',exact=True).click()
             ai_switch=page.get_by_role('switch',name='AI-чат и виджет',exact=True)
             ai_switch.wait_for()
             assert ai_switch.get_attribute('aria-checked')=='false'
             ai_switch.click()
             page.get_by_role('switch',name='AI-чат и виджет',checked=True).wait_for()
-            page.get_by_role('button',name='История команд',exact=True).click()
+            page.get_by_role('tab',name='История команд',exact=True).click()
             page.get_by_text('История команд пока пуста.').wait_for()
             page.get_by_role('button',name='Закрыть',exact=True).click()
             fixtures['admin/agents']=[station]+[{**station,'id':f'{n:032x}','name':f'LAB-{n:02d}','online':False,'serviceOnline':True} for n in range(2,14)]
@@ -606,8 +662,8 @@ with tempfile.TemporaryDirectory() as temp:
             assert len(values)==2 and all(v.startswith('node-') for v in values), values
             entry.select_option(values[1])
             page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
-            page.get_by_role('button',name='Линейный редактор',exact=True).click()
-            page.get_by_role('button',name='Граф',exact=True).click()
+            page.get_by_role('tab',name='Линейный редактор',exact=True).click()
+            page.get_by_role('tab',name='Граф',exact=True).click()
             page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
             assert entry.input_value()==values[1]
             page.get_by_text('Замечаний:',exact=False).wait_for()

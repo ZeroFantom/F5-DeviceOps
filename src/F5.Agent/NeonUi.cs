@@ -24,7 +24,10 @@ internal static class NeonUi {
     }
     static string Shape(string name)=>name switch{
         "Обзор" or "Главная"=>"M3 10 L12 3 21 10 M5 9 V21 H10 V15 H14 V21 H19 V9",
-        "Периферия" or "Устройства"=>"M3 4 H21 V16 H3 Z M12 16 V21 M7 21 H17",
+        "Мышь"=>"M6 10 Q6 3 12 3 Q18 3 18 10 V15 Q18 21 12 21 Q6 21 6 15 Z M12 3 V9 M9 10 H15",
+        "Клавиатура"=>"M2 6 H22 V18 H2 Z M5 10 H7 M9 10 H11 M13 10 H15 M17 10 H19 M6 14 H8 M10 14 H17",
+        "Аудио"=>"M3 16 V12 A9 9 0 0 1 21 12 V16 M3 13 H7 V20 H3 Z M17 13 H21 V20 H17 Z",
+        "Дисплей" or "Периферия" or "Устройства"=>"M3 4 H21 V16 H3 Z M12 16 V21 M7 21 H17",
         "Подсветка"=>"M9 18 H15 M10 22 H14 M8 15 C8 12 5 11 5 7 C5 0 19 0 19 7 C19 11 16 12 16 15",
         "Обслуживание"=>"M14 4 L10 8 12 12 16 14 20 10 M14 4 C21 2 24 11 19 15 L8 22 3 17 10 10",
         "Браузеры"=>"M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 M2 12 H22 M12 2 C6 8 6 16 12 22 M12 2 C18 8 18 16 12 22",
@@ -66,7 +69,7 @@ internal static class NeonUi {
         if(GridColumns(0,4,210)!=1||GridColumns(429,4,210)!=1||GridColumns(430,4,210)!=2||
            GridColumns(650,4,210)!=3||GridColumns(870,4,210)!=4||GridColumns(2000,3,210)!=3||
            GridColumns(double.NaN,3,210)!=1)throw new InvalidOperationException("Neon responsive grid breakpoints");
-        foreach(var name in new[]{"Обзор","Периферия","Подсветка","Обслуживание","Браузеры","ПО и игры","Процессы","Журнал","Передача файлов","Настройки","Сеть","PIN","Комнаты","Друзья"})try{if(Geometry.Parse(Shape(name))==null)throw new InvalidOperationException("Empty geometry");}catch(Exception e){throw new InvalidOperationException("Neon icon geometry: "+name,e);}}
+        foreach(var name in new[]{"Обзор","Периферия","Подсветка","Обслуживание","Браузеры","ПО и игры","Процессы","Журнал","Передача файлов","Настройки","Сеть","PIN","Комнаты","Друзья","Мышь","Клавиатура","Аудио","Дисплей"})try{if(Geometry.Parse(Shape(name))==null)throw new InvalidOperationException("Empty geometry");}catch(Exception e){throw new InvalidOperationException("Neon icon geometry: "+name,e);}}
     internal static void Animate(Control control){
         control.Transitions=null;control.Opacity=.88;
         control.Transitions=new Transitions{new DoubleTransition{Property=Visual.OpacityProperty,Duration=TimeSpan.FromMilliseconds(150)}};
