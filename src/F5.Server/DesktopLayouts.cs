@@ -14,7 +14,8 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
     IResult Queue(string[] ids,string kind,DesktopGrid? grid=null,string? source=null,DesktopContent? content=null){
         if(ids is not {Length:>=1 and <=100}||ids.Any(id=>!TransferPolicyId(id)))return Results.BadRequest();
         lock(gate){Prune();var fleet=store.Views();var unique=ids.Distinct().ToArray();if(jobs.Count+unique.Length>MaxJobs)return Results.StatusCode(429);
-            if(source!=null&&(unique.Contains(source)||!store.Exists(source)))return Results.BadRequest();
+            if(source!=null&&(unique.Contains(source)||!store.Exists(source)))return Results.BadRequest(new{error="Эталон должен существовать и не входить в список целевых ПК."});
+            if(kind is ("capture-content" or "apply-content")&&unique.Any(id=>fleet.FirstOrDefault(x=>x.Id==id)?.Snapshot?.AgentVersion!=ReleaseVersion.Current))return Results.Conflict(new{error="Для полного эталона обновите Agent до текущего релиза."});
             if(unique.Any(id=>!Ready(fleet.FirstOrDefault(x=>x.Id==id))||Busy(id)))return Results.Conflict(new{error="Все выбранные станции должны быть в сети, поддерживать PIN и не иметь активного задания рабочего стола."});
             if(source!=null&&unique.Any(id=>store.ClubOf(id)!=store.ClubOf(source)))return Results.BadRequest(new{error="Перенос разрешён внутри одного клуба."});
             foreach(var id in unique){var t=new DesktopTask(Guid.NewGuid().ToString("N"),kind,grid,DateTimeOffset.UtcNow.AddMinutes(20),content);jobs[t.Id]=new(id,t);signals.Wake(id,false);}return Results.NoContent();}

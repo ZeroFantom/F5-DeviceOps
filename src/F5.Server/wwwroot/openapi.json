@@ -10451,6 +10451,14 @@
                   "sourceId": {
                     "type": "string",
                     "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "includeContent": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Копирование ограниченного содержимого вместе с координатами; явное подтверждение обязательно."
+                  },
+                  "confirm": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -10513,6 +10521,11 @@
                   "confirm": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "includeContent": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Копирование ограниченного содержимого вместе с координатами; явное подтверждение обязательно."
                   }
                 },
                 "required": [
@@ -10551,7 +10564,7 @@
     },
     "/api/v1/admin/desktop/repair": {
       "post": {
-        "summary": "Восстановить расположение рабочего стола",
+        "summary": "Исправить ярлыки",
         "description": "Подтверждённая очередь восстановления; до 100 станций.",
         "security": [
           {
@@ -10724,6 +10737,62 @@
                         }
                       }
                     }
+                  },
+                  "content": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "Только успешный capture-content. Максимум 500 объектов и 4 МиБ декодированного содержимого.",
+                    "properties": {
+                      "entries": {
+                        "type": "array",
+                        "maxItems": 500,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "path": {
+                              "type": "string",
+                              "maxLength": 220
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "directory",
+                                "file",
+                                "shortcut"
+                              ]
+                            },
+                            "data": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "contentEncoding": "base64"
+                            },
+                            "exe": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "parent": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "kind"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "entries"
+                    ]
                   }
                 },
                 "required": [

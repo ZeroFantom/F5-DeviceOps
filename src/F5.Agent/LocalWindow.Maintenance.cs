@@ -58,7 +58,7 @@ internal sealed partial class LocalWindow {
         if(guest.ActionRunning){guest.PauseGuestActions();return;}
         if(!DesktopShell.Idle()){desktopJobPending=false;return;}
         if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
-        try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture()),"capture-content"=>await CaptureDesktopContent(job),"apply-content" when DesktopLayout.Valid(job.Grid)&&DesktopContentRules.Valid(job.Content)=>await ApplyDesktopContent(job),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
+        try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture()),"capture-content"=>await CaptureDesktopContent(job),"apply-content" when DesktopLayout.Valid(job.Grid)&&DesktopContentRules.Valid(job.Content)=>await ApplyDesktopContent(job),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id,quarantine:true))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
         desktopJobPending=false;
         journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
     }
@@ -71,6 +71,7 @@ internal sealed partial class LocalWindow {
         var summary=await Task.Run(()=>DesktopContentTransfer.Apply(job.Content!,folder,job.Id));
         // Repair existing local shortcuts as well; do not quarantine unresolved links during sync.
         if(!DesktopShell.Idle())return new(job.Id,false,summary+" ПК больше не свободен; сетка не применена.");
+        summary+=" "+await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id,quarantine:false));
         await Task.Delay(1500,lifetime.Token);
         if(!DesktopShell.Idle())return new(job.Id,false,summary+" ПК больше не свободен; сетка не применена.");
         try{return new(job.Id,true,summary+" "+DesktopShell.Apply(job.Grid!,folder,job.Id));}

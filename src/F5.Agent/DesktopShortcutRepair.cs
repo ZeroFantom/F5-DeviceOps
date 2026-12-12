@@ -26,7 +26,7 @@ internal static class DesktopShortcutRepair {
     }
     // Prefer a registered App Paths entry or installed product path. No guessing
     // when several equally plausible local executables are present.
-    internal static string? Resolve(string name,string parent){
+    internal static string? Resolve(string name,string parent,(string[] matches,bool complete)? search=null){
         if(!DesktopContentRules.Segment(name)||!name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||!DesktopContentRules.Segment(parent))return null;
         var registry=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var hive in new[]{Microsoft.Win32.RegistryHive.LocalMachine,Microsoft.Win32.RegistryHive.CurrentUser})
@@ -41,11 +41,11 @@ internal static class DesktopShortcutRepair {
                 }catch{}
         if(registry.Count==1)return registry.Single();
         if(registry.Count>1)return null;
-        var found=Find(name);if(!found.complete)return null;
+        var found=search??Find(name);if(!found.complete)return null;
         var preferred=found.matches.Where(p=>Path.GetFileName(Path.GetDirectoryName(p)).Equals(parent,StringComparison.OrdinalIgnoreCase)).ToArray();
         return preferred.Length==1?preferred[0]:preferred.Length==0&&found.matches.Length==1?found.matches[0]:null;
     }
-    internal static string Run(string folder,string jobId){
+    internal static string Run(string folder,string jobId,bool quarantine=false){
         var desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);if(!Local(desktop)||!NoLinks(desktop))throw new IOException("Рабочий стол не является доступной локальной папкой.");
         var backup=Path.Combine(folder,"shortcut-backups",jobId);if(Directory.Exists(backup))throw new IOException("Предыдущая попытка уже сохранена.");Directory.CreateDirectory(backup);
         var shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true)!)!;int repaired=0,removed=0,skipped=0,healthy=0;var report=new List<object>();var deadline=DateTime.UtcNow.AddSeconds(40);
@@ -62,15 +62,16 @@ internal static class DesktopShortcutRepair {
                     var name=Path.GetFileName(old);if(!TransferSafeName(name)){skipped++;continue;}
                     if(!cache.TryGetValue(name,out var found))cache[name]=found=Find(name);
                     if(!DesktopShell.Idle()){skipped++;break;}
-                    var parent=Path.GetFileName(Path.GetDirectoryName(old));var candidates=found.matches.Where(p=>Path.GetFileName(Path.GetDirectoryName(p)).Equals(parent,StringComparison.OrdinalIgnoreCase)).ToArray();
+                    var parent=Path.GetFileName(Path.GetDirectoryName(old));
                     var dest=Path.Combine(backup,Path.GetFileName(link));
-                    var resolved=Resolve(name,parent??"");
+                    var resolved=Resolve(name,parent??"",found);
+                    if(!DesktopShell.Idle()){skipped++;break;}
                     if(resolved!=null){
                         File.Copy(link,dest,false);
                         try{string wd=(string)s.WorkingDirectory;s.TargetPath=resolved;if(string.Equals(Environment.ExpandEnvironmentVariables(wd),Path.GetDirectoryName(old),StringComparison.OrdinalIgnoreCase))s.WorkingDirectory=Path.GetDirectoryName(resolved);s.Save();if(!File.Exists(resolved))throw new IOException("Цель исчезла.");}
                         catch{File.Copy(dest,link,true);throw;}
                         repaired++;report.Add(new{name=Path.GetFileName(link),state="repaired",old,target=resolved});
-                    }else if(found.complete&&found.matches.Length==0){
+                    }else if(quarantine&&found.complete&&found.matches.Length==0){
                         // Move only the dead .lnk, never the application or any document.
                         File.Move(link,dest,false);removed++;report.Add(new{name=Path.GetFileName(link),state="quarantined",old});
                     }else skipped++;
