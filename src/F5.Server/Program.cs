@@ -702,6 +702,7 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(MaintenanceJobs.Restart(req.Kind)&&!req.ConfirmRestart)return Results.BadRequest(new {error="Требуется явное подтверждение перезагрузки."});
     if(MaintenanceJobs.Restart(req.Kind) && req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(req.Kind=="restart-firmware"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для входа в UEFI выберите ровно один ПК."});
+    if(req.Kind=="device-test-local"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для локальной диагностики периферии выберите ровно один ПК."});
     return Results.Ok(store.Batch(req,"admin-api",adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
 });
 admin.MapDelete("/agents/{id}", (string id) => {if(!guestAccounts.RemoveStation(id,()=>store.Remove(id)))return Results.NotFound();websitePolicies.Remove(id);traffic.Remove(id);compatibilityPolicy.Forget(id);compatibilityMonitor.Forget(id);return Results.NoContent();});

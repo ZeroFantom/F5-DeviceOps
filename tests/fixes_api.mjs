@@ -72,6 +72,14 @@ try{
  }
  assert.deepEqual((await call('admin/agents')).find(x=>x.id===pc.id).browserModes,browserModes);
  await call('admin/jobs/batch','POST',key,batch('browser-unknown-force'),400);
+ await call('admin/jobs/batch','POST',key,{agentIds:[pc.id,pc.id],kind:'device-test-local'},400);
+ const partialModes=browserModes.map(b=>({...b,state:b.key==='firefox'?'unknown':'normal'}));
+ await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes:partialModes});
+ for(const kind of ['browser-all-force','browser-firefox-normal'])assert.equal((await call('admin/jobs/batch','POST',key,batch(kind)))[0].status,'not-ready');
+ const edge=(await call('admin/jobs/batch','POST',key,batch('browser-edge-force')))[0];assert.equal(edge.status,'queued');
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes:partialModes})).job.id,edge.jobId);
+ await call(s+'/jobs/'+edge.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture partial browser policy'});
+ await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes});
  console.log('PASS: explicit browser scopes, service routing and reported policy');
  const recovery='admin/agents/'+pc.id+'/game-recovery/pubg';
  await call(recovery,'POST',pc.token,{confirm:true},401);

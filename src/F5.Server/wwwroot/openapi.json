@@ -428,7 +428,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Обновления NVIDIA/G HUB выполняются существующим FlaUI Worker. update-steam: экспериментальная установка по утверждённому сценарию, требует confirmInstallation=true и службу 0.8.3+. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы с наблюдаемой политикой."
+        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Обновления NVIDIA/G HUB выполняются существующим FlaUI Worker. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
       }
     },
     "/api/v1/service/{id}/heartbeat": {

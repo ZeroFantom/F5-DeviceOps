@@ -33,6 +33,8 @@ public static class BrowserModes {
         return state;
     }
     public static bool Valid(BrowserMode[]? rows)=>rows is {Length:4}&&rows.All(r=>r!=null&&Browsers.Any(b=>b.Key==r.Key)&&r.State is "normal" or "disabled" or "forced" or "unknown")&&rows.Select(r=>r.Key).Distinct().Count()==4;
+    /// <summary>Require known observed policy for the requested scope only.</summary>
+    public static bool ReadyForCommand(string? kind,BrowserMode[]? rows)=>TryCommand(kind,out var scope,out _)&&Valid(rows)&&rows!.Where(r=>scope=="all"||r.Key==scope).All(r=>r.State!="unknown");
     public static BrowserMode[] Read(){
         if(!OperatingSystem.IsWindows())return Browsers.Select(b=>new BrowserMode(b.Key,"unknown")).ToArray();
         try{
@@ -57,6 +59,8 @@ public static class BrowserModes {
         if(ObservedState(null,true)!="normal"||ObservedState(2,true)!="forced"||ObservedState("2",false)!="unknown"||
            ObservedState(0,true,1,true)!="disabled"||ObservedState(2,true,1,true)!="unknown"||
            ObservedState(0,true,"1",false)!="unknown"||ObservedState(0,true,3,true)!="unknown")throw new Exception("Browser observed policy validation");
+        var partial=Browsers.Select(b=>new BrowserMode(b.Key,b.Key=="firefox"?"unknown":"normal")).ToArray();
+        if(!ReadyForCommand("browser-edge-force",partial)||ReadyForCommand("browser-firefox-normal",partial)||ReadyForCommand("browser-all-force",partial)||ReadyForCommand("browser-edge-force",null))throw new Exception("Browser scope readiness");
         Console.WriteLine("PASS: fixed browser scopes and explicit desired policy");
     }
 }

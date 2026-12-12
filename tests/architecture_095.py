@@ -57,3 +57,15 @@ for path in ('src/F5.Web/src/DesktopPanel.tsx','src/F5.Server/wwwroot/app.js'):
 assert 'r.TaskKind()' in (p/'src/F5.Server/DesktopLayouts.cs').read_text(encoding='utf-8-sig')
 assert 'quarantine:job.Kind=="repair"' in (agent/'LocalWindow.Maintenance.cs').read_text(encoding='utf-8-sig')
 assert 'else if(quarantine&&confirmedAbsent)' in (agent/'DesktopShortcutRepair.cs').read_text(encoding='utf-8-sig')
+
+# Current batch catalog parity: dedicated browser switches in React, explicit scopes in fallback.
+import re
+react=(p/'src/F5.Web/src/StationsPanel.tsx').read_text(encoding='utf-8-sig')
+html=(p/'src/F5.Server/wwwroot/index.html').read_text(encoding='utf-8-sig')
+entries=react.split('const commands=[',1)[1].split('] as const;',1)[0]
+main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
+legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
+scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}
+assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))
+assert set(legacy_ids)==set(main_ids)|scopes, 'Batch catalog mismatch between primary and fallback UI'
+assert 'update-steam' not in legacy_ids and 'device-test' not in legacy_ids
