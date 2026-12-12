@@ -128,6 +128,15 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=session)
                 assert route.request.headers.get('authorization') == 'Bearer ' + token
                 if not state['active']: return route.fulfill(status=401)
+                if path.startswith('admin/agents/') and path.endswith('/ssh-candidate/diagnose') and method == 'POST':
+                    assert route.request.post_data_json=={'confirm':True,'fingerprint':'SHA256:fixture'}
+                    return route.fulfill(json={'checkedAt':datetime.now(timezone.utc).isoformat(),'service':'running','agentFiles':'present','serviceFiles':'present','interactiveLogons':'not-observed','updaterObservedVersion':'1.1.2'})
+                if path.startswith('admin/agents/') and path.endswith('/updater-transition') and method == 'POST':
+                    assert route.request.post_data_json=={'confirm':True,'fingerprint':'SHA256:fixture','previous':'1.1.2','releaseFingerprint':'A'*64}
+                    commands.append('updater-transition:'+path.split('/')[2])
+                    if path.split('/')[2]=='b'*32:
+                        return route.fulfill(status=409,json={'error':'Fixture: результат не подтверждён'})
+                    return route.fulfill(json={'state':'replaced','version':'1.1.3'})
                 if path == 'admin/diagnostics/ai-readiness' and method == 'GET':
                     assert fixtures['admin/diagnostics/ai-settings']['enabled']
                     return route.fulfill(json={'state':'model-listed','at':now,'modelListed':True,'memory':{'state':'economy','availableMiB':6144,'outputTokens':256}})
@@ -614,6 +623,26 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
             page.keyboard.press('Escape')
             assert menu.evaluate('el=>document.activeElement===el')
+            page.set_viewport_size({'width':1440,'height':850})
+            fixtures['admin/accounts/me']={'personal':True,'owner':True}
+            fixtures['admin/deployment/remote']['updaterTransition']={'version':'1.1.3','club':'Fixture','releaseFingerprint':'A'*64,'filesPresent':True,'sshReady':True}
+            for letter in ('a','b','c'):
+                sid=letter*32
+                fixtures['admin/agents/'+sid+'/ssh-candidate']={'state':'candidate','probeState':'verified','fingerprint':'SHA256:fixture','lastProbe':datetime.now(timezone.utc).isoformat(),'at':datetime.now(timezone.utc).isoformat()}
+                if letter!='a': fixtures['admin/agents'].append({**station,'id':sid,'name':'LAB-0'+str(ord(letter)-96)})
+            page.evaluate("location.hash='releases'")
+            transition=page.locator('.updater-transition')
+            transition.get_by_role('heading',name='Переход Updater через SSH').wait_for()
+            transition.get_by_role('button',name='Выбрать видимые',exact=True).click()
+            transition.get_by_role('button',name='Проверить выбранные ПК').click()
+            transition.get_by_text('Готов к подтверждению',exact=True).first.wait_for()
+            approval=transition.get_by_role('checkbox',name='Подтверждаю замену только Updater в свободное окно обслуживания.')
+            approval.check()
+            transition.get_by_role('button',name='Запустить последовательную замену').click()
+            transition.get_by_text('Результат не подтверждён',exact=True).wait_for()
+            transition.get_by_text('Не запущен',exact=True).wait_for()
+            assert transition.get_by_text('Замена подтверждена',exact=True).count()==1
+            assert [x for x in commands if isinstance(x,str) and x.startswith('updater-transition:')]==['updater-transition:'+pcid,'updater-transition:'+'b'*32]
             page.get_by_role('button',name='Выйти').click()
             page.get_by_role('heading',name='Вход в F5 DeviceOps').wait_for()
             assert not state['active']

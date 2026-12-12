@@ -248,3 +248,5 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .integration-status,.integration-catalog{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin:12px 0}
 .integration-status article,.integration-catalog article{display:grid;gap:6px;min-width:0}
 .integration-session{margin-top:8px;overflow-wrap:anywhere}
+
+.updater-transition td{vertical-align:top}.updater-transition td:last-child{min-width:220px;overflow-wrap:anywhere}.updater-transition code{overflow-wrap:anywhere}
