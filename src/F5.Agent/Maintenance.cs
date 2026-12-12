@@ -19,7 +19,7 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
-                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.FromResult(Lighting.Msi(j.Color!,permitted))), "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!,permitted)),
+                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",async()=>{await F5.AgentInternal.RgbSdkProvisioning.Ensure("MysticLight_SDK_x64.dll",permitted);return Lighting.Msi(j.Color!,permitted);}), "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",async()=>{await F5.AgentInternal.RgbSdkProvisioning.Ensure("LogitechLedEnginesWrapper.dll",permitted);return await Lighting.Mouse(j.Color!,permitted);}),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
                     "rgb-signal-off"=>await F5.AgentInternal.RgbLocal.Signal("off",0,permitted),
                     "rgb-signal-brightness"=>await F5.AgentInternal.RgbLocal.Signal("brightness",int.Parse(j.Color!,System.Globalization.CultureInfo.InvariantCulture),permitted),
@@ -61,10 +61,12 @@ static class Lighting {
         }
         return null;
     }
-    public static string Status()=> "Logitech LED SDK: "+(SdkPath("LogitechLedEnginesWrapper.dll")!=null?"DLL найдена":"DLL отсутствует")+" · Mystic Light SDK: "+(SdkPath("MysticLight_SDK_x64.dll")!=null?"DLL найдена":"DLL отсутствует");
+    internal static bool Installed(string name)=>SdkPath(name)!=null;
+    static bool Available(string name)=>Installed(name)||F5.AgentInternal.RgbSdkProvisioning.Available(name);
+    public static string Status()=> "Logitech LED SDK: "+(Available("LogitechLedEnginesWrapper.dll")?"DLL найдена":"будет загружена при использовании")+" · Mystic Light SDK: "+(Available("MysticLight_SDK_x64.dll")?"DLL найдена":"будет загружена при использовании");
     static IntPtr Load(string file){
-        var p=SdkPath(file)??throw new FileNotFoundException("Не найден официальный x64 SDK "+file+". Импортируйте DLL производителя через Setup от администратора. G HUB/MSI Center сами по себе не заменяют SDK.");
-        try{return NativeLibrary.Load(p,typeof(Lighting).Assembly,DllImportSearchPath.UseDllDirectoryForDependencies|DllImportSearchPath.System32);}
+        var p=SdkPath(file);
+        try{return p!=null?NativeLibrary.Load(p,typeof(Lighting).Assembly,DllImportSearchPath.UseDllDirectoryForDependencies|DllImportSearchPath.System32):F5.AgentInternal.RgbSdkProvisioning.Load(file);}
         catch(BadImageFormatException){throw new IOException("SDK должен быть x64: "+file);}
         catch(DllNotFoundException){throw new IOException("Не удалось загрузить SDK или его зависимость: "+file);}
     }
