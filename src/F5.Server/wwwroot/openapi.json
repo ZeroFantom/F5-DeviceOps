@@ -964,6 +964,129 @@
         ]
       }
     },
+    "/api/v1/service/{id}/updater-release": {
+      "get": {
+        "summary": "Проверка отдельного канала самообновления Updater",
+        "description": "Только токен Service, политика того же клуба и отдельно опубликованный комплект текущей версии Server. Наличие ответа не означает установку.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Предложение пакета",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "busy": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "protocol",
+                    "busy"
+                  ]
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Нет предложения"
+          },
+          "401": {
+            "description": "Требуется токен Service"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/updater-release/{version}/{name}": {
+      "get": {
+        "summary": "Получение подписанных файлов самообновления Updater",
+        "description": "Только текущая версия Server и фиксированные имена. Updater самостоятельно проверяет подпись и полный архив.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "transition.json",
+                "transition.sig",
+                "transition.zip"
+              ]
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Файл комплекта",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется токен Service"
+          },
+          "404": {
+            "description": "Нет соответствующего комплекта"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
     "/api/v1/service/{id}/release": {
       "get": {
         "summary": "Получение назначенного релиза",

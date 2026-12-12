@@ -128,6 +128,7 @@ var guestFriends=new GuestFriends(database,guestAccounts);
 var guestLanRooms=new GuestLanRooms(store,guestSupport,new GamePresetLibrary(database),guestAccounts,guestFriends);
 var assets = new AssetStore(dataDir);
 var releases = new Releases(dataDir);
+var updaterSelfRelease=new UpdaterSelfRelease(dataDir);
 var hardware = new HardwareStore(database);
 var analytics=new ClubAnalytics(database);
 string? GameWindow(string id){
@@ -848,6 +849,24 @@ service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>s
     if(req.Kind==null||req.Kind==MaintenanceJobs.PreparationRecheck||MaintenanceJobs.GameNetwork(req.Kind)||MaintenanceJobs.Servicing(req.Kind)||MaintenanceJobs.PackageStage(req.Kind)||MaintenanceJobs.NetworkFix(req.Kind)||req.Kind=="restart-firmware"||!MaintenanceJobs.Privileged(req.Kind)||!MaintenanceJobs.Valid(req.Kind,null))return Results.BadRequest();
     return Results.Ok(store.Batch(new BatchJob([id],req.Kind,ConfirmRestart:true,ConfirmInstallation:true),"local-service"));
 }));
+// Service token and current club policy, not the guest or Agent token.
+string? UpdaterSelfKey(string id){
+    var policy=bootstrap.RemoteDefaults();var club=store.ClubOf(id);
+    return policy!=null&&club!=null&&club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)?policy.ReleasePublicKey:null;
+}
+service.MapGet("/updater-release",(HttpContext ctx,string id)=>{
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    var key=UpdaterSelfKey(id);
+    if(key==null||!updaterSelfRelease.Ready(ReleaseVersion.Current,key))return Results.NoContent();
+    return Results.Ok(new{version=ReleaseVersion.Current,protocol=1,busy=store.PcBusy(id)});
+});
+service.MapGet("/updater-release/{version}/{name}",(HttpContext ctx,string id,string version,string name)=>{
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    var key=UpdaterSelfKey(id);
+    if(key==null||version!=ReleaseVersion.Current||!updaterSelfRelease.Ready(version,key))return Results.NotFound();
+    var stream=updaterSelfRelease.Open(version,name);
+    return stream==null?Results.NotFound():Results.File(stream,"application/octet-stream");
+});
 service.MapGet("/release", (HttpContext ctx,string id) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
     if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.NoContent();

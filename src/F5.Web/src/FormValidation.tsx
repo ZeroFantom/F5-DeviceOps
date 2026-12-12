@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 type Field=HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement;
-const isField=(el:EventTarget|null):el is Field=>el instanceof HTMLInputElement||el instanceof HTMLSelectElement||el instanceof HTMLTextAreaElement;
+const isField=(el:unknown):el is Field=>el instanceof HTMLInputElement||el instanceof HTMLSelectElement||el instanceof HTMLTextAreaElement;
 export const UNC_EXAMPLE=String.raw`\\nas\club`;
 export function uncRootError(raw:string):string{
  const value=raw.trim();
