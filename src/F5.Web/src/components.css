@@ -33,3 +33,9 @@
 .operations-info{border:1px solid var(--line);background:var(--panel);padding:10px 12px;border-radius:10px}
 .operations-info p{margin-bottom:0}.fleet-workspace>.feedback:empty{display:none}
 @media(max-width:600px){.fleet-workspace-toolbar{gap:4px}.fleet-workspace-toolbar .ui-tabs{flex:1 1 100%}.fleet-context{width:100%;justify-content:space-between}}
+
+/* Shared filter alignment; short menus occupy only their content height. */
+.toolbar{align-items:flex-end}.toolbar>.ui-select-field{min-width:min(100%,140px)}
+.pagination>.ui-select-field{min-width:110px;max-width:160px}.pagination .ui-select-trigger{min-height:34px;padding:6px 9px}
+.ui-select-list{align-content:start}.section-heading>.ui-select-field{flex:0 1 270px;min-width:min(100%,150px)}
+@media(max-width:600px){.pagination>.ui-select-field{max-width:100%;min-width:0;flex:0 1 150px}.section-heading>.ui-select-field{flex:1 1 100%}}

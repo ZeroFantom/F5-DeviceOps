@@ -1,3 +1,4 @@
+import {SelectField} from './WorkspaceUi';
 import {stationFromHash} from './StationWorkspace';
 import {useEffect,useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
@@ -24,7 +25,7 @@ export function TrafficPanel(props:PageProps){
  }
  const sample=d?.latest?.sample,apps=d?.fresh?sample?.applications||[]:[];
  return <div className="settings-stack"><Metrics items={[{label:'Входящий',value:speed(sum('downloadMbps'))},{label:'Исходящий',value:speed(sum('uploadMbps'))},{label:'Свежие измерения',value:fresh.length+' / '+rows.length}]}/>
- <section className="panel"><div className="toolbar"><label className="station-select">Рабочая станция<select value={id} disabled={busy} onChange={e=>setId(e.target.value)}><option value="">Выберите ПК</option>{rows.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><button className="secondary" disabled={busy} onClick={()=>{fleet.refresh();detail.refresh();limit.refresh();}}>Обновить</button></div>
+ <section className="panel"><div className="toolbar"><SelectField label="Рабочая станция" value={id} disabled={busy} onChange={setId} options={[{value:'',label:'Выберите ПК'},...rows.map(x=>({value:x.id,label:x.name}))]}/><button className="secondary" disabled={busy} onClick={()=>{fleet.refresh();detail.refresh();limit.refresh();}}>Обновить</button></div>
  {fleet.error&&<p role="alert">{fleet.error}</p>}{detail.error&&<p role="alert">{detail.error}</p>}{fleet.loading?<p>Загрузка…</p>:<div className="table-scroll"><table><thead><tr><th>ПК</th><th>Входящий</th><th>Исходящий</th><th>Данные</th></tr></thead><tbody>{[...rows].sort((a,b)=>(b.fresh?(b.latest?.sample.downloadMbps||0)+(b.latest?.sample.uploadMbps||0):-1)-(a.fresh?(a.latest?.sample.downloadMbps||0)+(a.latest?.sample.uploadMbps||0):-1)).map(x=><tr key={x.id}><td><button className="secondary" disabled={busy} onClick={()=>setId(x.id)}>{x.name}</button></td><td>{speed(x.fresh?x.latest?.sample.downloadMbps:null)}</td><td>{speed(x.fresh?x.latest?.sample.uploadMbps:null)}</td><td>{x.fresh?'Свежие':'Нет свежих'}</td></tr>)}</tbody></table></div>}</section>
  {d&&<><section className="panel"><h3>{d.name} · {d.fresh?'Свежие данные':'Устаревшие данные'}</h3><p>Измерение: {date(d.latest?.at)}</p><p>LAN: {sample?.localIps?.join(', ')||'—'} · IP соединения: {d.latest?.observedIp||'—'}</p><p>Внешний IP: {sample?.publicIp||'—'} · {[d.country,d.region].filter(Boolean).join(' / ')||'Регион не определён'}</p></section>
  <Trend title="История трафика, Мбит/с" points={d.history||[]} gapMs={45000} series={[{label:'Входящий',read:p=>p.downloadMbps},{label:'Исходящий',read:p=>p.uploadMbps}]}/>

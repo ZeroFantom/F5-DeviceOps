@@ -275,7 +275,7 @@ with tempfile.TemporaryDirectory() as temp:
             nav.locator('a[href="#adminai"][aria-current="page"]').wait_for()
             assert integrations.get_attribute('aria-expanded')=='true'
             assert integrations.get_attribute('aria-disabled')=='true'
-            assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--f5-canvas').trim().toLowerCase()==='#101426'")
+            assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--f5-canvas').trim().toLowerCase()==='#101218'")
             page.get_by_role('heading',name='Admin AI выключен').wait_for()
             assert page.get_by_role('button',name='Отправить').count()==0
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
@@ -286,8 +286,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text(re.compile('Экономичный режим.*256 токенов')).wait_for()
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
             page.get_by_role('heading',name='Локальный помощник').wait_for()
-            page.get_by_label('Рабочая станция').select_option(pcid)
-            page.get_by_label('Игра',exact=True).select_option('cs2')
+            page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
+            page.get_by_role('option',name=re.compile('^LAB-01')).click()
+            page.get_by_role('combobox',name='Игра',exact=True).click()
+            page.get_by_role('option',name=re.compile('Counter-Strike|CS2',re.I)).click()
             page.get_by_label('Вопрос',exact=True).fill('Проверить FPS')
             assert page.get_by_role('button',name='Отправить',exact=True).is_disabled()
             page.get_by_role('checkbox',name='Разрешаю передать этот запрос локальной модели на сервере.').check()
