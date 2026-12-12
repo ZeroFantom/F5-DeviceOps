@@ -60,15 +60,7 @@ public static class MaintenanceJobs {
     public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
     public static bool Privileged(string kind) => kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
-    public static bool Valid(string? kind, string? color) => kind switch {
-        BrowserRollback=>Guid.TryParseExact(color,"N",out _),
-        PreparationRecheck=>color is null,
-        "rgb-signal-on" or "rgb-signal-off"=>color is null,
-        "rgb-signal-brightness"=>int.TryParse(color,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var brightness)&&brightness is >=0 and <=100,
-        "rgb-pc" or "rgb-mouse" => color is { Length: 7 } && color[0]=='#' && color.Skip(1).All(Uri.IsHexDigit),
-        "fix-boot-diagnose" or "fix-storage-health" or "fix-windows-chkdsk-read" or "fix-windows-sfc-verify" or "fix-windows-dism-check" or "fix-windows-dism-scan" or "fix-windows-dism-restore" or "fix-windows-sfc-repair" or "fix-windows-diagnose" or "fix-apex-warp" or "fix-network-stage-zapret" or "fix-apex-network" or "fix-apex-network-restart" or "fix-browser-privacy" or "fix-apex-diagnose" or "fix-game-network-diagnose" or "inventory" or "device-test" or "device-test-local" or "agent-fullscreen" or "restart-pc" or "restart-firmware" or "browser-normal" or "browser-private" or "browser-no-private" or "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check" or "update-software-scan" or "update-steam" => color is null,
-        _ => (LauncherWorkflow.FromKind(kind)!=null||BrowserModes.Command(kind))&&color is null
-    };
+    public static bool Valid(string? kind, string? color) => MaintenanceCommandCatalog.Valid(kind,color);
 }
 
 public static class ReleaseVersion {
