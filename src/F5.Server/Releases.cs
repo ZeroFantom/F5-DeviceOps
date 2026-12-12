@@ -113,7 +113,7 @@ sealed class Releases {
         return TelegramWidgets.ReleaseReply(F5.Shared.ReleaseVersion.Current,List(),states);
     }
     public ReleaseTarget[] Views(){lock(gate){ExpireRepairs();return targets.ToArray();}}
-    public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.ServiceCompatible(version)||Version.Parse(version)<new Version(0,5,0))throw new InvalidDataException("Неподдерживаемая версия релиза");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
+    public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.UpdateCompatible(version)||!F5.Shared.ReleaseVersion.ServiceCompatible(version))throw new InvalidDataException("Сервер не поддерживает протокол или рабочие API выбранного выпуска. Сначала обновите Server.");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
     internal ReleaseTarget AssignRepair(string id,string version){
         lock(gate){
             ExpireRepairs();

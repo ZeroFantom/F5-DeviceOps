@@ -8,7 +8,8 @@ SERVER = ROOT / "src/F5.Server"
 METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 spec = json.loads((SERVER / "wwwroot/openapi.json").read_text(encoding="utf-8-sig"))
 assert spec["openapi"].startswith("3.")
-assert spec["info"]["version"] == "1.1.2", "Unexpected API version"
+import xml.etree.ElementTree as ET
+assert spec["info"]["version"] == ET.parse(ROOT / "Directory.Build.props").findtext("./PropertyGroup/Version"), "Unexpected API version"
 
 def normalize(path):
     return re.sub(r"\{([^}:]+):[^}]+\}", r"{\1}", path)

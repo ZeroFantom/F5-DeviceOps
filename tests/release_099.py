@@ -31,7 +31,8 @@ import re
 compat=(p/'src/F5.Shared/Contracts.cs').read_text()
 match=re.search(r'StableV1\(string\? v\)=>v is ([^;]+);',compat)
 assert match and re.findall(r'"([^"]+)"',match.group(1))==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3']
-assert v=='1.1.3', 'Review explicit compatibility before changing release'
+assert v in re.findall(r'"([^"]+)"',match.group(1)), 'Review runtime API compatibility before changing release'
+assert 'Package protocol 1 is independent of the runtime API capability whitelist.' in compat
 legacy=(p/'src/F5.Server/wwwroot/app.js').read_text()
 for helper in ('supportsDeviceTest','supportsSince','supports083'):
     line=next(line for line in legacy.splitlines() if line.startswith(('const '+helper+'=', 'function '+helper+'(')))

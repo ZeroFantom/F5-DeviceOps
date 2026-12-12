@@ -76,7 +76,12 @@ public static class ReleaseVersion {
     // Only the explicitly reviewed stable release is added; future versions require review.
     public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
-    public static bool UpdateCompatible(string? v)=>StableV1(v)||v!=null&&System.Text.RegularExpressions.Regex.IsMatch(v,@"\A0\.9\.\d{1,5}\z")&&Version.TryParse(v,out var n)&&n>=new Version(0,9,5)&&n.ToString(3)==v;
+    // Package protocol 1 is independent of the runtime API capability whitelist.
+    // Canonical 1.x.y releases use the same signed manifest contract; a new major
+    // or manifest schema still requires an explicitly compatible updater.
+    public static bool UpdateCompatible(string? v)=>
+        v!=null&&System.Text.RegularExpressions.Regex.IsMatch(v,@"\A(?:1\.\d{1,5}\.\d{1,5}|0\.9\.\d{1,5})\z")&&
+        Version.TryParse(v,out var n)&&n.ToString(3)==v&&(n.Major==1||n>=new Version(0,9,5));
 }
 
 public static class LauncherReview {
