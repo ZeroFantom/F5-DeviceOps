@@ -1,0 +1,33 @@
+name: Inspect official RGB SDK archives
+on:
+  push:
+    branches: [chore/ui-dependency-lock]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and inspect without executing vendor code
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, zipfile, io, hashlib, struct
+          for name,url in [('logitech','https://www.logitechg.com/sdk/LED_SDK_9.00.zip'),('msi','https://download.msi.com/uti_exe/Mystic_light_SDK.zip')]:
+              try:
+                  with urllib.request.urlopen(url,timeout=45) as r:
+                      data=r.read(128*1024*1024+1)
+                  if len(data)>128*1024*1024: raise ValueError('Archive too large')
+                  print('SDK_ARCHIVE',name,len(data),hashlib.sha256(data).hexdigest())
+                  with zipfile.ZipFile(io.BytesIO(data)) as z:
+                      for e in z.infolist():
+                          if e.file_size>64*1024*1024: continue
+                          if e.filename.lower().endswith('.dll') and ('mysticlight' in e.filename.lower() or 'logitechledengineswrapper' in e.filename.lower()):
+                              b=z.read(e)
+                              if b[:2]!=b'MZ': continue
+                              i=struct.unpack_from('<I',b,60)[0]
+                              if b[i:i+4]==b'PE\x00\x00' and struct.unpack_from('<H',b,i+4)[0]==0x8664:
+                                  print('SDK_DLL',name,e.filename,len(b),hashlib.sha256(b).hexdigest())
+                          if any(x in e.filename.lower() for x in ('license','eula','readme')): print('SDK_DOC',name,e.filename)
+              except Exception as e: print('SDK_ERROR',name,str(e))
+          PY
