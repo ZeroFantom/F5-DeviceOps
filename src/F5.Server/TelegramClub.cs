@@ -103,7 +103,7 @@ sealed class TelegramClub
                     if(saved==null||saved.BotId!=n.BotId||employee==null||accounts.FindTelegram(n.User)==null||!Allowed(employee,"job-notifications")||!Allowed(employee,n.Kind)){continue;}
                     var jobs=n.Jobs.Select(j=>store.JobStatus(j.Pc,j.Job,saved.Club)).ToArray();
                     if(jobs.Any(j=>j!=null&&(j.State is "queued" or "delivered"))&&DateTimeOffset.UtcNow<n.Until){notices.Enqueue(n);requeued=true;continue;}
-                    var ok=jobs.Count(j=>j?.State=="completed");var failed=jobs.Count(j=>j?.State is "failed" or "declined" or "expired");
+                    var ok=jobs.Count(j=>j?.State=="completed");var failed=jobs.Count(j=>j?.State is "failed" or "declined" or "expired" or "cancelled");
                     // No raw installer output, token, or sensitive PC data is sent to chat.
                     var latest=Find(n.ClubId);var current=latest==null?null:Employees(latest).FirstOrDefault(e=>e.UserId==n.User);
                     if(latest!=null&&latest.BotId==n.BotId&&current!=null&&accounts.FindTelegram(n.User)!=null&&Allowed(current,"job-notifications")&&Allowed(current,n.Kind)){

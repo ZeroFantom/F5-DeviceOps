@@ -113,6 +113,64 @@
         }
       }
     },
+    "/api/v1/admin/agents/{id}/jobs/{jobId}/cancel": {
+      "post": {
+        "summary": "Отменить недоставленное задание",
+        "description": "Только queued. Отмена и доставка сериализуются одной блокировкой. Повтор отменённого задания возвращает сохранённый результат. Для delivered или другого терминального состояния возвращается 409; выполнение не прерывается.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Задание отменено до доставки.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный ID."
+          },
+          "401": {
+            "description": "Нет авторизации."
+          },
+          "404": {
+            "description": "Станция или задание не найдено."
+          },
+          "409": {
+            "description": "Задание больше не находится в очереди."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        }
+      }
+    },
     "/api/v1/admin/agents/{id}/jobs/{kind}": {
       "post": {
         "summary": "Поставить задание в очередь",
@@ -24863,7 +24921,8 @@
               "completed",
               "failed",
               "declined",
-              "expired"
+              "expired",
+              "cancelled"
             ]
           },
           "result": {
@@ -25019,6 +25078,10 @@
                 "type": "null"
               }
             ]
+          },
+          "cancelledBy": {
+            "type": ["string", "null"],
+            "description": "Администратор, отменивший недоставленное задание."
           },
           "operatorNote": {
             "type": [

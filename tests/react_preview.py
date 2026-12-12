@@ -171,6 +171,11 @@ with tempfile.TemporaryDirectory() as temp:
                     plan={**payload,'id':'d'*32,'expires':now}
                     fixtures['admin/game-rooms/control']['preparations']=[{'plan':plan,'state':'pending','invited':0,'launchState':'waiting'}]
                     return route.fulfill(json=plan)
+                if path == 'admin/agents/'+pcid+'/jobs/'+'b'*32+'/cancel' and method == 'POST':
+                    job=next(j for j in station['jobs'] if j['id']=='b'*32)
+                    assert job['state']=='queued'
+                    job.update(state='cancelled',result='Отменено администратором до доставки.',cancelledBy='fixture')
+                    return route.fulfill(json=job)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
                     assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','rgb-pc','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal')
@@ -328,6 +333,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1 and commands[0]['kind']=='agent-fullscreen'
             page.get_by_text('Ожидаем запись задания в истории',exact=True).wait_for()
+            station['jobs']=[{'id':'b'*32,'kind':'agent-fullscreen','state':'queued','created':now}]
+            page.get_by_role('button',name='Отменить задание',exact=True).click()
+            page.get_by_text('Исполнение: Отменено',exact=True).wait_for()
+            assert page.get_by_role('button',name='Отменить задание',exact=True).count()==0
+            # Independent terminal-result rendering fixture (not a transition from cancelled).
             station['jobs']=[{'id':'b'*32,'kind':'agent-fullscreen','state':'completed','created':now,'result':'Fixture terminal result'}]
             page.get_by_text('Исполнение: Завершено',exact=True).wait_for()
             page.get_by_text('Fixture terminal result',exact=True).wait_for()
