@@ -546,6 +546,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_label('Обычный пользователь агента').fill('USER')
             page.get_by_label('Отдельный администратор SSH').fill('USER')
             assert page.get_by_role('button',name='Сохранить политику').is_disabled()
+            page.get_by_text('Обычный пользователь и администратор SSH должны быть разными.',exact=True).wait_for()
             page.get_by_label('Отдельный администратор SSH').fill('operator')
             page.get_by_role('button',name='Сохранить политику').click()
             page.get_by_text('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.').wait_for()

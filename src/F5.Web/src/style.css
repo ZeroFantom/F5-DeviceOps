@@ -255,3 +255,5 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 [data-f5-invalid=true],input:user-invalid,select:user-invalid,textarea:user-invalid{outline:2px solid #ff8190;outline-offset:2px}
 .form-validation-feedback{position:fixed;z-index:1000;inset:auto 12px 12px auto;width:min(420px,calc(100% - 24px));display:grid;gap:8px;padding:14px;background:#222a46;color:#f1f4ff;border:1px solid #ff8190;border-radius:12px;box-shadow:0 12px 36px #0006;overflow-wrap:anywhere}
 .form-validation-feedback strong{color:#ffb4be}.form-validation-feedback button{justify-self:end}
+
+.action-block-reason{font-size:.875rem;line-height:1.45;color:var(--muted,#a5aec9);overflow-wrap:anywhere;margin:4px 0}
