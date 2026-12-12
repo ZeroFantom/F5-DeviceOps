@@ -37,6 +37,7 @@ sealed partial class SetupForm {
         if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new IOException("Задача Updater изменена, требуется ручная проверка.");
         return (bool)task.Enabled;
     }
+    static bool SupportedUpdaterVersion(string v)=>SupportedPrevious(v)||ReleaseVersion.UpdateCompatible(v)&&Version.Parse(v).Major==1&&Version.Parse(v)<=Version.Parse(ReleaseVersion.Current);
     static bool UpdaterPathAbsent(string path){
         try{_ = File.GetAttributes(path);return false;}
         catch(FileNotFoundException){return true;}catch(DirectoryNotFoundException){return true;}
@@ -50,13 +51,13 @@ sealed partial class SetupForm {
             Version? observed;
             try{observed=AssemblyName.GetAssemblyName(file).Version;}
             catch(Exception e) when(e is IOException or BadImageFormatException){continue;}
-            if(observed==null||observed.Build<0||!SupportedPrevious(observed.ToString(3))||Version.Parse(observed.ToString(3))>Version.Parse(ReleaseVersion.Current))
+            if(observed==null||observed.Build<0||!SupportedUpdaterVersion(observed.ToString(3))||Version.Parse(observed.ToString(3))>Version.Parse(ReleaseVersion.Current))
                 throw new IOException("Не поддерживается обнаруженная версия Updater");
         }
         string version;
         try{version=UpdaterBuild(live);}
         catch(Exception e) when(e is IOException or BadImageFormatException or InvalidDataException){return ("unknown",UpdaterHash(live),true,false);}
-        if(!SupportedPrevious(version)||Version.Parse(version)>Version.Parse(ReleaseVersion.Current))throw new IOException("Версия Updater не поддерживается");
+        if(!SupportedUpdaterVersion(version)||Version.Parse(version)>Version.Parse(ReleaseVersion.Current))throw new IOException("Версия Updater не поддерживается");
         return (version,UpdaterHash(live),false,false);
     }
     static void CheckUpdaterOriginal(string path,UpdaterRepairPlan plan){
@@ -86,7 +87,7 @@ sealed partial class SetupForm {
         CheckUpdaterOriginal(live,plan);
     }
     static string RepairFolder(UpdaterRepairPlan plan){
-        if(!Guid.TryParseExact(plan.Id,"N",out _)||(!plan.PreviousIncomplete&&!SupportedPrevious(plan.Previous)||plan.PreviousIncomplete&&plan.Previous!="unknown")||plan.PreviousAbsent&&(!plan.PreviousIncomplete||plan.PreviousHash!=new string('0',64))||!SupportedPrevious(plan.Target)||plan.PreviousHash is not {Length:64}||plan.TargetHash is not {Length:64}||!plan.PreviousHash.All(Uri.IsHexDigit)||!plan.TargetHash.All(Uri.IsHexDigit))throw new InvalidDataException("Недопустимый журнал восстановления Updater.");
+        if(!Guid.TryParseExact(plan.Id,"N",out _)||(!plan.PreviousIncomplete&&!SupportedUpdaterVersion(plan.Previous)||plan.PreviousIncomplete&&plan.Previous!="unknown")||plan.PreviousAbsent&&(!plan.PreviousIncomplete||plan.PreviousHash!=new string('0',64))||!SupportedUpdaterVersion(plan.Target)||plan.PreviousHash is not {Length:64}||plan.TargetHash is not {Length:64}||!plan.PreviousHash.All(Uri.IsHexDigit)||!plan.TargetHash.All(Uri.IsHexDigit))throw new InvalidDataException("Недопустимый журнал восстановления Updater.");
         return Path.Combine(UpdaterRoot,"repair-"+plan.Id);
     }
     static void CheckUpdaterHash(string dir,string version,string hash){if(UpdaterBuild(dir)!=version||UpdaterHash(dir)!=hash)throw new IOException("Файлы Updater не соответствуют журналу.");}
@@ -179,11 +180,12 @@ sealed partial class SetupForm {
             RequireAdmin();RequireExternalKit();
             using(var identity=System.Security.Principal.WindowsIdentity.GetCurrent())
                 if(!identity.IsSystem)throw new InvalidOperationException("SYSTEM required for self-update handoff");
-            if(!string.Equals(Path.GetFullPath(Kit),Path.GetFullPath(expectedKit),StringComparison.OrdinalIgnoreCase))
+            if(!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(Kit)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(expectedKit)),StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Unexpected handoff location");
             CheckTree(Root);CheckTree(Agent);CheckNoMigration();CheckUpdaterIdle();
+            using var handoff=OpenMaintenanceLock(Path.Combine(pending,"handoff.lock"));
             if(File.Exists(result))return 0; // terminal result is never retried automatically
-            var receipt=ReadMigration<SelfHandoffReceipt>(Path.Combine(pending,"verified.json"));
+            var receipt=JsonSerializer.Deserialize<SelfHandoffReceipt>(ReadMigrationText(Path.Combine(pending,"verified.json"),8192),new JsonSerializerOptions(JsonSerializerDefaults.Web))??throw new InvalidDataException("Handoff receipt missing");
             var key=ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384);
             if(receipt.Schema!=1||receipt.Version!=ReleaseVersion.Current)throw new InvalidDataException("Handoff receipt version");
             byte[] Bytes(string path,int max){

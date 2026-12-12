@@ -122,12 +122,12 @@ public static class UpdaterTransitionKit {
             File.WriteAllBytes(file,[43]);bool changed=false;
             try{VerifyExtracted(input,m,extracted);}catch(InvalidDataException){changed=true;}
             if(!changed)throw new Exception("Altered extracted executable accepted");
-            File.WriteAllBytes(file,[42]);var extra=Path.Combine(extracted,"agent","extra.dll");File.WriteAllBytes(extra,[42]);changed=false;
+            input.Position=0;File.WriteAllBytes(file,[42]);var extra=Path.Combine(extracted,"agent","extra.dll");File.WriteAllBytes(extra,[42]);changed=false;
             try{VerifyExtracted(input,m,extracted);}catch(InvalidDataException){changed=true;}
             if(!changed)throw new Exception("Extra DLL accepted");
         }finally{if(Directory.Exists(extracted))Directory.Delete(extracted,true);}
         bool rejected=false;try{VerifyManifest(bytes,sig,rsa.ToXmlString(false),"2.0.0");}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Wrong transition version accepted");
-        archive[0]^=1;rejected=false;try{VerifyArchive(input,m);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Tampered transition archive accepted");
+        input.Position=0;archive[0]^=1;rejected=false;try{VerifyArchive(input,m);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Tampered transition archive accepted");
         Console.WriteLine("PASS: signed full updater transition kit, tree digest and tamper rejection");
     }
 }
