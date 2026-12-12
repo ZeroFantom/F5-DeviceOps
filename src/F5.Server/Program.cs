@@ -6,8 +6,10 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Hosting;
 using F5.Shared;
+using F5.SharedStartup;
 
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
+if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
 if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}
 if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
@@ -50,8 +52,11 @@ if(args is ["--backup-if-due",var hoursText]){
     }catch(Exception e){Console.Error.WriteLine("Плановое копирование не выполнено: "+e.Message);Environment.ExitCode=1;}
     return;
 }
+var startupStage="launch-options";
+try{
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
 ServerWindowIcon.Apply();
+startupStage="https-configuration";
 var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal)||(args.Length==0&&OperatingSystem.IsWindows()&&File.Exists(ManagedServerSettings.SettingsPath));
 ManagedServerSettings? hosted=null;
 if(serviceMode){
@@ -59,25 +64,31 @@ if(serviceMode){
     hosted=JsonSerializer.Deserialize<ManagedServerSettings>(File.ReadAllText(ManagedServerSettings.SettingsPath))??throw new InvalidDataException("Нет конфигурации сервера.");
     if(!hosted.Valid())throw new InvalidDataException("Некорректная конфигурация HTTPS.");
 }
+startupStage="host-builder";
 var builder = serviceMode?WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory}):WebApplication.CreateBuilder(new WebApplicationOptions{Args=args,ContentRootPath=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"wwwroot"))?AppContext.BaseDirectory:null});
 
+startupStage="data-directory";
 var dataDir = ServerDataSafety.DataDirectory();
 FileStream dataLock;
 try{dataLock=ServerDataSafety.Lock(dataDir);}
 catch(Exception e) when(e is IOException or UnauthorizedAccessException){
+    StartupDiagnostics.Record(startupStage,e);
     Console.Error.WriteLine("Не удалось открыть каталог данных F5 Server. Закройте другие экземпляры сервера или резервное копирование и проверьте доступ к каталогу.");
     Environment.ExitCode=1;return;
 }
 using var ownedDataLock=dataLock;
+startupStage="admin-key";
 string key;
 try{
     var supplied=Environment.GetEnvironmentVariable("F5_ADMIN_KEY");
     key=string.IsNullOrWhiteSpace(supplied)?ServerAdminKey.LoadOrCreate(dataDir):supplied;
     if(key.Length<32)throw new InvalidDataException("Некорректный ключ администратора (минимум 32 символа).");
 }catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException){
+    StartupDiagnostics.Record(startupStage,e);
     Console.Error.WriteLine("Не удалось прочитать или создать admin.key. Закройте программу, удерживающую файл, и повторите запуск. Проверьте права доступа и целостность ключа. Не удаляйте существующий ключ.");
     Environment.ExitCode=1;return;
 }
+startupStage="database-and-services";
 var database = new Database(dataDir);
 var adminAiPolicy=new AdminAiPolicy(database);
 var rgbProfiles=new ClubRgbProfiles(database);
@@ -159,11 +170,12 @@ store.LauncherClientPilotReady=(id,kind)=>{
 var vendorCatalog = new VendorCatalog(initializationGate);
 builder.Services.AddSingleton(vendorCatalog);
 if (!string.Equals(Environment.GetEnvironmentVariable("F5_VENDOR_CATALOG"),"false",StringComparison.OrdinalIgnoreCase)) builder.Services.AddHostedService<VendorCatalog>(sp=>sp.GetRequiredService<VendorCatalog>());
+startupStage="https-certificates";
 AutomaticLocalHttps? automaticHttps=null;
 InitializationTls? initializationTls=null;
 if(hosted==null&&OperatingSystem.IsWindows()&&args.Length==0&&string.IsNullOrWhiteSpace(builder.Configuration["urls"])&&string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN"))&& !string.Equals(Environment.GetEnvironmentVariable("F5_AUTO_HTTPS"),"false",StringComparison.OrdinalIgnoreCase)){
     try{automaticHttps=AutomaticLocalHttps.Prepare(dataDir);}
-    catch(Exception e){Console.Error.WriteLine("Автоподготовка LAN HTTPS: "+e.GetType().Name);}
+    catch(Exception e){StartupDiagnostics.Record("automatic-https",e);Console.Error.WriteLine("Автоподготовка LAN HTTPS: "+e.GetType().Name);}
 }
 if(hosted is {} settings){
     using var certificates=new X509Store(StoreName.My,StoreLocation.LocalMachine);certificates.Open(OpenFlags.ReadOnly);
@@ -197,7 +209,9 @@ builder.Services.AddHostedService<AutomaticStationSshProbe>(sp=>new AutomaticSta
 builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+startupStage="host-build";
 var app = builder.Build();
+startupStage="endpoint-registration";
 var diagnosticStore = app.Services.GetRequiredService<DiagnosticStore>();
 var dependencyDiagnostics=app.Services.GetRequiredService<DependencyDiagnostics>();
 traffic.Diagnostics=dependencyDiagnostics;
@@ -879,7 +893,12 @@ service.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobI
     return store.Complete(id, jobId, req, true) ? Results.Ok() : Results.NotFound();
 });
 app.MapGet("/api/openapi.json", () => Results.File(Path.Combine(app.Environment.WebRootPath, "openapi.json"), "application/json"));
+startupStage="listen-or-run";
 app.Run();
+}catch(Exception e){
+    StartupDiagnostics.Record(startupStage,e);
+    Environment.ExitCode=1;
+}
 static string Bearer(HttpContext c) { var h = c.Request.Headers.Authorization.ToString(); return h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..] : ""; }
 
 static class Secrets {
