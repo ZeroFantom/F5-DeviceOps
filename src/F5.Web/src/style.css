@@ -240,3 +240,11 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .ai-source-metrics dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
 .ai-source-notes{margin:10px 0;color:var(--muted)}
 .ai-readiness{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
+
+/* Club integrations: inventory and observations are independent status cards. */
+.integration-provider,.integration-session{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.integration-provider h3,.integration-session p{margin:0 0 4px}
+.integration-provider span,.integration-session small{color:var(--muted)}
+.integration-status,.integration-catalog{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin:12px 0}
+.integration-status article,.integration-catalog article{display:grid;gap:6px;min-width:0}
+.integration-session{margin-top:8px;overflow-wrap:anywhere}

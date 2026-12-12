@@ -441,6 +441,22 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Проверить подключение').click()
             page.get_by_text('VIP-01',exact=True).first.wait_for()
             page.get_by_text('Активная сессия · 12',exact=True).wait_for()
+            page.get_by_role('heading',name='Гостевые сессии SmartShell',exact=True).wait_for()
+            assert page.get_by_role('link',name='Открыть ПК',exact=True).get_attribute('href')=='#stations?pc='+pcid
+            page.get_by_label('Фильтр сессий',exact=True).select_option('unknown')
+            page.get_by_text('Нет записей по фильтру.',exact=True).wait_for()
+            assert page.get_by_text('Активная сессия · 12',exact=True).count()==0
+            page.get_by_label('Фильтр сессий',exact=True).select_option('all')
+            page.get_by_label('Поиск интеграции',exact=True).fill('nonexistent')
+            page.get_by_text('Нет записей по запросу.',exact=True).wait_for()
+            page.get_by_label('Поиск интеграции',exact=True).fill('')
+            page.get_by_text('Активная сессия · 12',exact=True).wait_for()
+            integration=fixtures['admin/integrations/smartshell']
+            integration['sessionMonitor']['state']='unavailable'
+            page.get_by_role('button',name='Проверить подключение').click()
+            page.get_by_text('Актуальные наблюдения сессий не подтверждены.',exact=True).wait_for()
+            assert page.get_by_text('Активная сессия · 12',exact=True).count()==0
+            integration['sessionMonitor']['state']='read-ok'
             page.get_by_role('link',name='Мониторинг',exact=True).click()
             page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
             page.get_by_role('button',name='Открыть паспорт',exact=True).click()
