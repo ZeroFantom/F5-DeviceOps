@@ -1,3 +1,4 @@
+import {WorkspaceTabs} from './WorkspaceUi';
 import {useState,useRef,useEffect} from 'react';
 import {writeAdmin,messageOf,ApiError} from './api';
 import {useResource,date} from './TelemetryUi';
@@ -177,5 +178,5 @@ function SignedLibrary(props:PageProps){
 }
 export function ScenarioStudio(props:PageProps){
  const catalog=useResource<Catalog>('/guest-scenario-catalog',props),[tab,setTab]=useState<'linear'|'graph'|'library'>('graph');
- return <section className="panel settings-form studio-page"><div className="section-heading"><div><h2>Рабочее пространство</h2><p>Конструктор FlaUI, черновики, симуляция и подписанная библиотека.</p></div></div><div className="studio-tabs">{([['linear','Линейный редактор'],['graph','Граф'],['library','Библиотека']] as const).map(([id,name])=><button key={id} className={tab===id?'':'secondary'} aria-pressed={tab===id} onClick={()=>setTab(id)}>{name}</button>)}</div><Feedback error={catalog.error}/>{catalog.data?<><div hidden={tab!=='linear'}><LinearEditor {...props} catalog={catalog.data}/></div><div hidden={tab!=='graph'}><GraphEditor {...props} catalog={catalog.data}/></div></>:tab!=='library'&&<p>Загрузка каталога…</p>}{tab==='library'&&<SignedLibrary {...props}/>}</section>;
+ return <section className="panel settings-form studio-page"><div className="section-heading"><div><h2>Рабочее пространство</h2><p>Конструктор FlaUI, черновики, симуляция и подписанная библиотека.</p></div></div><WorkspaceTabs id="studio" label="Редакторы сценариев" tabs={([['linear','Линейный редактор'],['graph','Граф'],['library','Библиотека']] as const)} value={tab} onChange={setTab}/><Feedback error={catalog.error}/>{catalog.data?<><div role="tabpanel" id="studio-panel-linear" aria-labelledby="studio-tab-linear" hidden={tab!=='linear'}><LinearEditor {...props} catalog={catalog.data}/></div><div role="tabpanel" id="studio-panel-graph" aria-labelledby="studio-tab-graph" hidden={tab!=='graph'}><GraphEditor {...props} catalog={catalog.data}/></div></>:tab!=='library'&&<p>Загрузка каталога…</p>}{tab==='library'&&<div role="tabpanel" id="studio-panel-library" aria-labelledby="studio-tab-library"><SignedLibrary {...props}/></div>}</section>;
 }

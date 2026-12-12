@@ -31,6 +31,7 @@ import {RealtimeProvider,RealtimeStatus} from './Realtime';
 import {InitializationWizard} from './InitializationWizard';
 import {FormValidationFeedback} from './FormValidation';
 import './style.css';
+import './components.css';
 
 type NavItem=[string,string,string];
 const groups: [string,NavItem[]][]=[

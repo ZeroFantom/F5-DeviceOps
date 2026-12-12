@@ -328,6 +328,20 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
             assert len(commands)==0
+            sort_field=page.locator('.fleet-filters').get_by_role('combobox',name='Сортировка',exact=True)
+            sort_field.click()
+            assert sort_field.get_attribute('aria-expanded')=='true'
+            sort_field.press('End')
+            sort_field.press('Enter')
+            assert 'Здоровье' in sort_field.inner_text()
+            sort_field.press('ArrowDown')
+            sort_field.press('Home')
+            sort_field.press('Enter')
+            assert 'По имени' in sort_field.inner_text()
+            sort_field.click()
+            sort_field.press('Escape')
+            assert sort_field.get_attribute('aria-expanded')=='false'
+            assert sort_field.evaluate('el=>document.activeElement===el')
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
             assert picker.locator('.command-card').count()==35
@@ -384,7 +398,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
-            page.get_by_role('button',name='Программы и игры',exact=True).click()
+            tabs=page.get_by_role('tablist',name='Разделы компьютера')
+            tabs.get_by_role('tab',name='Обзор и графики').focus()
+            tabs.get_by_role('tab',name='Обзор и графики').press('ArrowRight')
+            assert tabs.get_by_role('tab',name='Функции и AI').get_attribute('aria-selected')=='true'
+            tabs.get_by_role('tab',name='Функции и AI').press('ArrowRight')
+            assert tabs.get_by_role('tab',name='Программы и игры').get_attribute('aria-selected')=='true'
             page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()
             page.get_by_role('heading',name='EA app',exact=True).wait_for()
             page.get_by_role('heading',name='Ubisoft Connect',exact=True).wait_for()
@@ -414,13 +433,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Проверить ПО',exact=True).click()
             page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
             assert commands[-1]['kind']=='update-software-scan'
-            page.get_by_role('button',name='Функции и AI',exact=True).click()
+            page.get_by_role('tab',name='Функции и AI',exact=True).click()
             ai_switch=page.get_by_role('switch',name='AI-чат и виджет',exact=True)
             ai_switch.wait_for()
             assert ai_switch.get_attribute('aria-checked')=='false'
             ai_switch.click()
             page.get_by_role('switch',name='AI-чат и виджет',checked=True).wait_for()
-            page.get_by_role('button',name='История команд',exact=True).click()
+            page.get_by_role('tab',name='История команд',exact=True).click()
             page.get_by_text('История команд пока пуста.').wait_for()
             page.get_by_role('button',name='Закрыть',exact=True).click()
             fixtures['admin/agents']=[station]+[{**station,'id':f'{n:032x}','name':f'LAB-{n:02d}','online':False,'serviceOnline':True} for n in range(2,14)]
@@ -607,7 +626,7 @@ with tempfile.TemporaryDirectory() as temp:
             entry.select_option(values[1])
             page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
             page.get_by_role('button',name='Линейный редактор',exact=True).click()
-            page.get_by_role('button',name='Граф',exact=True).click()
+            page.get_by_role('tab',name='Граф',exact=True).click()
             page.get_by_role('button',name='Условие 3, вход',exact=True).wait_for()
             assert entry.input_value()==values[1]
             page.get_by_text('Замечаний:',exact=False).wait_for()
