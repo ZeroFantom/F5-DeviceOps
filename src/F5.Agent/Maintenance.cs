@@ -55,7 +55,7 @@ static class Lighting {
         foreach(var candidate in candidates){
             var p=Path.GetFullPath(candidate);if(!p.StartsWith(programFiles,StringComparison.OrdinalIgnoreCase)||!File.Exists(p))continue;
             bool safe=true;for(var current=p;current.Length>=programFiles.Length;current=Path.GetDirectoryName(current)??""){
-                if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0){safe=false;break;}
+                try{if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0){safe=false;break;}}catch{safe=false;break;}
             }
             if(safe)return p;
         }

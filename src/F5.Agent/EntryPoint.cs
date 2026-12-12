@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Styling;
-using Avalonia.Themes.Fluent;
+using FluentAvalonia.Styling;
 
 namespace F5.AgentInternal;
 internal static class EntryPoint {
@@ -58,7 +58,7 @@ internal static class EntryPoint {
 }
 public sealed class AgentApplication : Avalonia.Application {
     RegisteredWaitHandle? revealWait;
-    public override void Initialize(){RequestedThemeVariant=ThemeVariant.Dark;Styles.Add(new FluentTheme());}
+    public override void Initialize(){RequestedThemeVariant=ThemeVariant.Dark;Styles.Add(new FluentAvaloniaTheme{CustomAccentColor=Avalonia.Media.Color.Parse("#BCAEFF")});}
     public override void OnFrameworkInitializationCompleted(){
         if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){if(EntryPoint.WindowFactory!=null){desktop.MainWindow=EntryPoint.WindowFactory();}else{var window=new LocalWindow(desktop);desktop.MainWindow=window;window.InitTray();if(EntryPoint.RevealSignal is {} signal){revealWait=ThreadPool.RegisterWaitForSingleObject(signal,(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(window.Reveal),null,Timeout.Infinite,false);desktop.Exit+=(_,_)=>revealWait?.Unregister(null);}if(EntryPoint.Tray&&window.HasTray){void HideOnFirstOpen(object? sender,EventArgs args){window.Opened-=HideOnFirstOpen;window.Hide();}window.Opened+=HideOnFirstOpen;}}}
         base.OnFrameworkInitializationCompleted();

@@ -60,7 +60,7 @@ static class Operations {
         var before=new List<(string Path,string Name,object? Value,RegistryValueKind Kind)>();
         var attempted=0;
         try{
-            foreach(var (path,name,_) in paths){using var k=h.OpenSubKey(path,false);var old=k?.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);before.Add((path,name,old,old==null?RegistryValueKind.DWord:k!.GetValueKind(name)));}
+            foreach(var (path,name,_) in paths){using var k=h.OpenSubKey(path,false);var old=k?.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);if(scope!=null&&old!=null&&(old is not int||k!.GetValueKind(name)!=RegistryValueKind.DWord))throw new IOException("Неизвестный тип существующей политики: "+name);before.Add((path,name,old,old==null?RegistryValueKind.DWord:k!.GetValueKind(name)));}
             if(privacy){
                 if(!Guid.TryParseExact(jobId,"N",out _))throw new InvalidOperationException("Некорректный ID резервной копии.");
                 var backup=Path.Combine(Root,"journal",jobId+".browser-backup.json");

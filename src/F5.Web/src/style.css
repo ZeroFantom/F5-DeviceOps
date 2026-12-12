@@ -169,3 +169,18 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .browser-toggle{min-width:106px;min-height:var(--control-height);border-radius:var(--control-radius)}
 .browser-toggle[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 @media(prefers-reduced-motion:reduce){input[type=checkbox]{transition:none}}
+
+/* Radix primitives: design tokens stay local; no CDN scripts or runtime CSS-in-JS. */
+.f5-checkbox{display:inline-grid;place-items:center;width:22px;height:22px;min-width:22px;min-height:22px;padding:0;border:1px solid #827996;border-radius:6px;background:var(--inset);color:#171321;box-shadow:none}
+.f5-checkbox[data-state=checked],.f5-checkbox[data-state=checked]:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:#171321}
+.f5-checkbox[data-state=unchecked]:hover:not(:disabled){background:var(--raised);border-color:var(--accent);color:var(--fg)}
+.f5-checkbox:focus-visible,.browser-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.station-option{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:center;gap:9px;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--inset)}
+.station-option>label{cursor:pointer;min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
+.browser-toggle{display:flex;align-items:center;justify-content:flex-start;gap:9px;background:var(--panel);color:var(--fg);border:1px solid var(--line);min-width:132px;padding:8px 11px}
+.browser-switch-track{display:block;width:34px;height:20px;position:relative;background:#544e63;border-radius:999px;flex-shrink:0;transition:background .16s}
+.browser-switch-thumb{display:block;width:14px;height:14px;border-radius:50%;background:#fff;position:absolute;top:3px;left:3px;transition:transform .16s}
+.browser-toggle[data-state=checked] .browser-switch-track{background:var(--accent)}
+.browser-toggle[data-state=checked] .browser-switch-thumb{transform:translateX(14px);background:#201933}
+.command-description{line-height:1.45;color:var(--muted);font-size:12px}
+@media(prefers-reduced-motion:reduce){.browser-switch-track,.browser-switch-thumb{transition:none}}
