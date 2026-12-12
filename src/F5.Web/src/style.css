@@ -211,3 +211,17 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .batch-result button{justify-self:start}
 .batch-result progress{width:100%;accent-color:var(--accent)}
 .telemetry-freshness{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12px;color:var(--muted)}
+
+/* F5 Neon club map: fixed presets avoid inline styles under strict CSP. */
+.club-map-scroll{background:var(--inset);border-color:var(--line);border-radius:var(--f5-radius);max-height:70dvh}
+.club-map-canvas.map-zoom-fit{min-width:520px;width:100%}
+.club-map-canvas.map-zoom-large{min-width:880px;width:150%}
+.club-map-canvas.map-zoom-detail{min-width:1280px;width:200%}
+.club-map-legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:12px 0;color:var(--muted);font-size:12px}
+.club-map-legend span{display:inline-flex;align-items:center;gap:6px}
+.club-map-legend i{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.club-map-legend .map-legend-good{background:var(--good)}
+.club-map-legend .map-legend-warn{background:var(--f5-warn)}
+.club-map-legend .map-legend-bad{background:var(--f5-danger)}
+.club-map-interactive.map-selected .club-map-seat{stroke:var(--f5-cyan);stroke-opacity:1;stroke-width:3}
+.club-map-tools button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}

@@ -481,6 +481,22 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_label('Поиск гостя',exact=True).fill('TestGuest')
             page.get_by_role('button',name='Завершить сеанс TestGuest',exact=True).click()
             page.get_by_text('Без активного сеанса',exact=True).wait_for()
+            page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Карта клуба',exact=True).click()
+            canvas=page.get_by_role('group',name='Планировка клуба',exact=True)
+            seat=canvas.get_by_role('button',name='LAB-01 Обе роли',exact=True)
+            seat.wait_for()
+            assert canvas.get_attribute('viewBox')=='0 0 592 444'
+            seat.focus()
+            page.keyboard.press('Enter')
+            assert seat.get_attribute('aria-pressed')=='true'
+            page.get_by_text('Зона: Основной зал · Позиция 1, 1',exact=True).wait_for()
+            assert page.get_by_role('link',name='Открыть карточку ПК').get_attribute('href')=='#stations?pc='+pcid
+            page.get_by_role('button',name='Вся сетка 24 × 18').click()
+            assert canvas.get_attribute('viewBox')=='0 0 1776 1332'
+            page.get_by_label('Масштаб',exact=True).select_option('detail')
+            assert 'map-zoom-detail' in canvas.get_attribute('class')
+            page.get_by_label('Масштаб',exact=True).select_option('fit')
+            page.get_by_role('button',name='Вся сетка 24 × 18').click()
             for link in ['Мониторинг','Карта клуба','Локальная сеть','Правила сайтов','Трафик','Аналитика','Развёртывание','Пакеты и сценарии','Студия сценариев','Обновления F5','Обращения гостей','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
