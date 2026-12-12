@@ -164,6 +164,90 @@ sealed partial class SetupForm {
             Console.Error.WriteLine("F5:UPDATER-NOT-CONFIRMED|"+e.GetType().Name);return 1;
         }
     }
+    // The pending folder is created by the installed Updater only after checking
+    // the pinned release signature. The external process uses fixed paths and
+    // rechecks the entire signed kit before any mutation or rollback.
+    sealed record SelfHandoffReceipt(int Schema,string Version,string Sha256,string UpdaterHash);
+    sealed record SelfHandoffAttempt(int Schema,string Station,string Previous,string Target,string PreviousHash,string TargetHash);
+    sealed record SelfHandoffResult(int Schema,string Version,string State);
+    internal static async Task<int> ManagedUpdaterHandoff(){
+        var pending=Path.Combine(UpdaterRoot,"self-stage","pending");
+        var expectedKit=Path.Combine(pending,"kit");
+        var attempted=Path.Combine(pending,"attempt.json");
+        var result=Path.Combine(pending,"handoff-result.json");
+        try{
+            RequireAdmin();RequireExternalKit();
+            using(var identity=System.Security.Principal.WindowsIdentity.GetCurrent())
+                if(!identity.IsSystem)throw new InvalidOperationException("SYSTEM required for self-update handoff");
+            if(!string.Equals(Path.GetFullPath(Kit),Path.GetFullPath(expectedKit),StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Unexpected handoff location");
+            CheckTree(Root);CheckTree(Agent);CheckNoMigration();CheckUpdaterIdle();
+            if(File.Exists(result))return 0; // terminal result is never retried automatically
+            var receipt=ReadMigration<SelfHandoffReceipt>(Path.Combine(pending,"verified.json"));
+            var key=ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384);
+            if(receipt.Schema!=1||receipt.Version!=ReleaseVersion.Current)throw new InvalidDataException("Handoff receipt version");
+            byte[] Bytes(string path,int max){
+                NoLink(path);using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                if(f.Length<1||f.Length>max)throw new InvalidDataException("Handoff metadata size");
+                var bytes=new byte[(int)f.Length];f.ReadExactly(bytes);return bytes;
+            }
+            var m=UpdaterTransitionKit.VerifyManifest(Bytes(Path.Combine(pending,"transition.json"),16384),Bytes(Path.Combine(pending,"transition.sig"),1024),key,receipt.Version);
+            if(!m.Sha256.Equals(receipt.Sha256,StringComparison.OrdinalIgnoreCase)||!m.UpdaterHash.Equals(receipt.UpdaterHash,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Handoff receipt mismatch");
+            using(var zip=new FileStream(Path.Combine(pending,"transition.zip"),FileMode.Open,FileAccess.Read,FileShare.Read))
+                UpdaterTransitionKit.VerifyExtracted(zip,m,expectedKit);
+            var station=JsonSerializer.Deserialize<ManagedUpdaterIdentity>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+            if(station==null||!Guid.TryParseExact(station.Id,"N",out _))throw new InvalidDataException("Station identity missing");
+            var live=Path.Combine(UpdaterRoot,"bin");var source=Path.Combine(expectedKit,"updater");
+            void Finish(string state){
+                WriteMigration(result,new SelfHandoffResult(1,m.Version,state));
+                ComponentEventSpool.Add(Root,"updater","updater-self-"+state);
+            }
+            if(File.Exists(attempted)){
+                // A restart never repeats a destructive attempt. If the journal
+                // still exists, recover only the exact recorded transaction.
+                var a=ReadMigration<SelfHandoffAttempt>(attempted);
+                if(a.Schema!=1||a.Station!=station.Id||a.Target!=m.Version||a.TargetHash!=m.UpdaterHash||
+                    !ReleaseVersion.UpdateCompatible(a.Previous)||Version.Parse(a.Previous)>=Version.Parse(a.Target)||
+                    a.PreviousHash is not {Length:64}||!a.PreviousHash.All(Uri.IsHexDigit))throw new InvalidDataException("Handoff attempt mismatch");
+                using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
+                using var run=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();CheckNoMigration();
+                if(File.Exists(UpdaterRepairMarker)){
+                    var plan=ReadMigration<UpdaterRepairPlan>(UpdaterRepairMarker);
+                    if(plan.Previous!=a.Previous||plan.Target!=a.Target||plan.PreviousHash!=a.PreviousHash||plan.TargetHash!=a.TargetHash||
+                        plan.PreviousAbsent||plan.PreviousIncomplete||!plan.Enabled||plan.TargetEnabled!=true)
+                        throw new IOException("Unrelated updater repair journal");
+                    var dir=RepairFolder(plan);CheckTree(dir);
+                    _=VerifiedUpdaterTask();SetTask(UpdaterTask,false);
+                    RestoreUpdaterOriginal(live,Path.Combine(dir,"backup"),Path.Combine(dir,"failed"),plan,p=>CheckUpdaterHash(p,plan.Target,plan.TargetHash));
+                    await TestUpdater(live);SetTask(UpdaterTask,plan.Enabled);File.Delete(UpdaterRepairMarker);
+                    Finish("rolled-back");return 0;
+                }
+                var existing=ObserveUpdaterOriginal(live);
+                if(existing is {Incomplete:false,Absent:false}&&existing.Version==a.Target&&existing.Hash==a.TargetHash&&VerifiedUpdaterTask()){
+                    await TestUpdater(live);Finish("completed");return 0;
+                }
+                if(existing is {Incomplete:false,Absent:false}&&existing.Version==a.Previous&&existing.Hash==a.PreviousHash&&VerifiedUpdaterTask()){
+                    await TestUpdater(live);Finish("rolled-back");return 0;
+                }
+                throw new IOException("Handoff outcome requires recovery");
+            }
+            if(File.Exists(UpdaterRepairMarker))throw new IOException("Unrelated updater maintenance");
+            var original=ObserveUpdaterOriginal(live);
+            if(original.Incomplete||original.Absent||!VerifiedUpdaterTask()||!ManagedUpdaterRequestValid(station.Id,original.Version,ReleaseTrust.Fingerprint(key),m.UpdaterHash))
+                throw new IOException("Healthy original updater not confirmed");
+            var installed=ReadMigrationText(UpdaterVersion,256).Trim();
+            if(!ReleaseVersion.UpdateCompatible(installed)||VersionAt(Path.Combine(Root,"bin"))!=installed||VersionAt(Agent)!=installed)
+                throw new IOException("Installed component versions disagree");
+            // Attempt marker precedes the shared repair transaction. A restart
+            // between markers leaves the original intact and is not retried.
+            WriteMigration(attempted,new SelfHandoffAttempt(1,station.Id,original.Version,m.Version,original.Hash,m.UpdaterHash));
+            await ApplyUpdaterReplacement(source,original,m.Version,true,true,m.UpdaterHash,true);
+            Finish("completed");return 0;
+        }catch(Exception e){
+            Console.Error.WriteLine("F5:UPDATER-HANDOFF-NOT-CONFIRMED|"+e.GetType().Name);return 1;
+        }
+    }
     static void UpdaterRepairMetadataSelfTest(string root){
         var requestId=Guid.NewGuid().ToString("N");var hash=new string('A',64);
         if(!ManagedUpdaterRequestValid(requestId,"1.1.2",hash,hash)||

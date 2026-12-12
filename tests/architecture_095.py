@@ -35,7 +35,10 @@ for method in ['MonitorHardware','MonitorNetwork','RefreshSoftware','MonitorSoft
 assert 'kit\\agent\\F5.Agent.exe' in (p/'src/F5.Server/RemoteDeployment.cs').read_text()
 updater=p/'src/F5.Updater'
 assert 'static readonly string[] Parts=["agent","service"]' in (updater/'Package.cs').read_text()
-assert 'Package.SelfTest(); Updater.RecoverySelfTest()' in (updater/'Program.cs').read_text()
+entry=(updater/'Program.cs').read_text()
+for selftest in ['Package.SelfTest()', 'Updater.RecoverySelfTest()', 'Updater.SelfVersionTest()']:
+ assert selftest in entry
+assert 'UpdaterTransitionKit.ExtractVerified(' in (updater/'Updater.SelfUpdate.cs').read_text()
 assert 'await ConfirmRollback(' in (updater/'Updater.cs').read_text()
 assert 'static void RestoreComponents(' in (updater/'Updater.Recovery.cs').read_text()
 assert 'static void Service(bool start)' in (updater/'Updater.Windows.cs').read_text()

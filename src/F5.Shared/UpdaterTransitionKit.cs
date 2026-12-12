@@ -52,6 +52,52 @@ public static class UpdaterTransitionKit {
             if(!Convert.ToHexString(tree.GetHashAndReset()).Equals(m.UpdaterHash,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Transition updater tree digest");
         }input.Position=0;
     }
+    // The verified ZIP is the only source of the executable handoff kit.
+    // Reverify both the archive and every extracted byte; no extra DLLs are allowed.
+    public static void VerifyExtracted(Stream archive,Manifest manifest,string directory,CancellationToken ct=default){
+        VerifyArchive(archive,manifest,ct);
+        var root=Path.GetFullPath(directory);
+        void NoLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition kit");}
+        NoLink(root);var actual=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending=new Stack<string>();pending.Push(root);
+        while(pending.Count>0){
+            ct.ThrowIfCancellationRequested();var current=pending.Pop();
+            foreach(var path in Directory.EnumerateFileSystemEntries(current)){
+                NoLink(path);
+                if(Directory.Exists(path)){pending.Push(path);continue;}
+                if(!actual.Add(Path.GetRelativePath(root,path).Replace('\\','/'))||actual.Count>30000)throw new InvalidDataException("Unexpected kit files");
+            }
+        }
+        using(var z=new ZipArchive(archive,ZipArchiveMode.Read,true)){
+            foreach(var e in z.Entries){
+                ct.ThrowIfCancellationRequested();if(!actual.Remove(e.FullName))throw new InvalidDataException("Missing extracted file");
+                var path=Path.Combine(root,e.FullName.Replace('/',Path.DirectorySeparatorChar));
+                using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                using var original=e.Open();
+                if(f.Length!=e.Length||!CryptographicOperations.FixedTimeEquals(SHA256.HashData(f),SHA256.HashData(original)))throw new InvalidDataException("Extracted kit digest");
+            }
+        }
+        if(actual.Count!=0)throw new InvalidDataException("Extra executable kit files");
+        archive.Position=0;
+    }
+    public static void ExtractVerified(Stream archive,Manifest manifest,string directory,CancellationToken ct=default){
+        VerifyArchive(archive,manifest,ct);
+        if(Directory.Exists(directory)||File.Exists(directory))throw new IOException("Transition extraction target exists");
+        Directory.CreateDirectory(directory);
+        using(var z=new ZipArchive(archive,ZipArchiveMode.Read,true)){
+            foreach(var e in z.Entries){
+                ct.ThrowIfCancellationRequested();
+                var path=Path.Combine(directory,e.FullName.Replace('/',Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using var source=e.Open();using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                var buffer=new byte[131072];long count=0;int n;
+                while((n=source.Read(buffer))>0){ct.ThrowIfCancellationRequested();count+=n;if(count>e.Length)throw new InvalidDataException("Expanded entry length");output.Write(buffer,0,n);}
+                if(count!=e.Length)throw new InvalidDataException("Expanded entry length");
+                output.Flush(true);
+            }
+        }
+        archive.Position=0;VerifyExtracted(archive,manifest,directory,ct);
+    }
     public static void SelfTest(){
         using var rsa=RSA.Create(3072);using var stream=new MemoryStream();
         using(var z=new ZipArchive(stream,ZipArchiveMode.Create,true)){
@@ -69,6 +115,17 @@ public static class UpdaterTransitionKit {
         var m=new Manifest(1,"f5-updater-transition",ReleaseVersion.Current,"win-x64",archive.Length,Convert.ToHexString(SHA256.HashData(archive)),Convert.ToHexString(tree.GetHashAndReset()));
         var bytes=JsonSerializer.SerializeToUtf8Bytes(m,Json);var sig=rsa.SignData(bytes,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
         using var input=new MemoryStream(archive);VerifyArchive(input,VerifyManifest(bytes,sig,rsa.ToXmlString(false),m.Version));
+        var extracted=Path.Combine(Path.GetTempPath(),"f5-transition-"+Guid.NewGuid().ToString("N"));
+        try{
+            ExtractVerified(input,m,extracted);VerifyExtracted(input,m,extracted);
+            var file=Path.Combine(extracted,"agent","F5.Agent.dll");
+            File.WriteAllBytes(file,[43]);bool changed=false;
+            try{VerifyExtracted(input,m,extracted);}catch(InvalidDataException){changed=true;}
+            if(!changed)throw new Exception("Altered extracted executable accepted");
+            File.WriteAllBytes(file,[42]);var extra=Path.Combine(extracted,"agent","extra.dll");File.WriteAllBytes(extra,[42]);changed=false;
+            try{VerifyExtracted(input,m,extracted);}catch(InvalidDataException){changed=true;}
+            if(!changed)throw new Exception("Extra DLL accepted");
+        }finally{if(Directory.Exists(extracted))Directory.Delete(extracted,true);}
         bool rejected=false;try{VerifyManifest(bytes,sig,rsa.ToXmlString(false),"2.0.0");}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Wrong transition version accepted");
         archive[0]^=1;rejected=false;try{VerifyArchive(input,m);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Tampered transition archive accepted");
         Console.WriteLine("PASS: signed full updater transition kit, tree digest and tamper rejection");

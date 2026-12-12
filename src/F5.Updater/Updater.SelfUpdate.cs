@@ -8,8 +8,8 @@ sealed partial class Updater {
     sealed record SelfStage(int Schema,string Version,string Sha256,string UpdaterHash);
     static bool NewerSelfVersion(string? version,string current)=>version!=null&&ReleaseVersion.UpdateCompatible(version)&&
         ReleaseVersion.UpdateCompatible(current)&&Version.Parse(version).Major==1&&Version.Parse(version)>Version.Parse(current);
-    // Verify and stage only. No process starts from the downloaded kit in this step.
-    // The future handoff must independently reverify it and be restart-recoverable.
+    // Verify and extract into protected staging. The handoff rechecks the entire kit.
+    // No process or scheduled task is started until explicit handoff activation is implemented.
     async Task StageSelfRelease(HttpClient http){
         if(File.Exists(Tx)||File.Exists(Path.Combine(Up,"self-repair.json"))||File.Exists(Path.Combine(Root,"migration.json")))return;
         using var cts=new CancellationTokenSource(TimeSpan.FromMinutes(15));var ct=cts.Token;
@@ -48,7 +48,7 @@ sealed partial class Updater {
             var m=UpdaterTransitionKit.VerifyManifest(File.ReadAllBytes(Path.Combine(work,"transition.json")),File.ReadAllBytes(Path.Combine(work,"transition.sig")),key,target.Version);
             await Fetch("transition.zip",m.Size);
             using(var zip=new FileStream(Path.Combine(work,"transition.zip"),FileMode.Open,FileAccess.Read,FileShare.Read))
-                UpdaterTransitionKit.VerifyArchive(zip,m,ct);
+                UpdaterTransitionKit.ExtractVerified(zip,m,Path.Combine(work,"kit"),ct);
             Save(Path.Combine(work,"verified.json"),new SelfStage(1,m.Version,m.Sha256,m.UpdaterHash));
             Directory.Move(work,stage);
             ComponentEventSpool.Add(Root,"updater","updater-self-package-staged");
