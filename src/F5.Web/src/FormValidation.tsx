@@ -48,8 +48,8 @@ export function FormValidationFeedback(){
   }
   function edit(e:Event){if(isField(e.target))clear();}
   document.addEventListener('invalid',invalid,true);document.addEventListener('input',edit,true);document.addEventListener('change',edit,true);
-  document.addEventListener('submit',clear,true);window.addEventListener('hashchange',clear);
-  return()=>{document.removeEventListener('invalid',invalid,true);document.removeEventListener('input',edit,true);document.removeEventListener('change',edit,true);document.removeEventListener('submit',clear,true);window.removeEventListener('hashchange',clear);};
+  document.addEventListener('submit',clear,true);window.addEventListener('hashchange',clear);window.addEventListener('f5:clear-validation',clear);
+  return()=>{document.removeEventListener('invalid',invalid,true);document.removeEventListener('input',edit,true);document.removeEventListener('change',edit,true);document.removeEventListener('submit',clear,true);window.removeEventListener('hashchange',clear);window.removeEventListener('f5:clear-validation',clear);};
  },[]);
  return error?<aside className="form-validation-feedback" role="alert"><strong>Проверьте форму</strong><span>{error}</span><button type="button" className="secondary" onClick={()=>setError('')}>Закрыть</button></aside>:null;
 }

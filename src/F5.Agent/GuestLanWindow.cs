@@ -149,10 +149,26 @@ internal sealed class GuestLanWindow : Window {
         refreshTimer.Tick+=async(_,_)=>await RefreshLive();
         Opened+=async(_,_)=>{Ui.FitWindow(this);refreshTimer.Start();await RefreshLive();};
     }
-    static int Number(TextBox b)=>int.TryParse(b.Text,out var n)?n:throw new InvalidDataException("Проверьте число.");
+    static InvalidDataException FieldFailure(TextBox box,string reason){box.Focus();return new InvalidDataException(reason);}
+    static int Number(TextBox box,string label,int min,int max){
+        if(!int.TryParse(box.Text,out var n)||n<min||n>max)throw FieldFailure(box,label+": введите целое число от "+min+" до "+max+".");
+        return n;
+    }
+    int RoomPort()=>Selected(game)=="minecraft"?Number(port,"Порт Minecraft",1024,65535):Number(port,"Порт CS2 / Dota 2",27015,27050);
+    static string RoomName(TextBox box,string label){
+        var value=(box.Text??"").Trim();
+        if(!GuestGamePresets.SafeName(value,48))throw FieldFailure(box,label+": от 1 до 48 символов. Допустимы буквы, цифры, пробел, дефис и подчёркивание.");
+        return value;
+    }
+    string[] RoomMaps(){
+        var values=(maps.Text??"").Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        if(values.Length is <1 or >8||values.Any(x=>!GuestGamePresets.Maps().Contains(x))||values.Distinct().Count()!=values.Length)
+            throw FieldFailure(maps,"Карты CS2: выберите от 1 до 8 поддерживаемых карт без повторов.");
+        return values;
+    }
     GuestGamePreset Preset(){
         var type=Selected(game);
-        GuestGamePreset preset=type=="dota2"?new(Dota:new((dotaLobby.Text??"").Trim(),Selected(dotaMode),dotaBots.IsChecked==true,Selected(dotaDifficulty))):type=="cs2"?new(new(Selected(csMode),(maps.Text??"").Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries),Number(rounds),Number(money),int.Parse(Selected(armor)),Number(bots),restart.IsChecked==true,rotate.IsChecked==true)):new(Minecraft:new((world.Text??"").Trim(),Selected(mcMode),Selected(worldType),Selected(difficulty),cheats.IsChecked==true));
+        GuestGamePreset preset=type=="dota2"?new(Dota:new(RoomName(dotaLobby,"Название лобби"),Selected(dotaMode),dotaBots.IsChecked==true,Selected(dotaDifficulty))):type=="cs2"?new(new(Selected(csMode),RoomMaps(),Number(rounds,"Раунды",2,60),Number(money,"Стартовые деньги",0,16000),int.Parse(Selected(armor)),Number(bots,"Количество ботов",0,10),restart.IsChecked==true,rotate.IsChecked==true)):new(Minecraft:new(RoomName(world,"Название мира"),Selected(mcMode),Selected(worldType),Selected(difficulty),cheats.IsChecked==true));
         if(!GuestGamePresets.Valid(type,preset))throw new InvalidDataException("Проверьте параметры комнаты.");return preset;
     }
     Task ExportPreset(){presetText.Text=GuestPresetExchange.Export(Selected(game),Preset());status.Text="Пресет готов. Скопируйте текст и сохраните у себя; на ПК он не записывается.";return Task.CompletedTask;}
@@ -338,9 +354,9 @@ internal sealed class GuestLanWindow : Window {
     }
     async Task Open(){
         if(confirmHost.IsChecked!=true){status.Text="Сначала запустите игровой сервер и подтвердите настройки.";return;}
-        var type=Selected(game);var p=Number(port);var preset=Preset();var title=(name.Text??"").Trim();
-        if(!GuestLanGames.Valid(type,p)||!GuestGamePresets.SafeName(title,48)){status.Text="Проверьте имя и порт.";return;}
-        var secret=locked.IsChecked==true?password.Text:null;if(locked.IsChecked==true&&(secret==null||secret.Length<4)){status.Text="Укажите пароль (4–64 символа).";return;}
+        var type=Selected(game);var p=RoomPort();var preset=Preset();var title=RoomName(name,"Название комнаты");
+        if(!GuestLanGames.Valid(type,p)){status.Text="Выбранная игра не поддерживает этот порт.";port.Focus();return;}
+        var secret=locked.IsChecked==true?password.Text:null;if(locked.IsChecked==true&&(secret==null||secret.Length is <4 or >64)){status.Text="Пароль закрытой комнаты: от 4 до 64 символов.";password.Focus();return;}
         if(preparation is {} plan&&(plan.Expires<=DateTimeOffset.UtcNow||type!=plan.Game||title!=plan.Name||secret!=null||int.Parse(Selected(duration))!=plan.DurationMinutes)){
             status.Text="Задание администратора изменено или истекло. Обновите комнату.";return;
         }
@@ -354,7 +370,7 @@ internal sealed class GuestLanWindow : Window {
         if(!r.IsSuccessStatusCode){status.Text=(int)r.StatusCode==403?"Пароль неверен.":(int)r.StatusCode==429?"Слишком много попыток.":"Комната недоступна.";return;}
         await ShowJoin(r);
     }
-    Task LaunchHost(){if(Selected(game)!="cs2"){status.Text="Для этой игры откройте мир или лобби в игровом клиенте.";return Task.CompletedTask;}var result=GuestSteamLan.Host(Preset(),Number(port),allowed);status.Text=result.Message;confirmHost.IsChecked=false;return Task.CompletedTask;}
+    Task LaunchHost(){if(Selected(game)!="cs2"){status.Text="Для этой игры откройте мир или лобби в игровом клиенте.";return Task.CompletedTask;}var result=GuestSteamLan.Host(Preset(),RoomPort(),allowed);status.Text=result.Message;confirmHost.IsChecked=false;return Task.CompletedTask;}
     Task LaunchJoin(){if(receivedJoin==null||DateTimeOffset.UtcNow>=joinUntil){status.Text="Сначала получите свежий адрес комнаты.";return Task.CompletedTask;}var result=GuestSteamLan.Join(receivedJoin,allowed);status.Text=result.Message;if(result.Ok)receivedJoin=null;return Task.CompletedTask;}
     async Task ShowJoin(HttpResponseMessage r){
         var join=await r.Content.ReadFromJsonAsync<GuestLanJoin>();var instruction=join==null?null:GuestLanGames.Instruction(join.Game,join.Address,join.Port);if(instruction==null){status.Text="Адрес не подтверждён.";return;}
