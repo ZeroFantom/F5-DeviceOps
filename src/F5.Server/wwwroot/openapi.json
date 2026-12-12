@@ -21403,6 +21403,64 @@
           }
         }
       }
+    },
+    "/api/v1/agent/{id}/admin-pin/peripheral-report": {
+      "post": {
+        "summary": "Сохранить итог локальной проверки периферии",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "session",
+                  "result"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "session": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "$ref": "#/components/schemas/JobResultRequest"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нет PIN-сеанса или недопустимый отчёт"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -24666,6 +24724,14 @@
                 "type": "null"
               }
             ]
+          },
+          "operatorNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Явное заключение администратора о дефекте. Не данные ввода."
           }
         },
         "required": [
@@ -24702,6 +24768,14 @@
                 "type": "null"
               }
             ]
+          },
+          "operatorNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Явное заключение администратора о дефекте. Не данные ввода."
           }
         },
         "required": [
@@ -30065,6 +30139,14 @@
               }
             ],
             "description": "Только фиксированные категории завершённого локального теста; не события ввода."
+          },
+          "operatorNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Явное заключение администратора о дефекте. Не данные ввода."
           }
         },
         "required": [
