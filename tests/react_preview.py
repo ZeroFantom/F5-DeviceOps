@@ -328,6 +328,25 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
             assert len(commands)==0
+            picker=page.locator('.command-picker')
+            picker.get_by_role('button',name='Все команды',exact=True).click()
+            assert picker.locator('.command-card').count()==35
+            def command_bounds():
+                assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+            for width in (1440,1024,768,390,320):
+                page.set_viewport_size({'width':width,'height':850})
+                command_bounds()
+            page.set_viewport_size({'width':1440,'height':850})
+            picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
+            assert picker.locator('.command-card').count()==8
+            picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
+            assert picker.locator('.command-card').count()==3
+            picker.get_by_role('button',name='Рабочий стол',exact=True).click()
+            assert picker.get_by_role('button',name='Открыть агент',exact=True).get_attribute('aria-pressed')=='true'
+            assert page.locator('.table-scroll').first.evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
+            assert page.locator('.compact-station-picker summary').evaluate("n=>getComputedStyle(n).listStyleType==='none'")
+            page.screenshot(path=str(root/'react-commands.png'),full_page=True)
             preflight=page.get_by_role('region',name='Предварительная проверка команды')
             preflight.get_by_text('Доступен по каналу',exact=True).wait_for()
             preflight.get_by_text('Нет активных заданий',exact=True).wait_for()
