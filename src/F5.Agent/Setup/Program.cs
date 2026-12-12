@@ -107,7 +107,25 @@ sealed partial class SetupForm : F5Dialog {
     }
     Task<string?> Pick(string filter)=>Ui.Pick(this,filter);
     sealed record Enrollment(int Schema,string Role,string Machine,string Server,string Id,string Token,bool AllowInsecureLab,string? AgentUser=null,string? AgentToken=null,string? ReleasePublicKey=null,SshProfile? Ssh=null,string? TlsPin=null);
-    static Enrollment ReadEnrollment(string p){if(new FileInfo(p).Length>8192)throw new InvalidDataException("Файл регистрации слишком большой");var c=JsonSerializer.Deserialize<Enrollment>(File.ReadAllText(p),Json)??throw new InvalidDataException("Некорректный файл");if(c.Schema!=1||c.Role!="service"||!string.Equals(c.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(c.Id,"N",out _)||c.Token is not {Length:64}||!c.Token.All(Uri.IsHexDigit)||!Uri.TryCreate(c.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||(u.Scheme!="https"&&!(u.IsLoopback&&c.AllowInsecureLab))||u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Неверный ПК, роль, токен или адрес сервера");return c;}
+    static string? EnrollmentError(Enrollment c,string machine){
+        if(c.Schema!=1)return "Файл регистрации: неподдерживаемый формат.";
+        if(c.Role!="service")return "Роль: требуется регистрация Service.";
+        if(!string.Equals(c.Machine,machine,StringComparison.OrdinalIgnoreCase))return "Имя компьютера: файл выпущен для другой станции.";
+        if(!Guid.TryParseExact(c.Id,"N",out _))return "ID станции: требуется GUID из 32 шестнадцатеричных символов.";
+        if(c.Token is not {Length:64}||!c.Token.All(Uri.IsHexDigit))return "Токен Service: требуется 64 шестнадцатеричных символа.";
+        if(!Uri.TryCreate(c.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https"))return "Адрес Server: укажите абсолютный HTTPS-адрес.";
+        if(u.Scheme!="https"&&!(u.IsLoopback&&c.AllowInsecureLab))return "Адрес Server: HTTP разрешён только в локальном тестовом режиме.";
+        if(u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0)return "Адрес Server: только схема, имя хоста и порт, без логина, пути, параметров и фрагмента.";
+        return null;
+    }
+    static Enrollment ReadEnrollment(string p){
+        if(new FileInfo(p).Length>8192)throw new InvalidDataException("Файл регистрации слишком большой (максимум 8192 байта).");
+        Enrollment c;
+        try{c=JsonSerializer.Deserialize<Enrollment>(File.ReadAllText(p),Json)??throw new InvalidDataException("Файл регистрации: отсутствуют данные.");}
+        catch(JsonException){throw new InvalidDataException("Файл регистрации: некорректный JSON или тип поля.");}
+        if(EnrollmentError(c,Environment.MachineName) is {} reason)throw new InvalidDataException(reason);
+        return c;
+    }
     // Only the administrator of the target may invoke the headless installation.
     // The enrollment is machine-bound and read from a protected temporary directory.
     public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c,null)?0:20;}catch{return 1;}}
