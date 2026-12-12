@@ -93,6 +93,7 @@ sealed partial class SetupForm {
     static void CheckUpdaterHash(string dir,string version,string hash){if(UpdaterBuild(dir)!=version||UpdaterHash(dir)!=hash)throw new IOException("Файлы Updater не соответствуют журналу.");}
     async Task RepairUpdater(){
         RequireAdmin();RequireExternalKit();CheckNoMigration();CheckUpdaterIdle();
+        if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Сначала завершите автоматическое самообновление Updater.");
         if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите прерванную замену Updater.");
         CheckTree(UpdaterRoot);var live=Path.Combine(UpdaterRoot,"bin");var source=Path.Combine(Kit,"updater");
         _=ReleaseTrust.PublicKey(ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384));
@@ -144,6 +145,7 @@ sealed partial class SetupForm {
     internal static async Task<int> ManagedUpdaterReplace(string id,string previous,string keyFingerprint,string kitHash){
         try{
             RequireAdmin();RequireExternalKit();
+            if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Automatic handoff is pending");
             if(!ManagedUpdaterRequestValid(id,previous,keyFingerprint,kitHash))throw new InvalidDataException("Invalid managed updater request");
             CheckTree(Root);CheckTree(Agent);CheckNoMigration();CheckUpdaterIdle();
             if(File.Exists(UpdaterRepairMarker))throw new IOException("Updater recovery required");
@@ -235,6 +237,14 @@ sealed partial class SetupForm {
                 throw new IOException("Handoff outcome requires recovery");
             }
             if(File.Exists(UpdaterRepairMarker))throw new IOException("Unrelated updater maintenance");
+            // Fresh WTS evidence before the first attempt, not during recovery.
+            var sessionCheck=new ProcessStartInfo(Path.Combine(source,"F5.Updater.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=source};
+            sessionCheck.ArgumentList.Add("--session-evidence");
+            using(var child=Process.Start(sessionCheck)??throw new IOException("Session evidence unavailable")){
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                try{await child.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){try{child.Kill(true);}catch{}throw;}
+                if(child.ExitCode!=0)return 1;
+            }
             var original=ObserveUpdaterOriginal(live);
             if(original.Incomplete||original.Absent||!VerifiedUpdaterTask()||!ManagedUpdaterRequestValid(station.Id,original.Version,ReleaseTrust.Fingerprint(key),m.UpdaterHash))
                 throw new IOException("Healthy original updater not confirmed");

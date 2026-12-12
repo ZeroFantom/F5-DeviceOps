@@ -8,8 +8,8 @@ sealed partial class Updater {
     sealed record SelfStage(int Schema,string Version,string Sha256,string UpdaterHash);
     static bool NewerSelfVersion(string? version,string current)=>version!=null&&ReleaseVersion.UpdateCompatible(version)&&
         ReleaseVersion.UpdateCompatible(current)&&Version.Parse(version).Major==1&&Version.Parse(version)>Version.Parse(current);
-    // Verify and extract into protected staging. The handoff rechecks the entire kit.
-    // No process or scheduled task is started until explicit handoff activation is implemented.
+    // Verify and extract into protected staging, then arm a separate SYSTEM task.
+    // The handoff rechecks the entire signed kit before any mutation.
     async Task StageSelfRelease(HttpClient http){
         if(File.Exists(Tx)||File.Exists(Path.Combine(Up,"self-repair.json"))||File.Exists(Path.Combine(Root,"migration.json")))return;
         using var cts=new CancellationTokenSource(TimeSpan.FromMinutes(15));var ct=cts.Token;
@@ -22,14 +22,20 @@ sealed partial class Updater {
         while((read=await targetStream.ReadAsync(buf,ct))>0){if(targetBytes.Length+read>8192)throw new IOException("Updater target size");targetBytes.Write(buf,0,read);}
         var target=System.Text.Json.JsonSerializer.Deserialize<SelfRelease>(targetBytes.ToArray(),Package.Json);
         if(target==null||target.Protocol!=1||target.Busy||!NewerSelfVersion(target.Version,ReleaseVersion.Current))return;
+        if(!RepairSessionClear()||AutomationBusy())return;
         var key=Package.ReadText(Path.Combine(Up,"release-public.xml"),16384);
+        if(File.Exists(SelfLastResult)){
+            var prior=Package.Read<HandoffResult>(SelfLastResult);
+            if(prior.Schema!=1||!ReleaseVersion.UpdateCompatible(prior.Version)||prior.State is not ("completed" or "rolled-back"))throw new InvalidDataException("Invalid last handoff result");
+            if(Version.Parse(target.Version)<=Version.Parse(prior.Version))return;
+        }
         var root=Path.Combine(Up,"self-stage");CheckTree(root);
         var stage=Path.Combine(root,"pending");var receipt=Path.Combine(stage,"verified.json");
         if(File.Exists(receipt)){
             // Never replace a previously verified pending operation silently.
             var prior=Package.Read<SelfStage>(receipt);
-            if(prior.Schema!=1||!NewerSelfVersion(prior.Version,ReleaseVersion.Current))throw new IOException("Staged updater requires review");
-            return;
+            if(prior.Schema!=1||prior.Version!=target.Version||!NewerSelfVersion(prior.Version,ReleaseVersion.Current))throw new IOException("Staged updater requires review");
+            ArmHandoff(prior,key);return;
         }
         if(Directory.Exists(stage))throw new IOException("Incomplete updater staging requires review");
         Directory.CreateDirectory(root);
@@ -52,6 +58,7 @@ sealed partial class Updater {
             Save(Path.Combine(work,"verified.json"),new SelfStage(1,m.Version,m.Sha256,m.UpdaterHash));
             Directory.Move(work,stage);
             ComponentEventSpool.Add(Root,"updater","updater-self-package-staged");
+            ArmHandoff(Package.Read<SelfStage>(receipt),key);
         }finally{DeleteTree(work);}
     }
     internal static void SelfVersionTest(){
