@@ -57,6 +57,22 @@ try{
  await call(s+'/jobs/'+rb.id+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture rollback'});
  await call(rollback,'POST',key,{backupId:privacy.jobId,confirm:true},409);
  console.log('PASS: browser rollback authorization, backup selection and service capability');
+ const browserModes=['edge','yandex','firefox','chrome'].map(key=>({key,state:'normal'}));
+ assert.equal((await call('admin/jobs/batch','POST',key,batch('browser-edge-force')))[0].status,'old-service');
+ await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes});
+ for(const target of ['all','edge','yandex','firefox','chrome']){
+   for(const mode of ['force','normal']){
+     const kind='browser-'+target+'-'+mode;
+     const command=(await call('admin/jobs/batch','POST',key,batch(kind)))[0];assert.equal(command.status,'queued');
+     assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+     const poll=await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes});
+     assert.equal(poll.job.kind,kind);assert.equal(poll.job.id,command.jobId);
+     await call(s+'/jobs/'+command.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture browser policy'});
+   }
+ }
+ assert.deepEqual((await call('admin/agents')).find(x=>x.id===pc.id).browserModes,browserModes);
+ await call('admin/jobs/batch','POST',key,batch('browser-unknown-force'),400);
+ console.log('PASS: explicit browser scopes, service routing and reported policy');
  const recovery='admin/agents/'+pc.id+'/game-recovery/pubg';
  await call(recovery,'POST',pc.token,{confirm:true},401);
  await call(recovery,'POST',key,{confirm:false},400);

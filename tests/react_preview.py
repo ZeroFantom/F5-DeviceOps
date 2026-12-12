@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             traffic = {'id':pcid,'name':'LAB-01','fresh':False,'latest':None,'history':[],'country':None,'region':None}
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
@@ -164,9 +164,12 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=plan)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc','update-software-scan')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('inventory','rgb-pc','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
+                    if payload['kind'].startswith('browser-'):
+                        _,target,mode=payload['kind'].split('-')
+                        station['browserModes']=[{**b,'state':('forced' if mode=='force' else 'normal') if target in ('all',b['key']) else b['state']} for b in station['browserModes']]
                     commands.append(payload)
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
                 if path == 'admin/guest-support/config' and method == 'POST':
@@ -285,6 +288,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.2','maintenanceAllowed':True,'devices':[]}
             page.get_by_role('button',name='Подсветка',exact=True).click()
             page.get_by_role('button',name='Подсветка ПК',exact=True).click()
             page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
@@ -292,6 +296,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
+            page.locator('.browser-controls summary').click()
+            page.get_by_role('switch',name='Включить · Все браузеры',exact=True).click()
+            page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).wait_for()
+            page.get_by_role('switch',name='Выключить · Microsoft Edge',exact=True).click()
+            page.get_by_role('switch',name='Включить · Все браузеры',exact=True).wait_for()
+            page.get_by_role('switch',name='Включить · Microsoft Edge',exact=True).click()
+            page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).click()
+            page.get_by_role('switch',name='Включить · Все браузеры',exact=True).wait_for()
+            assert [c['kind'] for c in commands[2:]]==['browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
+            page.locator('.browser-controls summary').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('heading',name='Температуры · °C').wait_for()

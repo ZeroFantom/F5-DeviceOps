@@ -42,6 +42,8 @@ sealed partial class SetupForm : F5Dialog {
         var subtitle=Ui.Text(Environment.MachineName+"  /  "+(Admin?"Администратор":"Обычный пользователь"),14);panel.Children.Add(subtitle);
         Grid.SetRow(commands,1);panel.Children.Add(commands);Grid.SetRow(output,2);panel.Children.Add(output);Grid.SetRow(progress,3);panel.Children.Add(progress);Body=panel;
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
+        Add("Импорт Logitech LED SDK (x64)",()=>ImportRgbSdk("LogitechLedEnginesWrapper.dll"));
+        Add("Импорт Mystic Light SDK (x64)",()=>ImportRgbSdk("MysticLight_SDK_x64.dll"));
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
         Add("Проверить переход со старой версии",MigrationCheck);
@@ -76,6 +78,31 @@ sealed partial class SetupForm : F5Dialog {
     static void Protect(string path,bool users=false){var d=new DirectorySecurity();d.SetAccessRuleProtection(true,false);foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})d.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));if(users)d.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-5-32-545"),FileSystemRights.ReadAndExecute,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));d.SetOwner(new SecurityIdentifier("S-1-5-32-544"));new DirectoryInfo(path).SetAccessControl(d);}
     static void NoLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылки в комплекте не разрешены: "+Path.GetFileName(path));}
     static void CopyTree(string source,string dest){NoLink(source);Directory.CreateDirectory(dest);foreach(var f in Directory.EnumerateFiles(source)){NoLink(f);File.Copy(f,Path.Combine(dest,Path.GetFileName(f)));}foreach(var d in Directory.EnumerateDirectories(source)){NoLink(d);CopyTree(d,Path.Combine(dest,Path.GetFileName(d)));}}
+    async Task ImportRgbSdk(string name){
+        RequireAdmin();
+        if(name is not ("LogitechLedEnginesWrapper.dll" or "MysticLight_SDK_x64.dll"))throw new IOException("Недопустимый SDK");
+        var source=await Pick("DLL производителя (*.dll)|*.dll");if(source==null)return;
+        NoLink(source);
+        if(!string.Equals(Path.GetFileName(source),name,StringComparison.OrdinalIgnoreCase))throw new IOException("Выберите официальный файл "+name);
+        using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(input.Length<512||input.Length>64L*1024*1024)throw new IOException("Недопустимый размер DLL");
+        using(var pe=new System.Reflection.PortableExecutable.PEReader(input,System.Reflection.PortableExecutable.PEStreamOptions.LeaveOpen)){
+            var header=pe.PEHeaders.CoffHeader;
+            if(header.Machine!=System.Reflection.PortableExecutable.Machine.Amd64||(header.Characteristics&System.Reflection.PortableExecutable.Characteristics.Dll)==0)throw new IOException("Требуется x64 DLL");
+        }
+        input.Position=0;var hash=Convert.ToHexString(SHA256.HashData(input));input.Position=0;
+        if(!await Confirm("Импортировать "+name+"? Используйте только SDK с официального сайта производителя. SHA-256: "+hash+". Проверка архитектуры и хеша не удостоверяет издателя. Существующий файл будет заменён."))return;
+        var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-RgbSdk");
+        Directory.CreateDirectory(dir);NoLink(dir);Protect(dir,true);
+        var target=Path.Combine(dir,name);if(File.Exists(target))NoLink(target);
+        var temp=Path.Combine(dir,Guid.NewGuid().ToString("N")+".tmp");
+        try{
+            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){await input.CopyToAsync(output);output.Flush(true);}
+            using(var check=File.OpenRead(temp))if(!string.Equals(Convert.ToHexString(SHA256.HashData(check)),hash,StringComparison.Ordinal))throw new IOException("Хеш изменился");
+            File.Move(temp,target,true);
+            Say("SDK импортирован. Перезапустите Agent в свободном сеансе. SHA-256: "+hash);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
     Task<string?> Pick(string filter)=>Ui.Pick(this,filter);
     sealed record Enrollment(int Schema,string Role,string Machine,string Server,string Id,string Token,bool AllowInsecureLab,string? AgentUser=null,string? AgentToken=null,string? ReleasePublicKey=null,SshProfile? Ssh=null,string? TlsPin=null);
     static Enrollment ReadEnrollment(string p){if(new FileInfo(p).Length>8192)throw new InvalidDataException("Файл регистрации слишком большой");var c=JsonSerializer.Deserialize<Enrollment>(File.ReadAllText(p),Json)??throw new InvalidDataException("Некорректный файл");if(c.Schema!=1||c.Role!="service"||!string.Equals(c.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||!Guid.TryParseExact(c.Id,"N",out _)||c.Token is not {Length:64}||!c.Token.All(Uri.IsHexDigit)||!Uri.TryCreate(c.Server,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https")||(u.Scheme!="https"&&!(u.IsLoopback&&c.AllowInsecureLab))||u.AbsolutePath!="/"||u.UserInfo.Length!=0||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Неверный ПК, роль, токен или адрес сервера");return c;}

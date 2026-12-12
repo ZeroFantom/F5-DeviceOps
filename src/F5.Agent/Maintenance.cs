@@ -49,7 +49,7 @@ static class Lighting {
     static T Export<T>(IntPtr h,string name) where T:Delegate=>Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(h,name));
     static string? SdkPath(string file){
         // Only protected Program Files locations; never PATH, CWD, Downloads or network shares.
-        var candidates=new[]{Path.Combine(Sdk,file),Path.Combine(AppContext.BaseDirectory,"x64",file),
+        var candidates=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-RgbSdk",file),Path.Combine(Sdk,file),Path.Combine(AppContext.BaseDirectory,"x64",file),
             Path.Combine(AppContext.BaseDirectory,"x64",file=="MysticLight_SDK_x64.dll"?"MysticLight_SDK.dll":file)};
         var programFiles=Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))+Path.DirectorySeparatorChar;
         foreach(var candidate in candidates){
@@ -63,7 +63,7 @@ static class Lighting {
     }
     public static string Status()=> "Logitech LED SDK: "+(SdkPath("LogitechLedEnginesWrapper.dll")!=null?"DLL найдена":"DLL отсутствует")+" · Mystic Light SDK: "+(SdkPath("MysticLight_SDK_x64.dll")!=null?"DLL найдена":"DLL отсутствует");
     static IntPtr Load(string file){
-        var p=SdkPath(file)??throw new FileNotFoundException("Не найден официальный x64 SDK "+file+". Установите DLL производителя в "+Sdk+" (от администратора). G HUB/MSI Center сами по себе не заменяют SDK.");
+        var p=SdkPath(file)??throw new FileNotFoundException("Не найден официальный x64 SDK "+file+". Импортируйте DLL производителя через Setup от администратора. G HUB/MSI Center сами по себе не заменяют SDK.");
         try{return NativeLibrary.Load(p,typeof(Lighting).Assembly,DllImportSearchPath.UseDllDirectoryForDependencies|DllImportSearchPath.System32);}
         catch(BadImageFormatException){throw new IOException("SDK должен быть x64: "+file);}
         catch(DllNotFoundException){throw new IOException("Не удалось загрузить SDK или его зависимость: "+file);}
