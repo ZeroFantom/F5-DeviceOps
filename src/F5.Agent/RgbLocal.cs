@@ -18,7 +18,7 @@ internal static class RgbLocal {
     static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
     static bool NativeAllowed(RgbWatch w,string key)=>Clear(w,"signalrgb")&&Clear(w,"openrgb")&&(key!="msi"||Clear(w,"fury-ctrl"));
     internal static Task<string> Native(string key,Func<Task<string>> apply){
-        if(!NativeAllowed(Observe(),key))throw new InvalidOperationException("Возможен конфликт RGB-контроллеров. Проверьте владельца устройств; автоматического переключения нет.");
+        var watch=Observe();if(!NativeAllowed(watch,key))throw new InvalidOperationException("Конфликт RGB-контроллеров: "+string.Join(", ",watch.Processes.Where(p=>p.Key!=key&&p.State!="not-observed").Select(p=>p.Key+"="+p.State))+". Закройте конфликтующий контроллер штатно; автоматического переключения нет.");
         return apply();
     }
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:16038/api/v1/"),Timeout=TimeSpan.FromSeconds(4),MaxResponseContentBufferSize=65536};
