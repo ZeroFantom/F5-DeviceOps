@@ -309,9 +309,17 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
             assert len(commands)==0
+            preflight=page.get_by_role('region',name='Предварительная проверка команды')
+            preflight.get_by_text('Доступен по каналу',exact=True).wait_for()
+            preflight.get_by_text('Нет активных заданий',exact=True).wait_for()
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1 and commands[0]['kind']=='agent-fullscreen'
+            page.get_by_text('Ожидаем запись задания в истории',exact=True).wait_for()
+            station['jobs']=[{'id':'b'*32,'kind':'agent-fullscreen','state':'completed','created':now,'result':'Fixture terminal result'}]
+            page.get_by_text('Исполнение: Завершено',exact=True).wait_for()
+            page.get_by_text('Fixture terminal result',exact=True).wait_for()
+            station['jobs']=[]
             station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.2','maintenanceAllowed':True,'devices':[]}
             page.get_by_role('button',name='Подсветка',exact=True).click()
             page.get_by_role('button',name='Подсветка ПК',exact=True).click()

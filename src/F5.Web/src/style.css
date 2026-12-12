@@ -203,3 +203,11 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .sidebar nav a[aria-current=page] svg{color:var(--fg)}
 .sidebar nav a[aria-current=page]:hover{background:linear-gradient(110deg,#6233A0,#263D70);color:var(--fg)}
 .fleet-card-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}
+
+/* Preflight and live receipts use existing server contracts; no optimistic completion. */
+.batch-preflight,.batch-result{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:var(--f5-radius);background:var(--inset)}
+.batch-preflight p,.batch-result p{margin:0}
+.batch-preflight .table-scroll{max-height:280px}
+.batch-result button{justify-self:start}
+.batch-result progress{width:100%;accent-color:var(--accent)}
+.telemetry-freshness{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:12px;color:var(--muted)}
