@@ -2,11 +2,11 @@ namespace F5.Shared;
 
 public record DesktopIcon(string Key,int X,int Y);
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons);
-public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid);
-public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt);
-public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null);
-public record DesktopCaptureRequest(string SourceId);
-public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm);
+public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0);
+public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null);
+public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null);
+public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false);
+public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false);
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm);
 public record DesktopTaskView(string Id,string AgentId,string Kind,string State,string? Summary,DateTimeOffset ExpiresAt);
 public record DesktopDashboard(DesktopLayoutProfile[] Profiles,DesktopTaskView[] Tasks);
@@ -54,6 +54,7 @@ public static class DesktopLayout {
         var p=Plan(s,t);if(p.Length!=3||p.Select(i=>(i.X,i.Y)).Distinct().Count()!=3||p.Any(i=>i.X<0||i.X>1100||i.Y<0||i.Y>500||i.X==0&&i.Y==0)||p.Single(i=>i.Key=="B").X<900)throw new Exception("Desktop smaller grid mapping failed");
         var large=new DesktopGrid(2560,1400,120,100,t.Icons);var q=Plan(s,large);if(q.Single(i=>i.Key=="B").X<=p.Single(i=>i.Key=="B").X)throw new Exception("Desktop larger grid mapping failed");
         var bad=s with{Icons=[new("same",0,0),new("Same",1,1)]};if(Valid(bad))throw new Exception("Duplicate shell key accepted");
+        DesktopContentRules.SelfTest();
         Console.WriteLine("PASS: desktop resolution/DPI grid adaptation, collision avoidance, missing icons and bounds");
     }
 }
