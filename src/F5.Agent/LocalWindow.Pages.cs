@@ -79,12 +79,60 @@ internal sealed partial class LocalWindow {
         var processes=New("Процессы");processes.Children.Add(Btn("Обновить процессы",()=>Local("Читаем процессы",ReadProcesses),true));processes.Children.Add(processesList.View);processesList.SelectionChanged+=()=>confirmClose.IsChecked=false;processes.Children.Add(confirmClose);processes.Children.Add(Btn("Закрыть окно",()=>Local("Закрываем окно",async()=>{var r=processesList.Selected;if(confirmClose.IsChecked!=true||r==null||!r.CanClose)throw new InvalidOperationException("Выберите доступное окно и подтвердите закрытие.");var epoch=lockEpoch;var ct=adminActions.Token;confirmClose.IsChecked=false;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",new ProcessClose(Guid.NewGuid().ToString("N"),r.Pid,r.StartedUtcTicks)),true,ct));if(!Unlocked||epoch!=lockEpoch)return;detail.Text=result.Result;RenderProcesses(result.Processes);journal.Add("process-close-request");})));processes.Children.Add(allowClose);
     }
 
+    Action? refreshBrowserModes;
     void BuildMaintenance(){
-        var maintenancePage=New("Обслуживание");maintenancePage.Children.Add(Label("Действия только на этом ПК. Административные операции требуют подтверждения Windows; ход задания показывает служба.",14,Muted));
-        var confirm=new CheckBox{Content="ПК свободен. Подтверждаю выбранное действие."};maintenancePage.Children.Add(confirm);
-        var actions=new WrapPanel{Orientation=Orientation.Horizontal};
-        foreach(var (kind,name) in new[]{("update-software-scan","Обновить инвентаризацию ПО"),("update-nvidia-check","Проверить драйвер NVIDIA"),("update-nvidia-driver","Обновить драйвер NVIDIA"),("update-nvidia-app","Обновить NVIDIA App"),("update-ghub","Обновить G HUB"),("update-steam","Обновить Steam"),("fix-apex-network","Включить Zapret · Discord / YouTube / Apex"),("browser-normal","Обычный режим браузеров"),("browser-private","Принудительное инкогнито"),("browser-no-private","Запрет инкогнито"),("restart-pc","Перезагрузить ПК")})actions.Children.Add(Btn(name,async()=>{if(confirm.IsChecked!=true)throw new InvalidOperationException("Подтвердите выбранное действие.");confirm.IsChecked=false;await Local("Отправляем запрос службе",async()=>{using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--local-operation "+kind){UseShellExecute=true,Verb="runas"})??throw new IOException("Не запущено подтверждение Windows");await child.WaitForExitAsync();detail.Text=child.ExitCode==0?"Задание принято сервером. Смотрите прогресс.":"Задание не принято. Проверьте службу, сервер и готовность автоматизации.";});await Tick();}));
-        maintenancePage.Children.Add(actions);
+        var view=New("Обслуживание");
+        view.Children.Add(Label("Выберите действие. Для системных изменений требуется свободный ПК и подтверждение Windows.",13,Muted));
+        var confirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
+        view.Children.Add(confirm);
+        async Task Run(string kind){
+            if(confirm.IsChecked!=true)throw new InvalidOperationException("Подтвердите, что ПК свободен.");
+            confirm.IsChecked=false;
+            await Local("Отправляем запрос службе",async()=>{
+                using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--local-operation "+kind){UseShellExecute=true,Verb="runas"})??throw new IOException("Не запущено подтверждение Windows");
+                await child.WaitForExitAsync();
+                detail.Text=child.ExitCode==0?"Задание принято сервером. Результат появится после выполнения.":"Задание не принято. Проверьте службу, сервер и разрешения.";
+            });
+            await Tick();
+        }
+        var browserPanel=new StackPanel{Spacing=8};
+        browserPanel.Children.Add(Label("Принудительный приватный режим",19,Ink));
+        browserPanel.Children.Add(Label("Выключение возвращает обычный режим. Изменения подтверждаются чтением политики; может потребоваться перезапуск браузера.",12,Muted));
+        var browserButtons=new List<(string Key,Button Button,TextBlock Status)>();
+        foreach(var key in BrowserModes.Browsers.Select(b=>b.Key).Prepend("all")){
+            var label=key=="all"?"Все браузеры":BrowserModes.Browsers.Single(b=>b.Key==key).Label;
+            var state=Label("Читаем политику…",12,Muted);
+            var button=Btn("Включить",async()=>{
+                var rows=BrowserModes.Read().Where(r=>key=="all"||r.Key==key).ToArray();
+                if(rows.Any(r=>r.State=="unknown"))throw new IOException("Состояние политики не подтверждено");
+                await Run("browser-"+key+(rows.All(r=>r.State=="forced")?"-normal":"-force"));
+            });
+            var row=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=12};
+            row.Children.Add(new StackPanel{Spacing=3,Children={Label(label,15,Ink),state}});
+            Grid.SetColumn(button,1);row.Children.Add(button);browserPanel.Children.Add(row);
+            browserButtons.Add((key,button,state));
+        }
+        refreshBrowserModes=()=>{
+            if(currentPage!="Обслуживание"||!Unlocked)return;
+            var rows=BrowserModes.Read();
+            foreach(var (key,button,status) in browserButtons){
+                var selected=rows.Where(r=>key=="all"||r.Key==key).ToArray();
+                var unknown=selected.Any(r=>r.State=="unknown");var forced=selected.All(r=>r.State=="forced");
+                status.Text=unknown?"Неизвестно":forced?"Принудительно":selected.All(r=>r.State=="normal")?"Обычный режим":selected.All(r=>r.State=="disabled")?"Запрещено политикой":"Смешанное состояние";
+                var text=forced?"Выключить":"Включить";button.Content=text;Avalonia.Automation.AutomationProperties.SetName(button,text+" · "+key);
+                button.IsEnabled=!unknown&&!localBusy&&active==null&&serviceJob==null;
+            }
+        };
+        view.Children.Add(new Border{Background=Surface,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(16),Padding=new Thickness(16),Child=browserPanel});
+        foreach(var (title,items) in new[]{
+            ("Инвентаризация и драйверы",new[]{("update-software-scan","Проверить ПО"),("update-nvidia-check","Проверить NVIDIA"),("update-nvidia-driver","Обновить драйвер NVIDIA"),("update-nvidia-app","Обновить NVIDIA App"),("update-ghub","Обновить G HUB")}),
+            ("Система",new[]{("restart-pc","Перезагрузить ПК")})
+        }){
+            var group=new StackPanel{Spacing=8};group.Children.Add(Label(title,18,Ink));
+            var actions=new WrapPanel{Orientation=Orientation.Horizontal};foreach(var (kind,name) in items)actions.Children.Add(Btn(name,()=>Run(kind)));
+            group.Children.Add(actions);view.Children.Add(new Border{Background=Surface,CornerRadius=new CornerRadius(16),Padding=new Thickness(16),Child=group});
+        }
+        view.Children.Add(Label("Обслуживание Steam и утверждённые сетевые профили запускаются из веб-панели на пилотном ПК.",12,Muted));
     }
 
     void BuildJournal(){
