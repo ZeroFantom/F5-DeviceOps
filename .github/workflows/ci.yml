@@ -184,6 +184,9 @@ jobs:
         run: |
           $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --studio-uia-self-test -Wait -PassThru
           if ($test.ExitCode -ne 0) { throw "Studio UIA watchdog failed: $($test.ExitCode)" }
+      - name: Exercise G HUB and Mystic Light x64 bindings on isolated native fixtures
+        shell: pwsh
+        run: ./tests/RgbSdk/Test.ps1
       - name: Validate scenario restrictions
         shell: pwsh
         run: |

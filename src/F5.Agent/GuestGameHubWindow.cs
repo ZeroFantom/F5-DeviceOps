@@ -82,7 +82,7 @@ internal sealed class GuestGameHubWindow:Window {
         // Confirmation is fixed above the scrollable editor, not below the fold.
         var layout=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};layout.Children.Add(confirmation);
         var scroll=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};Grid.SetRow(scroll,1);layout.Children.Add(scroll);Grid.SetRow(status,2);layout.Children.Add(status);Content=layout;
-        SizeChanged+=(_,_)=>{bool compact=Bounds.Width<760;root.Margin=new Thickness(compact?12:22);body.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*");body.RowDefinitions=new RowDefinitions(compact?"Auto,Auto":"Auto");body.RowSpacing=12;Grid.SetColumn(r,compact?0:1);Grid.SetRow(r,compact?1:0);};
+        SizeChanged+=(_,_)=>root.Margin=new Thickness(Bounds.Width<760?12:22);
         game.SelectionChanged+=(_,_)=>Update();target.SelectionChanged+=(_,_)=>Update();scale.SelectionChanged+=(_,_)=>Update();
         foreach(var box in new[]{width,height,hz,dpi,polling,pointer,sens,targetDpi})box.TextChanged+=(_,_)=>Update();
         Fill(GuestGameHubCatalog.Default("cs2"));
