@@ -16,6 +16,8 @@ internal sealed partial class GuestMcp {
             var s=text.Trim().ToLowerInvariant();
             if(Block.IsMatch(s))return (null,Denied);
             if(GuestPrompt.IsInternal(text))return (null,GuestPrompt.PrivateReply);
+            var wiki=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+в\s+википедии\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(wiki.Success&&GuestBrowserCommands.ValidSearch(wiki.Groups[1].Value.Trim())){var query=wiki.Groups[1].Value.Trim();return (new("browser_wiki_search",query,GuestBrowserCommands.Label("browser_wiki_search",query)),null);}
             var search=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+(?:в интернете|в браузере|в гугле)\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
             if(search.Success&&GuestBrowserCommands.ValidSearch(search.Groups[1].Value.Trim())){var query=search.Groups[1].Value.Trim();return (new("browser_search",query,GuestBrowserCommands.Label("browser_search",query)),null);}
             var site=Regex.Match(s,@"^(?:пожалуйста,?\s*)?открой(?:те)?\s+(?:сайт\s+)?(youtube|ютуб|discord|дискорд|google|гугл|яндекс|steam|стим|twitch|твич|вконтакте|вк)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));

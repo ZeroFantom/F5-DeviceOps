@@ -21943,7 +21943,8 @@
                               "enum": [
                                 "open_browser",
                                 "open_page",
-                                "browser_search"
+                                "browser_search",
+                                "browser_wiki_search"
                               ]
                             },
                             "value": {
@@ -22043,7 +22044,8 @@
                     "enum": [
                       "open_browser",
                       "open_page",
-                      "browser_search"
+                      "browser_search",
+                      "browser_wiki_search"
                     ]
                   },
                   "value": {
@@ -22081,7 +22083,8 @@
                       "enum": [
                         "open_browser",
                         "open_page",
-                        "browser_search"
+                        "browser_search",
+                        "browser_wiki_search"
                       ]
                     },
                     "value": {
@@ -22186,7 +22189,8 @@
                       "enum": [
                         "open_browser",
                         "open_page",
-                        "browser_search"
+                        "browser_search",
+                        "browser_wiki_search"
                       ]
                     },
                     "value": {

@@ -17,9 +17,9 @@ internal sealed partial class GuestExperience {
     // Разрешения, подтверждение, исполнение действий и отзыв согласия.
     GuestCapabilityInventory.Availability CurrentAvailability()=>new(
         GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct(),
-        profile.Gaming,networkTools,CanPlan(),displayChanges,peripheralChanges);
+        profile.Gaming,networkTools,CanPlan(),displayChanges,peripheralChanges,GuestBrowserPilot.Ready);
     bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
-    bool CanExecute(GuestAction a)=>GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
+    bool CanExecute(GuestAction a)=>GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&widget?.IsActive==true&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(a.Name!="browser_wiki_search"||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
     void Offer(GuestAction action){pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(action.Name==GuestFaceitRepair.ActionName?"Сохраните прогресс и закройте игры и документы: Windows начнёт обычную перезагрузку. ":GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
     bool UiHandoffAllowed(int pid)=>GuestSignedIn&&uiTargetPid==pid&&uiAutomation&&(!explorationRunning||windowExploration)&&enabled&&expanded&&!manualPaused&&!stopping&&!profile.Gaming&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(widget?.IsActive==true||GuestUiAutomation.ForegroundPid()==pid);
     bool CheckUiOnDispatcher(int pid,CancellationToken ct){
@@ -116,7 +116,7 @@ internal sealed partial class GuestExperience {
         try{using var response=await send(HttpMethod.Post,"guest-browser-request/claim",new{});if(response.StatusCode!=System.Net.HttpStatusCode.OK)return;
             var request=await response.Content.ReadFromJsonAsync<GuestBrowserRequest>();if(request==null||request.State!="offered"||request.Expires<=DateTimeOffset.UtcNow||epoch!=accountEpoch||pendingAction!=null||working||!GuestBrowserCommands.Valid(request.Kind,request.Value))return;
             var action=new GuestAction(request.Kind,request.Value,"Администратор предлагает: "+GuestBrowserCommands.Label(request.Kind,request.Value),request.Id);
-            if(CanExecute(action)){Offer(action);if(pendingUntil>request.Expires)pendingUntil=request.Expires;}
+            if(CanExecute(action)){Offer(action);if(pendingUntil>request.Expires)pendingUntil=request.Expires;}else await BrowserDecision(request.Id,"declined");
         }catch{}finally{browserRequestPolling=false;}
     }
     async Task<bool> BrowserDecision(string id,string state){try{using var response=await send(HttpMethod.Post,"guest-browser-request/decision",new GuestBrowserDecision(id,state));return response.IsSuccessStatusCode;}catch{return false;}}

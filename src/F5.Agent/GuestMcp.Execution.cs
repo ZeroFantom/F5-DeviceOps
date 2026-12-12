@@ -9,7 +9,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestMcp {
     // Исполняет только фиксированные действия после проверки в основном MCP-диспетчере.
-    static async Task<GuestActionResult> Execute(GuestAction a,CancellationToken ct){
+    static async Task<GuestActionResult> Execute(GuestAction a,CancellationToken ct,Func<bool> allowed){
         try{
             ct.ThrowIfCancellationRequested();
             var pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -26,6 +26,8 @@ internal sealed partial class GuestMcp {
                     Process.Start(new ProcessStartInfo("steam://run/1172470"){UseShellExecute=true})?.Dispose();
                     return new(true,"Запрос на запуск Apex передан Steam. Если игра не открылась, сообщите код ошибки.");
                 }
+                case "browser_wiki_search":
+                    return await GuestBrowserPilot.Run(a.Value!,allowed,ct);
                 case "open_browser":
                 case "open_page":
                 case "browser_search":

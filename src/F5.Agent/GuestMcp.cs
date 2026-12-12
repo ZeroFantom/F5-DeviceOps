@@ -25,7 +25,7 @@ internal sealed partial class GuestMcp {
     static bool Allowed(GuestAction a,bool network)=>a.Name switch {
         "open_browser" or "apex_launch"=>a.Value==null,
         "open_page"=>ValidUrl(a.Value),
-        "browser_search"=>GuestBrowserCommands.ValidSearch(a.Value),
+        "browser_search" or "browser_wiki_search"=>GuestBrowserCommands.ValidSearch(a.Value),
         "rgb_pc" or "rgb_mouse"=>MaintenanceJobs.Valid(a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",a.Value),
         "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp"=>network&&a.Value==null,
         _=>false
@@ -36,6 +36,7 @@ internal sealed partial class GuestMcp {
         [McpCommand("apex_launch","Запросить запуск установленной Apex Legends через Steam")] Apex,
         [McpCommand("open_page","Открыть публичную HTTPS-страницу",Argument="url",ArgumentKind=McpArgumentKind.HttpsUrl)] Page,
         [McpCommand("browser_search","Найти в интернете",Argument="query",ArgumentKind=McpArgumentKind.Text)] Search,
+        [McpCommand("browser_wiki_search","Найти в Википедии через отдельный Chrome (пилот Selenium)",Argument="query",ArgumentKind=McpArgumentKind.Text)] WikiSearch,
         [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] PcRgb,
         [McpCommand("rgb_mouse","Цвет мыши",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] MouseRgb,
         [McpCommand("warp_connect","Включить WARP",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Warp,
@@ -103,7 +104,7 @@ internal sealed partial class GuestMcp {
             // Re-evaluate the host-owned permission only after matching the exact approved arguments.
             if(!allowed())return ToolResult(id,new(false,Denied));
             ct.ThrowIfCancellationRequested();
-            return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct));
+            return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct,allowed));
         }catch(OperationCanceledException){throw;}catch{return Error(id,-32602,"Invalid parameters");}
     }
     static bool EmptyParams(JsonElement request)=>!request.TryGetProperty("params",out var p)||p.ValueKind==JsonValueKind.Null||
