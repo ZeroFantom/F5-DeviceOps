@@ -26,7 +26,7 @@ internal sealed class GuestGameHubWindow:Window {
     TaskCompletionSource<bool>? decision;
     bool busy;
     static TextBlock Label(string text,double size=14)=>new(){Text=text,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
-    static Border Card(Control c)=>new(){Background=Brush.Parse("#242133"),CornerRadius=new CornerRadius(16),Padding=new Thickness(16),BorderBrush=Brush.Parse("#393348"),BorderThickness=new Thickness(1),Child=c};
+    static Border Card(Control c)=>NeonUi.Panel(c);
     static void Field(StackPanel panel,string title,Control control){panel.Children.Add(Label(title));panel.Children.Add(control);}
     static Button Btn(string label,Action action){var b=Ui.ActionButton(label,wrap:true);b.Click+=(_,_)=>action();return b;}
     Button Work(string label,Func<Task> work)=>Btn(label,async()=>{
@@ -40,8 +40,8 @@ internal sealed class GuestGameHubWindow:Window {
     }
     public GuestGameHubWindow(Func<bool> allowed,Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<GuestAction,Func<CancellationToken,Task<bool>>,CancellationToken,Task<GuestActionResult>> run){
         this.allowed=allowed;this.send=send;this.run=run;
-        Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Brush.Parse("#171622");
-        var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(Label("F5 / GAME HUB",28));root.Children.Add(Label("Подготовьте игровой профиль перед запуском игры. Никаких изменений игровых процессов, файлов аккаунта или античита."));
+        Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=NeonUi.Canvas;
+        var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(NeonUi.Panel(new StackPanel{Spacing=5,Children={Label("Game Studio",24),Label("Настройте экран и мышь перед игрой. Без изменения игровых процессов и античита.",12)}},NeonUi.Gradient("#443071","#182B50")));
         var body=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};
         var left=new StackPanel{Spacing=8};var right=new StackPanel{Spacing=8};
         game.ItemsSource=games.Select(g=>g.Title).ToArray();game.SelectedIndex=1;Field(left,"Игра",game);left.Children.Add(guide);

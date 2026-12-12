@@ -60,7 +60,7 @@ internal sealed class GuestLanWindow : Window {
     static ComboBox Choice(string[] options)=>new(){ItemsSource=options,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static string Selected(ComboBox c)=>c.SelectedItem as string??"";
     static TextBlock Label(string s,int size=13)=>new(){Text=s,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
-    static Border Card(Control c)=>new(){Background=Brush.Parse("#211D2D"),BorderBrush=Brush.Parse("#393348"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(20),Padding=new Thickness(19),Child=c};
+    static Border Card(Control c)=>NeonUi.Panel(c);
     static void Field(StackPanel panel,string title,Control control){panel.Children.Add(Label(title));panel.Children.Add(control);}
     Button Button(string title,Func<Task> run){
         var primary=title is "Опубликовать комнату" or "Подключиться" or "Пригласить друзей";
@@ -70,16 +70,16 @@ internal sealed class GuestLanWindow : Window {
     }
     readonly TextBlock guestIdentity=Label("Гость");
     readonly Func<string>? accountLabel;
-    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null,bool launchOnAccept=false,Action? openAccount=null,Func<string>? accountLabel=null){
+    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,string? invitation=null,bool launchOnAccept=false,Action? openAccount=null,Func<string>? accountLabel=null,Func<Window,Task>? openHub=null){
         this.accountLabel=accountLabel;
         pendingInvitation=invitation;pendingAutoJoin=launchOnAccept;
-        this.send=send;this.allowed=allowed;Title="F5 · Играть вместе";Width=940;Height=740;MinWidth=480;MinHeight=360;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Brush.Parse("#171622");
-        var root=new StackPanel{Spacing=14,Margin=new Thickness(22)};
-        var header=new StackPanel{Spacing=7,Children={Label("F5  /  LAN PLAY",12),Label("Играй вместе",32),Label("Комнаты и друзья в локальной сети клуба"),connection,counts,guestIdentity}};
+        this.send=send;this.allowed=allowed;Title="F5 · Игровой лаунчер";Width=1200;Height=760;MinWidth=480;MinHeight=360;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=NeonUi.Canvas;
+        var root=new StackPanel{Spacing=10,Margin=new Thickness(16)};
+        var header=new StackPanel{Spacing=4,Children={Label("F5  /  GUEST",11),Label("Игровой лаунчер",24),guestIdentity,connection,counts}};
         if(openAccount!=null){var account=Button("Мой профиль",()=>{openAccount();return Task.CompletedTask;});header.Children.Add(account);}
         guestIdentity.Text=accountLabel?.Invoke()??"Гость";
-        root.Children.Add(new Border{CornerRadius=new CornerRadius(24),Padding=new Thickness(24),Background=new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),GradientStops=new GradientStops{new GradientStop(Color.Parse("#42315C"),0),new GradientStop(Color.Parse("#282336"),1)}},Child=header});
-        tabs=new TabControl();
+        root.Children.Add(NeonUi.Panel(header,NeonUi.Gradient("#423171","#183553"),12));
+        tabs=new TabControl{TabStripPlacement=Dock.Left};
         var left=new StackPanel{Spacing=8};left.Children.Add(Label("Комнаты клуба",20));left.Children.Add(search);left.Children.Add(filter);left.Children.Add(publicOnly);search.TextChanged+=(_,_)=>FilterRooms();filter.SelectionChanged+=(_,_)=>FilterRooms();publicOnly.IsCheckedChanged+=(_,_)=>FilterRooms();left.Children.Add(rooms);left.Children.Add(memberInfo);rooms.SelectionChanged+=(_,_)=>ShowMembers();left.Children.Add(joinPassword);
         var joinActions=new WrapPanel();joinActions.Children.Add(Button("Подключиться",Join));left.Children.Add(joinActions);
         left.Children.Add(Label("Приглашения",18));left.Children.Add(invitations);var invActions=new WrapPanel();invActions.Children.Add(Button("Принять",()=>Decide(true)));invActions.Children.Add(Button("Отклонить",()=>Decide(false)));left.Children.Add(invActions);
@@ -119,6 +119,13 @@ internal sealed class GuestLanWindow : Window {
         peerSearch.TextChanged+=(_,_)=>RenderPeers();
         extendDuration.SelectedIndex=2;
         var friends=new StackPanel{Spacing=12,Children={Label("Моя комната",20),ownRoom,Label("Участники и приглашения",18),outgoingPanel,Label("Продлить на (мин)"),extendDuration,Button("Сервер работает · продлить",Extend),Button("Закрыть мою комнату",CloseRoom),Label("Кого пригласить?",20),Label("Отметьте гостей по нику или ПК. Можно выбрать до 20."),peerSearch,new ScrollViewer{Content=peerList,MaxHeight=280},selectedCount,inviteButton}};
+        var home=new StackPanel{Spacing=12};
+        var homeActions=new WrapPanel();homeActions.Children.Add(Button("Найти комнату",()=>{tabs.SelectedIndex=1;return Task.CompletedTask;}));homeActions.Children.Add(Button("Мои друзья",()=>{tabs.SelectedIndex=5;return Task.CompletedTask;}));if(openHub!=null)homeActions.Children.Add(Button("Game Studio",()=>openHub(this)));
+        home.Children.Add(NeonUi.Panel(new StackPanel{Spacing=7,Children={Label("ИГРАЙ ВМЕСТЕ",12),Label("Твоя игра начинается здесь",25),Label("Создай комнату, присоединись к друзьям или настрой игровой профиль.",13),homeActions}},NeonUi.Gradient("#573084","#153D61"),18));
+        var homeGames=new WrapPanel{Orientation=Orientation.Horizontal};foreach(var id in new[]{"cs2","dota2","minecraft"}){var key=id;var tile=NeonUi.GameTile(GuestLanGames.Label(key),key=="cs2"?"Локальный матч":key=="dota2"?"Лобби":"Совместный мир",key,Button("Настроить комнату",()=>{game.SelectedItem=key;tabs.SelectedIndex=2;return Task.CompletedTask;}));tile.MinWidth=176;tile.Margin=new Thickness(0,0,8,8);homeGames.Children.Add(tile);}
+        home.Children.Add(NeonUi.Section("Игры · LAN",homeGames,"Игры"));
+        home.Children.Add(NeonUi.Section("Клубное сообщество",Label("Комнаты, приглашения и друзья обновляются автоматически, пока доступен гостевой сеанс. Доступность игры проверяйте на этой станции.",13),"Друзья"));
+        tabs.Items.Add(new TabItem{Header="Главная",Content=home});
         tabs.Items.Add(new TabItem{Header="Комнаты",Content=Card(left)});
         tabs.Items.Add(new TabItem{Header="Создать",Content=Card(right)});
         tabs.Items.Add(new TabItem{Header="Моя комната",Content=Card(friends)});
@@ -129,10 +136,10 @@ internal sealed class GuestLanWindow : Window {
         composer.Children.Add(chatInput);Grid.SetColumn(chatSendButton,1);composer.Children.Add(chatSendButton);
         tabs.Items.Add(new TabItem{Header="Чат",Content=Card(new StackPanel{Spacing=12,Children={Label("Чат комнаты",22),chatHint,chatPicker,chatScroll,composer,Label("Сообщения доступны только участникам и исчезают при закрытии комнаты.",12)}})});
         tabs.Items.Add(new TabItem{Header="Друзья",Content=Card(new StackPanel{Spacing=12,Children={Label("Мои друзья",24),Label("Ник остаётся с гостем при переходе на другой компьютер."),friendNick,Button("Добавить в друзья",RequestFriend),friendStatus,new ScrollViewer{Content=friendCards,MaxHeight=410}}})});
-        tabs.SelectionChanged+=(_,_)=>{if((tabs.SelectedIndex==3||tabs.SelectedIndex==4)&&!busy)_=RefreshLive();};
-        root.Children.Add(tabs);root.Children.Add(status);
+        tabs.SelectionChanged+=(_,_)=>{if((tabs.SelectedIndex==4||tabs.SelectedIndex==5)&&!busy)_=RefreshLive();};
+        root.Children.Add(tabs);root.Children.Add(status);tabs.SelectedIndex=0;
         Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
-        SizeChanged+=(_,_)=>{var compact=Bounds.Width<620;root.Margin=new Thickness(compact?12:22);gameGrid.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*,*");gameGrid.RowDefinitions=new RowDefinitions(compact?"Auto,Auto,Auto":"Auto");gameGrid.RowSpacing=6;int i=0;foreach(var card in gameCards.Values){Grid.SetColumn(card,compact?0:i);Grid.SetRow(card,compact?i:0);i++;}};
+        SizeChanged+=(_,_)=>{var compact=Bounds.Width<760;root.Margin=new Thickness(compact?10:16);tabs.TabStripPlacement=compact?Dock.Top:Dock.Left;gameGrid.ColumnDefinitions=new ColumnDefinitions(compact?"*":"*,*,*");gameGrid.RowDefinitions=new RowDefinitions(compact?"Auto,Auto,Auto":"Auto");gameGrid.RowSpacing=6;int i=0;foreach(var card in gameCards.Values){Grid.SetColumn(card,compact?0:i);Grid.SetRow(card,compact?i:0);i++;}};
         Closed+=(_,_)=>{closed=true;refreshTimer.Stop();password.Text="";joinPassword.Text="";presetText.Text="";guide.Text="";hostGuide.Text="";receivedJoin=null;copyValue=null;attendanceReceipt=null;chatInput.Text="";ClearChat();};
         refreshTimer.Tick+=async(_,_)=>await RefreshLive();
         Opened+=async(_,_)=>{Ui.FitWindow(this);refreshTimer.Start();await RefreshLive();};
@@ -278,14 +285,14 @@ internal sealed class GuestLanWindow : Window {
         guestIdentity.Text=accountLabel?.Invoke()??"Гость";
         if(!allowed()){lobbyFresh=false;ClearChat();connection.Text="Связь или гостевой режим недоступны · повторяем";connection.Foreground=Brush.Parse("#E5BA87");RefreshPeerSelection();return;}
         busy=true;
-        try{await Refresh();if(tabs.SelectedIndex==4)await RefreshFriends();}
+        try{await Refresh();if(tabs.SelectedIndex==5)await RefreshFriends();}
         catch{if(!closed){lobbyFresh=false;ClearChat();connection.Text="Нет свежих данных · повторяем подключение";connection.Foreground=Brush.Parse("#E5BA87");if(inviteButton!=null)inviteButton.IsEnabled=false;}}
         finally{busy=false;RefreshPeerSelection();}
         if(!closed&&allowed()&&lobbyFresh&&pendingInvitation is {} id){
             pendingInvitation=null;var launch=pendingAutoJoin;pendingAutoJoin=false;
             var index=Array.FindIndex(inviteRows,x=>x.Id==id);
             if(index<0){status.Text="Приглашение уже недоступно.";return;}
-            tabs.SelectedIndex=0;invitations.SelectedIndex=index;busy=true;
+            tabs.SelectedIndex=1;invitations.SelectedIndex=index;busy=true;
             try{await Decide(true,launch);}catch{status.Text="Приглашение недоступно. Проверьте связь.";}finally{busy=false;RefreshPeerSelection();}
         }
     }
@@ -299,7 +306,7 @@ internal sealed class GuestLanWindow : Window {
         if(lobby.Preparation is {} plan&&plan.Id!=seenPreparation&&plan.Expires>DateTimeOffset.UtcNow){
             preparation=plan;seenPreparation=plan.Id;game.SelectedItem=plan.Game;ApplyPreset(plan.Preset);
             name.Text=plan.Name;port.Text=plan.Port.ToString();duration.SelectedItem=plan.DurationMinutes.ToString();
-            locked.IsChecked=false;password.Text="";hostGuide.Text=GuestGamePresets.Guide(plan.Game,plan.Preset);tabs.SelectedIndex=1;
+            locked.IsChecked=false;password.Text="";hostGuide.Text=GuestGamePresets.Guide(plan.Game,plan.Preset);tabs.SelectedIndex=2;
             status.Text="Администратор подготовил комнату. Запустите игру, примените настройки и опубликуйте её. Выбранные ПК получат приглашения автоматически.";
         }else if(preparation!=null&&lobby.Preparation?.Id!=preparation.Id){
             preparation=null;confirmHost.IsChecked=false;status.Text="Задание администратора завершено или отменено.";
@@ -317,7 +324,7 @@ internal sealed class GuestLanWindow : Window {
         counts.Text="Комнат: "+allRooms.Length+"  ·  Друзей в сети: "+peerRows.Length+"  ·  Приглашений: "+inviteRows.Length;
         connection.Text="● На связи · "+DateTime.Now.ToString("HH:mm:ss");connection.Foreground=Brush.Parse("#79DBB8");
         // Refresh completes under the busy gate; enable only after release.
-        if(tabs.SelectedIndex==3)await ReadChat();
+        if(tabs.SelectedIndex==4)await ReadChat();
         Dispatcher.UIThread.Post(RefreshPeerSelection);
     }
     async Task Open(){
@@ -329,7 +336,7 @@ internal sealed class GuestLanWindow : Window {
             status.Text="Задание администратора изменено или истекло. Обновите комнату.";return;
         }
         var ips=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up).SelectMany(n=>n.GetIPProperties().UnicastAddresses).Select(a=>a.Address.ToString()).Where(GuestLanGames.PrivateIPv4).Distinct().Take(16).ToArray();
-        using var response=await send(HttpMethod.Post,"game-rooms/open",new GuestLanOpen(type,p,ips,true,title,secret,preset,int.Parse(Selected(duration)),preparation?.Id));response.EnsureSuccessStatusCode();password.Text="";confirmHost.IsChecked=false;preparation=null;await Refresh();tabs.SelectedIndex=2;status.Text="Комната опубликована на выбранный срок. Это не подтверждает запуск игрового сервера.";
+        using var response=await send(HttpMethod.Post,"game-rooms/open",new GuestLanOpen(type,p,ips,true,title,secret,preset,int.Parse(Selected(duration)),preparation?.Id));response.EnsureSuccessStatusCode();password.Text="";confirmHost.IsChecked=false;preparation=null;await Refresh();tabs.SelectedIndex=3;status.Text="Комната опубликована на выбранный срок. Это не подтверждает запуск игрового сервера.";
     }
     async Task Join(){
         if(rooms.SelectedIndex<0||rooms.SelectedIndex>=roomRows.Length){status.Text="Выберите комнату.";return;}

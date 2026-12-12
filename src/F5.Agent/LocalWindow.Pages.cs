@@ -85,9 +85,11 @@ internal sealed partial class LocalWindow {
         view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Обслуживание",Message="Для системных изменений требуется свободный ПК и подтверждение Windows.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
         var confirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
         view.Children.Add(confirm);
+        var browserConfirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
         async Task Run(string kind){
-            if(confirm.IsChecked!=true)throw new InvalidOperationException("Подтвердите, что ПК свободен.");
-            confirm.IsChecked=false;
+            var confirmation=BrowserModes.Command(kind)?browserConfirm:confirm;
+            if(confirmation.IsChecked!=true)throw new InvalidOperationException("Подтвердите, что ПК свободен.");
+            confirmation.IsChecked=false;
             await Local("Отправляем запрос службе",async()=>{
                 using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--local-operation "+kind){UseShellExecute=true,Verb="runas"})??throw new IOException("Не запущено подтверждение Windows");
                 await child.WaitForExitAsync();
@@ -95,6 +97,7 @@ internal sealed partial class LocalWindow {
             });
             await Tick();
         }
+        var browserView=New("Браузеры");browserView.Children.Add(browserConfirm);
         var browserPanel=new StackPanel{Spacing=8};
         browserPanel.Children.Add(Label("Принудительный приватный режим",19,Ink));
         browserPanel.Children.Add(Label("Выключение возвращает обычный режим. Изменения подтверждаются чтением политики; может потребоваться перезапуск браузера.",12,Muted));
@@ -113,7 +116,7 @@ internal sealed partial class LocalWindow {
             browserButtons.Add((key,button,state));
         }
         refreshBrowserModes=()=>{
-            if(currentPage!="Обслуживание"||!Unlocked)return;
+            if(currentPage!="Браузеры"||!Unlocked)return;
             var rows=BrowserModes.Read();
             foreach(var (key,button,status) in browserButtons){
                 var selected=rows.Where(r=>key=="all"||r.Key==key).ToArray();
@@ -123,7 +126,7 @@ internal sealed partial class LocalWindow {
                 button.IsEnabled=!unknown&&!localBusy&&active==null&&serviceJob==null;
             }
         };
-        view.Children.Add(new Border{Background=Surface,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(16),Padding=new Thickness(16),Child=browserPanel});
+        browserView.Children.Add(NeonUi.Section("Приватность",browserPanel,"Браузеры"));
         foreach(var (title,items) in new[]{
             ("Инвентаризация и драйверы",new[]{("update-software-scan","Проверить ПО"),("update-nvidia-check","Проверить NVIDIA"),("update-nvidia-driver","Обновить драйвер NVIDIA"),("update-nvidia-app","Обновить NVIDIA App"),("update-ghub","Обновить G HUB")}),
             ("Система",new[]{("restart-pc","Перезагрузить ПК")})

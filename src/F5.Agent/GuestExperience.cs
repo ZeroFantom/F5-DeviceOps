@@ -62,13 +62,13 @@ internal sealed partial class GuestExperience {
         toastWatcher.Tick+=(_,_)=>{if(notice==null||noticeCentral){toastWatcher.Stop();return;}if(!DesktopForeground())notice.Close();};
         try{if(File.Exists(cache))knowledge=JsonSerializer.Deserialize<GuestKnowledge>(File.ReadAllText(cache),new JsonSerializerOptions(JsonSerializerDefaults.Web))??new([]);}catch{}
     }
-    static IBrush Bg=>Brush.Parse("#171622");
-    static IBrush Violet=>Brush.Parse("#B3A0FF");
+    static IBrush Bg=>NeonUi.Surface;
+    static IBrush Violet=>NeonUi.Violet;
     static IBrush Accent=>Brush.Parse("#FF654F");
     static TextBlock Text(string text,double size=14)=>new(){Text=text,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
     static Button Btn(string label,Action click){var b=Ui.Button(label);b.Click+=(_,_)=>click();return b;}
     static Window WindowBase(double w,double h,bool topmost=false)=>new(){Width=w,Height=h,CanResize=false,ShowInTaskbar=false,ShowActivated=false,Topmost=topmost,SystemDecorations=SystemDecorations.None,Background=Brushes.Transparent,TransparencyLevelHint=[WindowTransparencyLevel.Transparent]};
-    static Border Card(Control child,double radius=20)=>new(){Background=Bg,BorderBrush=Brush.Parse("#514566"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(radius),Padding=new Thickness(16),Child=child};
+    static Border Card(Control child,double radius=14)=>new(){Background=Bg,BorderBrush=NeonUi.Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(radius),Padding=new Thickness(13),Child=child};
     static void Place(Window w,bool top=false,bool center=false){
         var screen=w.Screens.Primary;if(screen==null)return;var area=screen.WorkingArea;var scale=screen.Scaling;
         var width=(int)Math.Ceiling(w.Width*scale);var height=(int)Math.Ceiling(w.Height*scale);
