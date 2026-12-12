@@ -46,3 +46,14 @@ assert 'static void Atomic(' in (updater/'Updater.Files.cs').read_text()
 assert 'WindowsPrincipal' in (p/'src/F5.Service/LocalAgentBridge.cs').read_text()
 assert not list(p.rglob('*.bat'))
 print('PASS: unified source/packaging contract (4 runtime projects + shared library; standalone server; IPC relay; no BAT)')
+
+# Desktop repair mode is explicit across both admin UIs and the agent dispatcher.
+import json
+repair_spec=json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text(encoding='utf-8-sig'))['paths']['/api/v1/admin/desktop/repair']['post']['requestBody']['content']['application/json']['schema']['properties']['quarantineMissing']
+assert repair_spec['type']=='boolean' and repair_spec['default'] is True
+for path in ('src/F5.Web/src/DesktopPanel.tsx','src/F5.Server/wwwroot/app.js'):
+    source=(p/path).read_text(encoding='utf-8-sig')
+    assert 'quarantineMissing:false' in source and 'quarantineMissing:true' in source
+assert 'r.TaskKind()' in (p/'src/F5.Server/DesktopLayouts.cs').read_text(encoding='utf-8-sig')
+assert 'quarantine:job.Kind=="repair"' in (agent/'LocalWindow.Maintenance.cs').read_text(encoding='utf-8-sig')
+assert 'else if(quarantine&&confirmedAbsent)' in (agent/'DesktopShortcutRepair.cs').read_text(encoding='utf-8-sig')

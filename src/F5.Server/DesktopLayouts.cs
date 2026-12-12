@@ -16,6 +16,7 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
         lock(gate){Prune();var fleet=store.Views();var unique=ids.Distinct().ToArray();if(jobs.Count+unique.Length>MaxJobs)return Results.StatusCode(429);
             if(source!=null&&(unique.Contains(source)||!store.Exists(source)))return Results.BadRequest(new{error="Эталон должен существовать и не входить в список целевых ПК."});
             if(kind is ("capture-content" or "apply-content")&&unique.Any(id=>fleet.FirstOrDefault(x=>x.Id==id)?.Snapshot?.AgentVersion!=ReleaseVersion.Current))return Results.Conflict(new{error="Для полного эталона обновите Agent до текущего релиза."});
+            if(kind=="repair-only"&&unique.Any(id=>fleet.FirstOrDefault(x=>x.Id==id)?.Snapshot?.AgentVersion!=ReleaseVersion.Current))return Results.Conflict(new{error="Для ремонта без перемещения ярлыков обновите Agent до текущего релиза."});
             if(unique.Any(id=>!Ready(fleet.FirstOrDefault(x=>x.Id==id))||Busy(id)))return Results.Conflict(new{error="Все выбранные станции должны быть в сети, поддерживать PIN и не иметь активного задания рабочего стола."});
             if(source!=null&&unique.Any(id=>store.ClubOf(id)!=store.ClubOf(source)))return Results.BadRequest(new{error="Перенос разрешён внутри одного клуба."});
             foreach(var id in unique){var t=new DesktopTask(Guid.NewGuid().ToString("N"),kind,grid,DateTimeOffset.UtcNow.AddMinutes(20),content);jobs[t.Id]=new(id,t);signals.Wake(id,false);}return Results.NoContent();}
@@ -37,7 +38,7 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
         admin.MapGet("/desktop/layouts",()=>{lock(gate){Prune();return Results.Ok(new DesktopDashboard(profiles.Values.Select(p=>p with{Content=null}).ToArray(),jobs.Values.Select(e=>new DesktopTaskView(e.Task.Id,e.AgentId,e.Task.Kind,e.State,e.Summary,e.Task.ExpiresAt)).ToArray()));}});
         admin.MapPost("/desktop/capture",(DesktopCaptureRequest r)=>r.IncludeContent&&!r.Confirm?Results.BadRequest(new{error="Подтвердите копирование содержимого рабочего стола."}):Queue([r.SourceId],r.IncludeContent?"capture-content":"capture"));
         admin.MapPost("/desktop/apply",(DesktopApplyRequest r)=>Apply(r));
-        admin.MapPost("/desktop/repair",(DesktopRepairRequest r)=>r.Confirm?Queue(r.AgentIds,"repair"):Results.BadRequest());
+        admin.MapPost("/desktop/repair",(DesktopRepairRequest r)=>r.Confirm?Queue(r.AgentIds,r.TaskKind()):Results.BadRequest());
         agent.MapGet("/desktop/work",(HttpContext c,string id)=>store.Auth(id,bearer(c))?Poll(id):Results.Unauthorized());
         agent.MapPost("/desktop/result",(HttpContext c,string id,DesktopTaskResult r)=>store.Auth(id,bearer(c))?Complete(id,r):Results.Unauthorized());
     }

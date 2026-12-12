@@ -7,7 +7,9 @@ public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset
 public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null);
 public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false);
 public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false);
-public record DesktopRepairRequest(string[] AgentIds,bool Confirm);
+public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
+    public string TaskKind()=>QuarantineMissing?"repair":"repair-only";
+}
 public record DesktopTaskView(string Id,string AgentId,string Kind,string State,string? Summary,DateTimeOffset ExpiresAt);
 public record DesktopDashboard(DesktopLayoutProfile[] Profiles,DesktopTaskView[] Tasks);
 public static class DesktopLayout {
@@ -55,6 +57,7 @@ public static class DesktopLayout {
         var large=new DesktopGrid(2560,1400,120,100,t.Icons);var q=Plan(s,large);if(q.Single(i=>i.Key=="B").X<=p.Single(i=>i.Key=="B").X)throw new Exception("Desktop larger grid mapping failed");
         var bad=s with{Icons=[new("same",0,0),new("Same",1,1)]};if(Valid(bad))throw new Exception("Duplicate shell key accepted");
         DesktopContentRules.SelfTest();
+        if(new DesktopRepairRequest([],true).TaskKind()!="repair"||new DesktopRepairRequest([],true,false).TaskKind()!="repair-only")throw new Exception("Desktop repair mode contract failed");
         Console.WriteLine("PASS: desktop resolution/DPI grid adaptation, collision avoidance, missing icons and bounds");
     }
 }

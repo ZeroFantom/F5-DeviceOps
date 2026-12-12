@@ -26,9 +26,11 @@ internal static class DesktopShortcutRepair {
     }
     // Prefer a registered App Paths entry or installed product path. No guessing
     // when several equally plausible local executables are present.
-    internal static string? Resolve(string name,string parent,(string[] matches,bool complete)? search=null){
+    internal static string? Resolve(string name,string parent,(string[] matches,bool complete)? search=null)=>Resolve(name,parent,search,out _);
+    static string? Resolve(string name,string parent,(string[] matches,bool complete)? search,out bool confirmedAbsent){
+        confirmedAbsent=false;
         if(!DesktopContentRules.Segment(name)||!name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||!DesktopContentRules.Segment(parent))return null;
-        var registry=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var registry=new HashSet<string>(StringComparer.OrdinalIgnoreCase);bool registryComplete=true;
         foreach(var hive in new[]{Microsoft.Win32.RegistryHive.LocalMachine,Microsoft.Win32.RegistryHive.CurrentUser})
             foreach(var view in new[]{Microsoft.Win32.RegistryView.Registry64,Microsoft.Win32.RegistryView.Registry32})
                 try{
@@ -38,10 +40,11 @@ internal static class DesktopShortcutRepair {
                         var p=Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
                         if(Local(p)&&File.Exists(p)&&NoLinks(p)&&Path.GetFileName(p).Equals(name,StringComparison.OrdinalIgnoreCase))registry.Add(p);
                     }
-                }catch{}
+                }catch{registryComplete=false;}
         if(registry.Count==1)return registry.Single();
         if(registry.Count>1)return null;
         var found=search??Find(name);if(!found.complete)return null;
+        confirmedAbsent=registryComplete&&found.matches.Length==0;
         var preferred=found.matches.Where(p=>Path.GetFileName(Path.GetDirectoryName(p)).Equals(parent,StringComparison.OrdinalIgnoreCase)).ToArray();
         return preferred.Length==1?preferred[0]:preferred.Length==0&&found.matches.Length==1?found.matches[0]:null;
     }
@@ -64,14 +67,14 @@ internal static class DesktopShortcutRepair {
                     if(!DesktopShell.Idle()){skipped++;break;}
                     var parent=Path.GetFileName(Path.GetDirectoryName(old));
                     var dest=Path.Combine(backup,Path.GetFileName(link));
-                    var resolved=Resolve(name,parent??"",found);
+                    var resolved=Resolve(name,parent??"",found,out var confirmedAbsent);
                     if(!DesktopShell.Idle()){skipped++;break;}
                     if(resolved!=null){
                         File.Copy(link,dest,false);
                         try{string wd=(string)s.WorkingDirectory;s.TargetPath=resolved;if(string.Equals(Environment.ExpandEnvironmentVariables(wd),Path.GetDirectoryName(old),StringComparison.OrdinalIgnoreCase))s.WorkingDirectory=Path.GetDirectoryName(resolved);s.Save();if(!File.Exists(resolved))throw new IOException("Цель исчезла.");}
                         catch{File.Copy(dest,link,true);throw;}
                         repaired++;report.Add(new{name=Path.GetFileName(link),state="repaired",old,target=resolved});
-                    }else if(quarantine&&found.complete&&found.matches.Length==0){
+                    }else if(quarantine&&confirmedAbsent){
                         // Move only the dead .lnk, never the application or any document.
                         File.Move(link,dest,false);removed++;report.Add(new{name=Path.GetFileName(link),state="quarantined",old});
                     }else skipped++;
