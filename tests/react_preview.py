@@ -550,9 +550,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^Быстрый сценарий')).click()
             page.get_by_text('Основные связи заполнены',exact=True).wait_for()
             assert page.locator('.studio-graph-node').count()==3
+            start=page.get_by_role('button',name='Действие 1, вход',exact=True)
+            start.focus()
+            page.keyboard.press('ArrowRight')
+            assert start.get_attribute('transform')=='translate(60 40)'
+            page.get_by_role('button',name='Упорядочить по связям',exact=True).click()
+            assert start.get_attribute('transform')=='translate(40 40)'
             page.get_by_role('button',name='Соединить: Успех',exact=True).click()
             page.get_by_role('button',name='Завершение 3',exact=True).click()
             page.get_by_text('Замечаний:',exact=False).wait_for()
+            page.get_by_role('button',name=re.compile('2.*нет пути от входа')).click()
+            unreachable=page.get_by_role('button',name='Завершение 2',exact=True)
+            assert unreachable.evaluate('el=>document.activeElement===el')
+            assert unreachable.get_attribute('aria-pressed')=='true'
+            start.click()
             page.get_by_role('button',name='Соединить: Успех',exact=True).click()
             page.get_by_role('button',name='Завершение 2',exact=True).click()
             page.get_by_text('Основные связи заполнены',exact=True).wait_for()

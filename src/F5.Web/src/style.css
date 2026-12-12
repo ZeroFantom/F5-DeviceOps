@@ -225,3 +225,8 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 .club-map-legend .map-legend-bad{background:var(--f5-danger)}
 .club-map-interactive.map-selected .club-map-seat{stroke:var(--f5-cyan);stroke-opacity:1;stroke-width:3}
 .club-map-tools button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+
+/* Studio: selected issue and simulation steps remain keyboard navigable. */
+.studio-trace{display:grid;gap:6px;max-height:300px;overflow:auto}
+.studio-trace button{justify-content:flex-start;text-align:left;white-space:normal}
+.studio-canvas-tools{flex-wrap:wrap}
