@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'active':False,'saved':False}
             fixtures = {
                 'admin/agents':[station],
+                'admin/desktop/layouts':{'profiles':[],'tasks':[]},
                 'admin/diagnostics/ai-settings':{'enabled':False,'configured':True,'revision':0,'provider':'local','canChange':True},
                 'admin/station-compatibility':[{'id':pcid,'name':station['name'],'serviceOnline':True,'protection':'unknown','guestSession':'unknown','observation':None}],
                 'admin/station-compatibility/'+pcid+'/policy':{'policy':{'revision':0,'mode':'unknown'},'maintenance':None,'sessionState':'unknown'},

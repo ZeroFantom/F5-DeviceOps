@@ -21832,7 +21832,56 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object"
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string"
+                      },
+                      "executor": {
+                        "type": "string",
+                        "enum": [
+                          "agent",
+                          "service"
+                        ]
+                      },
+                      "argument": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "guid",
+                          "rgb",
+                          "brightness"
+                        ]
+                      },
+                      "route": {
+                        "type": "string"
+                      },
+                      "maxTargets": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "queueMinutes": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "confirmation": {
+                        "type": "string"
+                      },
+                      "legacy": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "executor",
+                      "argument",
+                      "route",
+                      "maxTargets",
+                      "queueMinutes",
+                      "confirmation",
+                      "legacy"
+                    ]
                   }
                 }
               }
