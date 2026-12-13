@@ -8,10 +8,10 @@ public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
 public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null,string? OperatorNote=null,string? CancelledBy=null);
-public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false);
+public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false,bool DeviceUseEnabled=false);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null,string? OperatorNote=null);
 public record LocalPeripheralReport(string Id,string Session,JobResult Result);
-public record DiagnosticFinding(string Key,string State);
+public record DiagnosticFinding(string Key,string State,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? Control=null);
 public static class DiagnosticFindings {
     public static bool ValidNote(string kind,JobResult result)=>result.OperatorNote==null||kind=="device-test-local"&&result.State=="completed"&&result.OperatorNote is {Length:>0 and <=500} n&&!string.IsNullOrWhiteSpace(n)&&!n.Any(char.IsControl);
     public static string[] Keys(string kind)=>kind switch {
@@ -25,7 +25,13 @@ public static class DiagnosticFindings {
     };
     public const string PeripheralIssue="Локальный тест периферии: оператор отметил замечания. Требуется проверка. Нажатия и аудио не сохранены.";
     public const string PeripheralNoIssue="Локальный тест периферии: оператор не отметил замечаний.";
-    public static bool Valid(string kind,DiagnosticFinding[]? data)=>data==null||data.Length<=Keys(kind).Length&&data.All(x=>x!=null&&Keys(kind).Contains(x.Key)&&x.State is "ok" or "attention" or "unknown")&&data.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==data.Length;
+    public static bool ValidControl(string category,string value)=>category switch{
+        "keyboard-input"=>value.Length==1&&value[0] is >= 'A' and <= 'Z'||value is "Space" or "Escape" or "Tab" or "Enter" or "Back" or "LeftShift" or "RightShift" or "LeftCtrl" or "RightCtrl" or "Up" or "Down" or "Left" or "Right"||
+            value.Length is 2 or 3&&value[0]=='F'&&int.TryParse(value.AsSpan(1),out var f)&&f is >=1 and <=12&&value=="F"+f,
+        "mouse-buttons" or "button-hold"=>value is "mouse-left" or "mouse-right" or "mouse-middle" or "mouse-side1" or "mouse-side2",
+        _=>false
+    };
+    public static bool Valid(string kind,DiagnosticFinding[]? data)=>data==null||data.Length<=Keys(kind).Length&&data.All(x=>x!=null&&Keys(kind).Contains(x.Key)&&(x.State is "ok" or "attention" or "unknown")&&(x.Control==null||kind=="device-test-local"&&x.State=="attention"&&ValidControl(x.Key,x.Control)))&&data.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()==data.Length;
 }
 public record RegisterAgent(string Name, string Club="");
 public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null);

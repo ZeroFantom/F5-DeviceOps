@@ -76,6 +76,7 @@ internal sealed partial class LocalWindow : Window {
     readonly Grid adminBody; readonly Border pinOverlay; readonly TextBox pinBox=new(){PasswordChar='●',MaxLength=10,Watermark="6–10 цифр"}; readonly TextBlock pinHint=Label("Единый PIN клуба задаётся в F5 Server.",13,Muted); readonly TextBlock pinConnection=Label("● Ожидание подключения",12,Muted);
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
+        useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1030;Height=690;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
         guest.OpenAdministrator=Reveal;
@@ -104,7 +105,7 @@ internal sealed partial class LocalWindow : Window {
         var unlockButton=Btn("Войти как администратор",Unlock,true,guard:false);unlockButton.HorizontalAlignment=HorizontalAlignment.Stretch;unlockButton.HorizontalContentAlignment=HorizontalAlignment.Center;unlockButton.Margin=new Thickness(0);pinPanel.Children.Add(unlockButton);
         pinPanel.Children.Add(pinHint);
         var guestPanel=new StackPanel{Spacing=10};
-        guestPanel.Children.Add(brandMark);
+        guestPanel.Children.Add(brandMark);useNotice.IsVisible=false;guestPanel.Children.Add(useNotice);
         guestPanel.Children.Add(Label(Environment.MachineName,20,Ink));
         guestPanel.Children.Add(Label("F5 Agent  ·  v"+ReleaseVersion.Current,12,Violet));
         var guestButton=Btn("Гостевой вход и профиль",async()=>{if(!guest.GuestEntryAvailable){pinHint.Text="Гостевой режим отключён или нет связи.";return;}LockAdmin();guest.OpenLan();await Task.CompletedTask;},guard:false);guestButton.HorizontalAlignment=HorizontalAlignment.Stretch;guestButton.HorizontalContentAlignment=HorizontalAlignment.Center;guestButton.Margin=new Thickness(0);guestPanel.Children.Add(guestButton);
@@ -234,7 +235,7 @@ internal sealed partial class LocalWindow : Window {
     internal void InitTray(){try{using var stream=typeof(LocalWindow).Assembly.GetManifestResourceStream("F5.Agent.f5.ico");if(stream==null)return;tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText="F5 DeviceOps",IsVisible=true};var menu=new NativeMenu();var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();TrayIcon.SetIcons(Avalonia.Application.Current!,new TrayIcons{tray});}catch{tray=null;}}
     internal void Reveal(){if(!Dispatcher.UIThread.CheckAccess()){Dispatcher.UIThread.Post(Reveal);return;}if(exiting||!desktopAvailable)return;if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;if(!IsVisible)Show();Activate();}
     void MinimizeToTray(){if(exiting)return;LockAdmin();if(tray!=null){Hide();}else if(WindowState!=WindowState.Minimized){WindowState=WindowState.Minimized;}}
-    void StopForShutdown(){if(exiting)return;exiting=true;LeavePeripheralTest();desktopAvailable=false;lockEpoch++;adminSession=null;adminExpires=default;adminActions.Cancel();recoveryAutomation?.Cancel();sessionBoundary?.Dispose();sessionBoundary=null;timer.Stop();guest.SetDesktopSessionAvailable(false);lifetime.Cancel();if(tray!=null)tray.IsVisible=false;try{Lighting.ReleaseMouse();}catch{} _ = guest.Stop();}
+    void StopForShutdown(){if(exiting)return;exiting=true;SetDeviceUse(false);LeavePeripheralTest();desktopAvailable=false;lockEpoch++;adminSession=null;adminExpires=default;adminActions.Cancel();recoveryAutomation?.Cancel();sessionBoundary?.Dispose();sessionBoundary=null;timer.Stop();guest.SetDesktopSessionAvailable(false);lifetime.Cancel();if(tray!=null)tray.IsVisible=false;try{Lighting.ReleaseMouse();}catch{} _ = guest.Stop();}
     void Full(){if(WindowState!=WindowState.FullScreen)beforeFull=WindowState==WindowState.Minimized?WindowState.Normal:WindowState;Show();WindowState=WindowState.FullScreen;Activate();}
     static void Open(string target)=>Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
     static void StartMode(string mode,bool elevated){var exe=Environment.ProcessPath!;if(mode=="--setup"){var kit=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5 DeviceOps",ReleaseVersion.Current,"agent","F5.Agent.exe");if(File.Exists(kit))exe=kit;}var start=new ProcessStartInfo(exe,mode){UseShellExecute=true};if(elevated)start.Verb="runas";Process.Start(start);}

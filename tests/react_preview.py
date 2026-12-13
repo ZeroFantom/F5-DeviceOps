@@ -8,7 +8,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from functools import partial
 from threading import Thread
 from datetime import datetime, timedelta, timezone
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1] / 'src/F5.Web'
 dist = root / 'dist'
@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'active':False,'saved':False}
             fixtures = {
                 'admin/station-pool':{'policy':{'revision':0,'enabled':False,'hosts':[],'gameHosts':[]},'canChange':True,'nodes':[],'worlds':[],'recent':[],'queued':0},
+                'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/station-pool/stations':[station],
                 'admin/agents':[station],
                 'admin/desktop/layouts':{'profiles':[],'tasks':[]},
@@ -141,6 +142,14 @@ with tempfile.TemporaryDirectory() as temp:
                     if path.split('/')[2]=='b'*32:
                         return route.fulfill(status=409,json={'error':'Fixture: результат не подтверждён'})
                     return route.fulfill(json={'state':'replaced','version':'1.1.3'})
+                if path == 'admin/agents/'+pcid+'/device-care/dismiss' and method == 'POST':
+                    assert route.request.post_data_json=={'control':'test-F2','evidence':1741700000000}
+                    fixtures['admin/device-care'][0]['alerts']=[]
+                    return route.fulfill(status=204)
+                if path == 'admin/agents/'+pcid+'/device-use' and method == 'POST':
+                    assert route.request.post_data_json=={'enabled':True}
+                    fixtures['admin/device-care'][0]['enabled']=True
+                    return route.fulfill(status=204)
                 if path == 'admin/station-pool' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload=={'revision':0,'enabled':True,'hosts':[pcid],'gameHosts':[]}
@@ -302,7 +311,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Admin AI',exact=True).click()
             page.get_by_role('heading',name='Локальный помощник').wait_for()
             page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
-            page.get_by_role('option',name=re.compile('^LAB-01')).click()
+            page.get_by_role('listbox').get_by_role('option',name=re.compile('^LAB-01')).click()
             page.get_by_role('combobox',name='Игра',exact=True).click()
             page.get_by_role('option',name=re.compile('Counter-Strike|CS2',re.I)).click()
             page.get_by_label('Вопрос',exact=True).fill('Проверить FPS')
@@ -539,7 +548,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Простой режим',exact=True).click()
             page.get_by_role('tab',name='Устройства',exact=True).click()
             page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
-            page.get_by_role('option',name=re.compile('^LAB-01')).click()
+            page.get_by_role('listbox').get_by_role('option',name=re.compile('^LAB-01')).click()
             page.get_by_role('button',name='Запросить инвентаризацию',exact=True).wait_for()
             page.reload()
             page.get_by_role('heading',name='Устройства станции',exact=True).wait_for()
@@ -584,6 +593,17 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('История обслуживания (1)',exact=True).wait_for()
             page.get_by_text('Мышь · PnP fixture mouse',exact=True).wait_for()
             page.get_by_text('Mute включён · 40%',exact=True).wait_for()
+            page.evaluate("location.hash='hardware'")
+            queue=page.locator('section').filter(has=page.get_by_role('heading',name='Проверка устройств за 24 часа'))
+            queue.get_by_text('Проверьте F2',exact=True).wait_for()
+            queue.get_by_role('button',name='Снять предупреждение').click()
+            queue.get_by_text('Предупреждений за сутки нет.').wait_for()
+            queue.get_by_text('Наблюдения и настройки по ПК').click()
+            queue.get_by_label('Станция наблюдения').select_option(pcid)
+            with page.expect_response(lambda r:r.url.endswith('/device-use') and r.request.method=='POST'):
+                queue.get_by_role('checkbox').click()
+            expect(queue.get_by_role('checkbox')).to_be_checked()
+            assert fixtures['admin/device-care'][0]['enabled']
             # Visit all authenticated routes without requiring real hardware.
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Правила сайтов',exact=True).click()
             page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()

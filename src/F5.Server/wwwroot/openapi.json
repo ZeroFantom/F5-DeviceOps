@@ -22924,6 +22924,212 @@
           }
         }
       }
+    },
+    "/api/v1/admin/device-care": {
+      "get": {
+        "summary": "Суточная очередь проверок",
+        "description": "Скользящее окно по станции, сводные замеры игровых минут и приоритет открытых предупреждений.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "403": {
+            "description": "Недостаточно прав или сбор отключён."
+          },
+          "404": {
+            "description": "Станция не найдена."
+          },
+          "409": {
+            "description": "Изменились признаки предупреждения."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "200": {
+            "description": "Очередь и показатели по станциям за 24 часа.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceCareStation"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/device-use": {
+      "post": {
+        "summary": "Настроить сбор суточных показателей",
+        "description": "Отключение удаляет собранные минутные суммы станции.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "403": {
+            "description": "Недостаточно прав или сбор отключён."
+          },
+          "404": {
+            "description": "Станция не найдена."
+          },
+          "409": {
+            "description": "Изменились признаки предупреждения."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "204": {
+            "description": "Операция принята."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceUseSwitch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/device-care/dismiss": {
+      "post": {
+        "summary": "Снять предупреждение",
+        "description": "Закрывает признаки указанного переключателя до конкретного времени доказательства.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "403": {
+            "description": "Недостаточно прав или сбор отключён."
+          },
+          "404": {
+            "description": "Станция не найдена."
+          },
+          "409": {
+            "description": "Изменились признаки предупреждения."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "204": {
+            "description": "Операция принята."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceCareDismiss"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/device-use/record": {
+      "post": {
+        "summary": "Передать минутные суммы",
+        "description": "Завершённая минута UTC, аппаратные состояния фиксированного набора кнопок и доступность микрофона. Повторная доставка идемпотентна.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "403": {
+            "description": "Недостаточно прав или сбор отключён."
+          },
+          "404": {
+            "description": "Станция не найдена."
+          },
+          "409": {
+            "description": "Изменились признаки предупреждения."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "204": {
+            "description": "Операция принята."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceUseMinute"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -26002,6 +26208,13 @@
               "attention",
               "unknown"
             ]
+          },
+          "control": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Один переключатель с подтверждённым замечанием в локальном тесте."
           }
         },
         "required": [
@@ -27004,6 +27217,9 @@
           "audioStatusEnabled": {
             "type": "boolean",
             "default": false
+          },
+          "deviceUseEnabled": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -32632,6 +32848,147 @@
           "nodes",
           "worlds",
           "recent"
+        ]
+      },
+      "DeviceUseMinute": {
+        "type": "object",
+        "properties": {
+          "minute": {
+            "type": "integer"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "down": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 10,
+            "maxItems": 10
+          },
+          "mic": {
+            "type": "integer",
+            "enum": [
+              -1,
+              0,
+              1
+            ]
+          }
+        },
+        "required": [
+          "minute",
+          "samples",
+          "down",
+          "mic"
+        ]
+      },
+      "DeviceUseSwitch": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "DeviceCareDismiss": {
+        "type": "object",
+        "properties": {
+          "control": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "control",
+          "evidence"
+        ]
+      },
+      "DeviceCareStation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "string"
+                },
+                "observations": {
+                  "type": "integer"
+                },
+                "down": {
+                  "type": "integer"
+                },
+                "affectedMinutes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "control",
+                "observations",
+                "down",
+                "affectedMinutes"
+              ]
+            }
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "string"
+                },
+                "priority": {
+                  "enum": [
+                    "urgent",
+                    "planned"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "control",
+                "priority",
+                "reason",
+                "evidence"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "samples",
+          "controls",
+          "alerts"
         ]
       }
     }

@@ -41,6 +41,22 @@ try{
     const a=await call('admin/agents','POST',key,{name:'LAB-01',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'LAB-02',club:'LAB'});
     const agent=(pc,body,token=pc.token,code=200)=>call('agent/'+pc.id+'/heartbeat','POST',token,body,code);
     const service=(pc,body={version:'1.0.0'},token=pc.serviceToken,code=200)=>call('service/'+pc.id+'/heartbeat','POST',token,body,code);
+    const devicePolicy='admin/agents/'+a.id+'/device-use';
+    const deviceRecord='agent/'+a.id+'/device-use/record';
+    const reading={minute:Math.floor(Date.now()/60000)-1,samples:12,down:Array(10).fill(0),mic:1};
+    assert((await call('admin/device-care')).every(pc=>!pc.enabled && pc.samples===0));
+    await call('admin/device-care','GET',a.token,undefined,401);
+    await call(deviceRecord,'POST',a.token,reading,403);
+    await call(devicePolicy,'POST',key,{enabled:true},204);
+    assert.equal((await agent(a,{})).deviceUseEnabled,true);
+    assert.equal((await agent(b,{})).deviceUseEnabled,false);
+    await call(deviceRecord,'POST',b.token,reading,401);
+    await call(deviceRecord,'POST',a.token,{...reading,samples:13},400);
+    await call(deviceRecord,'POST',a.token,reading,403); // Minute predates opt-in.
+    await call('admin/agents/'+a.id+'/device-care/dismiss','POST',key,{control:'mic',evidence:1},409);
+    await call(devicePolicy,'POST',key,{enabled:false},204);
+    assert.equal((await agent(a,{})).deviceUseEnabled,false);
+    console.log('PASS: device use policy, station authorization, opt-in boundary and heartbeat');
     const compat=()=>call('admin/station-compatibility');
     await call('admin/station-compatibility','GET',a.token,undefined,401);
     await call('admin/station-compatibility','GET',a.serviceToken,undefined,401);

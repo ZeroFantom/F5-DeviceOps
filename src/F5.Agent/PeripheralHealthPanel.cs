@@ -49,7 +49,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
     readonly Border surface;
     readonly PeripheralInputVisual visual=new();
     bool testing,reading,closed,readingHardware;
-    long holdStarted=-1;bool holdArmed;string holdControl="Мышь: левая";
+    long holdStarted=-1;bool holdArmed;string? slippedButton;string holdControl="Мышь: левая";
     readonly PeripheralGuidedChecks guided=new();
     readonly TextBlock wheel=Label("Колесо: не проверено."),motion=Label("Движение: не проверено."),channels=Label("Аудиоканалы: не проверены."),coverage=Label("");
     bool motionActive,playing;int corners;bool motionTest;bool? wheelUpTest,wheelDownTest,holdTest,leftHeard,rightHeard,lastChannel;
@@ -71,7 +71,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
         header.Children.Add(NeonUi.Text("Локальная проверка устройств",22));
         var back=Btn("К устройствам",Cancel);Grid.SetColumn(back,1);header.Children.Add(back);
         root.Children.Add(header);
-        root.Children.Add(Label(remote?"Тест только для администратора. На сервер отправятся подтверждённая итоговая оценка и фиксированные категории, без перечня клавиш и событий ввода. Проверяйте одно устройство каждого типа.":"Локальный тест: результаты отдельных нажатий не сохраняются и не отправляются. Проверяйте одно устройство каждого типа."));
+        root.Children.Add(Label(remote?"Тест только для администратора. На сервер отправятся подтверждённая оценка, категории и обозначение проблемной клавиши или кнопки. Проверяйте одно устройство каждого типа.":"Локальный тест: результаты отдельных нажатий не сохраняются и не отправляются. Проверяйте одно устройство каждого типа."));
         root.Children.Add(hint);
         var hardware=Label("Не проверено.");var hardwarePanel=new StackPanel{Spacing=6,Children={Btn("Прочитать дескрипторы",()=>_ = ReadHardware(hardware)),hardware}};
         root.Children.Add(new Expander{Header="Подробности HID / OpenRGB",Content=hardwarePanel});
@@ -99,7 +99,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
             counters.Press(n,now);visual.Event(n,counters,now);
             if(counters.Counts.GetValueOrDefault(n)?.RapidRepeats>previous)hint.Text=n+" · быстрый повтор до 30 мс. Если нажимали один раз, повторите проверку.";
             if(lastHoldButton==n&&lastHoldRelease>=0&&now-lastHoldRelease<=30){
-                holdTest=false;hold.Text="После длительного удержания зарегистрированы отпускание и повторное нажатие за 30 мс. Повторите для проверки срыва.";
+                holdTest=false;slippedButton=n;hold.Text="После длительного удержания зарегистрированы отпускание и повторное нажатие за 30 мс. Повторите для проверки срыва.";
             }
             if(!holdArmed){holdArmed=true;holdControl=n;holdStarted=now;}
         };
@@ -147,7 +147,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
         conclusion.Children.Add(Btn("Сбросить результаты и повторить тест",()=>{
             if(playing||!allowed())return;
             Stop();counters.Reset();guided.Stop();up=down=left=right=moves=corners=0;
-            motionTest=false;wheelUpTest=wheelDownTest=holdTest=leftHeard=rightHeard=lastChannel=null;
+            slippedButton=null;motionTest=false;wheelUpTest=wheelDownTest=holdTest=leftHeard=rightHeard=lastChannel=null;
             wheel.Text="Колесо: не проверено.";motion.Text="Движение: не проверено.";hold.Text="Проверка удержания: не начата.";channels.Text="Аудиоканалы: не проверены.";
             assessment.SelectedIndex=0;confirmed.IsChecked=false;reportFeedback.Text="Результаты сброшены. Текст заключения оставлен для редактирования.";
             visual.Reset(counters,clock.ElapsedMilliseconds);RefreshReportPreview();
@@ -167,7 +167,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
         root.Children.Add(NeonUi.Section("Заключение администратора",conclusion,"Журнал"));
         RefreshReportPreview();
         Content=root;
-        timer.Tick+=(_,_)=>{toggle.IsEnabled=!testing;if(!allowed()){Cancel();return;}visual.Update(counters,clock.ElapsedMilliseconds);RefreshReportPreview();coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". На сервер отправляются только категории и итоговые статусы, без перечня клавиш и счётчиков.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
+        timer.Tick+=(_,_)=>{toggle.IsEnabled=!testing;if(!allowed()){Cancel();return;}visual.Update(counters,clock.ElapsedMilliseconds);RefreshReportPreview();coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". В заключении указывается переключатель, на котором повторился сбой.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
         AttachedToVisualTree+=(_,_)=>{if(!closed)timer.Start();};
         DetachedFromVisualTree+=(_,_)=>Cancel();
     }
@@ -176,7 +176,13 @@ internal sealed class PeripheralHealthPanel:UserControl {
     DiagnosticFinding[] BuildFindings(){
         static string Status(bool? v)=>v==true?"ok":v==false?"attention":"unknown";
         string Input(string prefix){var values=counters.Counts.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal)).Select(x=>x.Value).ToArray();return values.Any(x=>x.RapidRepeats>0)?"attention":values.Any(x=>x.Releases>0)?"ok":"unknown";}
-        return [new("keyboard-input",Input("Клавиша ")),new("mouse-buttons",Input("Мышь: ")),new("button-hold",Status(holdTest)),new("wheel-up",Status(wheelUpTest)),new("wheel-down",Status(wheelDownTest)),new("pointer-movement",Status(motionTest?true:null)),new("audio-left",Status(leftHeard)),new("audio-right",Status(rightHeard))];
+        static string? MouseCode(string? name)=>name switch{
+            "Мышь: левая"=>"mouse-left","Мышь: правая"=>"mouse-right","Мышь: средняя"=>"mouse-middle","Мышь: боковая 1"=>"mouse-side1","Мышь: боковая 2"=>"mouse-side2",_=>null};
+        string? Repeat(string prefix)=>counters.Counts.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal)&&x.Value.RapidRepeats>0)
+            .OrderByDescending(x=>x.Value.RapidRepeats).ThenBy(x=>x.Key,StringComparer.Ordinal).Select(x=>x.Key).FirstOrDefault();
+        var key=Repeat("Клавиша ")?["Клавиша ".Length..];
+        return [new("keyboard-input",Input("Клавиша "),key!=null&&DiagnosticFindings.ValidControl("keyboard-input",key)?key:null),
+            new("mouse-buttons",Input("Мышь: "),MouseCode(Repeat("Мышь: "))),new("button-hold",Status(holdTest),MouseCode(slippedButton)),new("wheel-up",Status(wheelUpTest)),new("wheel-down",Status(wheelDownTest)),new("pointer-movement",Status(motionTest?true:null)),new("audio-left",Status(leftHeard)),new("audio-right",Status(rightHeard))];
     }
     void RefreshReportPreview(){
         string LabelOf(string key)=>key switch{
@@ -185,7 +191,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
             "audio-left"=>"Левый канал","audio-right"=>"Правый канал",_=>key};
         string StateOf(string state)=>state switch{"ok"=>"наблюдение подтверждено","attention"=>"требует внимания",_=>"не проверено"};
         var findings=BuildFindings();
-        var summary=string.Join("\n",findings.Select(f=>LabelOf(f.Key)+" · "+StateOf(f.State)));
+        var summary=string.Join("\n",findings.Select(f=>LabelOf(f.Key)+(f.Control!=null?" ("+f.Control+")":"")+" · "+StateOf(f.State)));
         if(reportPreview.Text!=summary)reportPreview.Text=summary;
     }
     static string Heard(bool? v)=>v==true?"подтверждён":v==false?"замечание":"не проверен";
