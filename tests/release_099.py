@@ -42,4 +42,4 @@ assert 'Content Remove="wwwroot/telegram/**"' in (p/'src/F5.Server/F5.Server.csp
 assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.ps1').read_text()
 assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
 assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
-assert "$previous='1.1.4';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
+assert "$previous='1.1.5';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
