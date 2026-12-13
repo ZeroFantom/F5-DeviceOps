@@ -123,6 +123,13 @@ function Test-StandaloneServer([switch]$Restored) {
         }else{$script:standaloneKey=$actualKey}
         $headers=@{Authorization="Bearer $actualKey"}
         if(-not (Invoke-RestMethod "$url/api/v1/admin/deployment/remote" -Headers $headers -TimeoutSec 5).ready){throw 'Standalone remote deployment payload not ready'}
+        $catalog=$null
+        for($i=0;$i -lt 45;$i++){
+            $catalog=Invoke-RestMethod "$url/api/v1/admin/releases" -Headers $headers -TimeoutSec 5
+            if($catalog.versions -contains $version -and $catalog.automaticStatus -like 'Пакет проверен*'){break}
+            Start-Sleep -Seconds 1
+        }
+        if($catalog.automaticStatus -notlike 'Пакет проверен*'){throw "Bundled signed release unavailable: $($catalog.automaticStatus)"}
         $marker=Join-Path $logs 'standalone-station-id.txt'
         if($Restored){
             $id=(Get-Content -LiteralPath $marker -Raw).Trim()
@@ -134,6 +141,15 @@ function Test-StandaloneServer([switch]$Restored) {
             $null=Invoke-RestMethod "$url/api/v1/admin/server-club" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"name":"INSTALLER-LAB","confirm":true}' -TimeoutSec 5
             $station=Invoke-RestMethod "$url/api/v1/admin/agents" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"name":"Installer fixture","club":"INSTALLER-LAB"}' -TimeoutSec 5
             if($station.id -notmatch '^[a-fA-F0-9]{32}$'){throw 'Fixture registration failed'}
+            $serviceHeaders=@{Authorization="Bearer $($station.serviceToken)"}
+            $endpoint="$url/api/v1/service/$($station.id)"
+            $null=Invoke-RestMethod "$endpoint/heartbeat" -Method Post -Headers $serviceHeaders -ContentType 'application/json' -Body '{"version":"1.1.6"}'
+            $assignment=Invoke-RestMethod "$endpoint/release" -Headers $serviceHeaders
+            if($assignment.version -ne $version -or $assignment.state -ne 'queued'){throw 'Automatic upgrade not assigned'}
+            $manifest=Invoke-RestMethod "$endpoint/release/$version/manifest.json" -Headers $serviceHeaders
+            if($manifest.version -ne $version -or $manifest.sha256 -ne (Get-FileHash (Join-Path $serverDir 'station-bundle.zip')).Hash){throw 'Installer payload mismatch'}
+            $null=Invoke-RestMethod "$url/api/v1/admin/releases/targets/$($station.id)" -Headers $headers -Method Delete
+            if((Invoke-WebRequest "$endpoint/release" -Headers $serviceHeaders).StatusCode -ne 204){throw 'Cancelled automatic upgrade reassigned'}
             [IO.File]::WriteAllText($marker,$station.id)
         }
     }finally{

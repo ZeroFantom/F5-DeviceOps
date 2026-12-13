@@ -49,3 +49,10 @@
 .fleet-summary-card strong,.metrics article strong,td time{font-variant-numeric:tabular-nums}
 .table-scroll tbody tr:focus-within{background:var(--raised)}
 @media(max-width:700px){.page-header{align-items:flex-start;padding-bottom:10px}.header-actions{row-gap:6px}}
+
+.shell.simple-shell{grid-template-columns:minmax(0,1fr)}
+.simple-shell main{max-width:1360px;padding-inline:clamp(14px,4vw,60px)}
+.simple-shell .page-header{margin-bottom:18px}
+.simple-devices{display:grid;gap:14px}
+.simple-devices>button,.simple-devices>label{justify-self:start}
+.restart-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:10px}

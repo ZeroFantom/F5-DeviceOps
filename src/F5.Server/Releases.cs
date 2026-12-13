@@ -114,6 +114,14 @@ sealed class Releases {
     }
     public ReleaseTarget[] Views(){lock(gate){ExpireRepairs();return targets.ToArray();}}
     public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.UpdateCompatible(version)||!F5.Shared.ReleaseVersion.ServiceCompatible(version))throw new InvalidDataException("Сервер не поддерживает протокол или рабочие API выбранного выпуска. Сначала обновите Server.");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
+    internal void QueueAutomatic(string id){
+        lock(gate){
+            var current=targets.Find(t=>t.Id==id);
+            if(current!=null && (Version.Parse(current.Version)>=Version.Parse(ReleaseVersion.Current) ||
+                current.State is "queued" or "waiting" or "downloading" or "applying"))return;
+            Assign(ReleaseVersion.Current,[id]);
+        }
+    }
     internal ReleaseTarget AssignRepair(string id,string version){
         lock(gate){
             ExpireRepairs();
@@ -127,9 +135,9 @@ sealed class Releases {
     }
     // Observation only: do not expire, change or replay assignments while reading compatibility evidence.
     internal ReleaseTarget? ObservedTarget(string id){lock(gate)return targets.Find(x=>x.Id==id);}
-    public ReleaseTarget? Target(string id){lock(gate){ExpireRepairs();return targets.Find(x=>x.Id==id);}}
-    public bool Cancel(string id){lock(gate){var t=Target(id);if(t==null||t.State=="applying")return false;var next=targets.ToList();next.Remove(t);Commit(next);return true;}}
-    public bool Report(string id,ReleaseReport report){lock(gate){ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
+    public ReleaseTarget? Target(string id){lock(gate){ExpireRepairs();return targets.Find(x=>x.Id==id && x.State!="cancelled");}}
+    public bool Cancel(string id){lock(gate){var t=Target(id);if(t==null||t.State=="applying")return false;var next=targets.ToList();next[next.IndexOf(t)]=t with{State="cancelled",Detail="",Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
+    public bool Report(string id,ReleaseReport report){lock(gate){ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.State=="cancelled"||old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
 
     /// <summary>Проверяет устойчивость назначений к ошибке записи и повторное чтение с диска.</summary>
     internal static void SelfTest(){
@@ -141,6 +149,11 @@ sealed class Releases {
             // File presence fixture only. No package is downloaded, signed or executed.
             foreach(var name in new[]{"manifest.json","manifest.sig","bundle.zip"})File.WriteAllText(Path.Combine(folder,name),"fixture");
             var rollout=new Releases(data);var id=Guid.NewGuid().ToString("N");var other=Guid.NewGuid().ToString("N");
+            rollout.Assign(version,[id]);
+            rollout.QueueAutomatic(id);
+            if(!rollout.Cancel(id))throw new Exception("Cannot cancel automatic assignment");
+            rollout.QueueAutomatic(id);
+            if(rollout.Target(id)!=null || rollout.Report(id,new(version,"waiting","late")))throw new Exception("Cancelled assignment replayed");
             rollout.Assign(version,[id]);
             var before=rollout.Views();
             var state=Path.Combine(data,"rollout.json");var backup=state+".test-backup";

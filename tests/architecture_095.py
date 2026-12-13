@@ -70,4 +70,10 @@ assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids
 # preparation-recheck uses its own single-station read-only endpoint.
 assert 'preparation-recheck' in main_ids and '/hardware/preparation-recheck' in react
 assert set(legacy_ids)==(set(main_ids)-{'preparation-recheck'})|scopes, 'Batch catalog mismatch between primary and fallback UI'
-assert 'update-steam' not in legacy_ids and 'device-test' not in legacy_ids
+assert 'update-steam' not in legacy_ids and {'device-test','inventory'} <= set(legacy_ids)
+
+# The maintenance service must never wake the UWF provider, including read-only queries.
+for folder in ('src/F5.Service','src/F5.Shared','src/F5.Updater','src/F5.Agent'):
+    for source in (p/folder).rglob('*'):
+        if source.suffix.lower() not in ('.cs','.ps1') or {'bin','obj'} & set(source.parts): continue
+        assert not re.search(r'UWF_(?:Filter|Volume)|\buwfmgr(?:\.exe)?\b|standardcimv2[\\/]+embedded',source.read_text(encoding='utf-8-sig'),re.I), source

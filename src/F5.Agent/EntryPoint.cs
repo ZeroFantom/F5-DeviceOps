@@ -52,12 +52,12 @@ internal static class EntryPoint {
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
         if(args is ["--local-operation",var kind])return LocalAdmin.Run(kind).GetAwaiter().GetResult();
-        if(args is ["--setup"]){
+        if(args is ["--setup"] or ["--station-upgrade"]){
             // Managed station maintenance cannot be opened directly by a guest account.
             var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
             var registered=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","settings.json");
             if(Directory.Exists(installed)||File.Exists(registered)){using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))return 3;}
-            return Setup.Program.RunMode([]);
+            return Setup.Program.RunMode(args is ["--station-upgrade"]?args:[]);
         }
         if(args is ["--managed-install",_] or ["--managed-install-stdin"] or ["--managed-updater-replace",_,_,_,_] or ["--managed-updater-handoff"])return Setup.Program.RunMode(args);
         if(args.Any(x=>x is not ("--tray" or "--managed")))return 2;

@@ -18,8 +18,8 @@ internal static class Program {
         if(args is ["--managed-install-stdin"])return SetupForm.ManagedInstallFromStdin().GetAwaiter().GetResult();
         if(args is ["--managed-updater-replace",var id,var previous,var keyFingerprint,var kitHash])return SetupForm.ManagedUpdaterReplace(id,previous,keyFingerprint,kitHash).GetAwaiter().GetResult();
         if(args is ["--managed-updater-handoff"])return SetupForm.ManagedUpdaterHandoff().GetAwaiter().GetResult();
-        if(args.Length!=0)return 2;
-        return EntryPoint.RunWindow(()=>new SetupForm());
+        if(args.Length!=0 && args is not ["--station-upgrade"])return 2;
+        return EntryPoint.RunWindow(()=>new SetupForm(args.Length!=0));
     }
 }
 
@@ -39,18 +39,19 @@ sealed partial class SetupForm : F5Dialog {
     static string Category(string n)=>n.Contains("Worker")||n.Contains("FlaUI")||n.Contains("автоматизац")||n=="Scenario Studio"?"Автоматизация":n.Contains("релиз")||n.Contains("ключ выпуска")||n.Contains("обновления")?"Релизы":n.Contains("сервер")||n.Contains("HTTPS-адрес")||n.Contains("сайт")?"Сервер":n.Contains("Удалить")||n.Contains("Очистить")||n.Contains("Восстановить компоненты")||(n=="Диагностика"||n.Contains("старой версии")||n.Contains("миграцию")||n.Contains("из комплекта"))?"Диагностика и ремонт":"Игровой ПК";
     bool busy;
     static bool Admin {get{using var i=WindowsIdentity.GetCurrent();return new WindowsPrincipal(i).IsInRole(WindowsBuiltInRole.Administrator);}}
-    public SetupForm():base("Обслуживание станции",900,660){
+    public SetupForm(bool upgradeOnOpen=false):base("Обслуживание станции",900,660){
         var panel=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto"),Margin=new Thickness(20)};
         var subtitle=Ui.Text(Environment.MachineName+"  /  "+(Admin?"Администратор":"Обычный пользователь"),14);panel.Children.Add(subtitle);
         Grid.SetRow(commands,1);panel.Children.Add(commands);Grid.SetRow(output,2);panel.Children.Add(output);Grid.SetRow(progress,3);panel.Children.Add(progress);Body=panel;
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
+        if(upgradeOnOpen)Opened+=async(_,_)=>await Perform(UpgradeInstalledStation);
         Add("Импорт Logitech LED SDK (x64)",()=>ImportRgbSdk("LogitechLedEnginesWrapper.dll"));
         Add("Импорт Mystic Light SDK (x64)",()=>ImportRgbSdk("MysticLight_SDK_x64.dll"));
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
         Add("Проверить SSH и обновления",CheckReadiness);
         Add("Проверить переход со старой версии",MigrationCheck);
-        Add("Обновить или восстановить компоненты из комплекта",Upgrade);
+        Add("Обновить или восстановить компоненты из комплекта",UpgradeInstalledStation);
         Add("Восстановить прерванную миграцию",RecoverMigration);
         Add("Автозапуск и восстановление службы",EnableServiceStartup);
         Add("Запустить FlaUI Worker",async()=>{RequireAdmin();if(await Confirm("Запустить Worker в свободном административном сеансе?"))Start(Path.Combine(Agent,"F5.Agent.exe"),"--worker");});
@@ -71,7 +72,8 @@ sealed partial class SetupForm : F5Dialog {
         Add("Открыть с правами администратора",()=>{if(!Admin)Process.Start(new ProcessStartInfo(Self,"--setup"){UseShellExecute=true,Verb="runas"});return Task.CompletedTask;});
         Say("Первичное подключение выполняется через доверенный Updater клуба или удалённое развёртывание в веб-панели F5. Это окно предназначено для обслуживания и диагностики установленных компонентов.");
     }
-    void Add(string name,Func<Task> run){var b=Ui.Button(name);b.Click+=async(_,_)=>{if(busy)return;busy=true;commands.IsEnabled=false;progress.IsIndeterminate=true;progress.IsVisible=true;try{await run();}catch(Exception e){Say("Ошибка: "+e.Message);}finally{commands.IsEnabled=true;busy=false;progress.IsVisible=false;}};Group(Category(name)).Children.Add(b);}
+    void Add(string name,Func<Task> run){var b=Ui.Button(name);b.Click+=async(_,_)=>await Perform(run);Group(Category(name)).Children.Add(b);}
+    async Task Perform(Func<Task> run){if(busy)return;busy=true;commands.IsEnabled=false;progress.IsIndeterminate=true;progress.IsVisible=true;try{await run();}catch(Exception e){Say("Ошибка: "+e.Message);}finally{commands.IsEnabled=true;busy=false;progress.IsVisible=false;}}
     void Say(string s){output.Text+=s+Environment.NewLine+Environment.NewLine;output.CaretIndex=output.Text.Length;}
     Task<bool> Confirm(string s)=>Ui.Confirm(this,s);
     static void RequireAdmin(){if(!Admin)throw new InvalidOperationException("Откройте обслуживание F5 Agent с правами администратора отдельной кнопкой.");}
@@ -197,10 +199,22 @@ sealed partial class SetupForm : F5Dialog {
         return InstallationStatus.Heartbeat;
     }
     static async Task ProvisionInitialUpdater(string key){
-        var dir=Path.Combine(Root,"updater");if(Directory.Exists(dir))throw new IOException("Updater уже существует");
-        Directory.CreateDirectory(dir);NoLink(dir);File.WriteAllText(Path.Combine(dir,"release-public.xml"),key);File.WriteAllText(Path.Combine(dir,"version.txt"),ReleaseVersion.Current);
-        var bin=Path.Combine(dir,"bin");CopyTree(Path.Combine(Kit,"updater"),bin);var task="\""+Path.Combine(bin,"F5.Updater.exe")+"\"";
-        if(UpdaterBuild(bin)!=ReleaseVersion.Current)throw new IOException("Версия Updater не совпадает.");
+        if(Directory.Exists(UpdaterRoot)||ExistingTask(UpdaterTask)!=null)throw new IOException("Updater уже существует");
+        var stage=Path.Combine(Root,"updater-install-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stage);
+        try{
+            File.WriteAllText(Path.Combine(stage,"release-public.xml"),ReleaseTrust.PublicKey(key));
+            File.WriteAllText(Path.Combine(stage,"version.txt"),ReleaseVersion.Current);
+            var bin=Path.Combine(stage,"bin");
+            CopyTree(Path.Combine(Kit,"updater"),bin);
+            if(UpdaterBuild(bin)!=ReleaseVersion.Current)throw new IOException("Версия Updater не совпадает.");
+            Directory.Move(stage,UpdaterRoot);
+        }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+        await RegisterUpdaterTask();
+    }
+    static async Task RegisterUpdaterTask(){
+        if(ExistingTask(UpdaterTask)!=null)throw new IOException("Задача Updater уже зарегистрирована.");
+        var task="\""+Path.Combine(UpdaterRoot,"bin","F5.Updater.exe")+"\"";
         await Run("schtasks.exe","/Create","/TN","F5DeviceOpsUpdater","/TR",task,"/SC","MINUTE","/MO","5","/RU","SYSTEM","/RL","HIGHEST");
         if(!VerifiedUpdaterTask())throw new IOException("Задача Updater отключена.");
     }

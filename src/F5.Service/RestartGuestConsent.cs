@@ -12,6 +12,7 @@ internal static class RestartGuestConsent {
     static string Response(uint response)=>response switch{6=>"accepted",7=>"refused",32000=>"timeout",_=>"unavailable"};
     internal static bool Allows(string mode,string decision)=>mode=="ask"?decision is "accepted" or "no-user":mode=="urgent"&&(decision is "warned" or "warning-unavailable" or "no-user");
     internal static string Label(string? decision)=>decision switch{
+        "silent"=>"без уведомления по запросу администратора",
         "accepted"=>"Гость подтвердил перезагрузку","refused"=>"Гость отказался","timeout"=>"Гость не ответил",
         "no-user"=>"Пользователь физической консоли не обнаружен","warned"=>"Срочное предупреждение отправлено",
         "warning-unavailable"=>"Срочная перезагрузка: предупреждение не подтверждено","unavailable"=>"Диалог гостя недоступен",_=>"Результат согласования неизвестен"};

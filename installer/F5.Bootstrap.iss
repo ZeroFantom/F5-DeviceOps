@@ -1,4 +1,4 @@
-; First installation only; no server or preassigned token included.
+; First installation or in-place maintenance of an enrolled station.
 #ifndef ReleaseVersion
   #error ReleaseVersion required
 #endif
@@ -36,11 +36,24 @@ Source: "..\out\agent\*"; DestDir: "{app}\agent"; Flags: ignoreversion recursesu
 Source: "..\out\service\*"; DestDir: "{app}\service"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\out\updater\*"; DestDir: "{app}\updater"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Run]
-Filename: "{app}\updater\F5.Updater.exe"; WorkingDir: "{app}\updater"; Flags: waituntilterminated skipifsilent runascurrentuser
+Filename: "{app}\updater\F5.Updater.exe"; WorkingDir: "{app}\updater"; Check: FreshStation; Flags: waituntilterminated skipifsilent runascurrentuser
+Filename: "{app}\agent\F5.Agent.exe"; Parameters: "--station-upgrade"; WorkingDir: "{app}\agent"; Check: ExistingStation; Flags: waituntilterminated skipifsilent runascurrentuser
 [Code]
+var
+  InstalledAtStart: Boolean;
+
+function ExistingStation(): Boolean;
+begin
+  Result := InstalledAtStart;
+end;
+
+function FreshStation(): Boolean;
+begin
+  Result := not InstalledAtStart;
+end;
+
 function InitializeSetup(): Boolean;
 begin
-  Result := not DirExists(ExpandConstant('{autopf}\F5-DeviceOps-Service'));
-  if not Result then
-    MsgBox('F5 already installed. Use the server release panel or the existing updater.', mbInformation, MB_OK);
+  InstalledAtStart := DirExists(ExpandConstant('{autopf}\F5-DeviceOps-Service'));
+  Result := True;
 end;

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.6",
-    "description": "REST API 1.1.6: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.7",
+    "description": "REST API 1.1.7: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -432,6 +432,11 @@
                   "confirmServicing": {
                     "type": "boolean",
                     "description": "Явное подтверждение SFC/DISM на одном ПК"
+                  },
+                  "silentRestart": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Один ПК с Service 1.1.7+, confirmRestart и restartReason. Без диалога гостя."
                   },
                   "urgentRestart": {
                     "type": "boolean",
@@ -22343,6 +22348,47 @@
           }
         }
       }
+    },
+    "/api/v1/service/{id}/release-key": {
+      "get": {
+        "summary": "Открытый ключ обновлений для зарегистрированной станции по HTTPS",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Открытый RSA XML",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "HTTPS или доверенный ключ недоступен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -25536,6 +25582,7 @@
             "enum": [
               "ask",
               "urgent",
+              "silent",
               null
             ]
           },
@@ -27228,7 +27275,8 @@
               "applying",
               "completed",
               "failed",
-              "rolled-back"
+              "rolled-back",
+              "cancelled"
             ]
           },
           "detail": {
@@ -27279,6 +27327,9 @@
             "items": {
               "$ref": "#/components/schemas/ReleaseTarget"
             }
+          },
+          "automaticStatus": {
+            "type": "string"
           }
         },
         "required": [

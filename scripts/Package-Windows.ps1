@@ -109,6 +109,18 @@ if ($command) { $iscc = $command.Source } else { $iscc = Join-Path ${env:Program
 if (-not (Test-Path $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found' }
 # Distinguish builds even when the numeric RC version is identical.
 $serverRoot=Join-Path $out 'server'
+# Embed the fixed station payload in the protected Server installer.
+$stationZip=Join-Path $serverRoot 'station-bundle.zip'
+if(Test-Path -LiteralPath $stationZip){Remove-Item -LiteralPath $stationZip -Force}
+$archive=[IO.Compression.ZipFile]::Open($stationZip,[IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach($component in @('agent','service')){
+        foreach($file in Get-ChildItem -LiteralPath (Join-Path $out $component) -Recurse -File){
+            $entry=[IO.Path]::GetRelativePath($out,$file.FullName).Replace('\','/')
+            $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$entry,[IO.Compression.CompressionLevel]::Fastest)
+        }
+    }
+} finally { $archive.Dispose() }
 $marker=Join-Path $serverRoot 'build-id.txt'
 $lines=@(Get-ChildItem -LiteralPath $serverRoot -File -Recurse | Where-Object FullName -ne $marker | Sort-Object FullName | ForEach-Object { ([IO.Path]::GetRelativePath($serverRoot,$_.FullName))+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
 $build=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))).Substring(0,16).ToLowerInvariant()

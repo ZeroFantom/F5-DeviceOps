@@ -364,7 +364,7 @@ with tempfile.TemporaryDirectory() as temp:
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==36
+            assert picker.locator('.command-card').count()==37
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -524,6 +524,17 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='В корзину · 1',exact=True).click()
             page.get_by_role('button',name='Выполнить для выбранных',exact=True).click()
             page.get_by_text('Обработано: 1 из 1.',exact=False).wait_for()
+            page.get_by_role('button',name='Простой режим',exact=True).click()
+            page.get_by_role('tab',name='Устройства',exact=True).click()
+            page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
+            page.get_by_role('option',name=re.compile('^LAB-01')).click()
+            page.get_by_role('button',name='Запросить инвентаризацию',exact=True).wait_for()
+            page.reload()
+            page.get_by_role('heading',name='Устройства станции',exact=True).wait_for()
+            assert page.get_by_role('navigation',name='Основные разделы').count()==0
+            page.get_by_role('button',name='Запросить инвентаризацию',exact=True).click()
+            assert page.locator('.command-selection strong').inner_text()=='Обновить инвентаризацию'
+            page.get_by_role('button',name='Полная панель',exact=True).click()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
             page.get_by_role('link',name='Инциденты',exact=True).click()

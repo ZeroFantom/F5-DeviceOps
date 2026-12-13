@@ -77,7 +77,33 @@ sealed partial class SetupForm {
     static FileStream OpenMaintenanceLock(string path)=>new(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
     static async Task StartService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);sc.Refresh();if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Running){if(sc.Status==System.ServiceProcess.ServiceControllerStatus.Stopped)sc.Start();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Running,TimeSpan.FromSeconds(30)));}}
     void Stage(int completed,string label){progress.IsIndeterminate=false;progress.Maximum=6;progress.Value=completed;Say(label);}
-    async Task Upgrade(){
+    sealed record RegisteredStation(string Server,string Id,string Token,string? TlsPin);
+    async Task UpgradeInstalledStation(){
+        RequireAdmin();RequireExternalKit();
+        if(!await Upgrade())return;
+        if(Directory.Exists(UpdaterRoot)){
+            _=ReleaseTrust.PublicKey(ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),4096));
+            if(UpdaterBuild(Path.Combine(UpdaterRoot,"bin"))!=ReleaseVersion.Current)throw new IOException("Комплект Updater требует восстановления.");
+            if(ExistingTask(UpdaterTask)==null)await RegisterUpdaterTask();
+            else if(!VerifiedUpdaterTask() && await Confirm("Включить отключённую задачу автоматического обновления?"))SetTask(UpdaterTask,true);
+            Say(VerifiedUpdaterTask()?"Автоматические обновления включены.":"Задача Updater отключена.");return;
+        }
+        var cfg=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+        if(cfg==null || !Uri.TryCreate(cfg.Server,UriKind.Absolute,out var origin) || origin.Scheme!="https" ||
+           origin.UserInfo.Length!=0 || origin.PathAndQuery!="/" || origin.Fragment.Length!=0 ||
+           !Guid.TryParseExact(cfg.Id,"N",out _) || cfg.Token is not {Length:64} || !cfg.Token.All(Uri.IsHexDigit)){
+            Say("Для автоматических обновлений подключите доверенный ключ через обслуживание станции.");return;
+        }
+        using var client=new HttpClient(LocalTls.Handler(origin,cfg.TlsPin)){Timeout=TimeSpan.FromSeconds(15),MaxResponseContentBufferSize=4096};
+        client.DefaultRequestHeaders.Authorization=new("Bearer",cfg.Token);
+        using var reply=await client.GetAsync(new Uri(origin,"/api/v1/service/"+cfg.Id+"/release-key"));
+        if(!reply.IsSuccessStatusCode){Say("Компоненты обновлены. Server пока не предоставил ключ автоматических обновлений.");return;}
+        var key=ReleaseTrust.PublicKey(await reply.Content.ReadAsStringAsync());
+        if(await Confirm("Включить автоматические обновления с "+origin.Host+"? Отпечаток ключа: "+ReleaseTrust.Fingerprint(key))){
+            await ProvisionInitialUpdater(key);Say("Задача обновления активна. Проверка выполняется каждые пять минут.");
+        }
+    }
+    async Task<bool> Upgrade(){
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(!Directory.Exists(Root)||!Directory.Exists(Agent)||!File.Exists(Path.Combine(Root,"settings.json")))throw new IOException("Нужна существующая установка F5.");
         CheckTree(Root);CheckTree(Agent);CheckUpdaterIdle();
@@ -88,7 +114,8 @@ sealed partial class SetupForm {
         if(hasUpdater&&ReadMigrationText(UpdaterVersion,256).Trim()!=previous)throw new IOException("Маркер установленной версии не соответствует компонентам; требуется диагностика.");
         var p=new UpgradePlan(Guid.NewGuid().ToString("N"),previous,ReleaseVersion.Current,hasUpdater,updaterEnabled,workerEnabled,Directory.Exists(Path.Combine(Root,"automation-bin")));
         var parts=UpgradeParts(p);foreach(var part in parts){var source=Path.Combine(Kit,part.Name);CheckTree(source);if(VersionAt(source)!=p.Target||!File.Exists(Path.Combine(source,"F5."+part.Name+".exe")))throw new IOException("Неполный комплект "+part.Name);}
-        if(!Idle()||!await Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? ПК должен быть свободен, задания на сервере завершены, агент и Worker закрыты. Сохраняются настройки и токены. Старый Worker будет отключён; настройте его заново после перехода."))return;
+        if(!Idle())throw new IOException("Закройте Agent и Worker и дождитесь завершения заданий, затем повторите обновление из комплекта.");
+        if(!await Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? ПК должен быть свободен, задания на сервере завершены, агент и Worker закрыты. Сохраняются настройки и токены. Старый Worker будет отключён; настройте его заново после перехода."))return false;
         using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));CheckNoMigration();
         using var runLock=hasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();
         if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Сначала завершите самообновление Updater.");if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
@@ -107,7 +134,7 @@ sealed partial class SetupForm {
             await Task.Run(()=>{foreach(var part in parts)DirectorySwap.Apply(part.Live,Path.Combine(stage,part.Name),Path.Combine(backup,part.Name));if(p.LegacyAutomation)Directory.Move(Path.Combine(Root,"automation-bin"),Path.Combine(backup,"automation-bin"));Protect(Agent,true);if(hasUpdater)WriteVersion(p.Target);});
             File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;
             Stage(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
-            Stage(5,"6/6. Завершение перехода…");SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");TryStartManagedAgent();Say("Готово. Резервные бинарники: "+backup+". Запустите агент в обычном сеансе; Worker настройте заново при необходимости.");
+            Stage(5,"6/6. Завершение перехода…");SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");TryStartManagedAgent();Say("Готово. Резервные бинарники: "+backup+". Запустите агент в обычном сеансе; Worker настройте заново при необходимости.");return true;
         }catch(Exception e){
             gate?.Dispose();gate=null;
             // После удаления журнала переход уже завершён: не отменяем подтверждённую установку.

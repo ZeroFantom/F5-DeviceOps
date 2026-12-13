@@ -68,7 +68,10 @@ static class RestartOperation {
                 a=new(boot(),now(),Kind:job.Kind);
                 if(a.Boot==default||a.Boot>a.Started.AddMinutes(2))throw new InvalidDataException("Invalid boot timestamp");
                 WriteNew(path,a);
-                if(job.RestartConsent!=null){
+                if(job.RestartConsent=="silent"){
+                    if(job.Origin!="admin-api"||string.IsNullOrWhiteSpace(job.RestartReason))return Finish("declined","Не подтверждена причина перезагрузки.");
+                    a=a with{Consent="silent"};SaveResult(path,a);
+                }else if(job.RestartConsent!=null){
                     if(job.RestartConsent is not ("ask" or "urgent")||consent==null)return Finish("declined","Неизвестная политика согласования перезагрузки.");
                     progress(job.RestartConsent=="urgent"?"Срочная перезагрузка: предупреждение гостя":"Ожидание согласия на гостевом ПК (до 30 секунд)");
                     var decision=await consent();a=a with{Consent=decision};SaveResult(path,a);
@@ -114,6 +117,14 @@ static class RestartOperation {
             var refused=job with{Id=Guid.NewGuid().ToString("N"),Created=clock,RestartConsent="ask"};
             var refusedResult=await RunCore(refused,dir,_=>{},()=>boot,()=>clock,()=>true,Unexpected,()=>Task.CompletedTask,()=>Task.FromResult("refused"));
             if(refusedResult.State!="declined"||calls!=1||(await RunTest(refused,Unexpected)).State!="declined")throw new Exception("Guest refusal replayed");
+            var silent=fw with{Id=Guid.NewGuid().ToString("N"),RestartConsent="silent",Origin="admin-api",RestartReason="Обслуживание"};
+            var invoked=0;
+            var silentResult=await RunCore(silent,dir,_=>{},()=>boot,()=>clock,()=>true,firmware=>{
+                if(!firmware)throw new Exception("Missing firmware flag");
+                invoked++;boot=clock=clock.AddSeconds(10);return Task.FromResult(0);
+            },()=>Task.CompletedTask,()=>throw new Exception("Unexpected guest prompt"));
+            if(silentResult.State!="completed"||invoked!=1||await RunTest(silent,Unexpected)!=silentResult)throw new Exception("Silent restart replay");
+            if((await RunTest(silent with{Id=Guid.NewGuid().ToString("N"),Origin="local-service"},Unexpected)).State!="declined")throw new Exception("Silent restart origin");
             RestartGuestConsent.SelfTest();
             var sameBoot=job with{Id=Guid.NewGuid().ToString("N"),Created=clock};
             if((await RunTest(sameBoot,Unexpected)).State!="failed"||(await RunTest(sameBoot,Unexpected)).State!="failed"||calls!=2)throw new InvalidOperationException("Same boot retry");

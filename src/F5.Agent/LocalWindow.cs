@@ -71,6 +71,7 @@ internal sealed partial class LocalWindow : Window {
     readonly GuestExperience guest; readonly EventJournal journal;
     WindowsSessionBoundary? sessionBoundary;bool desktopAvailable=true; Settings? cfg; Snapshot? snapshot, sent; DateTimeOffset sentAt,lastScan; bool sentRgb,delta,busy,localBusy,connected,exiting,wake,testing,remoteJobPending,desktopJobPending; Job? active,serviceJob; JobResult? pending; Task<JobResult>? work; Task<Snapshot>? scanWork; TrayIcon? tray; Border shell=null!; string? localStage; int? localPercent; WindowState beforeFull;
     readonly Button submit,decline;
+    readonly StackPanel webResults=new(){Spacing=6};
     TransferPanel? transfers;
     readonly Grid adminBody; readonly Border pinOverlay; readonly TextBox pinBox=new(){PasswordChar='●',MaxLength=10,Watermark="6–10 цифр"}; readonly TextBlock pinHint=Label("Единый PIN клуба задаётся в F5 Server.",13,Muted); readonly TextBlock pinConnection=Label("● Ожидание подключения",12,Muted);
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
@@ -146,9 +147,12 @@ internal sealed partial class LocalWindow : Window {
         quick.Children.Add(Btn("Обслуживание",()=>{Navigate("Обслуживание");return Task.CompletedTask;}));
         overview.Children.Add(NeonUi.Section("Быстрые действия",quick,"Обслуживание"));
         overview.Children.Add(NeonUi.AdaptiveGrid(330,peripherals,usage));
-        var devices=New("Периферия");devices.Children.Add(inventory);devices.Children.Add(deviceList.View);devices.Children.Add(Btn("Локальная диагностика периферии",OpenPeripheralHealth,true));devices.Children.Add(new Expander{Header="Дополнительные внешние тесты",Content=Btn("Открыть все четыре теста",OpenTests)});
-        for(int i=0;i<checks.Length;i++){int index=i;var line=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=10};var test=Btn(DeviceTests.Names[i],()=>{Open(DeviceTests.Urls[index]);return Task.CompletedTask;});test.HorizontalAlignment=HorizontalAlignment.Stretch;test.Margin=new Thickness(0);line.Children.Add(test);checks[i].MinWidth=0;checks[i].HorizontalAlignment=HorizontalAlignment.Stretch;Grid.SetColumn(checks[i],1);line.Children.Add(checks[i]);checks[i].SelectionChanged+=(_,_)=>RefreshActivity();devices.Children.Add(line);}
-        submit=Btn("Завершить проверку",FinishTests,true);decline=Btn("Отклонить серверное задание",async()=>{if(active?.Kind=="device-test"){testing=false;pending=new("declined","Отклонено локальным оператором");await Tick();}});devices.Children.Add(submit);devices.Children.Add(decline);
+        var devices=New("Периферия");
+        var methods=new WrapPanel();methods.Children.Add(Btn("Проверить в Agent",OpenPeripheralHealth,true));methods.Children.Add(Btn("Открыть веб-тесты",OpenTests));
+        devices.Children.Add(NeonUi.Section("Проверка устройств",methods));devices.Children.Add(webResults);
+        devices.Children.Add(inventory);devices.Children.Add(deviceList.View);
+        for(int i=0;i<checks.Length;i++){int index=i;var line=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=10};var test=Btn(DeviceTests.Names[i],()=>{Open(DeviceTests.Urls[index]);return Task.CompletedTask;});test.HorizontalAlignment=HorizontalAlignment.Stretch;test.Margin=new Thickness(0);line.Children.Add(test);checks[i].MinWidth=0;checks[i].HorizontalAlignment=HorizontalAlignment.Stretch;Grid.SetColumn(checks[i],1);line.Children.Add(checks[i]);checks[i].SelectionChanged+=(_,_)=>RefreshActivity();webResults.Children.Add(line);}
+        submit=Btn("Завершить проверку",FinishTests,true);decline=Btn("Отклонить серверное задание",async()=>{if(active?.Kind=="device-test"){testing=false;pending=new("declined","Отклонено локальным оператором");await Tick();}});webResults.Children.Add(submit);webResults.Children.Add(decline);
         BuildLighting();
         BuildSoftware();
         BuildProcesses();

@@ -23,10 +23,13 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     IResult Configure(BootstrapDefaults d){try{lock(gate){d=Validate(d with{Club=store.RequireClub(d.Club),ReleasePublicKey=d.ReleasePublicKey??defaults?.ReleasePublicKey});using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, публичный Ed25519 SSH и RSA ключ выпуска, если он указан."});}}
     internal string? NetworkOrigin=>origin?.GetLeftPart(UriPartial.Authority);
     internal string? TlsPin=>tlsPin;
-    bool Ready=>origin!=null&&defaults?.ReleasePublicKey!=null;
+    internal Func<string?> LocalReleaseKey { get; set; } = () => null;
+    internal string? ConfiguredReleaseKey(){lock(gate)return defaults?.ReleasePublicKey??RemoteDeployment.TrustedKey();}
+    internal string? EffectiveReleaseKey()=>ConfiguredReleaseKey()??LocalReleaseKey();
+    bool Ready=>origin!=null&&defaults!=null&&EffectiveReleaseKey()!=null;
     // Release trust is independent of SSH client provisioning: updater authenticates with its existing registration.
-    internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults?.ReleasePublicKey!=null?defaults:null;}
-    internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(origin==null||defaults==null||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults with{Ssh=defaults.Ssh with{PublicKey=key}};}}
+    internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults!=null&&EffectiveReleaseKey() is {} key?defaults with{ReleasePublicKey=key}:null;}
+    internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(origin==null||defaults==null||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults with{ReleasePublicKey=EffectiveReleaseKey(),Ssh=defaults.Ssh with{PublicKey=key}};}}
     string? Remote(HttpContext c){
         if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;
         var ip=a.MapToIPv4().ToString();return SshManagement.OnLink(ip)?ip:null;
@@ -41,16 +44,16 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     }
     IResult Approve(BootstrapApproval req){
         if(!BootstrapPairing.CodeValid(req.Code)||!BootstrapPairing.IdValid(req.Id)||!string.Equals(BootstrapPairing.Id(req.Code),req.Id,StringComparison.OrdinalIgnoreCase))return Results.BadRequest(new{error="Код не соответствует запросу."});
-        lock(gate){Prune();if(!Ready||!pending.TryGetValue(req.Id,out var e)||e.View.State!="pending")return Results.Conflict();var d=defaults!;
+        lock(gate){Prune();if(!Ready||!pending.TryGetValue(req.Id,out var e)||e.View.State!="pending")return Results.Conflict();var d=ReleaseDefaults()!;
             try{var pc=store.CreateBatch([new(e.View.Machine,e.View.Machine,d.Club)])[0];var grant=new BootstrapGrant(origin!.AbsoluteUri,e.View.Machine,pc.Id,pc.ServiceToken,pc.Token,d.AgentUser,d.ReleasePublicKey!,d.Ssh);
                 pending[req.Id]=e with{View=e.View with{State="approved"},Envelope=BootstrapPairing.Seal(req.Code,grant)};return Results.NoContent();
             }catch(InvalidDataException ex){return Results.Conflict(new{error=ex.Message});}
         }
     }
     /// <summary>Предлагает известные имена и только публичные ключи из локальной конфигурации сервера.</summary>
-    static object Suggestions(){
+    object Suggestions(){
         string? releasePublicKey=null;
-        try{releasePublicKey=RemoteDeployment.TrustedKey();}catch{/* Invalid trust file is not suggested. */}
+        try{releasePublicKey=EffectiveReleaseKey();}catch{/* Invalid trust file is not suggested. */}
         var agent=Environment.GetEnvironmentVariable("F5_AGENT_USER");
         var admin=Environment.GetEnvironmentVariable("F5_SSH_ADMIN_USER");
         return new{agentUser=User(agent)?agent:"USER",adminUser=User(admin)?admin:null,releasePublicKey,sshPublicKey=SshDeployment.SuggestedPublicKey()};
@@ -65,7 +68,8 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)bundles.Download);
         admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));
         app.MapPost("/api/bootstrap/auto",(HttpContext c,BootstrapAutoRequest r)=>{
-            var policy=RemoteDefaults();string? signingKey=null;try{signingKey=RemoteDeployment.TrustedKey()??policy?.ReleasePublicKey??defaults?.ReleasePublicKey;}catch{}
+            var policy=RemoteDefaults();var signingKey=EffectiveReleaseKey();
+            if(signingKey==null&&BundledStationRelease.Installed)return Results.StatusCode(503);
             return bundles.Register(c,r,signingKey,policy);
         });
         app.MapGet("/api/bootstrap/kit/{id}",(HttpContext c,string id)=>bundles.Kit(c,id));

@@ -205,6 +205,9 @@ var discovery = new LanDiscovery(dataDir, !string.Equals(Environment.GetEnvironm
 builder.Services.AddSingleton(discovery);
 var advertisedOrigin=hosted?.Origin??automaticHttps?.Origin??Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN");
 var bootstrap=new BootstrapEnrollment(store,database,advertisedOrigin,automaticHttps?.Pin,initializationGate);
+var stationRelease = new BundledStationRelease(dataDir,releases,bootstrap.ConfiguredReleaseKey);
+bootstrap.LocalReleaseKey = () => stationRelease.LocalKey;
+builder.Services.AddHostedService<BundledStationRelease>(_ => stationRelease);
 builder.Services.AddHostedService<BootstrapEnrollment>(_=>bootstrap);
 builder.Services.AddHostedService<AutomaticStationSshProbe>(sp=>new AutomaticStationSshProbe(database,store,bootstrap,dataDir,sp.GetRequiredService<ILogger<AutomaticStationSshProbe>>(),initializationGate));
 builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
@@ -436,7 +439,7 @@ admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(o
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
 admin.MapGet("/agents/{id}/events",(string id,int? limit)=>store.Exists(id)?Results.Ok(events.View(id,limit??200)):Results.NotFound());
-admin.MapGet("/releases", () => new { versions=releases.List(), targets=releases.Views() });
+admin.MapGet("/releases", () => new { versions=releases.List(), targets=releases.Views(), automaticStatus=stationRelease.Status });
 admin.MapPost("/releases/assign", (ReleaseAssignment req) => {
     if(!Releases.ValidVersion(req.Version)||req.AgentIds is null||req.AgentIds.Length is <1 or >100||req.AgentIds.Any(id=>!Guid.TryParseExact(id,"N",out _)))return Results.BadRequest();
     var ids=req.AgentIds.Distinct().ToArray();var known=store.Views();if(ids.Any(id=>!known.Any(a=>a.Id==id)))return Results.BadRequest(new {error="Неизвестный ПК"});
@@ -709,7 +712,8 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(!req.ConfirmInstallation||req.AgentIds.Length!=1)return Results.BadRequest(new{error="Пилот Launcher Manager: выберите один свободный ПК и явно подтвердите обслуживание клиента."});
     }
-    if(req.UrgentRestart&&(!MaintenanceJobs.Restart(req.Kind)||req.AgentIds.Length!=1||string.IsNullOrWhiteSpace(req.RestartReason)||req.RestartReason.Length>200||req.RestartReason.Any(char.IsControl)))return Results.BadRequest(new {error="Срочная перезагрузка: выберите один ПК и укажите причину (1–200 символов)."});
+    if(req.UrgentRestart&&req.SilentRestart)return Results.BadRequest();
+    if((req.UrgentRestart||req.SilentRestart)&&(!MaintenanceJobs.Restart(req.Kind)||req.AgentIds.Length!=1||string.IsNullOrWhiteSpace(req.RestartReason)||req.RestartReason.Length>200||req.RestartReason.Any(char.IsControl)))return Results.BadRequest(new {error="Срочная перезагрузка: выберите один ПК и укажите причину (1–200 символов)."});
     if(MaintenanceJobs.Restart(req.Kind)&&!req.ConfirmRestart)return Results.BadRequest(new {error="Требуется явное подтверждение перезагрузки."});
     if(MaintenanceJobs.Restart(req.Kind) && req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(req.Kind=="restart-firmware"&&req.AgentIds.Length!=1)return Results.BadRequest(new {error="Для входа в UEFI выберите ровно один ПК."});
@@ -879,8 +883,19 @@ service.MapGet("/updater-release/{version}/{name}",(HttpContext ctx,string id,st
     var stream=updaterSelfRelease.Open(version,name);
     return stream==null?Results.NotFound():Results.File(stream,"application/octet-stream");
 });
+string? StationReleaseKey(string id){
+    var policy=bootstrap.ReleaseDefaults();
+    return policy==null?bootstrap.EffectiveReleaseKey():string.Equals(store.ClubOf(id),policy.Club,StringComparison.OrdinalIgnoreCase)?policy.ReleasePublicKey:null;
+}
+service.MapGet("/release-key",(HttpContext ctx,string id)=>{
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    return ctx.Request.IsHttps&&StationReleaseKey(id) is {} key?Results.Text(key):Results.NotFound();
+});
 service.MapGet("/release", (HttpContext ctx,string id) => {
-    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    if(stationRelease.VerifiedKey is {} key && key==StationReleaseKey(id) && store.AutomaticUpdateCandidate(id))
+        releases.QueueAutomatic(id);
+    var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
     if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.NoContent();
     return Results.Ok(new {target.Version,target.State,busy=store.PcBusy(id),target.RepairId,target.RepairExpires});
 });
