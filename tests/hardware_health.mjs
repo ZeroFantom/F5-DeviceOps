@@ -173,6 +173,13 @@ try{
  await call(cc,'POST',key,{...creq,confirm:false},400);
  await call(cc,'POST',key,{...creq,readingAt:new Date(Date.parse(d.latest.at)-3600000).toISOString()},409);
  await call(cc,'POST',key,creq,204);
+ for(const route of ['hardware/catalog','hardware/configuration','diagnostics/maintenance']){
+  const page=await call('admin/'+route+'?stationId='+pc.id);
+  const hits=page.rows.flatMap(row=>row.distribution||[row]);
+  assert(hits.length&&hits.every(item=>item.id===pc.id),'Exact station filter '+route);
+  assert.equal((await call('admin/'+route+'?stationId='+'0'.repeat(32))).rows.length,0);
+  await call('admin/'+route+'?stationId=missing','GET',key,undefined,400);
+ }
  const equipmentCatalog=await call('admin/hardware/catalog?query='+encodeURIComponent('HEALTH-MOCK')+'&category=cpu');
  checkResponse('get','/api/v1/admin/hardware/catalog',equipmentCatalog);assert(equipmentCatalog.rows.some(r=>r.distribution.some(x=>x.id===pc.id)));
  await call('admin/hardware/catalog','GET',pc.token,undefined,401);

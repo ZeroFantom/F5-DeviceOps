@@ -15692,6 +15692,16 @@
               ],
               "default": 25
             }
+          },
+          {
+            "name": "stationId",
+            "in": "query",
+            "required": false,
+            "description": "Точный идентификатор ПК. Общие показатели и группа сравнения сохраняются.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
           }
         ],
         "responses": {
@@ -15779,6 +15789,16 @@
               ],
               "default": 25
             }
+          },
+          {
+            "name": "stationId",
+            "in": "query",
+            "required": false,
+            "description": "Точный идентификатор ПК. Общие показатели и группа сравнения сохраняются.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
           }
         ],
         "responses": {
@@ -15859,6 +15879,16 @@
                 100
               ],
               "default": 25
+            }
+          },
+          {
+            "name": "stationId",
+            "in": "query",
+            "required": false,
+            "description": "Точный идентификатор ПК. Общие показатели и группа сравнения сохраняются.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
             }
           }
         ],

@@ -55,13 +55,15 @@ internal static class TelemetryEndpoints
         admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
         admin.MapGet("/software/baselines", ()=>software.Baselines());
         admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
-        admin.MapGet("/hardware/configuration",(string? status,string? query,int? page,int? size)=>{
+        admin.MapGet("/hardware/configuration",(string? status,string? query,int? page,int? size,string? stationId)=>{
+            if(stationId!=null&&!Guid.TryParseExact(stationId,"N",out _))return Results.BadRequest();
             if(!ConfigurationProfiles.FilterValid(status,query)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();
-            return Results.Ok(hardware.ReadConfigurationProfiles(store.Views(),status,query,page??0,size??25,DateTimeOffset.UtcNow));
+            return Results.Ok(hardware.ReadConfigurationProfiles(store.Views(),status,query,page??0,size??25,DateTimeOffset.UtcNow,stationId));
         });
-        admin.MapGet("/hardware/catalog",(string? category,string? query,string? manufacturer,bool? freshOnly,int? page,int? size)=>{
+        admin.MapGet("/hardware/catalog",(string? category,string? query,string? manufacturer,bool? freshOnly,int? page,int? size,string? stationId)=>{
+            if(stationId!=null&&!Guid.TryParseExact(stationId,"N",out _))return Results.BadRequest();
             if(!FleetInventory.FilterValid(category,query,manufacturer)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();
-            return Results.Ok(hardware.ReadCatalog(store.Views(),category,query,manufacturer,freshOnly??false,page??0,size??25,DateTimeOffset.UtcNow));
+            return Results.Ok(hardware.ReadCatalog(store.Views(),category,query,manufacturer,freshOnly??false,page??0,size??25,DateTimeOffset.UtcNow,stationId));
         });
         admin.MapGet("/incidents",(string? id,int? days,int? limit,int? offset,int? eventId,string? origin)=>{
             if(eventId!=null&&eventId is not (41 or 1074 or 6008 or 1001)||origin!=null&&origin is not ("unknown" or "telegram" or "admin-api" or "local-service")||offset<0)return Results.BadRequest();

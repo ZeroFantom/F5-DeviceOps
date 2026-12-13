@@ -7,7 +7,7 @@ export function SectionSearch({sections,onNavigate}:{sections:Section[];onNaviga
  const [query,setQuery]=useState('');
  const terms=query.trim().toLocaleLowerCase().split(/\s+/);
  const matches=sections.filter(s=>terms.every(t=>
-   [s.label,s.id,s.group,s.description].join(' ').toLocaleLowerCase().includes(t)));
+   [s.label,s.id.includes('?')?'':s.id,s.group,s.description].join(' ').toLocaleLowerCase().includes(t)));
  function show(){
   if(!dialog.current||document.querySelector('dialog[open]'))return;
   setQuery('');

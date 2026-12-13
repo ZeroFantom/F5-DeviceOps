@@ -28,8 +28,18 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
  },[path,session,onExpire,epoch,interval,subscribe]);
  return {data:result?.path===path?result.data:null,error,loading,refresh:()=>setEpoch(x=>x+1)};
 }
-export function StationSelect({stations,value,onChange,all=false,disabled=false}:{stations:Station[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean}){
- return <SelectField label="Рабочая станция" value={value} onChange={onChange} disabled={disabled} options={[{value:'',label:all?'Весь клуб':'Выберите ПК'},...stations.map(s=>({value:s.id,label:s.name,detail:s.online?'Agent на связи':s.serviceOnline?'Только служба':'Офлайн'}))]}/>;
+const stationOrder=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
+export function stationAvailable(s:Station){return s.online||s.serviceOnline;}
+export function StationSelect<T extends Station>({stations,value,onChange,all=false,disabled=false,label='Рабочая станция',empty,available=stationAvailable}:{
+ stations:readonly T[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean;label?:string;empty?:string;available?:(pc:T)=>boolean;
+}){
+ const options=[...stations].sort((a,b)=>stationOrder.compare(a.name,b.name)).map(s=>({
+  value:s.id,label:s.name,disabled:!available(s),
+  detail:!stationAvailable(s)?'Нет связи':!available(s)?'Недоступно для этого действия':s.online&&s.serviceOnline?'Agent и Service на связи':s.online?'Только Agent':'Только Service'
+ }));
+ if(value&&!options.some(o=>o.value===value))options.unshift({value,label:'ПК недоступен',detail:'Выберите другую станцию',disabled:true});
+ return <SelectField label={label} value={value} onChange={onChange} disabled={disabled}
+  options={[{value:'',label:empty??(all?'Весь клуб':'Выберите ПК')},...options]}/>;
 }
 export const number=(n:number|null|undefined,suffix='')=>n==null||!Number.isFinite(n)?'—':n.toLocaleString('ru-RU',{maximumFractionDigits:1})+suffix;
 export const date=(v:string|null|undefined)=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString('ru-RU'):'—';

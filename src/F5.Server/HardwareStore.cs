@@ -204,7 +204,7 @@ sealed class HardwareStore(Database database) {
             ManageabilityValid(new(true,"amt-ready"))||ManageabilityValid(new(null,null!)))throw new Exception("Invalid manageability hints");
         Console.WriteLine("PASS: equipment summary and bounded AMT discovery hints");
     }
-    internal FleetMaintenance.Page ReadFleetMaintenance(AgentView[] stations,string? status,string? query,int page,int size,DateTimeOffset now){
+    internal FleetMaintenance.Page ReadFleetMaintenance(AgentView[] stations,string? status,string? query,int page,int size,DateTimeOffset now,string? stationId=null){
         var rows=new List<FleetMaintenance.Row>();
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
         foreach(var chunk in stations.Chunk(100)){
@@ -227,9 +227,9 @@ sealed class HardwareStore(Database database) {
             }
         }
         t.Commit();
-        return FleetMaintenance.Filter(rows,status,query,page,size,now);
+        return FleetMaintenance.Filter(rows,status,query,page,size,now,stationId);
     }
-    internal ConfigurationProfiles.Page ReadConfigurationProfiles(AgentView[] stations,string? status,string? query,int page,int size,DateTimeOffset now){
+    internal ConfigurationProfiles.Page ReadConfigurationProfiles(AgentView[] stations,string? status,string? query,int page,int size,DateTimeOffset now,string? stationId=null){
         var readings=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
         foreach(var chunk in stations.Chunk(100)){
@@ -238,9 +238,9 @@ sealed class HardwareStore(Database database) {
             using var r=cmd.ExecuteReader();while(r.Read())readings[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
         }
         t.Commit();
-        return ConfigurationProfiles.Build(stations,readings,status,query,page,size,now);
+        return ConfigurationProfiles.Build(stations,readings,status,query,page,size,now,stationId);
     }
-    internal FleetInventory.Page ReadCatalog(AgentView[] stations,string? category,string? query,string? manufacturer,bool freshOnly,int page,int size,DateTimeOffset now){
+    internal FleetInventory.Page ReadCatalog(AgentView[] stations,string? category,string? query,string? manufacturer,bool freshOnly,int page,int size,DateTimeOffset now,string? stationId=null){
         var readings=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
         foreach(var chunk in stations.Chunk(100)){
@@ -249,7 +249,7 @@ sealed class HardwareStore(Database database) {
             using var r=cmd.ExecuteReader();while(r.Read())readings[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
         }
         t.Commit();
-        return FleetInventory.Build(stations,readings,category,query,manufacturer,freshOnly,page,size,now);
+        return FleetInventory.Build(stations,readings,category,query,manufacturer,freshOnly,page,size,now,stationId);
     }
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);

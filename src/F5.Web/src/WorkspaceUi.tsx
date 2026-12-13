@@ -1,3 +1,4 @@
+import type {LucideIcon} from 'lucide-react';
 import {useEffect,useId,useRef,useState} from 'react';
 import type {KeyboardEvent,ReactNode} from 'react';
 import * as Switch from '@radix-ui/react-switch';
@@ -46,7 +47,7 @@ export function SelectField({label,value,options,onChange,disabled=false}:{label
  return <div ref={root} className="ui-select-field" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))close();}}>
   <span id={id+'-label'} className="ui-field-label">{label}</span>
   <button type="button" ref={trigger} className="ui-select-trigger" role="combobox" aria-labelledby={id+'-label'} aria-expanded={open} aria-haspopup="listbox" aria-controls={open?id+'-list':undefined} aria-activedescendant={open&&current>=0?id+'-option-'+current:undefined} disabled={unavailable} onClick={()=>open?close():show()} onKeyDown={keys}>
-   <span>{options[selected]?.label||'Выберите значение'}</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4"/></svg>
+   <span>{options[selected]?.label||'Выберите значение'}{options[selected]?.disabled?' · недоступно':''}</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4"/></svg>
   </button>
   {open&&<div ref={list} id={id+'-list'} role="listbox" aria-labelledby={id+'-label'} className={'ui-select-list'+(above?' above':'')}>
    {options.map((o,i)=><div key={o.value} id={id+'-option-'+i} role="option" aria-selected={o.value===value} aria-disabled={o.disabled||undefined} data-index={i} data-active={current===i} className="ui-select-option" onMouseDown={e=>e.preventDefault()} onClick={()=>choose(i)}>
@@ -57,13 +58,13 @@ export function SelectField({label,value,options,onChange,disabled=false}:{label
 }
 
 /** Automatic activation, roving focus. Stable id links active tab to its content. */
-export function WorkspaceTabs<T extends string>({id,label,tabs,value,onChange}:{id:string;label:string;tabs:readonly (readonly [T,string])[];value:T;onChange:(value:T)=>void}){
+export function WorkspaceTabs<T extends string>({id,label,tabs,value,onChange}:{id:string;label:string;tabs:readonly (readonly [T,string,LucideIcon?])[];value:T;onChange:(value:T)=>void}){
  const buttons=useRef<(HTMLButtonElement|null)[]>([]);
  function keys(e:KeyboardEvent<HTMLButtonElement>,i:number){
   const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:e.key==='ArrowRight'?(i+1)%tabs.length:e.key==='ArrowLeft'?(i+tabs.length-1)%tabs.length:-1;
   if(next<0)return;e.preventDefault();onChange(tabs[next][0]);buttons.current[next]?.focus();
  }
- return <div className="ui-tabs" role="tablist" aria-label={label}>{tabs.map(([key,name],i)=><button type="button" key={key} id={id+'-tab-'+key} ref={el=>{buttons.current[i]=el;}} role="tab" aria-selected={key===value} aria-controls={key===value?id+'-panel-'+key:undefined} tabIndex={key===value?0:-1} onClick={()=>onChange(key)} onKeyDown={e=>keys(e,i)}>{name}</button>)}</div>;
+ return <div className="ui-tabs" role="tablist" aria-label={label}>{tabs.map(([key,name,Icon],i)=><button type="button" key={key} id={id+'-tab-'+key} ref={el=>{buttons.current[i]=el;}} role="tab" aria-selected={key===value} aria-controls={key===value?id+'-panel-'+key:undefined} tabIndex={key===value?0:-1} onClick={()=>onChange(key)} onKeyDown={e=>keys(e,i)}>{Icon&&<Icon aria-hidden="true" size={16} strokeWidth={1.8}/>}{name}</button>)}</div>;
 }
 export function WorkspaceTabPanel({id,value,children}:{id:string;value:string;children:ReactNode}){
  return <div className="ui-tab-panel" role="tabpanel" id={id+'-panel-'+value} aria-labelledby={id+'-tab-'+value} tabIndex={0}>{children}</div>;

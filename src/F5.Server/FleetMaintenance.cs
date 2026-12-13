@@ -21,9 +21,9 @@ internal static class FleetMaintenance {
         var status=errors>0?"urgent":warnings>0?"attention":infos>0||coverage<100||score==null?"insufficient":"no-signals";
         return new(a.Id,a.Name,status,a.Online,a.ServiceOnline,hardware.Latest?.At,score,coverage,errors,warnings,infos,issues);
     }
-    internal static Page Filter(IEnumerable<Row> source,string? status,string? query,int page,int size,DateTimeOffset now){
+    internal static Page Filter(IEnumerable<Row> source,string? status,string? query,int page,int size,DateTimeOffset now,string? stationId=null){
         var all=source.ToArray();query=query?.Trim();
-        var rows=all.Where(r=>(status==null||r.Status==status)&&(string.IsNullOrEmpty(query)||r.Name.Contains(query,StringComparison.OrdinalIgnoreCase)||r.Issues.Any(x=>x.Code.Contains(query,StringComparison.OrdinalIgnoreCase)||x.Evidence.Contains(query,StringComparison.OrdinalIgnoreCase))))
+        var rows=all.Where(r=>(stationId==null||r.Id==stationId)&&(status==null||r.Status==status)&&(string.IsNullOrEmpty(query)||r.Name.Contains(query,StringComparison.OrdinalIgnoreCase)||r.Issues.Any(x=>x.Code.Contains(query,StringComparison.OrdinalIgnoreCase)||x.Evidence.Contains(query,StringComparison.OrdinalIgnoreCase))))
             .OrderBy(x=>Order(x.Status)).ThenByDescending(x=>x.Errors).ThenByDescending(x=>x.Warnings).ThenBy(x=>x.Score??101).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray();
         size=Math.Clamp(size,1,100);page=Math.Clamp(page,0,Math.Max(0,(rows.Length-1)/size));
         return new(now,all.Length,all.Count(x=>x.Status=="urgent"),all.Count(x=>x.Status=="attention"),all.Count(x=>x.Status=="insufficient"),all.Count(x=>x.Status=="no-signals"),rows.Length,page,size,rows.Skip(page*size).Take(size).ToArray());

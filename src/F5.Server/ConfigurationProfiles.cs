@@ -65,7 +65,7 @@ internal static class ConfigurationProfiles {
         var state=value==null?"unknown":reference==null?"no-consensus":value.Key==reference.Key?"match":"different";
         return new(field.Key,field.Label,state,value?.Label,reference?.Label,known.Length,support,eligible.Length);
     }
-    internal static Page Build(AgentView[] stations,IReadOnlyDictionary<string,HardwareReading> readings,string? status,string? query,int page,int size,DateTimeOffset now){
+    internal static Page Build(AgentView[] stations,IReadOnlyDictionary<string,HardwareReading> readings,string? status,string? query,int page,int size,DateTimeOffset now,string? stationId=null){
         var observations=stations.Select(a=>Observe(a,readings.GetValueOrDefault(a.Id),now)).ToArray();
         var cohorts=observations.Where(o=>o.Cohort!=null).GroupBy(o=>o.Cohort!,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.ToArray(),StringComparer.Ordinal);
         var all=observations.Select(o=>{
@@ -75,7 +75,7 @@ internal static class ConfigurationProfiles {
             return new Row(o.Station.Id,o.Station.Name,state,o.At,peers.Length,fields);
         }).ToArray();
         query=query?.Trim();
-        var rows=all.Where(r=>(status==null||r.Status==status)&&(string.IsNullOrEmpty(query)||r.Name.Contains(query,StringComparison.OrdinalIgnoreCase))).OrderBy(r=>r.Status=="different"?0:r.Status=="insufficient"?1:2).ThenByDescending(r=>r.Fields.Count(f=>f.State=="different")).ThenBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenBy(r=>r.Id,StringComparer.Ordinal).ToArray();
+        var rows=all.Where(r=>(stationId==null||r.Id==stationId)&&(status==null||r.Status==status)&&(string.IsNullOrEmpty(query)||r.Name.Contains(query,StringComparison.OrdinalIgnoreCase))).OrderBy(r=>r.Status=="different"?0:r.Status=="insufficient"?1:2).ThenByDescending(r=>r.Fields.Count(f=>f.State=="different")).ThenBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenBy(r=>r.Id,StringComparer.Ordinal).ToArray();
         size=Math.Clamp(size,1,100);page=Math.Clamp(page,0,Math.Max(0,(rows.Length-1)/size));
         return new(now,all.Length,all.Count(r=>r.Status=="different"),all.Count(r=>r.Status=="match"),all.Count(r=>r.Status=="insufficient"),rows.Length,page,size,rows.Skip(page*size).Take(size).ToArray());
     }

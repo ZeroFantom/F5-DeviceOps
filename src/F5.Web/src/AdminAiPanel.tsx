@@ -2,7 +2,7 @@ import {SelectField} from './WorkspaceUi';
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent} from 'react';
 import {ApiError,messageOf,writeAdmin} from './api';
-import {StationSelect,useResource,date,number} from './TelemetryUi';
+import {StationSelect,stationAvailable,useResource,date,number} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 
 interface Settings {enabled:boolean;configured:boolean;revision:number;provider:'local'}
@@ -53,7 +53,7 @@ function AdminAiChat(props:PageProps){
  const [station,setStation]=useState(''),[game,setGame]=useState(''),[question,setQuestion]=useState(''),[consent,setConsent]=useState(false),[turns,setTurns]=useState<Turn[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const pending=useRef<AbortController|null>(null),sequence=useRef(0);
  useEffect(()=>()=>{pending.current?.abort();pending.current=null;},[]);
- const target=stations.find(s=>s.id===station),validScope=!station||!!target&&!fleet.error;
+ const target=stations.find(s=>s.id===station),validScope=!station||!!target&&stationAvailable(target)&&!fleet.error;
  const canSend=!busy&&validScope&&consent&&question.trim().length>=3&&question.trim().length<=600&&!/[\x00-\x1f\x7f-\x9f]/.test(question.trim());
  function cancel(){pending.current?.abort();pending.current=null;setBusy(false);setNotice('Ожидание ответа отменено. Остановка вычислений внутри LM Studio не подтверждена.');}
  async function send(e:FormEvent<HTMLFormElement>){
@@ -72,7 +72,7 @@ function AdminAiChat(props:PageProps){
  }
  return <div className="settings-stack admin-ai-chat">
  <section className="panel"><div className="section-heading"><div><h2>Локальный помощник</h2><p>Только чтение · ответы не проверены · без запуска команд</p></div><a href="#aisettings">Настройки AI</a></div>
- <div className="toolbar"><StationSelect stations={stations} value={station} onChange={v=>{setStation(v);setGame('');setConsent(false);}} all disabled={busy}/>
+ <div className="toolbar"><StationSelect stations={stations} value={station} onChange={v=>{setStation(v);setGame('');setConsent(false);}} all disabled={busy||!!fleet.error}/>
  <SelectField label="Игра" value={game} disabled={busy||!station||!validScope} onChange={v=>{setGame(v);setConsent(false);}} options={[{value:'',label:'Без выбора игры'},...gameOptions.map(([value,label])=>({value,label}))]}/></div>
  {fleet.error&&<p role="alert">Список станций недоступен: {fleet.error}</p>}{!validScope&&<p role="alert">Выберите зарегистрированную станцию заново.</p>}
  <p>Каждый вопрос анализируется отдельно. Вопрос и выбранные измерения передаются локальной модели на сервере. Не вводите пароли или персональные данные.</p></section>

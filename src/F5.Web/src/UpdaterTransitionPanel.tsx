@@ -23,17 +23,18 @@ export function UpdaterTransitionPanel({stations,activeIds,disabled,onBusy,onRef
  const owner=profile.data?.personal===true&&profile.data.owner===true&&!profile.error;
  const eligible=stations.filter(s=>s.serviceOnline&&s.club===config?.club&&!activeIds.includes(s.id));
  const chosen=eligible.filter(s=>selected.includes(s.id));
+ const complete=chosen.length>0&&chosen.length===selected.length;
  const ready=!!config?.version&&!!config.club&&!!config.releaseFingerprint&&config.filesPresent&&config.sshReady&&!status.error&&owner&&!disabled;
  const matches=!!reviewed.current&&reviewed.current.version===config?.version&&reviewed.current.key===config?.releaseFingerprint&&reviewed.current.club===config?.club;
  const candidates=rows.filter(r=>r.state==='ready');
- const canApply=ready&&matches&&candidates.length>0&&candidates.every(r=>fresh(r.at)&&eligible.some(s=>s.id===r.id))&&rows.every(r=>r.state==='ready'||r.state==='current');
+ const canApply=ready&&complete&&matches&&candidates.length>0&&candidates.every(r=>fresh(r.at)&&eligible.some(s=>s.id===r.id))&&rows.every(r=>r.state==='ready'||r.state==='current');
  const readinessReason=disabled?'Другая операция или данные сервера недоступны.':status.error?'Не удалось получить предпосылки.':!config?.version?'Целевая версия неизвестна.':!config.club?'Клуб не настроен.':!config.releaseFingerprint?'Не настроен ключ выпуска.':!config.filesPresent?'На сервере нет полного комплекта перехода.':!config.sshReady?'SSH сервера не готов.':!chosen.length?'Выберите доступные ПК.':null;
  const applyReason=readinessReason||(!rows.length?'Сначала проверьте выбранные ПК.':!matches?'Предпосылки изменились. Повторите проверку.':rows.some(r=>r.state!=='ready'&&r.state!=='current')?'Не все выбранные ПК прошли проверку.':!candidates.length?'Нет ПК, которым требуется замена.':!candidates.every(r=>fresh(r.at)&&eligible.some(s=>s.id===r.id))?'Проверка устарела или станция больше не готова.':!approval?'Подтвердите окно обслуживания.':null);
  const update=(id:string,patch:Partial<Row>)=>{if(mounted.current)setRows(old=>old.map(r=>r.id===id?{...r,...patch}:r));};
  function finish(){running.current=false;if(mounted.current){setPhase('idle');onBusy(false);onRefresh();}}
  function failure(e:unknown){if(e instanceof ApiError&&e.status===401)props.onExpire();return messageOf(e);}
  async function check(){
-  if(!ready||running.current||!config?.club||!config.releaseFingerprint||!chosen.length)return;
+  if(!ready||running.current||!config?.club||!config.releaseFingerprint||!complete)return;
   running.current=true;stop.current=false;setApproval(false);setNotice('');setPhase('check');onBusy(true);
   reviewed.current={version:config.version,key:config.releaseFingerprint,club:config.club};
   const list=chosen.map(s=>({id:s.id,name:s.name,state:'pending' as const,detail:''}));setRows(list);
@@ -80,8 +81,8 @@ export function UpdaterTransitionPanel({stations,activeIds,disabled,onBusy,onRef
  <p>Клуб: {config?.club||'—'} · отпечаток ключа выпуска: <code className="break-code">{config?.releaseFingerprint||'Не настроен'}</code></p>
  {status.error&&<p role="alert">{status.error}</p>}
  <p>Доступны станции с работающим Service и без активного назначения. Свежий SSH и отсутствие интерактивного входа проверяются отдельно. Не закрывайте страницу до завершения; при переходе из раздела дальнейшие операции не начнутся.</p>
- <StationPicker stations={eligible} selected={chosen.map(s=>s.id)} max={30} disabled={!ready||phase!=='idle'} onChange={ids=>{setSelected(ids);setRows([]);reviewed.current=null;setApproval(false);setNotice('');}}/>
- {phase==='idle'&&<BlockReason reason={readinessReason}/>}<div className="toolbar"><button type="button" disabled={!ready||phase!=='idle'||!chosen.length} onClick={()=>void check()}>Проверить выбранные ПК</button>{phase!=='idle'&&<button type="button" className="secondary" onClick={()=>{stop.current=true;setNotice('Остановка после текущей операции. Уже начатая замена не прерывается.');}}>Остановить очередь</button>}</div>
+ <StationPicker stations={eligible} selected={selected} max={30} disabled={!ready||phase!=='idle'} onChange={ids=>{setSelected(ids);setRows([]);reviewed.current=null;setApproval(false);setNotice('');}}/>
+ {phase==='idle'&&<BlockReason reason={readinessReason}/>}<div className="toolbar"><button type="button" disabled={!ready||phase!=='idle'||!complete} onClick={()=>void check()}>Проверить выбранные ПК</button>{phase!=='idle'&&<button type="button" className="secondary" onClick={()=>{stop.current=true;setNotice('Остановка после текущей операции. Уже начатая замена не прерывается.');}}>Остановить очередь</button>}</div>
  {rows.length>0&&<div className="table-scroll"><table><thead><tr><th>ПК</th><th>Updater</th><th>Состояние</th><th>Подробности</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.name}</td><td>{r.previous||'—'}</td><td>{labels[r.state]}</td><td>{r.detail}{r.at&&<small> · {date(r.at)}</small>}</td></tr>)}</tbody></table></div>}
  {rows.length>0&&phase==='idle'&&<p>Для запуска все выбранные ПК должны пройти проверку либо уже иметь целевую версию. Измените выбор и проверьте снова, если есть недоступные ПК.</p>}
  <label><input type="checkbox" checked={approval} disabled={!canApply||phase!=='idle'} onChange={e=>setApproval(e.target.checked)}/> Подтверждаю замену только Updater в свободное окно обслуживания.</label>

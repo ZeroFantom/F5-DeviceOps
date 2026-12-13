@@ -14,7 +14,7 @@ internal static class FleetInventory {
     static bool Fresh(DateTimeOffset? at,DateTimeOffset now,int minutes)=>at is {} v&&v<=now.AddMinutes(1)&&now-v<=TimeSpan.FromMinutes(minutes);
     static string? Clean(string? value)=>string.IsNullOrWhiteSpace(value)?null:value.Trim();
     static bool Failed(HardwareSample s,string prefix)=>s.Warnings.Any(x=>x?.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)==true);
-    internal static Page Build(AgentView[] stations,IReadOnlyDictionary<string,HardwareReading> readings,string? category,string? query,string? manufacturer,bool freshOnly,int page,int size,DateTimeOffset now){
+    internal static Page Build(AgentView[] stations,IReadOnlyDictionary<string,HardwareReading> readings,string? category,string? query,string? manufacturer,bool freshOnly,int page,int size,DateTimeOffset now,string? stationId=null){
         var all=new List<Observation>();int freshHardware=0,freshPeripheral=0;
         foreach(var a in stations){
             readings.TryGetValue(a.Id,out var reading);
@@ -46,7 +46,7 @@ internal static class FleetInventory {
             }
         }
         string Canon(string? v)=>v?.ToUpperInvariant()??"";
-        var rows=all.Where(x=>(!freshOnly||x.Fresh)&&(category==null||x.Category==category)&&
+        var rows=all.Where(x=>(stationId==null||x.Id==stationId)&&(!freshOnly||x.Fresh)&&(category==null||x.Category==category)&&
             (manufacturer==null||string.Equals(x.Manufacturer,manufacturer,StringComparison.OrdinalIgnoreCase))&&
             (string.IsNullOrWhiteSpace(query)||x.Model.Contains(query,StringComparison.OrdinalIgnoreCase)||(x.Manufacturer?.Contains(query,StringComparison.OrdinalIgnoreCase)??false)||x.Name.Contains(query,StringComparison.OrdinalIgnoreCase)))
             .GroupBy(x=>(x.Category,Model:Canon(x.Model),Manufacturer:Canon(x.Manufacturer),x.CapacityBytes,x.Unit))
