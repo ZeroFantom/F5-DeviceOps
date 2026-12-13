@@ -1,7 +1,7 @@
 import {checkResponse} from './openapi_response.mjs';
 // Real isolated HTTP/SQLite integration: no real router, PC, browser policy or external network.
 import assert from 'node:assert/strict';
-import {initializedFixture} from './initialized_fixture.mjs';
+import {initializedFixture,ownerFixture} from './initialized_fixture.mjs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -25,7 +25,7 @@ async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==
 const guestSessions=new Map();
 async function call(path,method='GET',auth=key,body,expected=200,guestToken=undefined){
     const [,station,route]=path.split('/');
-    const scoped=path.startsWith('agent/')&&['game-rooms','guest-browser-request','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
+    const scoped=path.startsWith('agent/')&&['guest-pool','game-rooms','guest-browser-request','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
     const token=guestToken===undefined?(scoped?guestSessions.get(station):undefined):guestToken;
     const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(token?{'X-F5-Guest-Session':token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
     const raw=await res.text();assert.equal(res.status,expected,method+' '+path+' '+raw.slice(0,500));
@@ -193,6 +193,27 @@ try{
     await call(guestPath(a)+'guest-account/register','POST',b.token,guestCredentials,401);
     const guestProfile=await call(guestPath(a)+'guest-account/register','POST',a.token,guestCredentials);
     assert.equal(guestProfile.profile.nick,'TestPlayer');
+    const ownerLogin=await fetch(base+'/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:ownerFixture.login,password:ownerFixture.password})});
+    assert.equal(ownerLogin.status,200);
+    const ownerHeaders={Authorization:'Bearer '+(await ownerLogin.json()).token,Cookie:ownerLogin.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
+    async function configurePool(revision,enabled,hosts){
+        const r=await fetch(base+'/api/v1/admin/station-pool',{method:'POST',headers:ownerHeaders,body:JSON.stringify({revision,enabled,hosts,gameHosts:[]})});
+        assert.equal(r.status,204);
+    }
+    await configurePool(0,true,[b.id]);await service(b);
+    assert.equal((await agent(a,{})).guest.poolEnabled,true);
+    const poolQuestion={id:uuid(),question:'Synthetic guest question',materials:['Public fixture']},poolId={id:poolQuestion.id};
+    const workerRoute='service/'+b.id+'/pool-worker/';
+    await call(guestPath(a)+'guest-pool/submit','POST',a.token,poolQuestion,403,null);
+    await call(guestPath(a)+'guest-pool/submit','POST',a.token,poolQuestion);
+    await call(workerRoute+'poll','POST',b.token,{state:'ready'},401);
+    const assignment=await call(workerRoute+'poll','POST',b.serviceToken,{state:'ready'});
+    assert.deepEqual(assignment,poolQuestion);
+    await call(workerRoute+'result','POST',b.serviceToken,{...poolId,answer:'Synthetic answer'},204);
+    assert.deepEqual(await call(guestPath(a)+'guest-pool/read','POST',a.token,poolId),{state:'completed',answer:'Synthetic answer'});
+    await call(guestPath(a)+'guest-pool/cancel','POST',a.token,poolId,204);
+    await configurePool(1,false,[]);
+    console.log('PASS: authenticated guest pool heartbeat, source session, machine worker identity and result');
     await agent(a,{});
     const browserRequestPath='admin/guest-support/'+a.id+'/browser-request',browserClaim=guestPath(a)+'guest-browser-request/claim',browserDecision=guestPath(a)+'guest-browser-request/decision';
     const browserSession=(await call(browserRequestPath)).sessionId;

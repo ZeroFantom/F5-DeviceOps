@@ -82,7 +82,7 @@ internal sealed class GuestLanWindow : Window {
         root.Children.Add(NeonUi.Panel(NeonUi.AdaptiveGrid(200,title,accountPanel),NeonUi.Gradient("#32264D","#192D41"),12));
         tabs=new TabControl{TabStripPlacement=Dock.Left};
         var left=new StackPanel{Spacing=8};left.Children.Add(Label("Комнаты клуба",20));left.Children.Add(search);left.Children.Add(filter);left.Children.Add(publicOnly);search.TextChanged+=(_,_)=>FilterRooms();filter.SelectionChanged+=(_,_)=>FilterRooms();publicOnly.IsCheckedChanged+=(_,_)=>FilterRooms();left.Children.Add(rooms);left.Children.Add(memberInfo);rooms.SelectionChanged+=(_,_)=>ShowMembers();left.Children.Add(joinPassword);
-        var joinActions=new WrapPanel();joinActions.Children.Add(Button("Подключиться",Join));left.Children.Add(joinActions);
+        var joinActions=new WrapPanel();joinActions.Children.Add(Button("Подключиться",Join));joinActions.Children.Add(Button("Найти мир Minecraft Java",FindMinecraftWorld));left.Children.Add(joinActions);
         left.Children.Add(Label("Приглашения",18));left.Children.Add(invitations);var invActions=new WrapPanel();invActions.Children.Add(Button("Принять",()=>Decide(true)));invActions.Children.Add(Button("Отклонить",()=>Decide(false)));left.Children.Add(invActions);
         left.Children.Add(Label("Адрес и инструкции",18));left.Children.Add(guide);left.Children.Add(Button("Копировать",async()=>{if(Clipboard!=null)await Clipboard.SetTextAsync(copyValue??guide.Text??"");}));launchButton=Button("Запустить CS2 и подключиться",LaunchJoin);launchButton.IsVisible=false;left.Children.Add(launchButton);var attendanceButtons=new WrapPanel();attendanceButtons.Children.Add(Button("Я вошёл в матч",()=>ReportAttendance(true)));attendanceButtons.Children.Add(Button("Я вышел из комнаты",()=>ReportAttendance(false)));left.Children.Add(attendanceButtons);left.Children.Add(Label("Состояние участников — подтверждение гостей, не данные самой игры."));
         var right=new StackPanel{Spacing=11};right.Children.Add(Label("Выберите игру",20));
@@ -373,6 +373,18 @@ internal sealed class GuestLanWindow : Window {
         using var r=await send(HttpMethod.Post,"game-rooms/join",new GuestLanJoinRequest(row.HostId,row.Locked?secret:null,true));
         if(!r.IsSuccessStatusCode){status.Text=(int)r.StatusCode==403?"Пароль неверен.":(int)r.StatusCode==429?"Слишком много попыток.":"Комната недоступна.";return;}
         await ShowJoin(r);
+    }
+    async Task FindMinecraftWorld(){
+        receivedJoin=null;joinedGame=null;attendanceReceipt=null;copyValue=null;guide.Text="";
+        using var response=await send(HttpMethod.Post,"game-rooms/minecraft-host",new{});
+        if(closed||!allowed())return;
+        if((int)response.StatusCode==409){status.Text="Сейчас нет свободного выделенного мира Minecraft.";return;}
+        response.EnsureSuccessStatusCode();
+        var world=await response.Content.ReadFromJsonAsync<MinecraftWorld>();
+        if(closed||!allowed()||world==null||GuestLanGames.Instruction("minecraft",world.Address,25565) is not {} instruction)return;
+        copyValue=GuestLanGames.ConnectText("minecraft",world.Address,25565);
+        guide.Text=$"Minecraft Java {world.Version} · игроки {world.Players}/{world.Capacity}\n{instruction}";
+        status.Text="Мир найден. Скопируйте адрес для себя или друзей.";
     }
     Task LaunchHost(){if(Selected(game)!="cs2"){status.Text="Для этой игры откройте мир или лобби в игровом клиенте.";return Task.CompletedTask;}var result=GuestSteamLan.Host(Preset(),RoomPort(),allowed);status.Text=result.Message;confirmHost.IsChecked=false;return Task.CompletedTask;}
     Task LaunchJoin(){if(receivedJoin==null||DateTimeOffset.UtcNow>=joinUntil){status.Text="Сначала получите свежий адрес комнаты.";return Task.CompletedTask;}var result=GuestSteamLan.Join(receivedJoin,allowed);status.Text=result.Message;if(result.Ok)receivedJoin=null;return Task.CompletedTask;}

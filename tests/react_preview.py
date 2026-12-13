@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory() as temp:
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
             fixtures = {
+                'admin/station-pool':{'policy':{'revision':0,'enabled':False,'hosts':[],'gameHosts':[]},'canChange':True,'nodes':[],'worlds':[],'recent':[],'queued':0},
+                'admin/station-pool/stations':[station],
                 'admin/agents':[station],
                 'admin/desktop/layouts':{'profiles':[],'tasks':[]},
                 'admin/diagnostics/ai-settings':{'enabled':False,'configured':True,'revision':0,'provider':'local','canChange':True},
@@ -139,6 +141,11 @@ with tempfile.TemporaryDirectory() as temp:
                     if path.split('/')[2]=='b'*32:
                         return route.fulfill(status=409,json={'error':'Fixture: результат не подтверждён'})
                     return route.fulfill(json={'state':'replaced','version':'1.1.3'})
+                if path == 'admin/station-pool' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'revision':0,'enabled':True,'hosts':[pcid],'gameHosts':[]}
+                    fixtures[path]['policy']={**payload,'revision':1}
+                    return route.fulfill(status=204)
                 if path == 'admin/diagnostics/ai-readiness' and method == 'GET':
                     assert fixtures['admin/diagnostics/ai-settings']['enabled']
                     return route.fulfill(json={'state':'model-listed','at':now,'modelListed':True,'memory':{'state':'economy','availableMiB':6144,'outputTokens':256}})
@@ -282,6 +289,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='Admin AI выключен').wait_for()
             assert page.get_by_role('button',name='Отправить').count()==0
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Настройки AI',exact=True).click()
+            page.get_by_role('combobox',name='Роль станции LAB-01').select_option('ai')
+            page.get_by_role('checkbox',name='Направлять вопросы гостевого AI',exact=False).check()
+            page.get_by_role('button',name='Сохранить',exact=True).click()
+            page.get_by_role('button',name='Сбросить правки').wait_for(state='detached')
+            assert fixtures['admin/station-pool']['policy']['revision']==1
             page.get_by_role('switch',name='Разрешить Admin AI').click()
             page.get_by_text('Режим разрешён.',exact=True).wait_for()
             page.get_by_role('button',name='Проверить локальную модель',exact=True).click()

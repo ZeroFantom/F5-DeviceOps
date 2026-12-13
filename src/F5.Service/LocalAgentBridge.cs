@@ -13,6 +13,16 @@ internal sealed class LocalWake {
 }
 /// <summary>Передаёт разрешённые запросы Agent на сервер, не раскрывая токен службы.</summary>
 internal static class LocalAgentBridge {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint id);
+    static bool InstalledAgent(NamedPipeServerStream pipe){
+        if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var pid)||pid>int.MaxValue)return false;
+        try{
+            using var client=System.Diagnostics.Process.GetProcessById((int)pid);
+            var expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
+            return string.Equals(client.MainModule?.FileName,expected,StringComparison.OrdinalIgnoreCase);
+        }catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException){return false;}
+    }
     internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop,ILogger log,Action<string> record){
         var acl=new PipeSecurity();acl.SetAccessRuleProtection(true,false);
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"),PipeAccessRights.FullControl,AccessControlType.Deny));
@@ -33,7 +43,11 @@ internal static class LocalAgentBridge {
             }
             if(request.Id!=id||!LocalTransport.Valid(request)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
             if(request.Method=="WAIT"){var version=await wake.Wait(long.Parse(request.Body!),ct);await LocalTransport.Write(pipe,new LocalAgentReply(200,version.ToString(System.Globalization.CultureInfo.InvariantCulture)),ct);continue;}
-            using var msg=new HttpRequestMessage(new HttpMethod(request.Method),$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/agent/{id}/{request.Path}");msg.Headers.Authorization=new("Bearer",request.Token);if(request.GuestToken!=null)msg.Headers.Add(LocalTransport.GuestSessionHeader,request.GuestToken);if(request.Body!=null)msg.Content=new StringContent(request.Body,Encoding.UTF8,"application/json");
+            // Only the installed Agent can relay the fixed worker operations using the machine identity.
+            bool worker=request.Path is "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft";
+            if(worker&&!InstalledAgent(pipe)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
+            string scope=worker?"service":"agent";
+            using var msg=new HttpRequestMessage(new HttpMethod(request.Method),$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/{scope}/{id}/{request.Path}");msg.Headers.Authorization=new("Bearer",worker?serviceToken:request.Token);if(request.GuestToken!=null)msg.Headers.Add(LocalTransport.GuestSessionHeader,request.GuestToken);if(request.Body!=null)msg.Content=new StringContent(request.Body,Encoding.UTF8,"application/json");
             using var response=await http.SendAsync(msg,ct);var body=await response.Content.ReadAsStringAsync(ct);
             // Only a successful authenticated agent heartbeat advertises this session's address.
             var confirmed=request.Method=="POST"&&request.Path=="heartbeat"&&response.IsSuccessStatusCode?server.AbsoluteUri:null;
