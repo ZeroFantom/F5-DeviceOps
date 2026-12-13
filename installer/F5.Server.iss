@@ -36,6 +36,8 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE-PolyForm.txt"; Flags:
 Source: "..\docs\legal\LICENSE-MIT.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\legal\commercial.md"; DestDir: "{app}"; DestName: "COMMERCIAL-LICENSE.md"; Flags: ignoreversion
 Source: "..\out\server\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Keep the published installer available offline for existing and new club stations.
+Source: "..\dist\F5-DeviceOps-{#ReleaseVersion}-win-x64-Updater.exe"; DestDir: "{app}\station-installer"; Flags: ignoreversion
 ; Passive deployment payload only; no client service or task is installed here.
 Source: "..\out\agent\*"; DestDir: "{app}\deployment-kit\agent"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\out\service\*"; DestDir: "{app}\deployment-kit\service"; Flags: ignoreversion recursesubdirs createallsubdirs

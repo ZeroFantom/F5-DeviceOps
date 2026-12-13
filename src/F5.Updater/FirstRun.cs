@@ -45,8 +45,9 @@ internal static class FirstRun {
         foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         FileSystemAclExtensions.Create(new DirectoryInfo(root),acl);return root;
     }
-    internal static async Task<int> Run(){
-        var config=Path.Combine(AppContext.BaseDirectory,"F5-enrollment.json");
+    internal static async Task<int> Run(string? ticketFile=null){
+        var config=ticketFile??Path.Combine(AppContext.BaseDirectory,"F5-enrollment.json");
+        if(!Path.IsPathFullyQualified(config)||!Path.GetFileName(config).Equals("F5-enrollment.json",StringComparison.OrdinalIgnoreCase))return 2;
         if(!File.Exists(config)){
             Console.Error.WriteLine("Скачайте комплект Updater своего клуба из веб-панели F5 → Развёртывание → Первое подключение. Код вводить не нужно.");return 2;
         }

@@ -37,7 +37,13 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             lock(gate){Prune();if(tickets.Count>=10)return Results.Conflict(new{error="Слишком много действующих комплектов. Отзовите старые комплекты."});tickets.Add(hash,new(club,expires,new(StringComparer.OrdinalIgnoreCase)));}
             stream=Temp();
             using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,true)){
-                AddUpdater(zip);
+                var name=$"F5-DeviceOps-{ReleaseVersion.Current}-win-x64-Updater.exe";
+                var installer=Path.Combine(AppContext.BaseDirectory,"station-installer",name);
+                if(File.Exists(installer)){
+                    // Deliver the exact GitHub installer with the short-lived ticket next to it.
+                    // The installer selects first enrollment or registered-station maintenance locally.
+                    zip.CreateEntryFromFile(installer,"updater/"+name,CompressionLevel.NoCompression);
+                }else AddUpdater(zip);
                 using var config=zip.CreateEntry("updater/F5-enrollment.json").Open();
                 JsonSerializer.Serialize(config,new BootstrapBundle(origin.AbsoluteUri,secret,expires,ReleaseVersion.Current,tlsPin),Json);
             }

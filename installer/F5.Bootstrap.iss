@@ -36,7 +36,7 @@ Source: "..\out\agent\*"; DestDir: "{app}\agent"; Flags: ignoreversion recursesu
 Source: "..\out\service\*"; DestDir: "{app}\service"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\out\updater\*"; DestDir: "{app}\updater"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Run]
-Filename: "{app}\updater\F5.Updater.exe"; WorkingDir: "{app}\updater"; Check: FreshStation; Flags: waituntilterminated skipifsilent runascurrentuser
+Filename: "{app}\updater\F5.Updater.exe"; Parameters: "--bootstrap-bundle ""{src}\F5-enrollment.json"""; WorkingDir: "{app}\updater"; Check: FreshStation; Flags: waituntilterminated skipifsilent runascurrentuser
 Filename: "{app}\agent\F5.Agent.exe"; Parameters: "--station-upgrade"; WorkingDir: "{app}\agent"; Check: ExistingStation; Flags: waituntilterminated skipifsilent runascurrentuser
 [Code]
 var
@@ -49,11 +49,16 @@ end;
 
 function FreshStation(): Boolean;
 begin
-  Result := not InstalledAtStart;
+  Result := (not InstalledAtStart) and FileExists(ExpandConstant('{src}\F5-enrollment.json'));
 end;
 
 function InitializeSetup(): Boolean;
 begin
   InstalledAtStart := DirExists(ExpandConstant('{autopf}\F5-DeviceOps-Service'));
   Result := True;
+  if (not WizardSilent) and (not InstalledAtStart) and (not FreshStation) then
+  begin
+    MsgBox('Для первого подключения скачайте комплект клуба в веб-панели F5, раздел «Развёртывание». Распакуйте архив и запустите EXE рядом с F5-enrollment.json.', mbInformation, MB_OK);
+    Result := False;
+  end;
 end;

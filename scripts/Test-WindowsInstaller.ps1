@@ -181,6 +181,8 @@ try {
     if(Test-Path (Join-Path $bootstrapDir 'server')){throw 'Client bootstrap contains server'}
     $s=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\server-install.log`"") -PassThru -Wait
     if($s.ExitCode -ne 0){throw "Standalone server installer exit $($s.ExitCode)"}
+    $embedded=Join-Path $serverDir ("station-installer/F5-DeviceOps-$version-win-x64-Updater.exe")
+    if((Get-FileHash $embedded).Hash -cne (Get-FileHash $bootstrap).Hash){throw 'Club Updater differs from the published installer'}
     $source=Join-Path $root 'out/server'
     foreach ($f in Get-ChildItem -LiteralPath $source -File -Recurse) {
         $other=Join-Path $serverDir ([IO.Path]::GetRelativePath($source,$f.FullName))
