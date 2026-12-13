@@ -19,13 +19,14 @@ internal static class GuestAiBenchmark {
     };
     static int? Number(JsonElement e,string key)=>e.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out int n)&&n>=0?n:null;
     static bool? Flag(JsonElement e,string key)=>e.TryGetProperty(key,out var v)&&v.ValueKind is JsonValueKind.True or JsonValueKind.False?v.GetBoolean():null;
-    static Configuration? ReadConfig(JsonElement root,int context,int output){
+    internal static bool LoadedForSupport(JsonElement root,string alias)=>ReadConfig(root,4096,384,alias)!=null;
+    static Configuration? ReadConfig(JsonElement root,int context,int output,string alias=Alias){
         try{
             Configuration? found=null;int loaded=0;
             foreach(var model in root.GetProperty("models").EnumerateArray()){
                 foreach(var instance in model.GetProperty("loaded_instances").EnumerateArray()){
                     loaded++;
-                    if(instance.GetProperty("id").GetString()!=Alias)continue;
+                    if(instance.GetProperty("id").GetString()!=alias)continue;
                     var key=model.GetProperty("key").GetString()?.ToLowerInvariant();
                     if(key?.StartsWith("qwen/",StringComparison.Ordinal)==true)key=key[5..];
                     var size=key switch{

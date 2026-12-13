@@ -39,6 +39,25 @@ internal sealed partial class GuestExperience {
         if(TicketCategory(q) is {} category){Offer(new("ticket_create",category,"Передать администратору номер ПК и категорию «"+GuestTicketCategories.Label(category)+"» (без переписки)"));return;}
         if(q.Trim().TrimEnd('?','.','!').Equals("Статус обращения",StringComparison.OrdinalIgnoreCase)){Offer(new("ticket_status",null,"Проверить статус обращения этого ПК"));return;}
         var intent=GuestMcp.Interpret(q);if(intent.Message!=null){history.Text+="\n\nF5 · AI: "+intent.Message;return;}if((intent.Action?.Name==GuestFaceitRepair.ActionName?intent.Action:GuestWindowExplorer.Offer(q)??intent.Action) is {} action){if(!CanExecute(action)){history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}Offer(action);return;}working=true;activityStage="Анализируем запрос";active=new();UpdateButtons();try{
+        if(GuestGameLibrary.IsRecommendation(q)||GuestGameLibrary.WantsInventory(q)){
+            var localGames=await GuestGameAvailability.Read();active.Token.ThrowIfCancellationRequested();
+            if(expanded&&LanAvailable&&history!=null)history.Text+="\n\nF5 · "+(GuestGameLibrary.WantsInventory(q)?GuestGameLibrary.ListInstalled(localGames):GuestGameLibrary.Recommend(q,localGames).Text);
+            return;
+        }
+        if(GuestGameLibrary.Answer(q) is {} gameHelp){history.Text+="\n\nF5 · "+gameHelp.Text;return;}
+        if(poolEnabled){
+            if(GuestPlanner.Topic(q) is {} localTopic){
+                var proposal=GuestPlanner.Action(localTopic,q);
+                if(proposal!=null&&CanExecute(proposal))Offer(proposal);
+                else history.Text+="\n\nF5 · "+GuestMcp.Denied;
+                return;
+            }
+            var epoch=accountEpoch;
+            var answer=await AskPool(q,active.Token);
+            active.Token.ThrowIfCancellationRequested();
+            if(epoch==accountEpoch&&LanAvailable&&expanded&&history!=null)history.Text+="\n\nF5 · AI: "+answer;
+            return;
+        }
         if(GuestPlanner.Topic(q) is {} topic&&CurrentAvailability().CanOffer(topic)){
             GuestAction? planned=null;try{planned=await model.Plan(q,topic,profile,Set,active.Token);}catch(OperationCanceledException) when(active.IsCancellationRequested){throw;}catch{/* No model proposal: never invent an action. */}
             active.Token.ThrowIfCancellationRequested();

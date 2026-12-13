@@ -24,6 +24,11 @@ internal sealed partial class GuestMcp {
             if(wiki.Success&&GuestBrowserCommands.ValidSearch(wiki.Groups[1].Value.Trim())){var query=wiki.Groups[1].Value.Trim();return (new("browser_wiki_search",query,GuestBrowserCommands.Label("browser_wiki_search",query)),null);}
             var search=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+(?:в интернете|в браузере|в гугле)\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
             if(search.Success&&GuestBrowserCommands.ValidSearch(search.Groups[1].Value.Trim())){var query=search.Groups[1].Value.Trim();return (new("browser_search",query,GuestBrowserCommands.Label("browser_search",query)),null);}
+            var guide=Regex.Match(text.Trim(),@"(?i)^(?:найди|поищи)(?:те)?\s+(?:гайд|руководство)\s+(?:по\s+)?(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
+            if(guide.Success){
+                var query=guide.Groups[1].Value.Trim()+" игровой гайд";
+                if(GuestBrowserCommands.ValidSearch(query))return (new("browser_search",query,GuestBrowserCommands.Label("browser_search",query)),null);
+            }
             var site=Regex.Match(s,@"^(?:пожалуйста,?\s*)?открой(?:те)?\s+(?:сайт\s+)?(youtube|ютуб|discord|дискорд|google|гугл|яндекс|steam|стим|twitch|твич|вконтакте|вк)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
             if(site.Success){var url=site.Groups[1].Value switch{"youtube" or "ютуб"=>"https://www.youtube.com/","discord" or "дискорд"=>"https://discord.com/","google" or "гугл"=>"https://www.google.com/","яндекс"=>"https://ya.ru/","steam" or "стим"=>"https://store.steampowered.com/","twitch" or "твич"=>"https://www.twitch.tv/",_=>"https://vk.com/"};return (new("open_page",url,"Открыть "+url),null);}
             if(GuestFaceitRepair.MissingFiles(s))return (new(GuestFaceitRepair.ActionName,null,GuestFaceitRepair.Label),null);

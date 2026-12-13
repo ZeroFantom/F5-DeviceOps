@@ -42,6 +42,7 @@ internal sealed class GuestGameHubWindow:Window {
         this.allowed=allowed;this.send=send;this.run=run;
         Title="F5 · Game Hub";Width=980;Height=740;MinWidth=340;MinHeight=300;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=NeonUi.Canvas;
         var root=new StackPanel{Spacing=12,Margin=new Thickness(22)};root.Children.Add(NeonUi.Panel(new StackPanel{Spacing=5,Children={Label("Game Studio",24),Label("Настройте экран и мышь перед игрой. Без изменения игровых процессов и античита.",12)}},NeonUi.Gradient("#443071","#182B50")));
+        root.Children.Add(BuildGameLibrary());
         var left=new StackPanel{Spacing=8};var right=new StackPanel{Spacing=8};
         game.ItemsSource=games.Select(g=>g.Title).ToArray();game.SelectedIndex=1;Field(left,"Игра",game);left.Children.Add(guide);
         left.Children.Add(NeonUi.IconLabel("Дисплей",Label("Экран",20)));left.Children.Add(screen);Field(left,"Поддерживаемые драйвером режимы одного монитора",mode);
@@ -92,6 +93,45 @@ internal sealed class GuestGameHubWindow:Window {
             screen.Text=data.Length==0?"Список режимов недоступен: нужен один физический монитор.":data.Length+" режимов прочитано. Применение повторно проверяется драйвером.";
         }catch{screen.Text="Не удалось прочитать режимы дисплея.";}};
         Closed+=(_,_)=>{lifetime.Cancel();decision?.TrySetResult(false);exchange.Text="";transferCode.Text="";};
+    }
+    Control BuildGameLibrary(){
+        var choice=new ComboBox{ItemsSource=GuestGameLibrary.Games,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
+        var query=new TextBox{MaxLength=500,Watermark="Например, как сделать верстак или во что поиграть вдвоём?"};
+        var result=Label("");var availability=Label("");var source=(GuestGameLibrary.Game?)null;
+        var panel=new StackPanel{Spacing=7};
+        panel.Children.Add(Label("Игровой справочник",19));panel.Children.Add(choice);panel.Children.Add(availability);panel.Children.Add(query);
+        var actions=new WrapPanel();
+        var guides=Work("Открыть гайды игры",()=>{
+            if(source!=null)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(source.Url){UseShellExecute=true});
+            return Task.CompletedTask;
+        });
+        void Display(GuestGameLibrary.Reply reply){result.Text=reply.Text;source=reply.Source;guides.IsVisible=source!=null;}
+        async Task Search(bool recommend){
+            var games=await GuestGameAvailability.Read();
+            if(lifetime.IsCancellationRequested||!allowed())return;
+            var text=query.Text?.Trim()??"";
+            var selected=choice.SelectedItem as GuestGameLibrary.Game;
+            var reply=GuestGameLibrary.WantsInventory(text)?new GuestGameLibrary.Reply(GuestGameLibrary.ListInstalled(games)):recommend?GuestGameLibrary.Recommend(text,games):GuestGameLibrary.Answer(text.Length>0?text:selected?.Title??"",selected,games);
+            Display(reply??new("Попробуйте указать название игры и что хотите сделать."));
+        }
+        actions.Children.Add(Work("Найти подсказку",()=>Search(false)));
+        actions.Children.Add(Work("Подобрать игру",()=>Search(true)));actions.Children.Add(guides);
+        panel.Children.Add(actions);panel.Children.Add(result);
+        InstalledGame[]? inventory=null;
+        void Select(){
+            if(choice.SelectedItem is not GuestGameLibrary.Game g)return;
+            availability.Text=GuestGameAvailability.Label(GuestGameAvailability.Rank(g,inventory),inventory);
+            Display(new(g.Pitch,g));
+        }
+        choice.SelectionChanged+=(_,_)=>Select();Select();
+        Opened+=async(_,_)=>{
+            inventory=await GuestGameAvailability.Read();
+            if(lifetime.IsCancellationRequested||!allowed())return;
+            var selected=choice.SelectedItem;
+            choice.ItemsSource=GuestGameLibrary.Games.OrderBy(g=>GuestGameAvailability.Rank(g,inventory)).ToArray();
+            choice.SelectedItem=selected;Select();
+        };
+        return Card(panel);
     }
     sealed class FieldValidationException(string message):Exception(message);
     static int Number(TextBox b,string label,int min,int max,bool allowZero=false){
