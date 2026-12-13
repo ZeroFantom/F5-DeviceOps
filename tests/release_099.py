@@ -30,7 +30,7 @@ print('PASS: release version alignment, CI gate, non-destructive Windows service
 import re
 compat=(p/'src/F5.Shared/Contracts.cs').read_text()
 match=re.search(r'StableV1\(string\? v\)=>v is ([^;]+);',compat)
-assert match and re.findall(r'"([^"]+)"',match.group(1))==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5']
+assert match and re.findall(r'"([^"]+)"',match.group(1))==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6']
 assert v in re.findall(r'"([^"]+)"',match.group(1)), 'Review runtime API compatibility before changing release'
 assert 'Package protocol 1 is independent of the runtime API capability whitelist.' in compat
 legacy=(p/'src/F5.Server/wwwroot/app.js').read_text()
