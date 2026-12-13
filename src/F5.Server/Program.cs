@@ -514,7 +514,7 @@ new DeploymentPreflight(discovery,bootstrap,dataDir,deploymentGate).Map(admin);
 new DeploymentAcceptance(store,releases).Map(admin);
 admin.MapPost("/lan/approvals", (ApproveHost req) => {try{return Results.Ok(discovery.Approve(req with{Club=store.RequireClub(req.Club)}));}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/lan/approvals/{id}", (string id)=>discovery.Revoke(id)?Results.NoContent():Results.NotFound());
-admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
+admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
@@ -958,7 +958,7 @@ service.MapPost("/software", (HttpContext ctx,string id,PcSoftware req)=>store.S
         return Results.BadRequest(new{error="Идентификатор отчёта не соответствует выданному заданию этой станции."});
     return software.Write(id,req)?Results.NoContent():Results.BadRequest();
 }));
-service.MapPost("/network-traffic",(HttpContext ctx,string id,NetworkSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>!NetworkTrafficStore.Valid(sample)?Results.BadRequest():traffic.Append(id,ctx.Connection.RemoteIpAddress,sample)?Results.NoContent():Results.StatusCode(429)));
+service.MapPost("/network-traffic",(HttpContext ctx,string id,NetworkSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>traffic.Receive(id,ctx.Connection.RemoteIpAddress,sample)));
 service.MapPost("/peripheral-presence",(HttpContext ctx,string id,PeripheralPresenceSample sample)=>store.ServiceWrite(id,Bearer(ctx),()=>{
     var outcome=peripheralPresence.Append(id,sample,DateTimeOffset.UtcNow);if(outcome=="ok")signals.Fleet();return outcome switch{
         "ok"=>Results.NoContent(),"missing"=>Results.NotFound(),"invalid"=>Results.BadRequest(),_=>Results.Conflict()};

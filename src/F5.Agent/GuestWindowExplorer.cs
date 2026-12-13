@@ -84,6 +84,35 @@ internal static class GuestWindowExplorer {
         if(!Guard(process,allowed,ct,recorder)||GetForegroundWindow()!=handle)return null;
         return (new(handle,process.Id,kind,entries.ToArray(),visited,complete),elements);
     }
+    // Read-only authoring. These labels are never accepted as executable UI selectors.
+    internal static Snapshot? InspectApplication(Process process,Func<bool> allowed,CancellationToken ct){
+        var handle=GetForegroundWindow();
+        bool Active()=>!ct.IsCancellationRequested&&handle!=IntPtr.Zero&&GetForegroundWindow()==handle&&
+            GetWindowThreadProcessId(handle,out uint pid)!=0&&pid==process.Id&&!process.HasExited;
+        if(!Active()||!allowed()||GuestResources.GameRunning())return null;
+        using var automation=new UIA3Automation();
+        var nodes=new Queue<Node>();
+        nodes.Enqueue(new(automation.FromHandle(handle),"",0));
+        var controls=new List<Candidate>();
+        int visited=0;
+        while(nodes.Count>0&&visited++<GuestScenarioCatalog.MaxNodes&&controls.Count<GuestScenarioCatalog.MaxCandidates){
+            if(!Active())return null;
+            var node=nodes.Dequeue();
+            var element=node.Element;
+            if(element.Properties.ProcessId.ValueOrDefault!=process.Id||element.IsOffscreen||element.Properties.IsPassword.ValueOrDefault)continue;
+            var type=element.ControlType;
+            if(type is ControlType.Button or ControlType.TabItem){
+                var name=element.Name?.Trim();
+                if(element.IsEnabled&&name is {Length:>0 and <=80}&&!name.Any(char.IsControl))
+                    controls.Add(new(controls.Count+1,name,type==ControlType.Button?"button":"tab","",""));
+                continue;
+            }
+            if(node.Depth>=GuestScenarioCatalog.MaxDepth||type is not (ControlType.Window or ControlType.Pane or ControlType.Tab or ControlType.ToolBar or ControlType.Group or ControlType.Custom))continue;
+            foreach(var child in element.FindAllChildren().Take(Math.Max(0,GuestScenarioCatalog.MaxNodes-nodes.Count-visited)))
+                nodes.Enqueue(new(child,"",node.Depth+1));
+        }
+        return Active()&&allowed()?new(handle,process.Id,"application",controls.ToArray(),visited,true):null;
+    }
     internal static Snapshot? Inspect(Process process,string kind,Func<bool> allowed,CancellationToken ct,bool recorder=false){
         using var automation=new UIA3Automation();var watch=Stopwatch.StartNew();
         while(watch.Elapsed<TimeSpan.FromSeconds(8)&&Guard(process,allowed,ct,recorder)){

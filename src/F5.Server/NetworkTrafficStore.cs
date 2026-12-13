@@ -8,6 +8,38 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
     readonly Dictionary<string,(DateTimeOffset At,string? Country,string? Region)> geo=new(StringComparer.Ordinal);
     readonly HashSet<string> resolving=new(StringComparer.Ordinal);
     readonly HttpClient client=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(5)};
+    readonly Dictionary<string,NetworkCommand> pending=new();
+    public IResult Schedule(string id,NetworkAction request){
+        if(!request.Valid())return Results.BadRequest();
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            if(!latest.TryGetValue(id,out var sample)||now-sample.At>TimeSpan.FromSeconds(45)||sample.Sample.StationNetwork is not {} state)
+                return Results.Conflict(new{error="Обновите Service и дождитесь свежего отчёта."});
+            if(pending.TryGetValue(id,out var previous)&&previous.Expires>now)
+                return Results.Conflict(new{error="Предыдущее действие ещё выполняется."});
+            if(request.Action=="limit"&&state.UploadLimitMbps==null)
+                return Results.Conflict(new{error="QoS недоступна на данном ПК."});
+            if(request.Action=="link"&&!state.Adapters.Any(a=>a.Id==request.AdapterId&&a.LinkOptions?.Contains(request.Mbps)==true))
+                return Results.Conflict(new{error="Режим Ethernet не поддерживается адаптером."});
+            if(request.AdapterId is {} target&&!state.Adapters.Any(a=>a.Id==target&&a.Enabled!=(request.Action=="enable")))
+                return Results.Conflict(new{error="Адаптер недоступен или его состояние изменилось."});
+            var cmd=new NetworkCommand(Guid.NewGuid(),request,now.AddSeconds(90));
+            pending[id]=cmd;
+            return Results.Ok(cmd);
+        }
+    }
+    public IResult Receive(string id,IPAddress? source,NetworkSample sample){
+        if(!Valid(sample))return Results.BadRequest();
+        lock(gate){
+            if(!Append(id,source,sample))return Results.StatusCode(429);
+            if(!pending.TryGetValue(id,out var cmd))return Results.NoContent();
+            if(cmd.Expires<=DateTimeOffset.UtcNow||sample.StationNetwork?.Result?.Id==cmd.Id){
+                pending.Remove(id);
+                return Results.NoContent();
+            }
+            return sample.StationNetwork==null?Results.NoContent():Results.Ok(cmd);
+        }
+    }
     public record Point(DateTimeOffset At,double? DownloadMbps,double? UploadMbps);
     public record Entry(DateTimeOffset At,string? ObservedIp,NetworkSample Sample);
     public record Station(string Id,string Name,bool Fresh,Entry? Latest,Point[] History,string? Country,string? Region);
@@ -16,7 +48,7 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
     static bool Public(string? s){if(!IPAddress.TryParse(s,out var a)||IPAddress.IsLoopback(a))return false;var b=a.GetAddressBytes();return a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork?b[0]!=0&&b[0]!=10&&b[0]!=127&&b[0]<224&&!(b[0]==169&&b[1]==254)&&!(b[0]==172&&b[1]>=16&&b[1]<=31)&&!(b[0]==192&&b[1]==168)&&!(b[0]==100&&b[1]>=64&&b[1]<=127):!a.IsIPv6LinkLocal&&!a.IsIPv6SiteLocal&&!a.IsIPv6Multicast&&!a.IsIPv4MappedToIPv6&&(b[0]&0xe0)==0x20;}
     static bool Label(string? s)=>s==null||s.Length<=100&&!s.Any(char.IsControl);
     static bool BytesValid(NetworkSample s)=>s.DownloadBytes==null&&s.UploadBytes==null&&s.IntervalSeconds==null||s.DownloadBytes is >=0 and <=15000000000000&&s.UploadBytes is >=0 and <=15000000000000&&s.IntervalSeconds is {} seconds&&double.IsFinite(seconds)&&seconds>=1&&seconds<=120&&s.DownloadMbps is {} rx&&s.UploadMbps is {} tx&&Math.Abs(rx-s.DownloadBytes.Value*8d/seconds/1000000)<.01&&Math.Abs(tx-s.UploadBytes.Value*8d/seconds/1000000)<.01;
-    public static bool Valid(NetworkSample s)=>BytesValid(s)&&s.LocalIps is {Length:<=16}&&s.LocalIps.All(Ip)&&s.Applications is {Length:<=30}&&s.Applications.All(a=>a!=null&&a.Name is {Length:>0 and <=80}&&!a.Name.Any(char.IsControl)&&Speed(a.DownloadMbps)&&Speed(a.UploadMbps))&&Speed(s.DownloadMbps)&&Speed(s.UploadMbps)&&s.ApplicationState is "estimated" or "unavailable"&&(s.PublicIp==null||Public(s.PublicIp));
+    public static bool Valid(NetworkSample s)=>(s.StationNetwork?.Valid()??true)&&s.TraceState is (null or "starting" or "denied" or "busy" or "failed" or "active")&&BytesValid(s)&&s.LocalIps is {Length:<=16}&&s.LocalIps.All(Ip)&&s.Applications is {Length:<=30}&&s.Applications.All(a=>a!=null&&a.Name is {Length:>0 and <=80}&&!a.Name.Any(char.IsControl)&&Speed(a.DownloadMbps)&&Speed(a.UploadMbps))&&Speed(s.DownloadMbps)&&Speed(s.UploadMbps)&&s.ApplicationState is "estimated" or "unavailable"&&(s.PublicIp==null||Public(s.PublicIp));
     public bool Append(string id,IPAddress? source,NetworkSample sample){
         var now=DateTimeOffset.UtcNow;
         lock(gate){
@@ -34,11 +66,11 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
     }
     public Station Read(AgentView a,bool detailed){
         lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;var g=e?.Sample.PublicIp is {} ip&&geo.TryGetValue(ip,out var v)?v:default;
-            if(!detailed&&e!=null)e=e with{Sample=e.Sample with{Applications=[]}};
+            if(!detailed&&e!=null)e=e with{Sample=e.Sample with{Applications=[],StationNetwork=null}};
             return new(a.Id,a.Name,e!=null&&now-e.At<=TimeSpan.FromSeconds(45),e,detailed?analytics.History(a.Id,now):[],g.Country,g.Region);
         }
     }
     internal string? Target(string id,AgentView[] all){lock(gate){var now=DateTimeOffset.UtcNow;if(!latest.TryGetValue(id,out var e)||now-e.At>TimeSpan.FromSeconds(45)||!IPAddress.TryParse(e.ObservedIp,out var ip)||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork||!e.Sample.LocalIps.Contains(ip.ToString()))return null;var b=ip.GetAddressBytes();if(!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31))return null;if(all.Any(a=>a.Id!=id&&latest.TryGetValue(a.Id,out var other)&&now-other.At<=TimeSpan.FromSeconds(45)&&other.ObservedIp==e.ObservedIp))return null;return ip.ToString();}}
-    public void Remove(string id){lock(gate){latest.Remove(id);}}
+    public void Remove(string id){lock(gate){latest.Remove(id);pending.Remove(id);}}
     internal static void SelfTest(){var s=new NetworkSample(["192.168.1.2"],125,25,[new("steam",100,5,false)],"estimated");if(!Valid(s)||Valid(s with{DownloadMbps=-1})||Valid(s with{LocalIps=["not-ip"]})||Valid(s with{PublicIp="192.168.1.1"}))throw new InvalidOperationException("Network contract");}
 }

@@ -65,7 +65,11 @@ try{
  const cap=await work(a);assert.equal(cap.kind,'capture');
  await result(b,{id:cap.id,success:true,summary:'Mock',grid},404);
  await result(a,{id:cap.id,success:true,summary:'Bad',grid:{...grid,width:0}},400);
- await result(a,{id:cap.id,success:true,summary:'Mock',grid});
+ const preview=Buffer.alloc(400000,1);preview[0]=255;preview[1]=216;preview[preview.length-2]=255;preview[preview.length-1]=217;
+ await result(a,{id:cap.id,success:true,summary:'Mock',grid,preview:preview.toString('base64')});
+ assert.equal((await call('admin/desktop/layouts?preview='+a.id)).profiles.find(x=>x.sourceId===a.id).preview,preview.toString('base64'));
+ await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id],excludeIcons:['invalid'],confirm:true},400);
+
  await result(a,{id:cap.id,success:true,summary:'Mock',grid});
  const dashboard=await call('admin/desktop/layouts');assert.deepEqual(dashboard.profiles.find(p=>p.sourceId===a.id).grid,grid);
  await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id],confirm:false},400);
@@ -75,6 +79,32 @@ try{
  for(const p of [b,c]){const task=await work(p);assert.equal(task.kind,'apply');assert.deepEqual(task.grid,grid);await result(p,{id:task.id,success:true,summary:'Mock only'});}
  await call('admin/desktop/repair','POST',key,{agentIds:[b.id],confirm:false},400);
  await call('admin/desktop/repair','POST',key,{agentIds:[b.id],confirm:true},204);const repair=await work(b);assert.equal(repair.kind,'repair');await result(b,{id:repair.id,success:true,summary:'Mock only'});
+ const source=dashboard.profiles.find(p=>p.sourceId===a.id);
+ const layout={sourceId:a.id,agentIds:[b.id],confirm:true,excludeIcons:['Apex.lnk'],capturedAt:source.capturedAt};
+ await call('admin/desktop/apply','POST',key,{...layout,capturedAt:'2024-01-01T00:00:00Z'},409);
+ await call('admin/desktop/apply','POST',key,layout,204);
+ const partial=await work(b);assert.deepEqual(partial.grid.icons,[grid.icons[0]]);
+ await result(b,{id:partial.id,success:true,summary:'Mock only'});
+ const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
+ const inspect={leaseId,studioDialog:'sound'};
+ await call(studio,'POST',key,inspect);
+ assert.equal((await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection.studioDialog,'sound');
+ const window={dialog:'sound',pid:42,controls:[{kind:'tab',name:'Recording'}]};
+ const report={leaseId,processes:[],window};
+ await call('agent/'+a.id+'/process-view','POST',a.token,{...report,window:{...window,controls:[{kind:'edit',name:'text'}]}},409);
+ await call('agent/'+a.id+'/process-view','POST',a.token,report,204);
+ assert.deepEqual((await call(studio,'POST',key,inspect)).window.controls,window.controls);
+ await call(studio+'/stop','POST',key,{leaseId},204);
+ const appLease={leaseId:'e'.repeat(32),studioDialog:'application'};
+ const appWindow={dialog:'application',application:'Example',pid:415,controls:[{name:'Открыть',kind:'button'}]};
+ await call(studio,'POST',key,appLease);
+ const appReport={leaseId:appLease.leaseId,processes:[],window:appWindow};
+ await call('agent/'+a.id+'/process-view','POST',a.token,report,409);
+ await call('agent/'+a.id+'/process-view','POST',a.token,{...appReport,window:{...appWindow,controls:[{kind:'edit',name:'test'}]}},409);
+ await call('agent/'+a.id+'/process-view','POST',a.token,appReport,204);
+ assert.deepEqual((await call(studio,'POST',key,appLease)).window,appWindow);
+ assert.ok(!(await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection);
+ await call(studio+'/stop','POST',key,{leaseId:appLease.leaseId},204);
  const bytes=Buffer.from('F5 transfer mock'),sha=createHash('sha256').update(bytes).digest('hex');
  const offer={targetId:b.id,name:'sample.txt',size:bytes.length,sha256:sha};
  await tx(a,'list',{},403,'bad');await tx(a,'offer',{...offer,targetId:unknown},409);

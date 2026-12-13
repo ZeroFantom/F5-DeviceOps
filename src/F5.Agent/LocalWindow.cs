@@ -59,6 +59,9 @@ internal sealed partial class LocalWindow : Window {
     RgbWatch? rgbWatch;DateTimeOffset rgbSent;
     readonly RgbRecovery rgbRecovery=new();readonly TextBlock rgbRecoveryLabel=Label("Автовосстановление выключено",13,Muted);
     AiRuntime? aiRuntime;DateTimeOffset aiSent,nextAiProbe;Task<AiRuntime>? aiProbe;
+    readonly CheckBox allowStudio=new(){Content="Передать студии названия кнопок и вкладок выбранного процесса один раз · 30 с"};
+    sealed record StudioPermit(int Pid,string StartedUtcTicks,long Until);
+    volatile StudioPermit? studioPermit;
     readonly CheckBox allowRgb=new(){Content="Разрешить удалённую подсветку в этом сеансе"}, allowClose=new(){Content="Разрешить удалённое закрытие окон в этом сеансе"};
     readonly TextBlock software=Label("Получите снимок программ и игр",14,Muted),logStatus=Label("Журнал ещё не открыт",13,Muted);
     readonly PagedInspector<InspectorItem> softwareList=new(x=>x.Name,x=>x.Description,x=>x.Group,x=>x.Description+" "+x.State);
@@ -76,6 +79,17 @@ internal sealed partial class LocalWindow : Window {
     readonly Grid adminBody; readonly Border pinOverlay; readonly TextBox pinBox=new(){PasswordChar='●',MaxLength=10,Watermark="6–10 цифр"}; readonly TextBlock pinHint=Label("Единый PIN клуба задаётся в F5 Server.",13,Muted); readonly TextBlock pinConnection=Label("● Ожидание подключения",12,Muted);
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
+        allowStudio.IsCheckedChanged+=(_,_)=>{
+            studioPermit=null;
+            if(allowStudio.IsChecked!=true)return;
+            if(!Unlocked||guest.HasGuestSession||processesList.Selected is not {} row){
+                allowStudio.IsChecked=false;
+                detail.Text="Выберите процесс на свободном ПК.";
+                return;
+            }
+            studioPermit=new(row.Pid,row.StartedUtcTicks,Environment.TickCount64+30000);
+            detail.Text="Откройте окно "+row.Name+" и запросите элементы в студии в течение 30 секунд.";
+        };
         useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1030;Height=690;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
@@ -187,8 +201,8 @@ internal sealed partial class LocalWindow : Window {
         Navigate("Обзор");LockAdmin();TryLoadRegistration();
         sessionBoundary=new WindowsSessionBoundary(available=>Dispatcher.UIThread.Post(()=>{if(exiting)return;desktopAvailable=available;LockAdmin();guest.SetDesktopSessionAvailable(available);if(!available)MinimizeToTray();}));
         if(!sessionBoundary.Start())WriteLog("Windows session notifications unavailable; club session state remains unverified.");
-        timer.Tick+=async(_,_)=>{if(!Unlocked&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
-        Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(!IsActive&&recoveryDialog?.IsActive!=true&&(adminSession!=null||checkingPin))LockAdmin();});PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible)LockAdmin();};RefreshActivity();
+        timer.Tick+=async(_,_)=>{if(studioPermit is {} permit&&Environment.TickCount64>=permit.Until){studioPermit=null;allowStudio.IsChecked=false;}if(!Unlocked&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
+        Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(!IsActive&&recoveryDialog?.IsActive!=true&&(adminSession!=null||checkingPin))LockAdmin(keepStudioPermit:true);});PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible)LockAdmin();};RefreshActivity();
     }
     static Border OverviewCard(string title,params Control[] content){
         var stack=new StackPanel{Spacing=5};stack.Children.Add(NeonUi.IconLabel(title,Label(title,12,Muted)));foreach(var child in content)stack.Children.Add(child);

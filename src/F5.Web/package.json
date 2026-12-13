@@ -11,14 +11,16 @@
   "dependencies": {
     "@radix-ui/react-checkbox": "1.4.1",
     "@radix-ui/react-switch": "1.4.1",
+    "@radix-ui/react-tabs": "1.2.4",
+    "lucide-react": "1.91.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "vite": "8.4.2",
-    "typescript": "5.9.3",
     "@types/react": "19.2.7",
-    "@types/react-dom": "19.2.3"
+    "@types/react-dom": "19.2.3",
+    "typescript": "5.9.3",
+    "vite": "8.4.2"
   },
   "engines": {
     "node": ">=22.12.0"

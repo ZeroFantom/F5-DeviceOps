@@ -2,11 +2,11 @@ namespace F5.Shared;
 
 public record DesktopIcon(string Key,int X,int Y);
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons);
-public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0);
+public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null);
 public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null);
-public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null);
+public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null);
 public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false);
-public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false);
+public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null);
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
     public string TaskKind()=>QuarantineMissing?"repair":"repair-only";
 }

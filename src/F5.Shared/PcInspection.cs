@@ -23,9 +23,18 @@ public static class GameManifestIdentity {
 public record PcSoftware(DateTimeOffset At,InstalledComponent[] Components,InstalledGame[] Games,string[] Notes,InstalledComponent[]? Launchers=null,InstalledComponent[]? AdditionalLaunchers=null,AntiCheatObservation[]? AntiCheats=null,string? ScanJobId=null);
 public record LiveProcess(int Pid,string Name,string StartedUtcTicks,long MemoryBytes,bool CanClose);
 public record ProcessClose(string RequestId,int Pid,string StartedUtcTicks);
-public record ProcessLease(string Id,ProcessClose? Close);
-public record ProcessReport(string LeaseId,LiveProcess[] Processes,string? RequestId=null,string? Result=null);
-public record LeaseRequest(string LeaseId);
+public record StudioControl(string Kind,string Name);
+public record StudioWindow(string Dialog,int Pid,StudioControl[] Controls,string? Application=null){
+    public bool Valid(){
+        if(Pid<=0||Controls is not {Length:>0 and <=GuestScenarioCatalog.MaxCandidates})return false;
+        if(Dialog=="application")return Application is {Length:>0 and <=128}&&!Application.Any(char.IsControl)&&
+            Controls.All(c=>c is {Kind:"button" or "tab",Name.Length:>0 and <=80}&&!c.Name.Any(char.IsControl));
+        return Application==null&&Controls.All(c=>c!=null&&GuestScenarioCatalog.Canonical(Dialog,c.Kind,c.Name)!=null);
+    }
+}
+public record ProcessLease(string Id,ProcessClose? Close,string? StudioDialog=null);
+public record ProcessReport(string LeaseId,LiveProcess[] Processes,string? RequestId=null,string? Result=null,StudioWindow? Window=null);
+public record LeaseRequest(string LeaseId,string? StudioDialog=null);
 public record CloseRequest(string LeaseId,int Pid,string StartedUtcTicks);
 
 public record AntiCheatObservation(string Key,string State);

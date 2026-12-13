@@ -1,17 +1,51 @@
+using System.Net.Http.Json;
 using System.Net;
 using F5.Shared;
 using Microsoft.Extensions.Logging;
 
 /// <summary>Независимые циклы мониторинга и доставки событий службы.</summary>
 /// <remarks>Оркестратор владеет ресурсами, флагами состояния, токеном остановки и временем жизни задач.
-/// Методы не изменяют очередь заданий и не захватывают operation.lock.</remarks>
+/// Изменения сети используют тот же operation.lock, что обслуживание и обновления.</remarks>
 internal static class ServiceBackgroundTasks
 {
     /// <summary>Собирает оборудование независимо от цикла heartbeat, сохраняя исходные интервалы и обработку отмены.</summary>
     internal static async Task MonitorHardware(HardwareMonitor hardwareCollector,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){try{await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(5,31)),stoppingToken);}catch(OperationCanceledException){return;}while(!stoppingToken.IsCancellationRequested){try{if(connected()){var sample=await hardwareCollector.Collect(stoppingToken,false);using var result=await Post("hardware",sample);if(result.StatusCode!=HttpStatusCode.TooManyRequests)result.EnsureSuccessStatusCode();}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception e){journal.Add("hardware-failed");log.LogWarning("Hardware monitoring: {ExceptionType}",e.GetType().Name);}try{await Task.Delay(TimeSpan.FromSeconds(60),stoppingToken);}catch(OperationCanceledException){break;}}}
 
     /// <summary>Собирает сетевые измерения и отправляет их при действующем соединении.</summary>
-    internal static async Task MonitorNetwork(NetworkMonitor network,HttpClient publicHttp,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){while(!stoppingToken.IsCancellationRequested){try{await Task.Delay(TimeSpan.FromSeconds(10),stoppingToken);if(connected()){var sample=await network.Collect(publicHttp,stoppingToken);using var result=await Post("network-traffic",sample);if(result.StatusCode!=HttpStatusCode.NotFound&&result.StatusCode!=HttpStatusCode.TooManyRequests)result.EnsureSuccessStatusCode();}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception e){journal.Add("network-monitor-failed");log.LogWarning("Network monitoring: {ExceptionType}",e.GetType().Name);}}}
+    internal static async Task MonitorNetwork(NetworkMonitor network,HttpClient publicHttp,Func<bool> idle,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){
+        StationNetworkControl? control=null;
+        while(!stoppingToken.IsCancellationRequested){
+            try{
+                control??=new();
+                await control.Recover(stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(10),stoppingToken);
+                await control.Recover(stoppingToken);
+                if(!connected())continue;
+                var sample=await network.Collect(publicHttp,stoppingToken);
+                try{sample=sample with{StationNetwork=await control.Read(stoppingToken)};}
+                catch(Exception e) when(!stoppingToken.IsCancellationRequested){log.LogWarning("Adapter inventory: {Error}",e.GetType().Name);}
+                using var result=await Post("network-traffic",sample);
+                if(result.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.TooManyRequests)continue;
+                result.EnsureSuccessStatusCode();
+                control.ConfirmConnection(sample.StationNetwork?.Result);
+                if(idle()&&result.StatusCode==HttpStatusCode.OK&&await result.Content.ReadFromJsonAsync<NetworkCommand>(cancellationToken:stoppingToken) is {} cmd)
+                {
+                    // Heartbeats release the updater gate between polls. Own it for the
+                    // complete mutation instead of sampling another task's lock state.
+                    FileStream gate;
+                    try{gate=new(Path.Combine(Operations.Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+                    catch(IOException){continue;} // Server redelivers until the request expires.
+                    using(gate){
+                        if(idle()&&connected())await control.Apply(cmd,stoppingToken);
+                    }
+                }
+            }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            catch(Exception e){
+                journal.Add("network-monitor-failed");log.LogWarning("Network monitoring: {ExceptionType}",e.GetType().Name);
+                await Task.Delay(5000,stoppingToken);
+            }
+        }
+    }
 
     /// <summary>Последовательно собирает и отправляет инвентаризацию ПО, освобождая общий семафор при ошибке.</summary>
     internal static async Task<string> RefreshSoftware(SemaphoreSlim softwareGate,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,CancellationToken stoppingToken,string? scanJobId=null){await softwareGate.WaitAsync(stoppingToken);try{var sample=await SoftwareInventory.Collect();using var response=await Post("software",sample with{ScanJobId=scanJobId});response.EnsureSuccessStatusCode();journal.Add("software-completed");return "Инвентаризация ПО, лаунчеров и игр отправлена на сервер.";}finally{softwareGate.Release();}}

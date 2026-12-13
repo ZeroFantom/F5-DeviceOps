@@ -33,6 +33,31 @@ namespace F5.AgentInternal;
 internal sealed partial class LocalWindow {
     readonly ConnectionRetry connectionRetry=new();
     Task<RgbWatch>? rgbProbe;DateTimeOffset nextRgbProbe;Task<UsageSample?>? usageProbe;
+    async Task<ProcessReport> InspectStudio(string lease,string dialog,CancellationToken ct){
+        bool application=dialog=="application";
+        var permit=studioPermit;
+        bool Allowed()=>permit!=null&&ReferenceEquals(permit,studioPermit)&&desktopAvailable&&Environment.TickCount64<permit.Until&&
+            !remoteJobPending&&!guest.HasGuestSession&&!guest.ActionRunning&&active==null&&serviceJob==null&&!exiting&&!ct.IsCancellationRequested;
+        if(!Allowed()||!application&&GuestScenarioCatalog.Find(dialog)==null)return new(lease,[]);
+        try{
+            using var target=System.Diagnostics.Process.GetProcessById(GuestUiAutomation.ForegroundPid());
+            if(target.Id==Environment.ProcessId||target.Id!=permit!.Pid||
+               target.StartTime.ToUniversalTime().Ticks.ToString()!=permit.StartedUtcTicks||
+               !application&&!target.ProcessName.Equals("rundll32",StringComparison.OrdinalIgnoreCase))return new(lease,[]);
+            var snapshot=GuestWindowExplorer.RecorderDesktop()
+                ?await GuestUiaIsolation.InspectRecorder(target,dialog,Allowed,ct)
+                :await GuestUiaIsolation.Inspect(target,dialog,Allowed,ct,TimeSpan.FromSeconds(4));
+            if(!Allowed()||snapshot is not {Complete:true})return new(lease,[]);
+            var controls=snapshot.Items.GroupBy(x=>(x.Kind,x.Name)).Where(g=>g.Count()==1)
+                .Select(g=>new StudioControl(g.Key.Kind,g.Key.Name)).ToArray();
+            var window=new StudioWindow(dialog,target.Id,controls,application?target.ProcessName:null);
+            if(window.Valid()&&Allowed()){
+                studioPermit=null;allowStudio.IsChecked=false;
+                return new(lease,[],Window:window);
+            }
+        }catch(Exception e) when(e is not OutOfMemoryException){WriteLog("Studio inspection: "+e.GetType().Name);}
+        return new(lease,[]);
+    }
     async Task Tick(){if(exiting||TryPauseForUpdate())return;if(cfg==null&&!busy&&!localBusy)TryLoadRegistration();if(exiting)return;if(busy){wake=true;return;}if(cfg==null||localBusy){RefreshOverview();return;}if(!connectionRetry.Due(Environment.TickCount64)){RefreshOverview();return;}busy=true;bool heartbeatPending=false;try{
         if(hintLoop==null||hintLoop.IsCompleted){if(hintLoop?.IsFaulted==true)_=hintLoop.Exception;hintLoop=ListenHints();}
         if(work is {IsCompleted:true}){var finished=work;work=null;try{pending=ResultRetry.Normalize(await finished);}catch(Exception e){pending=new("failed","Фоновая операция не завершилась: "+e.GetType().Name);WriteLog(e.GetType().Name);}}
@@ -58,8 +83,10 @@ internal sealed partial class LocalWindow {
             var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
         }
         if(exiting)return;
-        if(data?.Inspection is {} lease){var canClose=Unlocked&&allowClose.IsChecked==true&&active==null&&data.Job==null;var ct=adminActions.Token;var report=await Task.Run(()=>LiveInspection.Read(lease,canClose,ct));using var r=await Send(HttpMethod.Post,"process-view",report);}
+        if(data?.Inspection is {} lease){var canClose=Unlocked&&allowClose.IsChecked==true&&active==null&&data.Job==null;var ct=adminActions.Token;var report=lease.StudioDialog is {} dialog
+                ?await InspectStudio(lease.Id,dialog,ct)
+                :await Task.Run(()=>LiveInspection.Read(lease,canClose,ct));using var r=await Send(HttpMethod.Post,"process-view",report);}
         if(exiting)return;
         if(active==null&&data?.Job is {} j&&(!guest.ActionRunning||j.Kind=="inventory")){active=j;resultRetry.Reset();testing=false;journal.Add("job-started",j.Id);LeavePeripheralTest();if(j.Kind=="device-test-local"){work=RunPeripheralHealth(j);}else if(j.Kind=="device-test"){if(!Unlocked){pending=new("declined","Требуется PIN администратора для ручной проверки");wake=true;}else{Reveal();Navigate("Периферия");await OpenTests();}}else if(j.Kind=="inventory"){await Scan();pending=new(snapshot!.InventoryError==null?"completed":"failed",snapshot.InventoryError??$"Устройств: {snapshot.Devices.Length}");wake=true;}else if(j.Kind=="agent-fullscreen"){Full();pending=new("completed","Окно переведено в полноэкранный режим; фокус зависит от Windows");wake=true;}else if(j.Kind==OpenRgbCommand.Kind){var epoch=lockEpoch;work=RemoteOpenRgb(j,epoch);}else if(GameRecovery.Guide(j.Kind) is {} guide){work=Unlocked?GuideRecovery(j,guide):Task.FromResult(new JobResult("declined","Требуется PIN администратора"));}else if(LauncherReview.Url(j.Kind) is {} url){if(allow){Open(url);pending=new("completed","Открыт официальный источник; установка не выполнялась");}else pending=new("declined","Обслуживание не разрешено локально");wake=true;}else {var epoch=lockEpoch;work=allow&&Unlocked?Task.Run(()=>Maintenance.Run(j,()=>Unlocked&&epoch==lockEpoch&&!exiting&&allowRgb.IsChecked==true&&active?.Id==j.Id&&serviceJob==null)):Task.FromResult(new JobResult("declined","Подсветка не разрешена: откройте Agent, войдите по PIN и включите разрешение RGB."));}}
-        }catch(Exception) when(exiting){/* Shutdown is not a connection failure. */}catch(Exception e){SetDeviceUse(false);audioStatusEnabled=false;if(heartbeatPending&&!exiting)journal.Add(ConnectionRetry.HeartbeatFailure(e,true));connectionRetry.Failed(Environment.TickCount64,Random.Shared.Next(0,1001));if(adminSession!=null||checkingPin)LockAdmin();guest.RevokeGuestAccess();remoteJobPending=false;desktopJobPending=false;delta=false;status.Text="● Нет связи";status.Foreground=Accent;pinConnection.Text=e is UnauthorizedAccessException?"● Нет доступа к локальной службе F5":e is HttpRequestException {StatusCode:System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden}?"● Сервер отклонил регистрацию агента":e is TimeoutException or OperationCanceledException?"● Служба не ответила · повтор подключения":"● Нет связи через службу F5 · повтор подключения";pinConnection.Foreground=Muted;if(connected){journal.Add("disconnected");connected=false;}WriteLog(e.GetType().Name);timer.Interval=TimeSpan.FromSeconds(10);}finally{try{if(connected&&!exiting)await journal.Flush(batch=>Send(HttpMethod.Post,"events",batch));}finally{busy=false;if(!exiting){RefreshActivity();if(wake){wake=false;Dispatcher.UIThread.Post(async()=>await Tick());}}}}}
+        }catch(Exception) when(exiting){/* Shutdown is not a connection failure. */}catch(Exception e){studioPermit=null;allowStudio.IsChecked=false;SetDeviceUse(false);audioStatusEnabled=false;if(heartbeatPending&&!exiting)journal.Add(ConnectionRetry.HeartbeatFailure(e,true));connectionRetry.Failed(Environment.TickCount64,Random.Shared.Next(0,1001));if(adminSession!=null||checkingPin)LockAdmin();guest.RevokeGuestAccess();remoteJobPending=false;desktopJobPending=false;delta=false;status.Text="● Нет связи";status.Foreground=Accent;pinConnection.Text=e is UnauthorizedAccessException?"● Нет доступа к локальной службе F5":e is HttpRequestException {StatusCode:System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden}?"● Сервер отклонил регистрацию агента":e is TimeoutException or OperationCanceledException?"● Служба не ответила · повтор подключения":"● Нет связи через службу F5 · повтор подключения";pinConnection.Foreground=Muted;if(connected){journal.Add("disconnected");connected=false;}WriteLog(e.GetType().Name);timer.Interval=TimeSpan.FromSeconds(10);}finally{try{if(connected&&!exiting)await journal.Flush(batch=>Send(HttpMethod.Post,"events",batch));}finally{busy=false;if(!exiting){RefreshActivity();if(wake){wake=false;Dispatcher.UIThread.Post(async()=>await Tick());}}}}}
 }

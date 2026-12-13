@@ -44,8 +44,9 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         using var publicHttp=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(4)};
         var trace=network.Trace(stoppingToken);
 
-        var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
-        using var softwareGate=new SemaphoreSlim(1,1);int maintenanceActive=0;
+        int maintenanceActive=0;
+        var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
+        using var softwareGate=new SemaphoreSlim(1,1);
         Task<string> RefreshSoftware()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken);
 
         var softwareMonitoring=ServiceBackgroundTasks.MonitorSoftware(()=>Volatile.Read(ref connected),()=>Volatile.Read(ref maintenanceActive)!=0,RefreshSoftware,journal,log,stoppingToken);

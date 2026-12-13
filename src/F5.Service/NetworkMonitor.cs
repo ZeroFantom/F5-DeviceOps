@@ -12,6 +12,7 @@ sealed class NetworkMonitor {
     Dictionary<int,(long Rx,long Tx)> appBytes=new();
     Dictionary<string,(long Rx,long Tx)> previous=new();
     long last=Stopwatch.GetTimestamp(),appLast=Stopwatch.GetTimestamp();
+    string traceState="starting";
     bool traceReady;long traceStarted;
     string? publicIp;
     DateTimeOffset nextPublic=DateTimeOffset.MinValue;
@@ -35,19 +36,42 @@ sealed class NetworkMonitor {
     }
     void TraceOnce(CancellationToken ct){
         try{
-            using var session=new TraceEventSession("F5-DeviceOps-Network-"+Environment.ProcessId);
-            session.StopOnDispose=true;
+            try{RunSession(false,ct);}
+            catch(Exception) when(!ct.IsCancellationRequested){
+                // A competing kernel session can exhaust the system logger slots.
+                // Use a separate manifest session, never count both sources together.
+                RunSession(true,ct);
+            }
+        }catch(Exception e){
+            lock(gate)traceState=(e.HResult&65535) switch{5 or 1314=>"denied",183 or 1450=>"busy",_=>"failed"};
+        }
+    }
+    void RunSession(bool manifest,CancellationToken ct){
+        using var session=new TraceEventSession("F5-DeviceOps-Network-"+Environment.ProcessId+(manifest?"-manifest":""));
+        session.StopOnDispose=true;
+        if(manifest){
+            var provider=new Guid("7dd42a49-5329-4832-8dfd-43d979153a88"); // Microsoft-Windows-Kernel-Network
+            session.EnableProvider(provider,Microsoft.Diagnostics.Tracing.TraceEventLevel.Informational);
+            session.Source.Dynamic.All+=e=>{
+                if(e.ProviderGuid!=provider)return;
+                int id=(int)e.ID;
+                if(id is not (10 or 11 or 26 or 27 or 42 or 43 or 58 or 59))return;
+                if(int.TryParse(e.PayloadByName("size")?.ToString(),out var bytes)&&
+                   int.TryParse(e.PayloadByName("PID")?.ToString(),out var pid))Count(pid,bytes,(id&1)==1);
+            };
+        }else{
+            session.EnableKernelProvider(KernelTraceEventParser.Keywords.NetworkTCPIP);
             var k=session.Source.Kernel;
             k.TcpIpSend+=e=>Count(e.ProcessID,e.size,false);k.TcpIpRecv+=e=>Count(e.ProcessID,e.size,true);
             k.UdpIpSend+=e=>Count(e.ProcessID,e.size,false);k.UdpIpRecv+=e=>Count(e.ProcessID,e.size,true);
             k.TcpIpSendIPV6+=e=>Count(e.ProcessID,e.size,false);k.TcpIpRecvIPV6+=e=>Count(e.ProcessID,e.size,true);
             k.UdpIpSendIPV6+=e=>Count(e.ProcessID,e.size,false);k.UdpIpRecvIPV6+=e=>Count(e.ProcessID,e.size,true);
+        }
+        try{
             using var stop=ct.Register(()=>{try{session.Stop();}catch{}});
-            session.EnableKernelProvider(KernelTraceEventParser.Keywords.NetworkTCPIP);
-            lock(gate){appBytes.Clear();appLast=traceStarted=Stopwatch.GetTimestamp();traceReady=true;}
+            lock(gate){traceState="active";appBytes.Clear();appLast=traceStarted=Stopwatch.GetTimestamp();traceReady=true;}
             session.Source.Process();
-        }catch(Exception){}
-        finally{lock(gate){traceReady=false;appBytes.Clear();appLast=Stopwatch.GetTimestamp();}}
+        }finally{lock(gate){traceState="starting";traceReady=false;appBytes.Clear();appLast=Stopwatch.GetTimestamp();}}
     }
     static bool Physical(NetworkInterface n){
         if(n.OperationalStatus!=OperationalStatus.Up||n.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.Wireless80211))return false;
@@ -76,7 +100,7 @@ sealed class NetworkMonitor {
                 try{using var response=await publicHttp.GetAsync("https://api64.ipify.org?format=json",ct);if(response.IsSuccessStatusCode){var value=await response.Content.ReadFromJsonAsync<PublicResult>(cancellationToken:ct);if(IPAddress.TryParse(value?.ip,out var ip)&&!IPAddress.IsLoopback(ip))publicIp=ip.ToString();}}catch(Exception) when(!ct.IsCancellationRequested){}
             }
         }
-        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null);
+        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState);
     }
     sealed record PublicResult(string ip);
     internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||!Routing("Fixnet.Client.exe")||!Routing("Cloudflare WARP")||Routing("steam"))throw new InvalidOperationException("Network rates");}

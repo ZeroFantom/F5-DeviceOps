@@ -33,6 +33,14 @@ internal static class TelemetryEndpoints
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
             return Results.Ok(analytics.ReadHeatmap(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game??true,days??7,offset??0,DateTimeOffset.UtcNow));
         });
+        admin.MapPost("/network-traffic/{id}/control",(string id,NetworkAction request,HttpContext context)=>{
+            if(!AdminSessions.SameOrigin(context))return Results.StatusCode(403);
+            if(!store.Exists(id))return Results.NotFound();
+            var response=traffic.Schedule(id,request);
+            if(response is IStatusCodeHttpResult {StatusCode:200})
+                events.Audit($"station network pc={id} action={request.Action} adapter={request.AdapterId} mbps={request.Mbps}");
+            return response;
+        });
         admin.MapGet("/network-traffic",()=>Results.Ok(store.Views().Select(a=>traffic.Read(a,false))));
         admin.MapGet("/network-traffic/{id}",(string id)=>store.Views().FirstOrDefault(a=>a.Id==id) is {} a?Results.Ok(traffic.Read(a,true)):Results.NotFound());
         admin.MapGet("/network-traffic/{id}/limit",async Task<IResult>(string id,HttpContext ctx)=>store.Views().Any(a=>a.Id==id)?Results.Ok(await trafficLimits.Read(id,ctx.RequestAborted)):Results.NotFound());

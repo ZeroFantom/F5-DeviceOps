@@ -1832,7 +1832,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "description": "Для разового чтения активного поддерживаемого окна передайте studioDialog (sound или mouse) и новый leaseId. Откройте сеанс администратора на станции. Полученные элементы находятся в window.controls."
       }
     },
     "/api/v1/admin/agents/{id}/process-view/stop": {
@@ -3881,6 +3882,16 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          },
+          "200": {
+            "description": "Действие для этой службы до подтверждения или истечения срока",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkCommand"
+                }
+              }
+            }
           }
         },
         "description": "Приём сетевой телеметрии. Если передаются байты и длительность интервала, оба направления должны соответствовать измеренным скоростям.",
@@ -10476,7 +10487,7 @@
     "/api/v1/admin/desktop/layouts": {
       "get": {
         "summary": "Профили рабочего стола",
-        "description": "Список профилей расположения и задач рабочего стола.",
+        "description": "Параметр запроса preview с идентификатором источника добавляет к соответствующему профилю снимок Explorer в формате JPEG (Base64), если он доступен.",
         "security": [
           {
             "bearerAuth": []
@@ -10556,7 +10567,7 @@
     "/api/v1/admin/desktop/apply": {
       "post": {
         "summary": "Применить профиль рабочего стола",
-        "description": "Подтверждённая очередь переноса профиля только внутри одного клуба.",
+        "description": "Необязательные excludeIcons (ключи исключённых значков) и capturedAt (версия снимка) позволяют применить выбранные позиции к целевым ПК.",
         "security": [
           {
             "bearerAuth": []
@@ -23130,6 +23141,68 @@
           }
         }
       }
+    },
+    "/api/v1/admin/network-traffic/{id}/control": {
+      "post": {
+        "summary": "Сеть станции Windows",
+        "responses": {
+          "200": {
+            "description": "Команда создана",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkCommand"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый порог"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Действие занято, адаптер изменился или нет свежего отчёта"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          },
+          "403": {
+            "description": "Другой источник запроса"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Задание службе на 90 секунд. Для limit укажите скорость отдачи в Мбит/с или 0 для снятия. Для операций с адаптером выберите GUID из отчёта станции и передайте mbps равным 0.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkAction"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -25152,6 +25225,25 @@
                 "type": "null"
               }
             ]
+          },
+          "stationNetwork": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StationNetwork"
+              }
+            ]
+          },
+          "traceState": {
+            "type": "string",
+            "enum": [
+              "starting",
+              "active",
+              "denied",
+              "failed",
+              "busy"
+            ],
+            "nullable": true
           }
         },
         "required": [
@@ -27261,6 +27353,14 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "studioDialog": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "sound",
+              "mouse"
             ]
           }
         },
@@ -32989,6 +33089,158 @@
           "samples",
           "controls",
           "alerts"
+        ]
+      },
+      "NetworkAction": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "limit",
+              "restart",
+              "disable",
+              "enable",
+              "link"
+            ]
+          },
+          "adapterId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "mbps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "adapterId",
+          "mbps",
+          "confirm"
+        ]
+      },
+      "NetworkCommand": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "request": {
+            "$ref": "#/components/schemas/NetworkAction"
+          },
+          "expires": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "request",
+          "expires"
+        ]
+      },
+      "StationAdapter": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "linkMbps": {
+            "type": "integer",
+            "enum": [
+              0,
+              10,
+              100,
+              1000
+            ],
+            "nullable": true
+          },
+          "linkOptions": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "integer",
+              "enum": [
+                0,
+                10,
+                100,
+                1000
+              ]
+            },
+            "uniqueItems": true,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "enabled",
+          "connected"
+        ]
+      },
+      "StationNetwork": {
+        "type": "object",
+        "properties": {
+          "adapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationAdapter"
+            },
+            "maxItems": 128
+          },
+          "uploadLimitMbps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "nullable": true
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "success": {
+                "type": "boolean"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "success",
+              "message"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "adapters",
+          "uploadLimitMbps",
+          "result"
         ]
       }
     }

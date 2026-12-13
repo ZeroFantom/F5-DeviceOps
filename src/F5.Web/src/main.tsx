@@ -33,6 +33,7 @@ import {InitializationWizard} from './InitializationWizard';
 import {FormValidationFeedback} from './FormValidation';
 import './style.css';
 import './components.css';
+import './workspace.css';
 
 type NavItem=[string,string,string];
 const groups: [string,NavItem[]][]=[

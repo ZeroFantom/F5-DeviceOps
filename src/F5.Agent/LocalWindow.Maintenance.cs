@@ -46,7 +46,7 @@ internal sealed partial class LocalWindow {
 
     async Task DesktopWork(){
         if(exiting)return;
-        if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;return;}
+        if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 400 or 404 or 409 or 413)desktopPending=null;return;}
         if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle()){desktopJobPending=false;return;}
         using var response=await Send(HttpMethod.Get,"desktop/work");
         if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
@@ -58,14 +58,14 @@ internal sealed partial class LocalWindow {
         if(guest.ActionRunning){guest.PauseGuestActions();return;}
         if(!DesktopShell.Idle()){desktopJobPending=false;return;}
         if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
-        try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture()),"capture-content"=>await CaptureDesktopContent(job),"apply-content" when DesktopLayout.Valid(job.Grid)&&DesktopContentRules.Valid(job.Content)=>await ApplyDesktopContent(job),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair" or "repair-only"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id,quarantine:job.Kind=="repair"))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
+        try{desktopPending=job.Kind switch{"capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture(out var preview),Preview:preview),"capture-content"=>await CaptureDesktopContent(job),"apply-content" when DesktopLayout.Valid(job.Grid)&&DesktopContentRules.Valid(job.Content)=>await ApplyDesktopContent(job),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair" or "repair-only"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id,quarantine:job.Kind=="repair"))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
         desktopJobPending=false;
         journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
     }
     async Task<DesktopTaskResult> CaptureDesktopContent(DesktopTask job){
-        var grid=DesktopShell.Capture();var captured=await Task.Run(DesktopContentTransfer.Capture);
+        var grid=DesktopShell.Capture(out var preview);var captured=await Task.Run(DesktopContentTransfer.Capture);
         if(!DesktopShell.Idle())return new(job.Id,false,"ПК занят; содержимое не отправлено.");
-        return new(job.Id,true,$"Схема и содержимое получены. Объектов: {captured.Content.Entries.Length}; исключено: {captured.Skipped}.",grid,captured.Content);
+        return new(job.Id,true,$"Схема и содержимое получены. Объектов: {captured.Content.Entries.Length}; исключено: {captured.Skipped}.",grid,captured.Content,preview);
     }
     async Task<DesktopTaskResult> ApplyDesktopContent(DesktopTask job){
         var summary=await Task.Run(()=>DesktopContentTransfer.Apply(job.Content!,folder,job.Id));
@@ -74,6 +74,7 @@ internal sealed partial class LocalWindow {
         summary+=" "+await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id,quarantine:false));
         await Task.Delay(1500,lifetime.Token);
         if(!DesktopShell.Idle())return new(job.Id,false,summary+" ПК больше не свободен; сетка не применена.");
+        if(job.Grid!.Icons.Length==0)return new(job.Id,true,summary+" Все значки исключены из сетки.");
         try{return new(job.Id,true,summary+" "+DesktopShell.Apply(job.Grid!,folder,job.Id));}
         catch(Exception){return new(job.Id,false,summary+" Положение значков не подтверждено; созданные файлы сохранены.");}
     }

@@ -47,7 +47,7 @@ export function StationPoolPanel({session,onExpire}:{session:Session;onExpire:()
  return <section className="panel"><div className="section-heading"><div><h2>Пул станций клуба</h2><p>Выберите, какие ПК отвечают на вопросы гостей и на каких доступны выделенные миры Minecraft Java.</p></div></div>
  {loadError&&<p role="alert">{loadError}</p>}
  {policy&&view&&<><fieldset disabled={saving||!view.canChange}><label><input type="checkbox" checked={policy.enabled} onChange={e=>setDraft({...policy,enabled:e.target.checked})}/> Направлять вопросы гостевого AI на свободные ПК своего клуба</label>
- <div className="settings-stack">{stations.map(s=>{
+ <div className="pool-grid">{stations.map(s=>{
   const assigned=policy.hosts.includes(s.id)?'ai':policy.gameHosts.includes(s.id)?'minecraft':'';
   const world=view.worlds.find(w=>w.id===s.id)?.report,node=view.nodes.find(n=>n.id===s.id);
   return <article className="feature-card" key={s.id}><div className="feature-text"><strong>{s.name}</strong><p>{s.club}{node?' · '+(labels[node.state]??node.state):''}{view.policy.gameHosts.includes(s.id)?' · '+(world?'Minecraft '+world.version+' · '+world.players+'/'+world.capacity+' игроков':'Мир недоступен'):''}</p></div>

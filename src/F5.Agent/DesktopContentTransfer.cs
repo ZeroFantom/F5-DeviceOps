@@ -17,7 +17,7 @@ internal static class DesktopContentTransfer {
     static void ClearSession(){if(!DesktopShell.Idle())throw new IOException("ПК больше не свободен.");}
     static void Release(object? value){if(value!=null&&Marshal.IsComObject(value))Marshal.ReleaseComObject(value);}
     internal static (DesktopContent Content,int Skipped) Capture(){
-        var root=Desktop();var entries=new List<DesktopContentEntry>();long total=0;int skipped=0;var visited=0;var deadline=DateTime.UtcNow.AddSeconds(40);
+        var root=Desktop();var entries=new List<DesktopContentEntry>();long total=0;int skipped=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var visited=0;var deadline=DateTime.UtcNow.AddSeconds(40);
         var shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true)!)!;
         try{
             void Walk(string dir,string prefix){
@@ -28,6 +28,11 @@ internal static class DesktopContentTransfer {
                     if(!DesktopContentRules.Relative(rel)||!DesktopShortcutRepair.NoLinks(path)){skipped++;continue;}
                     var attrs=File.GetAttributes(path);
                     if((attrs&(FileAttributes.Hidden|FileAttributes.System|FileAttributes.Offline))!=0){skipped++;continue;}
+                    if(!seen.Add(rel)){
+                        if(Directory.Exists(path)&&entries.Any(e=>e.Kind=="directory"&&e.Path.Equals(rel,StringComparison.OrdinalIgnoreCase)))Walk(path,rel+"/");
+                        else skipped++;
+                        continue;
+                    }
                     if(entries.Count>=DesktopContentRules.MaxEntries)throw new IOException("Слишком много объектов рабочего стола.");
                     if(Directory.Exists(path)){entries.Add(new(rel,"directory"));Walk(path,rel+"/");continue;}
                     if(name.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)){
@@ -48,7 +53,11 @@ internal static class DesktopContentTransfer {
                     var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);total+=bytes.Length;entries.Add(new(rel,"file",bytes));
                 }
             }
-            Walk(root,"");var content=new DesktopContent(entries.ToArray());
+            Walk(root,"");
+            var common=Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+            if(DesktopShortcutRepair.Local(common)&&DesktopShortcutRepair.NoLinks(common)&&Directory.Exists(common))
+                Walk(common,"");
+            var content=new DesktopContent(entries.ToArray());
             if(!DesktopContentRules.Valid(content))throw new IOException("Содержимое рабочего стола не соответствует ограничениям.");
             return(content,skipped);
         }finally{Release(shell);}

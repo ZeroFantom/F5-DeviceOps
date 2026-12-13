@@ -7,11 +7,14 @@ public record LocalAgentRequest(string Id,string Token,string Method,string Path
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
 public record LocalAgentReply(int Status,string? Body,string? ServerOrigin=null);
-/// <summary>Контракт локального IPC: little-endian длина и UTF-8 JSON, не более 2 МиБ на кадр.</summary>
+/// <summary>Контракт локального IPC: little-endian длина и UTF-8 JSON, не более 2 МиБ на обычный кадр, 10 МиБ для переноса рабочего стола.</summary>
 public static class LocalTransport {
     /// <summary>Имя локального канала Agent/Service версии 1.</summary>
     public const string PipeName="F5.DeviceOps.Agent.v1";
     const int MaxFrame=2*1024*1024;
+    const int DesktopFrame=10*1024*1024;
+    static readonly JsonSerializerOptions Wire=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
+    static int Limit<T>()=>typeof(T)==typeof(LocalAgentRequest)||typeof(T)==typeof(LocalAgentReply)?DesktopFrame:MaxFrame;
     public const string GuestSessionHeader="X-F5-Guest-Session";
     public static bool RequiresGuestSession(string? path)=>path?.Split('/',2)[0].ToLowerInvariant() is
         "guest-pool" or "game-rooms" or "guest-browser-request" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library" or "guest-friends" or "gaming-profile";
@@ -29,7 +32,7 @@ public static class LocalTransport {
         (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {
         "GET"=>(r.Path is "software" or "guest-knowledge" or "desktop/work" or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
-        "POST"=>r.Body!=null&&r.Body.Length<=512*1024&&(r.Path is "device-use/record" or "guest-pool/submit" or "guest-pool/read" or "guest-pool/cancel" or "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft" or "game-rooms/minecraft-host" or "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-browser-request/claim" or "guest-browser-request/decision" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "admin-pin/peripheral-report" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
+        "POST"=>r.Body!=null&&r.Body.Length<=(r.Path=="desktop/result"?8*1024*1024:512*1024)&&(r.Path is "device-use/record" or "guest-pool/submit" or "guest-pool/read" or "guest-pool/cancel" or "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft" or "game-rooms/minecraft-host" or "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-browser-request/claim" or "guest-browser-request/decision" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "admin-pin/peripheral-report" or "desktop/result" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
         _=>false});
     static bool ChatPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="game-rooms"&&parts[1]=="chat"&&Guid.TryParseExact(parts[2],"N",out _);}
     static bool InvitationPath(string path){var parts=path.Split('/');return parts.Length==3&&parts[0]=="game-rooms"&&parts[1]=="invitations"&&Guid.TryParseExact(parts[2],"N",out _);}
@@ -42,7 +45,7 @@ public static class LocalTransport {
     /// <returns>Задача завершения записи и сброса кадра.</returns>
     /// <exception cref="InvalidDataException">Размер кадра превышает предел.</exception>
     /// <exception cref="OperationCanceledException">Запись отменена.</exception>
-    public static async Task Write<T>(Stream stream,T value,CancellationToken ct){var bytes=JsonSerializer.SerializeToUtf8Bytes(value);if(bytes.Length>MaxFrame)throw new InvalidDataException("Local IPC frame too large");var size=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);await stream.WriteAsync(size,ct);await stream.WriteAsync(bytes,ct);await stream.FlushAsync(ct);}
+    public static async Task Write<T>(Stream stream,T value,CancellationToken ct){var bytes=JsonSerializer.SerializeToUtf8Bytes(value,Wire);if(bytes.Length>Limit<T>())throw new InvalidDataException("Local IPC frame too large");var size=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);await stream.WriteAsync(size,ct);await stream.WriteAsync(bytes,ct);await stream.FlushAsync(ct);}
     /// <summary>Читает полный кадр; отвергает недопустимую длину, JSON null и повреждённый JSON.</summary>
     /// <typeparam name="T">Ожидаемый тип сообщения.</typeparam>
     /// <param name="stream">Открытый поток с одним кадром.</param>
@@ -51,7 +54,7 @@ public static class LocalTransport {
     /// <exception cref="InvalidDataException">Некорректная длина, JSON null или повреждённый JSON.</exception>
     /// <exception cref="EndOfStreamException">Кадр оборван до получения всех байтов.</exception>
     /// <exception cref="OperationCanceledException">Чтение отменено.</exception>
-    public static async Task<T> Read<T>(Stream stream,CancellationToken ct){var size=new byte[4];await stream.ReadExactlyAsync(size,ct);var n=BinaryPrimitives.ReadInt32LittleEndian(size);if(n<=0||n>MaxFrame)throw new InvalidDataException("Invalid local IPC frame");var bytes=new byte[n];await stream.ReadExactlyAsync(bytes,ct);try{return JsonSerializer.Deserialize<T>(bytes)??throw new InvalidDataException("Invalid local IPC message");}catch(JsonException){throw new InvalidDataException("Invalid local IPC JSON");}}
+    public static async Task<T> Read<T>(Stream stream,CancellationToken ct){var size=new byte[4];await stream.ReadExactlyAsync(size,ct);var n=BinaryPrimitives.ReadInt32LittleEndian(size);if(n<=0||n>Limit<T>())throw new InvalidDataException("Invalid local IPC frame");var bytes=new byte[n];await stream.ReadExactlyAsync(bytes,ct);try{return JsonSerializer.Deserialize<T>(bytes)??throw new InvalidDataException("Invalid local IPC message");}catch(JsonException){throw new InvalidDataException("Invalid local IPC JSON");}}
 
     /// <summary>Проверяет отказ на повреждённых кадрах и маршрутах без подключения к реальной службе.</summary>
     public static async Task SelfTestAsync(){
@@ -80,7 +83,7 @@ public static class LocalTransport {
         using var roundtrip=new MemoryStream();await Write(roundtrip,good,CancellationToken.None);roundtrip.Position=0;
         if(await Read<LocalAgentRequest>(roundtrip,CancellationToken.None)!=good)throw new InvalidOperationException("IPC roundtrip failed");
         static MemoryStream Frame(int length,byte[] payload){var header=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(header,length);var stream=new MemoryStream();stream.Write(header);stream.Write(payload);stream.Position=0;return stream;}
-        foreach(var frame in new[]{Frame(0,[]),Frame(-1,[]),Frame(MaxFrame+1,[]),Frame(1,[(byte)'{']),Frame(4,"null"u8.ToArray())}){using(frame){try{await Read<LocalAgentRequest>(frame,CancellationToken.None);throw new InvalidOperationException("Invalid IPC frame accepted");}catch(InvalidDataException){}}}
+        foreach(var frame in new[]{Frame(0,[]),Frame(-1,[]),Frame(DesktopFrame+1,[]),Frame(1,[(byte)'{']),Frame(4,"null"u8.ToArray())}){using(frame){try{await Read<LocalAgentRequest>(frame,CancellationToken.None);throw new InvalidOperationException("Invalid IPC frame accepted");}catch(InvalidDataException){}}}
         using var truncated=Frame(8,[1,2]);try{await Read<LocalAgentRequest>(truncated,CancellationToken.None);throw new InvalidOperationException("Truncated IPC frame accepted");}catch(EndOfStreamException){}
     }
 }

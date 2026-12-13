@@ -37,6 +37,7 @@ internal sealed class DesktopShell:IDisposable {
         [PreserveSig]int SelectAndPositionItems(uint count,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]IntPtr[] items,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]Point[] positions,uint flags);
     }
     readonly List<object> com=[];readonly List<IntPtr> pidls=[];readonly Dictionary<string,IntPtr> itemIds=new(StringComparer.OrdinalIgnoreCase);
+    IntPtr shellHandle;
     FolderView view=null!;Point origin;DesktopGrid grid=null!;
     static void Check(int hr)=>Marshal.ThrowExceptionForHR(hr);
     T Own<T>(T obj) where T:class {com.Add(obj);return obj;}
@@ -54,7 +55,7 @@ internal sealed class DesktopShell:IDisposable {
             var sid=new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");var iid=typeof(Browser).GUID;
             Check(((Provider)dispatch).QueryService(ref sid,ref iid,out var ptr));var browser=(Browser)Own(Obj(ptr));
             Check(browser.QueryActiveShellView(out ptr));var shell=Own(Obj(ptr));view=(FolderView)shell;
-            Check(((ShellView)shell).GetWindow(out var h));Check(view.GetSpacing(out var spacing));
+            Check(((ShellView)shell).GetWindow(out var h));shellHandle=h;Check(view.GetSpacing(out var spacing));
             if(!GetClientRect(h,out var client)||!SystemParametersInfo(0x30,0,out var work,0))throw new IOException("Не удалось определить рабочую область.");
             var top=new Point(work.Left,work.Top);var bottom=new Point(work.Right,work.Bottom);
             if(!ScreenToClient(h,ref top)||!ScreenToClient(h,ref bottom))throw new IOException("Не удалось преобразовать координаты.");
@@ -74,7 +75,36 @@ internal sealed class DesktopShell:IDisposable {
             if(!DesktopLayout.Valid(grid))throw new IOException("Рабочая область или положения значков не поддерживаются.");
         }catch{Dispose();throw;}
     }
-    internal static DesktopGrid Capture(){using var s=new DesktopShell();return s.grid;}
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
+    internal static DesktopGrid Capture(out byte[]? preview){
+        using var shell=new DesktopShell();
+        preview=null;
+        if(!Idle())throw new IOException("ПК занят.");
+        try{preview=shell.Preview();}catch(Exception e) when(e is ExternalException or ArgumentException or IOException){ }
+        return shell.grid;
+    }
+    // Render only the Explorer shell view. Never copy the screen or other windows.
+    byte[]? Preview(){
+        if(!GetClientRect(shellHandle,out var area)||area.Right<1||area.Bottom<1||(long)area.Right*area.Bottom>17000000)return null;
+        using var bitmap=new System.Drawing.Bitmap(area.Right,area.Bottom,System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        using(var graphics=System.Drawing.Graphics.FromImage(bitmap)){
+            var dc=graphics.GetHdc();
+            try{if(!PrintWindow(shellHandle,dc,1))return null;}
+            finally{graphics.ReleaseHdc(dc);}
+        }
+        var scale=Math.Min(1,1440d/Math.Max(area.Right,area.Bottom));
+        using var small=new System.Drawing.Bitmap(bitmap,Math.Max(1,(int)(area.Right*scale)),Math.Max(1,(int)(area.Bottom*scale)));
+        // Some Explorer builds acknowledge PrintWindow but return a blank surface.
+        var color=small.GetPixel(0,0);
+        bool hasDetails=false;
+        for(int y=0;y<small.Height&&!hasDetails;y+=8)
+            for(int x=0;x<small.Width;x+=8)
+                if(small.GetPixel(x,y)!=color){hasDetails=true;break;}
+        if(!hasDetails)return null;
+        using var output=new MemoryStream();
+        small.Save(output,System.Drawing.Imaging.ImageFormat.Jpeg);
+        return output.Length<=524288&&Idle()?output.ToArray():null;
+    }
     void Position(DesktopIcon[] items){
         if(items.Length==0)return;
         var ids=items.Select(i=>itemIds[i.Key]).ToArray();var points=items.Select(i=>new Point(i.X+origin.X,i.Y+origin.Y)).ToArray();
