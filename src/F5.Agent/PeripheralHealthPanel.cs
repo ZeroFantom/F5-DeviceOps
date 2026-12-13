@@ -40,7 +40,7 @@ internal sealed class PeripheralTestCounters {
         x.Press("A",33);if(x.Counts["A"]!=new Count(1,0,0))throw new Exception("Peripheral counters clean retest");
     }
 }
-internal sealed class PeripheralHealthWindow:Window {
+internal sealed class PeripheralHealthPanel:UserControl {
     readonly Func<bool> allowed;
     readonly PeripheralTestCounters counters=new();
     readonly Stopwatch clock=Stopwatch.StartNew();
@@ -57,16 +57,26 @@ internal sealed class PeripheralHealthWindow:Window {
     int up,down,left,right,moves;
     static TextBlock Label(string s)=>new(){Text=s,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#F4F1FF")};
     static Button Btn(string s,Action click){var b=Ui.ActionButton(s,wrap:true);b.Click+=(_,_)=>click();return b;}
-    public PeripheralHealthWindow(Func<bool> allowed,bool remote=false){
-        this.allowed=allowed;Title="F5 · Peripheral Health";Width=940;Height=760;MinWidth=480;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=NeonUi.Canvas;
-        var root=new StackPanel{Spacing=10,Margin=new Thickness(18)};
-        root.Children.Add(NeonUi.Panel(new StackPanel{Spacing=5,Children={NeonUi.Text("F5 / PERIPHERAL HEALTH",11,NeonUi.Violet),NeonUi.Text("Локальный тест периферии",25),NeonUi.Text("Клавиатура · мышь · аудио · заключение",12,NeonUi.Muted)}},NeonUi.Gradient("#443071","#182B50")));
+    readonly TaskCompletionSource<JobResult> completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task<JobResult> Result=>completion.Task;
+    internal void Cancel()=>Finish(new("declined","Локальный тест закрыт без подтверждённого итога."));
+    void Finish(JobResult result){
+        if(closed)return;
+        closed=true;timer.Stop();lastChannel=null;Stop();completion.TrySetResult(result);
+    }
+    public PeripheralHealthPanel(Func<bool> allowed,bool remote=false){
+        this.allowed=allowed;
+        var root=new StackPanel{Spacing=10};
+        var header=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=8};
+        header.Children.Add(NeonUi.Text("Локальная проверка устройств",22));
+        var back=Btn("К устройствам",Cancel);Grid.SetColumn(back,1);header.Children.Add(back);
+        root.Children.Add(header);
         root.Children.Add(Label(remote?"Тест только для администратора. На сервер отправятся подтверждённая итоговая оценка и фиксированные категории, без перечня клавиш и событий ввода. Проверяйте одно устройство каждого типа.":"Локальный тест: результаты отдельных нажатий не сохраняются и не отправляются. Проверяйте одно устройство каждого типа."));
         root.Children.Add(hint);
         var hardware=Label("Не проверено.");var hardwarePanel=new StackPanel{Spacing=6,Children={Btn("Прочитать дескрипторы",()=>_ = ReadHardware(hardware)),hardware}};
         root.Children.Add(new Expander{Header="Подробности HID / OpenRGB",Content=hardwarePanel});
         surface=new Border{Focusable=true,Background=Brush.Parse("#34304A"),CornerRadius=new CornerRadius(14),MinHeight=150,Padding=new Thickness(20),Child=visual.View};
-        bool Active()=>testing&&!closed&&IsActive&&allowed()&&surface.IsFocused;
+        bool Active()=>testing&&!closed&&allowed()&&surface.IsFocused;
         void InputKey(KeyEventArgs e,bool pressed){
             if(!Active())return;
             // Keep a keyboard-only exit, while a single Esc, Tab or F-key is a test input.
@@ -81,7 +91,7 @@ internal sealed class PeripheralHealthWindow:Window {
             "LeftButtonPressed" or "LeftButtonReleased"=>"Мышь: левая","RightButtonPressed" or "RightButtonReleased"=>"Мышь: правая","MiddleButtonPressed" or "MiddleButtonReleased"=>"Мышь: средняя","XButton1Pressed" or "XButton1Released"=>"Мышь: боковая 1","XButton2Pressed" or "XButton2Released"=>"Мышь: боковая 2",_=>null};
         long lastHoldRelease=-1;string? lastHoldButton=null;
         surface.PointerPressed+=(_,e)=>{
-            if(!testing||!allowed()||!IsActive)return;
+            if(!testing||!allowed())return;
             surface.Focus();
             if(!Active()||ButtonName(e) is not {} n)return;
             var now=clock.ElapsedMilliseconds;
@@ -135,7 +145,7 @@ internal sealed class PeripheralHealthWindow:Window {
         conclusion.Children.Add(NeonUi.Text("Предпросмотр восьми категорий. Наблюдение части функций не подтверждает исправность всего устройства.",12,NeonUi.Muted));
         conclusion.Children.Add(reportPreview);
         conclusion.Children.Add(Btn("Сбросить результаты и повторить тест",()=>{
-            if(playing||!allowed()||!IsActive)return;
+            if(playing||!allowed())return;
             Stop();counters.Reset();guided.Stop();up=down=left=right=moves=corners=0;
             motionTest=false;wheelUpTest=wheelDownTest=holdTest=leftHeard=rightHeard=lastChannel=null;
             wheel.Text="Колесо: не проверено.";motion.Text="Движение: не проверено.";hold.Text="Проверка удержания: не начата.";channels.Text="Аудиоканалы: не проверены.";
@@ -146,21 +156,20 @@ internal sealed class PeripheralHealthWindow:Window {
         conclusion.Children.Add(Label("Заключение (до 500 символов, без данных гостей)"));conclusion.Children.Add(note);conclusion.Children.Add(noteLength);conclusion.Children.Add(confirmed);
         reportFeedback.Foreground=NeonUi.Violet;conclusion.Children.Add(reportFeedback);
         conclusion.Children.Add(Btn(remote?"Передать итог в веб-панель":"Завершить локальную проверку",()=>{
-            if(!allowed()||!IsActive||confirmed.IsChecked!=true||assessment.SelectedIndex<1||playing||(counters.Counts.Count==0&&leftHeard==null&&rightHeard==null&&wheelUpTest==null&&wheelDownTest==null&&!motionTest)){reportFeedback.Text="Выполните тест и подтвердите итог.";return;}
+            if(!allowed()||confirmed.IsChecked!=true||assessment.SelectedIndex<1||playing||(counters.Counts.Count==0&&leftHeard==null&&rightHeard==null&&wheelUpTest==null&&wheelDownTest==null&&!motionTest)){reportFeedback.Text="Выполните тест и подтвердите итог.";return;}
             var findings=BuildFindings();
             if(assessment.SelectedIndex==1&&findings.Any(x=>x.State=="attention")){reportFeedback.Text="Есть диагностические замечания. Повторите тест или выберите итог с замечаниями.";return;}
             var explanation=string.Join(" ",(note.Text??"").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
             if(assessment.SelectedIndex==2&&explanation.Length==0){reportFeedback.Text="Опишите устройство и выявленное замечание.";return;}
             if(explanation.Length>500||explanation.Any(char.IsControl)){reportFeedback.Text="Проверьте текст заключения.";return;}
-            Stop();Close(new JobResult("completed",assessment.SelectedIndex==1?DiagnosticFindings.PeripheralNoIssue:DiagnosticFindings.PeripheralIssue,findings,explanation.Length==0?null:explanation));
+            Finish(new JobResult("completed",assessment.SelectedIndex==1?DiagnosticFindings.PeripheralNoIssue:DiagnosticFindings.PeripheralIssue,findings,explanation.Length==0?null:explanation));
         }));
         root.Children.Add(NeonUi.Section("Заключение администратора",conclusion,"Журнал"));
         RefreshReportPreview();
-        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
-        Opened+=(_,_)=>Ui.FitWindow(this);SizeChanged+=(_,_)=>root.Margin=new Thickness(Bounds.Width<600?12:20);
-        timer.Tick+=(_,_)=>{toggle.IsEnabled=!testing;if(!allowed()){Close();return;}visual.Update(counters,clock.ElapsedMilliseconds);RefreshReportPreview();coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". На сервер отправляются только категории и итоговые статусы, без перечня клавиш и счётчиков.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
-        Deactivated+=(_,_)=>{lastChannel=null;Stop();Dispatcher.UIThread.Post(()=>{if(!IsActive&&!allowed())Close();});};
-        Closed+=(_,_)=>{closed=true;timer.Stop();Stop();};timer.Start();
+        Content=root;
+        timer.Tick+=(_,_)=>{toggle.IsEnabled=!testing;if(!allowed()){Cancel();return;}visual.Update(counters,clock.ElapsedMilliseconds);RefreshReportPreview();coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". На сервер отправляются только категории и итоговые статусы, без перечня клавиш и счётчиков.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>x.Key+": "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
+        AttachedToVisualTree+=(_,_)=>{if(!closed)timer.Start();};
+        DetachedFromVisualTree+=(_,_)=>Cancel();
     }
     void CancelHold(){if(holdArmed){hold.Text="Тест удержания прерван; повторите в тестовой области.";holdArmed=false;holdStarted=-1;}}
     static string Done(bool? v)=>v==true?"подтверждено":v==false?"замечание":"не подтверждено";
@@ -184,27 +193,27 @@ internal sealed class PeripheralHealthWindow:Window {
     void CancelGuided(){if(guided.Direction!=0){guided.Stop();wheel.Text="Тест колеса прерван.";}if(motionActive){motionActive=false;motion.Text="Тест движения прерван.";}}
     void Stop(){testing=false;CancelGuided();CancelHold();counters.ResetHeld();visual.Update(counters,clock.ElapsedMilliseconds);hint.Text="Тест остановлен. Нажмите «Начать проверку» для продолжения.";}
     async Task PlayChannel(bool left){
-        if(playing||closed||!allowed()||!IsActive)return;Stop();lastChannel=null;playing=true;
+        if(playing||closed||!allowed())return;Stop();lastChannel=null;playing=true;
         try{
             var output=await Task.Run(()=>GuestAudio.Meter(false,readPeak:false));
-            if(closed||!allowed()||!IsActive)return;
+            if(closed||!allowed())return;
             if(output==null||output.Muted||output.Volume>70){channels.Text="Выход недоступен, Mute включён или громкость выше 70%. Проверьте вручную; F5 настройки не меняет.";return;}
             var played=await Task.Run(()=>PeripheralChannelTone.Play(left));
-            if(closed||!allowed()||!IsActive)return;
+            if(closed||!allowed())return;
             lastChannel=played?left:null;channels.Text=played?"Тон отправлен: "+(left?"левый":"правый")+" канал. Подтвердите, что услышали.":"Не удалось воспроизвести тестовый тон.";
         }catch{if(!closed)channels.Text="Воспроизведение недоступно.";}finally{playing=false;}
     }
     void ConfirmChannel(bool heard){
-        if(playing||closed||!allowed()||!IsActive||lastChannel is not {} left)return;
+        if(playing||closed||!allowed()||lastChannel is not {} left)return;
         if(left)leftHeard=heard;else rightHeard=heard;
         lastChannel=null;channels.Text=heard?"Оператор подтвердил правильный канал.":"Оператор отметил замечание. Проверьте баланс, моно, устройство вывода и гарнитуру.";
     }
     async Task ReadHardware(TextBlock target){
-        if(readingHardware||closed||!allowed()||!IsActive)return;Stop();readingHardware=true;
+        if(readingHardware||closed||!allowed())return;Stop();readingHardware=true;
         target.Text="Чтение дескрипторов без изменения устройства…";
         try{
             var data=await Task.Run(PeripheralDescriptorProbe.Read);
-            if(closed||!allowed()||!IsActive)return;
+            if(closed||!allowed())return;
             var lines=new List<string>();
             foreach(var d in data.Items){
                 var count=d.SerialCandidate==null?0:data.Items.Count(x=>x.SerialCandidate==d.SerialCandidate);
@@ -216,7 +225,7 @@ internal sealed class PeripheralHealthWindow:Window {
             if(RgbLocal.OpenRgbExclusive()){
                 try{
                     var sdk=await OpenRgbSdk.List();
-                    if(closed||!allowed()||!IsActive)return;
+                    if(closed||!allowed())return;
                     foreach(var d in sdk.Where(x=>x.Public.Type is 5 or 6 or 8)){
                         var serial=d.SerialCandidate;bool unique=serial!=null&&sdk.Count(x=>x.SerialCandidate==serial)==1;
                         lines.Add("OpenRGB · "+d.Public.Vendor+" "+d.Public.Name+" · версия "+(string.IsNullOrWhiteSpace(d.Firmware)?"неизвестна":d.Firmware)+
