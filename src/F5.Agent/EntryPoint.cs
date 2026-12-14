@@ -25,6 +25,8 @@ internal static class EntryPoint {
             var stage="shared desktop layout";
             try{
                 F5.Shared.DesktopLayout.SelfTest();
+                DesktopRead.SelfTest();
+                DesktopContentTransfer.CaptureSelfTest();
                 stage="window placement";Ui.LayoutSelfTest();
                 // Geometry.Parse uses the platform render interface. Initialise Avalonia
                 // without the desktop lifetime, so no Agent window or tray is created.

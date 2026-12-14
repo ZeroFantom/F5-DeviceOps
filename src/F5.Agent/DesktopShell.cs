@@ -13,7 +13,27 @@ internal sealed class DesktopShell:IDisposable {
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action,uint param,out Rect rect,uint flags);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
-    [DllImport("shell32.dll")] static extern int SHGetNameFromIDList(IntPtr pidl,uint sigdn,out IntPtr name);
+    [DllImport("shell32.dll",ExactSpelling=true)] static extern int SHCreateItemWithParent(IntPtr parent,IntPtr folder,IntPtr child,ref Guid iid,out IntPtr item);
+    [ComImport,Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ShellItem {
+        [PreserveSig]int BindToHandler(IntPtr context,ref Guid handler,ref Guid iid,out IntPtr result);
+        [PreserveSig]int GetParent(out IntPtr parent);
+        [PreserveSig]int GetDisplayName(uint sigdn,out IntPtr name);
+    }
+    // IFolderView.Item supplies a PIDL relative to the view's shell folder.
+    static string ItemKey(IntPtr folder,IntPtr child){
+        var iid=typeof(ShellItem).GUID;
+        Check(SHCreateItemWithParent(IntPtr.Zero,folder,child,ref iid,out var ptr));
+        var item=(ShellItem)Obj(ptr);
+        try{
+            const uint DesktopAbsoluteParsing=0x80028000;
+            Check(item.GetDisplayName(DesktopAbsoluteParsing,out var name));
+            try{
+                var raw=Marshal.PtrToStringUni(name)??"";
+                return Path.IsPathRooted(raw)?Path.GetFileName(raw):raw;
+            }finally{Marshal.FreeCoTaskMem(name);}
+        }finally{Marshal.ReleaseComObject(item);}
+    }
     [ComImport,Guid("6D5140C1-7436-11CE-8034-00AA006009FA"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Provider {[PreserveSig]int QueryService(ref Guid service,ref Guid iid,out IntPtr result);}
     [ComImport,Guid("000214E2-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -46,41 +66,63 @@ internal sealed class DesktopShell:IDisposable {
         var i=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
         return GetLastInputInfo(ref i)&&unchecked((uint)Environment.TickCount-i.Time)>=120_000&&!GuestResources.GameRunning();
     }
-    DesktopShell(){
+    int skipped;
+    DesktopShell(bool capture=false){
         try{
-            if(GetSystemMetrics(80)!=1)throw new InvalidOperationException("Поддерживается один монитор; схема нескольких мониторов требует отдельного профиля.");
+            if(GetSystemMetrics(80)!=1)throw new DesktopReadError("Для чтения сетки нужен рабочий стол с одним монитором.");
             var cls=Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"),true)!;
             dynamic windows=Own(Activator.CreateInstance(cls)!);object location=0,root=Type.Missing;int hwnd;
             object dispatch=Own((object)windows.FindWindowSW(ref location,ref root,8,out hwnd,1));
             var sid=new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");var iid=typeof(Browser).GUID;
             Check(((Provider)dispatch).QueryService(ref sid,ref iid,out var ptr));var browser=(Browser)Own(Obj(ptr));
             Check(browser.QueryActiveShellView(out ptr));var shell=Own(Obj(ptr));view=(FolderView)shell;
-            Check(((ShellView)shell).GetWindow(out var h));shellHandle=h;Check(view.GetSpacing(out var spacing));
-            if(!GetClientRect(h,out var client)||!SystemParametersInfo(0x30,0,out var work,0))throw new IOException("Не удалось определить рабочую область.");
+            Check(((ShellView)shell).GetWindow(out var h));shellHandle=h;
+            if(view.GetSpacing(out var spacing)!=0||!DesktopRead.Step(spacing.X,spacing.Y)){
+                if(view.GetDefaultSpacing(out spacing)!=0||!DesktopRead.Step(spacing.X,spacing.Y))
+                    throw new DesktopReadError("Проводник не сообщил шаг сетки. Включите отображение значков и обновите рабочий стол.");
+            }
+            if(!GetClientRect(h,out var client)||!SystemParametersInfo(0x30,0,out var work,0))throw new DesktopReadError("Не удалось определить рабочую область. Проверьте сеанс Windows.");
             var top=new Point(work.Left,work.Top);var bottom=new Point(work.Right,work.Bottom);
-            if(!ScreenToClient(h,ref top)||!ScreenToClient(h,ref bottom))throw new IOException("Не удалось преобразовать координаты.");
+            if(!ScreenToClient(h,ref top)||!ScreenToClient(h,ref bottom))throw new DesktopReadError("Не удалось преобразовать координаты. Обновите рабочий стол.");
             origin=new(Math.Max(client.Left,top.X),Math.Max(client.Top,top.Y));
             var width=Math.Min(client.Right,bottom.X)-origin.X;var height=Math.Min(client.Bottom,bottom.Y)-origin.Y;
-            Check(view.ItemCount(2,out var count));if(count<0||count>500)throw new IOException("Слишком много объектов рабочего стола.");
-            var icons=new List<DesktopIcon>();
-            for(int i=0;i<count;i++){
-                Check(view.Item(i,out var pidl));if(pidl==IntPtr.Zero)throw new IOException("Пустой Shell PIDL.");pidls.Add(pidl);
-                Check(SHGetNameFromIDList(pidl,0x80028000,out var name));
-                string raw;try{raw=Marshal.PtrToStringUni(name)??"";}finally{Marshal.FreeCoTaskMem(name);}
-                var key=Path.IsPathRooted(raw)?Path.GetFileName(raw):raw;
-                if(!DesktopLayout.ValidKey(key)||!itemIds.TryAdd(key,pidl))throw new IOException("Неоднозначное имя объекта рабочего стола.");
-                Check(view.GetItemPosition(pidl,out var p));icons.Add(new(key,p.X-origin.X,p.Y-origin.Y));
-            }
-            grid=new(width,height,spacing.X,spacing.Y,icons.ToArray());
-            if(!DesktopLayout.Valid(grid))throw new IOException("Рабочая область или положения значков не поддерживаются.");
+            if(width is <100 or >32768||height is <100 or >32768)throw new DesktopReadError("Проводник сообщил неверный размер рабочей области. Проверьте разрешение и масштаб.");
+            Check(view.ItemCount(2,out var count));
+            if(count is <0 or >500)throw new DesktopReadError("На рабочем столе должно быть не более 500 значков.");
+            var folderId=new Guid("000214E6-0000-0000-C000-000000000046"); // IShellFolder
+            Check(view.GetFolder(ref folderId,out var folder));
+            if(folder==IntPtr.Zero)throw new DesktopReadError("Папка рабочего стола пока недоступна. Дождитесь запуска Проводника.");
+            var rows=new List<(DesktopIcon Icon,IntPtr Id)>();
+            try{
+                for(int i=0;i<count;i++){
+                    try{
+                        Check(view.Item(i,out var pidl));if(pidl==IntPtr.Zero)continue;
+                        pidls.Add(pidl);
+                        var key=ItemKey(folder,pidl);
+                        if(!DesktopLayout.ValidKey(key)||view.GetItemPosition(pidl,out var p)!=0)continue;
+                        var x=DesktopRead.Coordinate(p.X,origin.X,width,spacing.X);
+                        var y=DesktopRead.Coordinate(p.Y,origin.Y,height,spacing.Y);
+                        if(x!=null&&y!=null)rows.Add((new(key,x.Value,y.Value),pidl));
+                    }catch(Exception e) when(capture&&e is COMException or IOException or UnauthorizedAccessException){ }
+                }
+            }finally{Marshal.Release(folder);}
+            var unique=DesktopRead.Unique(rows);
+            skipped=count-unique.Length;
+            if(skipped>0&&(!capture||unique.Length==0))
+                throw new DesktopReadError("Не удалось однозначно определить значки. Проверьте одинаковые имена на общем и личном рабочих столах и положение значков на экране.");
+            foreach(var row in unique)itemIds.Add(row.Icon.Key,row.Id);
+            grid=new(width,height,spacing.X,spacing.Y,unique.Select(x=>x.Icon).ToArray());
+            if(!DesktopLayout.Valid(grid))throw new DesktopReadError("Сетка Проводника не соответствует ограничениям эталона.");
         }catch{Dispose();throw;}
     }
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
-    internal static DesktopGrid Capture(out byte[]? preview){
-        using var shell=new DesktopShell();
+    internal static DesktopGrid Capture(out byte[]? preview,out int skipped){
+        using var shell=new DesktopShell(capture:true);
+        skipped=shell.skipped;
         preview=null;
-        if(!Idle())throw new IOException("ПК занят.");
+        if(!Idle())throw new DesktopReadError("ПК занят. Дождитесь двух минут бездействия после закрытия игры.");
         try{preview=shell.Preview();}catch(Exception e) when(e is ExternalException or ArgumentException or IOException){ }
+        if(!Idle())throw new DesktopReadError("Во время чтения ПК стал занят. Снимок не отправлен.");
         return shell.grid;
     }
     // Render only the Explorer shell view. Never copy the screen or other windows.

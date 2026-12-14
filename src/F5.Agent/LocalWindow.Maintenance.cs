@@ -61,14 +61,28 @@ internal sealed partial class LocalWindow {
         try{desktopPending=job.Kind switch{
             "apply-edited" or "apply-content-edited" when DesktopLayout.Valid(job.Grid)&&job.Renames is {Length:>0}&&
                 (job.Kind=="apply-edited"||DesktopContentRules.Valid(job.Content))=>await ApplyEditedDesktop(job),
-            "capture"=>new(job.Id,true,"Схема получена",DesktopShell.Capture(out var preview),Preview:preview),"capture-content"=>await CaptureDesktopContent(job),"apply-content" when DesktopLayout.Valid(job.Grid)&&DesktopContentRules.Valid(job.Content)=>await ApplyDesktopContent(job),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair" or "repair-only"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id,quarantine:job.Kind=="repair"))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
+            "capture" or "capture-content"=>await CaptureDesktop(job),
+            "apply-content" when DesktopLayout.Valid(job.Grid)&&DesktopContentRules.Valid(job.Content)=>await ApplyDesktopContent(job),"apply" when DesktopLayout.Valid(job.Grid)=>new(job.Id,true,DesktopShell.Apply(job.Grid!,folder,job.Id)),"repair" or "repair-only"=>new(job.Id,true,await Task.Run(()=>DesktopShortcutRepair.Run(folder,job.Id,quarantine:job.Kind=="repair"))),_=>new(job.Id,false,"Неизвестная операция")};}catch(Exception e){journal.Add("desktop-operation-failed",job.Id);WriteLog("Desktop operation: "+e.GetType().Name);desktopPending=new(job.Id,false,"Операция рабочего стола не подтверждена: "+e.GetType().Name+". Проверьте состояние вручную.");}
         desktopJobPending=false;
         journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
     }
-    async Task<DesktopTaskResult> CaptureDesktopContent(DesktopTask job){
-        var grid=DesktopShell.Capture(out var preview);var captured=await Task.Run(DesktopContentTransfer.Capture);
-        if(!DesktopShell.Idle())return new(job.Id,false,"ПК занят; содержимое не отправлено.");
-        return new(job.Id,true,$"Схема и содержимое получены. Объектов: {captured.Content.Entries.Length}; исключено: {captured.Skipped}.",grid,captured.Content,preview);
+    async Task<DesktopTaskResult> CaptureDesktop(DesktopTask job){
+        var readingFiles=false;
+        try{
+            var grid=DesktopShell.Capture(out var preview,out var skipped);
+            var summary=$"Сетка получена. Значков {grid.Icons.Length}.";
+            if(skipped>0)summary+=$" Пропущено значков с неоднозначным именем или недоступной позицией {skipped}.";
+            if(preview==null)summary+=" Снимок недоступен, показана схема.";
+            if(job.Kind=="capture")return new(job.Id,true,summary,grid,Preview:preview);
+            readingFiles=true;
+            var captured=await Task.Run(DesktopContentTransfer.Capture);
+            if(!DesktopShell.Idle())return new(job.Id,false,"ПК занят. Содержимое не отправлено.");
+            return new(job.Id,true,summary+$" Объектов {captured.Content.Entries.Length}, исключено {captured.Skipped}.",grid,captured.Content,preview);
+        }catch(Exception e){
+            var reason=DesktopRead.Describe(e,readingFiles);
+            WriteLog($"Desktop capture · {e.GetType().Name} 0x{e.HResult:X8} · {reason}");
+            return new(job.Id,false,reason);
+        }
     }
     async Task<DesktopTaskResult> ApplyEditedDesktop(DesktopTask job){
         int count;
