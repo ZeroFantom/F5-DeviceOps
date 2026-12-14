@@ -1,3 +1,4 @@
+import {ActionLink} from './PanelCard';
 import {WorkspaceTabs,WorkspaceTabPanel} from './WorkspaceUi';
 import {useState} from 'react';
 import {writeAdmin,deleteAdmin} from './api';
@@ -67,7 +68,7 @@ export function ReleasesPanel(props:PageProps){
  <div className="toolbar"><button disabled={!canAssign||!!assignReason}>Назначить обновление</button><BlockReason reason={assignReason}/></div></>}</form></div>}
  {tab==='versions'&&<section className="panel updater-observations"><div className="section-heading"><div><h2>Фактические версии компонентов</h2><p>Updater наблюдается через Service независимо от Agent. Состояние журнала не означает, что задача планировщика сейчас запущена.</p></div></div><div className="table-scroll"><table><thead><tr><th>ПК</th><th>Agent</th><th>Service</th><th>Updater</th><th>Самообновление</th></tr></thead><tbody>{stations.map(s=>{
  const u=!fleet.error&&s.serviceOnline?s.updater:null;
- return <tr key={s.id}><td><a href={'#stations?pc='+encodeURIComponent(s.id)}>{s.name}</a></td><td>{!fleet.error&&s.online?s.snapshot?.agentVersion||'—':'—'}</td><td>{!fleet.error&&s.serviceOnline?s.serviceVersion||'—':'—'}</td><td>{u?.version||'—'}</td><td>{u?updaterStates[u.state]||'Не подтверждён':s.serviceOnline&&!fleet.error?'Нет данных от Service':'Нет свежих данных'}{u?.target?' · цель '+u.target:''}{u&&s.serviceLastSeen&&<small> · {date(s.serviceLastSeen)}</small>}</td></tr>;
+ return <tr key={s.id}><td><ActionLink href={'#stations?pc='+encodeURIComponent(s.id)}>{s.name}</ActionLink></td><td>{!fleet.error&&s.online?s.snapshot?.agentVersion||'—':'—'}</td><td>{!fleet.error&&s.serviceOnline?s.serviceVersion||'—':'—'}</td><td>{u?.version||'—'}</td><td>{u?updaterStates[u.state]||'Не подтверждён':s.serviceOnline&&!fleet.error?'Нет данных от Service':'Нет свежих данных'}{u?.target?' · цель '+u.target:''}{u&&s.serviceLastSeen&&<small> · {date(s.serviceLastSeen)}</small>}</td></tr>;
  })}</tbody></table></div>{stations.length===0&&<p>Нет доступных станций.</p>}</section>}
  {tab==='updater'&&<UpdaterTransitionPanel {...props} stations={fleet.error?[]:stations} activeIds={targets.filter(t=>active(t.state)).map(t=>t.id)} disabled={m.busy||!!data.error||!!fleet.error} onBusy={setTransitionBusy} onRefresh={()=>{data.refresh();fleet.refresh();}}/>}
  {tab==='repair'&&<section className="panel settings-form"><h2>Восстановление установленной версии</h2><p>Для зарегистрированной станции с известной версией Service и подписанным выпуском. Updater проверит установленную версию, файлы и отсутствие пользовательских сеансов. Назначение действительно 30 минут до начала применения.</p>

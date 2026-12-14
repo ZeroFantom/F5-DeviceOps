@@ -16219,42 +16219,6 @@
         }
       }
     },
-    "/api/v1/admin/integrations/smartshell": {
-      "get": {
-        "summary": "Проверка SmartShell: список станций",
-        "description": "Проверка SmartShell: список станций",
-        "parameters": [],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Отчёт",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SmartShellProbe"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный фильтр"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "404": {
-            "description": "Станция не найдена"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        }
-      }
-    },
     "/api/v1/service/{id}/restart-evidence": {
       "post": {
         "summary": "Доставка свидетельств перезагрузки Windows",
@@ -19128,6 +19092,17 @@
                     },
                     "provider": {
                       "const": "local"
+                    },
+                    "settings": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AdminAiOptions"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Параметры локальной модели доступны только владельцу."
                     }
                   }
                 }
@@ -19171,6 +19146,9 @@
                   },
                   "confirm": {
                     "const": true
+                  },
+                  "settings": {
+                    "$ref": "#/components/schemas/AdminAiOptions"
                   }
                 }
               }
@@ -19208,6 +19186,17 @@
                     },
                     "provider": {
                       "const": "local"
+                    },
+                    "settings": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AdminAiOptions"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Параметры локальной модели доступны только владельцу."
                     }
                   }
                 }
@@ -23230,6 +23219,81 @@
                 "$ref": "#/components/schemas/NetworkAction"
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-support/enabled-stations": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Станции с включённым гостевым AI",
+        "responses": {
+          "200": {
+            "description": "Активные настройки доступа, в том числе у отключённых от сети станций.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "club": {
+                        "type": "string"
+                      },
+                      "online": {
+                        "type": "boolean"
+                      },
+                      "networkTools": {
+                        "type": "boolean"
+                      },
+                      "uiAutomation": {
+                        "type": "boolean"
+                      },
+                      "displayChanges": {
+                        "type": "boolean"
+                      },
+                      "peripheralChanges": {
+                        "type": "boolean"
+                      },
+                      "windowExploration": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "club",
+                      "online",
+                      "networkTools",
+                      "uiAutomation",
+                      "displayChanges",
+                      "peripheralChanges",
+                      "windowExploration"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
           }
         }
       }
@@ -31069,16 +31133,6 @@
               "string",
               "null"
             ]
-          },
-          "sessionObservation": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/IncidentSessionObservation"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "required": [
@@ -31135,81 +31189,6 @@
           "from"
         ]
       },
-      "SmartShellStation": {
-        "type": "object",
-        "properties": {
-          "externalId": {
-            "type": "string"
-          },
-          "hostName": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "displayName": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "externalId"
-        ]
-      },
-      "SmartShellProbe": {
-        "type": "object",
-        "properties": {
-          "state": {
-            "type": "string",
-            "enum": [
-              "read-ok",
-              "not-configured",
-              "unavailable"
-            ]
-          },
-          "at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "stations": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/SmartShellStation"
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "sessionMonitor": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SmartShellSessionStatus"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "state",
-          "at"
-        ]
-      },
       "RestartEvidenceBatch": {
         "type": "object",
         "properties": {
@@ -31229,116 +31208,6 @@
         "required": [
           "at",
           "events"
-        ]
-      },
-      "IncidentSessionObservation": {
-        "type": "object",
-        "properties": {
-          "provider": {
-            "type": "string"
-          },
-          "externalStationId": {
-            "type": "string"
-          },
-          "externalSessionId": {
-            "type": "string"
-          },
-          "firstSeen": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "lastSeen": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "relation": {
-            "type": "string",
-            "enum": [
-              "window",
-              "prior"
-            ]
-          }
-        },
-        "required": [
-          "provider",
-          "externalStationId",
-          "externalSessionId",
-          "firstSeen",
-          "lastSeen",
-          "relation"
-        ]
-      },
-      "SmartShellSessionStatus": {
-        "type": "object",
-        "properties": {
-          "mappingState": {
-            "type": "string",
-            "enum": [
-              "configured",
-              "not-configured",
-              "invalid"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "read-ok",
-              "unavailable",
-              "not-configured"
-            ]
-          },
-          "at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "stations": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "stationId": {
-                  "type": "string"
-                },
-                "externalStationId": {
-                  "type": "string"
-                },
-                "externalSessionId": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "state": {
-                  "type": "string",
-                  "enum": [
-                    "occupied",
-                    "unknown"
-                  ]
-                }
-              },
-              "required": [
-                "stationId",
-                "externalStationId",
-                "state"
-              ]
-            }
-          }
-        },
-        "required": [
-          "mappingState",
-          "state",
-          "stations"
         ]
       },
       "GuestGamingProfile": {
@@ -33272,6 +33141,40 @@
           "uploadLimitMbps",
           "result"
         ]
+      },
+      "AdminAiOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model",
+          "outputTokens",
+          "timeoutSeconds",
+          "style"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Пустая строка использует F5_ADMIN_AI_MODEL."
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 512
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 90
+          },
+          "style": {
+            "enum": [
+              "brief",
+              "standard",
+              "detailed"
+            ]
+          }
+        }
       }
     }
   }

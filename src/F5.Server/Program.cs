@@ -599,10 +599,6 @@ admin.MapPost("/agents/{id}/audio-status",(HttpContext ctx,string id,AudioStatus
     return audioStatus.Configure(id,req)?Results.NoContent():Results.NotFound();
 });
 admin.MapGet("/agents/{id}/peripheral-presence",(string id)=>store.Exists(id)?Results.Ok(peripheralPresence.View(id,DateTimeOffset.UtcNow)):Results.NotFound());
-var smartShellIntegration=new SmartShellIntegration();
-var smartShellSessions=new SmartShellSessionHistory(database,store,smartShellIntegration,app.Logger);
-RegisterOperational("smartshell-sessions",smartShellSessions.Run);
-admin.MapGet("/integrations/smartshell",async (HttpContext ctx)=>await smartShellIntegration.Probe(ctx.RequestAborted,smartShellSessions.View));
 admin.MapPost("/agents", (RegisterAgent req) => {
     if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Length > 80) return Results.BadRequest(new { error = "Укажите название ПК (до 80 символов)." });
     try{return Results.Ok(store.Create(req));}catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}

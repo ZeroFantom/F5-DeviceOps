@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react';
 import {Activity, AppWindow, Boxes, ChartNoAxesCombined, CircleCheckBig, ClipboardList, Download,
  FileClock, FolderClosed, HardDriveDownload, LifeBuoy, Map as MapIcon, MessagesSquare, Monitor, MonitorDown,
- Network, PanelsTopLeft, Plug, RadioTower, RefreshCw, ScrollText, Send, ServerCog,
+ Network, PanelsTopLeft, RadioTower, RefreshCw, ScrollText, Send, ServerCog,
  Settings2, ShieldCheck, TriangleAlert, Users, Workflow, type LucideIcon} from 'lucide-react';
 import {WorkspaceTabPanel,WorkspaceTabs} from './WorkspaceUi';
 
@@ -17,17 +17,19 @@ export const groups: [string,Link[]][]=[
  ]],
  ['Управление',[
   ['guests','Гости',Users],['gamerooms','Игровые комнаты',PanelsTopLeft],
-  ['studio','Студия сценариев',Workflow],['assets','Пакеты и сценарии',Boxes],
+  ['studio','Сценарии',Workflow],['ai','AI',MessagesSquare],
  ]],
- ['Интеграции',[
-  ['integrations','Клубные системы',Plug],['telegram','Telegram',Send],
-  ['staff','Администраторы',ShieldCheck],['adminai','Admin AI',MessagesSquare],
-  ['aisettings','Настройки AI',Settings2],['api','Документация API',ScrollText],
+ ['Администрирование',[
+  ['telegram','Telegram',Send],
+  ['staff','Администраторы',ShieldCheck],
+  ['api','Документация API',ScrollText],
  ]],
 ];
 
 // Keep published fragments as direct links to tabs, including LAN deployment links.
 const sections:Record<string,Link[]>={
+ studio:[['studio','Студия сценариев',Workflow],['assets','Пакеты и сценарии',Boxes],['guestcatalog','Гостевые сценарии',AppWindow]],
+ ai:[['ai','Админский AI',Settings2],['guestai','Гостевой AI',Users]],
  operations:[['operations','Операции',ClipboardList],['incidents','Инциденты',TriangleAlert],['events','Журнал событий',FileClock],['diagnostics','Диагностика',Activity]],
  guests:[['guests','Профили гостей',Users],['tickets','Обращения гостей',LifeBuoy]],
  network:[['network','Локальная сеть',RadioTower],['traffic','Трафик',ChartNoAxesCombined]],
@@ -40,6 +42,7 @@ for(const [parent,tabs] of Object.entries(sections))for(const [id] of tabs)paren
 parents.set('webrules','stations');
 export function getRoute(){
  const [id,query]=location.hash.slice(1).split('?');
+ if(id==='adminai'||id==='aisettings')return 'ai';
  if(id==='deployment'&&new URLSearchParams(query).get('pc'))return 'remote';
  return parents.has(id)?id:'stations';
 }

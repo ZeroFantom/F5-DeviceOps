@@ -1,3 +1,4 @@
+import {ActionLink} from './PanelCard';
 import {useState} from 'react';
 import {readAdmin,writeAdmin,deleteAdmin} from './api';
 import {useMutation,Feedback} from './AdminUi';
@@ -60,7 +61,7 @@ function GameBackupPanel({saved,...props}:PageProps&{saved:SavedPlan}){
  {backup&&<><p>{backup.state==='missing'?'Каталог отсутствует':backup.state==='empty'?'Нет файлов':backup.state==='present-unverified'?'Файлы обнаружены; целостность не проверена':'Осмотр неполный'} · {date(backup.at)}</p><p>Относительный путь на настроенном SMB-ресурсе: <code>{backup.relativePath}</code></p><p>{backup.files} файлов · {backup.directories} папок · {bytes(backup.bytes)}{backup.complete?'':' (частичный подсчёт)'}</p></>}
  <GameBackupIntegrityPanel key={saved.id+':'+saved.plan.referenceBuild} saved={saved} {...props}/>
  <p>Наличие файлов не доказывает готовность копии. Восстановление только через Steam и последующую сверку. Для обычных обновлений доступна штатная передача файлов между клиентами Steam по LAN; NAS сам по себе не является Steam-клиентом.</p>
- <p><a href="https://help.steampowered.com/ru/faqs/view/4593-5CB7-DC3C-64F0" target="_blank" rel="noreferrer">Справка Steam: резервное копирование</a> · <a href="https://help.steampowered.com/ru/faqs/view/46BD-6BA8-B012-CE43" target="_blank" rel="noreferrer">Передача игр по локальной сети</a></p></section>;
+ <p><ActionLink href="https://help.steampowered.com/ru/faqs/view/4593-5CB7-DC3C-64F0" target="_blank" rel="noreferrer">Справка Steam: резервное копирование</ActionLink> · <ActionLink href="https://help.steampowered.com/ru/faqs/view/46BD-6BA8-B012-CE43" target="_blank" rel="noreferrer">Передача игр по локальной сети</ActionLink></p></section>;
 }
 const reasons:Record<string,string>={'offline':'Agent или Service не в сети','active-job':'Активное задание','review-pending':'Не подтверждён прошлый итог','release-applying':'Применяется релиз F5','disk-mode':'Не подтверждён обычный диск','maintenance-window':'Нет действующего окна обслуживания','game-observed':'Обнаружена запущенная игра','activity-unknown':'Нет свежей телеметрии игр','inventory-unknown':'Нет свежей инвентаризации','manifest-unconfirmed':'Манифест нужной игры не подтверждён','reference-unknown':'Эталонная сборка не определена','build-unknown':'Локальная сборка не определена','identity-mismatch':'Разные идентификаторы продукта','matches-reference':'Уже соответствует выбранному эталону','storage-unknown':'Нет однозначного свежего измерения диска игры','storage-insufficient':'Недостаточно места по заданному порогу','network-unknown':'Неполная телеметрия сети клуба','network-budget':'Недостаточный расчётный бюджет'};
 export function GameUpdatePlan({stations,...props}:PageProps&{stations:Station[]}){

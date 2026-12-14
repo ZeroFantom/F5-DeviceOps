@@ -10,7 +10,7 @@ internal static class DiagnosticEndpoints
         WorkerDiagnostics workerDiagnostics,Store store,HardwareStore hardware,SoftwareStore software,
         VendorCatalog vendorCatalog,NetworkTrafficStore traffic,ClubAnalytics analytics,Func<HttpContext,bool> authorizeAi,Func<HttpContext,bool> ownerAi,AdminAiPolicy aiPolicy)
     {
-        object AiSettings(HttpContext ctx,AdminAiPolicy.State state)=>new{state.Revision,state.Enabled,configured=AdminAiModel.Configured,canChange=ownerAi(ctx),provider="local"};
+        object AiSettings(HttpContext ctx,AdminAiPolicy.State state)=>new{state.Revision,state.Enabled,configured=AdminAiModel.Configured(state.Effective),canChange=ownerAi(ctx),provider="local",settings=ownerAi(ctx)?state.Effective:null};
         admin.MapGet("/diagnostics/ai-settings",(HttpContext ctx)=>Results.Ok(AiSettings(ctx,aiPolicy.Read())));
         admin.MapPost("/diagnostics/ai-settings",(HttpContext ctx,AdminAiPolicy.Change req)=>{
             if(!authorizeAi(ctx))return Results.Unauthorized();
@@ -23,10 +23,10 @@ internal static class DiagnosticEndpoints
             ctx.Response.Headers.CacheControl="no-store";
             if(!authorizeAi(ctx))return Results.Unauthorized();
             if(ctx.Request.Query.Count!=0)return Results.BadRequest();
-            using var lease=aiPolicy.Begin(ctx.RequestAborted);
+            using var lease=aiPolicy.Begin(ctx.RequestAborted,out var settings);
             if(lease==null)return Results.StatusCode(403);
             try{
-                var result=await AdminAiModel.Probe(lease.Token);
+                var result=await AdminAiModel.Probe(settings,lease.Token);
                 if(lease.IsCancellationRequested)return Results.StatusCode(403);
                 return authorizeAi(ctx)?Results.Ok(result):Results.Unauthorized();
             }catch(OperationCanceledException) when(!ctx.RequestAborted.IsCancellationRequested&&lease.IsCancellationRequested){return Results.StatusCode(403);}
@@ -62,10 +62,10 @@ internal static class DiagnosticEndpoints
                     }));
                 }
             }
-            using var lease=aiPolicy.Begin(ctx.RequestAborted);
+            using var lease=aiPolicy.Begin(ctx.RequestAborted,out var settings);
             if(lease==null)return Results.Json(new{error="Admin AI отключён старшим администратором."},statusCode:403);
             try{
-                var result=await AdminAiModel.Ask(req,sources.ToArray(),()=>authorizeAi(ctx)&&!lease.IsCancellationRequested,lease.Token);
+                var result=await AdminAiModel.Ask(req,sources.ToArray(),settings,()=>authorizeAi(ctx)&&!lease.IsCancellationRequested,lease.Token);
                 // Policy revocation is not a personal-session authentication failure.
                 return lease.IsCancellationRequested&&!ctx.RequestAborted.IsCancellationRequested?Results.StatusCode(403):result;
             }

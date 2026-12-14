@@ -5,7 +5,6 @@ import {ApiError,messageOf,writeAdmin} from './api';
 import {StationSelect,stationAvailable,useResource,date,number} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 
-interface Settings {enabled:boolean;configured:boolean;revision:number;provider:'local'}
 interface Answer {answer:string;evidence:{source:string;data:unknown}[];modelGenerated:true;verified:false;readOnly:true}
 interface Turn {id:number;question:string;scope:string;response:Answer;at:string}
 const gameOptions=[['cs2','Counter-Strike 2'],['dota2','Dota 2'],['r5apex','Apex Legends'],['valorant-win64-shipping','VALORANT'],['tslgame','PUBG'],['fortniteclient-win64-shipping','Fortnite'],['robloxplayerbeta','Roblox'],['cod','Call of Duty'],['phasmophobia','Phasmophobia'],['gta5','GTA V'],['overwatch','Overwatch 2']];
@@ -41,13 +40,7 @@ function EvidenceCard({ev}:{ev:Evidence}){
  {recommendations.length>0&&<div className="ai-source-notes"><strong>Правила диагностики сервера</strong><ul>{recommendations.map((x,i)=><li key={i}>{x}</li>)}</ul></div>}
  <small>Исходные данные сервера (JSON)</small><pre className="ai-evidence">{JSON.stringify(ev.data,null,2)}</pre></details>;
 }
-export function AdminAiPanel(props:PageProps){
- const settings=useResource<Settings>('/diagnostics/ai-settings',props,5000),s=settings.data;
- if(settings.error||!s)return <section className="panel"><h2>Admin AI</h2><p role="status">{settings.error||'Проверка разрешения…'}</p><button className="secondary" onClick={settings.refresh}>Обновить</button></section>;
- if(!s.enabled||!s.configured)return <section className="panel"><h2>{s.enabled?'Модель не настроена':'Admin AI выключен'}</h2><p>{s.enabled?'Укажите локальную модель на сервере.':'Старший администратор должен разрешить режим.'}</p><a href="#aisettings">Настройки AI</a></section>;
- return <AdminAiChat key={s.revision+':'+props.session.token} {...props}/>;
-}
-function AdminAiChat(props:PageProps){
+export function AdminAiChat(props:PageProps){
  const {session,onExpire}=props;
  const fleet=useResource<Station[]>('/agents',props,10000),stations=fleet.data||[];
  const [station,setStation]=useState(''),[game,setGame]=useState(''),[question,setQuestion]=useState(''),[consent,setConsent]=useState(false),[turns,setTurns]=useState<Turn[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -71,7 +64,7 @@ function AdminAiChat(props:PageProps){
   finally{if(pending.current===controller){pending.current=null;setBusy(false);}}
  }
  return <div className="settings-stack admin-ai-chat">
- <section className="panel"><div className="section-heading"><div><h2>Локальный помощник</h2><p>Только чтение · ответы не проверены · без запуска команд</p></div><a href="#aisettings">Настройки AI</a></div>
+ <section className="panel"><div className="section-heading"><div><h2>Локальный помощник</h2><p>Только чтение · ответы не проверены · без запуска команд</p></div></div>
  <div className="toolbar"><StationSelect stations={stations} value={station} onChange={v=>{setStation(v);setGame('');setConsent(false);}} all disabled={busy||!!fleet.error}/>
  <SelectField label="Игра" value={game} disabled={busy||!station||!validScope} onChange={v=>{setGame(v);setConsent(false);}} options={[{value:'',label:'Без выбора игры'},...gameOptions.map(([value,label])=>({value,label}))]}/></div>
  {fleet.error&&<p role="alert">Список станций недоступен: {fleet.error}</p>}{!validScope&&<p role="alert">Выберите зарегистрированную станцию заново.</p>}
@@ -81,6 +74,6 @@ function AdminAiChat(props:PageProps){
  {turns.map(t=><article key={t.id} className="settings-card ai-turn"><small>{t.scope} · {date(t.at)}</small><h3>Вы</h3><p className="ai-text">{t.question}</p><h3>Admin AI · непроверенный вывод</h3><p className="ai-text">{t.response.answer}</p><h4>Фактические источники</h4><small>{t.response.evidence.length} источников · вывод модели не является подтверждённым диагнозом.</small>{t.response.evidence.map((ev,i)=><EvidenceCard key={i} ev={ev}/>)}{!t.response.evidence.length&&<p>Сервер не вернул свидетельств для этого ответа.</p>}</article>)}
  {busy&&<p role="status">Локальная модель анализирует данные…</p>}{notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="feedback error">{error}</p>}</section>
  <form className="panel settings-form" onSubmit={send}><label>Вопрос<textarea aria-label="Вопрос" rows={3} value={question} maxLength={600} disabled={busy} onChange={e=>{setQuestion(e.target.value);setConsent(false);}} placeholder="Например, почему снизился FPS на выбранном ПК?"/></label><small>{question.length}/600 · одна строка в запросе</small>
- <label><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/> Разрешаю передать этот запрос локальной модели на сервере.</label>
+ <label className="check-label consent-row"><input type="checkbox" checked={consent} disabled={busy} onChange={e=>setConsent(e.target.checked)}/> Разрешаю передать этот запрос локальной модели на сервере.</label>
  <div className="toolbar"><button type="submit" disabled={!canSend}>Отправить</button>{busy&&<button type="button" className="secondary" onClick={cancel}>Отменить запрос</button>}</div></form></div>;
 }

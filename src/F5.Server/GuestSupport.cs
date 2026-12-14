@@ -37,6 +37,16 @@ sealed class GuestSupport {
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
     public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer,GuestAccounts accounts){
         browserRequests.Map(admin,agent,store,accounts,Enabled,bearer);
+        admin.MapGet("/guest-support/enabled-stations",()=>{
+            // Never project notices, guest sessions or the knowledge base into the fleet view.
+            var stations=store.Views();
+            lock(gate)return Results.Ok(stations.Where(pc=>enabled.Contains(pc.Id)).Select(pc=>new{
+                pc.Id,pc.Name,pc.Club,pc.Online,networkTools=networkTools.Contains(pc.Id),uiAutomation=uiAutomation.Contains(pc.Id),
+                displayChanges=uiAutomation.Contains(pc.Id)&&displayChanges.Contains(pc.Id),
+                peripheralChanges=uiAutomation.Contains(pc.Id)&&peripheralChanges.Contains(pc.Id),
+                windowExploration=uiAutomation.Contains(pc.Id)&&windowExploration.Contains(pc.Id)
+            }).ToArray());
+        });
         admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),networkTools=State(id).NetworkTools,uiAutomation=State(id).UiAutomation,displayChanges=State(id).DisplayChanges,peripheralChanges=State(id).PeripheralChanges,windowExploration=State(id).WindowExploration,sources=Sources()}):Results.NotFound());
         admin.MapPost("/guest-support/config",(HttpContext ctx,Config req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();

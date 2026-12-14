@@ -1,3 +1,4 @@
+import {ActionLink} from './PanelCard';
 import {BootstrapPanel} from './BootstrapPanel';
 import {RemoteDeploymentPanel} from './RemoteDeploymentPanel';
 import {useState} from 'react';
@@ -22,5 +23,5 @@ export function Acceptance(props:PageProps){
  const fleet=useResource<Station[]>('/agents',props,10000),[id,setId]=useState('');
  const selected=fleet.data?.find(s=>s.id===id&&(s.online||s.serviceOnline));
  const acceptance=useResource<Acceptance>(selected&&!fleet.error?'/deployment/acceptance/'+encodeURIComponent(selected.id):null,props);
- return <section className="panel"><h3>Приёмка установки</h3><div className="toolbar"><StationSelect stations={fleet.data||[]} value={id} onChange={setId}/><button className="secondary" disabled={!selected||!!fleet.error} onClick={acceptance.refresh}>Проверить</button></div><Feedback error={fleet.error||acceptance.error}/>{acceptance.data&&<><p>{acceptance.data.name} · ожидается v{acceptance.data.expectedVersion} · {acceptance.data.state} · {date(acceptance.data.checkedAt)}</p>{acceptance.data.checks.map((c,i)=><div key={i} className="diagnostic-row"><strong>{c.key} · {c.state}</strong><p>{c.detail}</p></div>)}</>}<a href="#network">Обнаружение LAN</a></section>;
+ return <section className="panel"><h3>Приёмка установки</h3><div className="toolbar"><StationSelect stations={fleet.data||[]} value={id} onChange={setId}/><button className="secondary" disabled={!selected||!!fleet.error} onClick={acceptance.refresh}>Проверить</button></div><Feedback error={fleet.error||acceptance.error}/>{acceptance.data&&<><p>{acceptance.data.name} · ожидается v{acceptance.data.expectedVersion} · {acceptance.data.state} · {date(acceptance.data.checkedAt)}</p>{acceptance.data.checks.map((c,i)=><div key={i} className="diagnostic-row"><strong>{c.key} · {c.state}</strong><p>{c.detail}</p></div>)}</>}<ActionLink href="#network">Обнаружение LAN</ActionLink></section>;
 }

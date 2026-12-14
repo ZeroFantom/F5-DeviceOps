@@ -219,6 +219,15 @@ try{
   await call(path2,'GET',pc.token,undefined,401);
  }finally{await call('admin/agents/'+eventPc.id,'DELETE',key,undefined,204);}
  console.log('PASS: display modes, EDID, peripherals, health coverage, gaming load and API role isolation');
+ const enabledAI='admin/guest-support/enabled-stations';
+ await call(enabledAI,'GET',pc.token,undefined,401);
+ const setGuest=enabled=>call('admin/guest-support/config','POST',key,{agentIds:[pc.id],enabled,confirmed:true},204);
+ await setGuest(true);
+ const activeGuests=await call(enabledAI);
+ checkResponse('get','/api/v1/'+enabledAI,activeGuests);
+ assert(activeGuests.some(x=>x.id===pc.id&&!x.uiAutomation&&!x.networkTools));
+ await setGuest(false);
+ assert(!(await call(enabledAI)).some(x=>x.id===pc.id));
  const ai='admin/guest-support/'+pc.id+'/ai-profile';const av=await call(ai);assert.equal(av.state.profile.key,'standard');assert.equal(av.state.automatic,true);
  await call(ai,'POST',pc.token,{confirm:true,automatic:false},401);
  await call(ai,'POST',key,{confirm:false,automatic:false},400);

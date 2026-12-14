@@ -24,7 +24,6 @@ internal static class RestartEvidencePolicy {
         return new(evidence,j?.Origin,j?.Actor,j?.State,j?.RestartConsent,j?.RestartReason,j?.Result);
     }
     internal static void SelfTest(){
-        SmartShellIntegration.SelfTest();
         var now=DateTimeOffset.UtcNow;var id=Guid.NewGuid().ToString("N");
         var e=new RestartEvidence(1,now,"User32",1074,"shutdown.exe",id);
         var report=new WindowsEventHealth(now,null,[],[e],false);

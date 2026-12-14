@@ -47,7 +47,17 @@ const activeAi=await (await req(aiSettings,'POST',200,owner,{revision:initialAi.
 assert.equal(activeAi.enabled,true);assert.equal(activeAi.revision,initialAi.revision+1);
 await req(aiSettings,'POST',409,owner,{revision:initialAi.revision,enabled:false,confirm:true});
 assert.equal((await (await req(aiSettings,'GET',200,auth)).json()).enabled,true);
-const inactiveAi=await (await req(aiSettings,'POST',200,owner,{revision:activeAi.revision,enabled:false,confirm:true})).json();
+const params={model:'local-test',style:'brief',outputTokens:192,timeoutSeconds:20};
+const editAi={revision:activeAi.revision,enabled:true,confirm:true,settings:params};
+for(const invalid of [{model:'https://remote.invalid'},{timeoutSeconds:9},{outputTokens:513},{style:'unknown'}])
+ await req(aiSettings,'POST',400,owner,{...editAi,settings:{...params,...invalid}});
+await req(aiSettings,'POST',403,auth,editAi);
+const tuned=await (await req(aiSettings,'POST',200,owner,editAi)).json();
+assert.deepEqual(tuned.settings,params);
+assert.equal(tuned.configured,true);
+assert.equal((await (await req(aiSettings,'GET',200,auth)).json()).settings??null,null);
+const inactiveAi=await (await req(aiSettings,'POST',200,owner,{revision:tuned.revision,enabled:false,confirm:true})).json();
+assert.deepEqual(inactiveAi.settings,params);
 assert.equal(inactiveAi.enabled,false);
 await req('/admin/diagnostics/ai-readiness','GET',403,auth);
 await req('/admin/diagnostics/ai-ask','POST',403,auth,{question:'Проверить парк',confirmLocal:true});
