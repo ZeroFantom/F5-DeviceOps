@@ -1,3 +1,5 @@
+import {SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
+import type {SdkReport} from './StationReadiness';
 import {DataTable,ViewSwitch,useListView} from './DataTable';
 import {StationModel} from './StationModel';
 import {MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity} from 'lucide-react';
@@ -26,7 +28,7 @@ import {useResource,date,number,StationSelect,stationAvailable} from './Telemetr
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
 interface Job {cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Pc extends Station {remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const commands=[
  ['Проверить SSH, BIOS и WoL','preparation-recheck'],
@@ -106,7 +108,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const privacy=kind==='browser-overrides';
  const group=representative(kind);
  const serviceCommand=kind==='preparation-recheck'||/^(fix-|update-|restart-|browser-)/.test(kind);
- const channelIssue=(p:Pc)=>serviceCommand?(!p.serviceOnline?'Служба не в сети':privacy&&!p.browserModes?.some(b=>b.clubState)?'Обновите службу':privacy&&browserChanges.some(c=>!browserReady(p,c.key))?'Проверьте политику браузера':null):!p.online?'Агент не в сети':kind.startsWith('rgb-')&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true?'Обновите Agent для удалённого RGB':null;
+ const needsWorker=vendorUpdates.has(kind)||kind.startsWith('update-launcher-');
+ const channelIssue=(p:Pc)=>serviceCommand?(!p.serviceOnline?'Служба не в сети':needsWorker?workerReason(p):privacy&&!p.browserModes?.some(b=>b.clubState)?'Обновите службу':privacy&&browserChanges.some(c=>!browserReady(p,c.key))?'Проверьте политику браузера':null):!p.online?'Агент не в сети':kind.startsWith('rgb-')&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true?'Обновите Agent для удалённого RGB':null;
  const availableTargets=targets.filter(p=>!channelIssue(p));
  const idleTargets=availableTargets.filter(p=>!active(p));
  const allReady=idleTargets.length===selected.length&&selected.length>0;
@@ -208,6 +211,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2><p>Выберите действие и проверьте параметры перед запуском.</p></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>!channelIssue(p)&&!active(p)}/></details><div className="operations-workbench">
 <CommandPicker showAll={simple} entries={commandCards} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection"><small>Выбранное действие</small><strong>{names.get(kind)||kind}</strong><p>{commandDescription(kind)}</p></div>
 {groupTitles[group]&&<SelectField label={networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group).map(([label,value])=>({label:label.replace(/^(Обслужить |Обновление )/,''),value}))}/>}
+{needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
 {privacy&&<div className="browser-exceptions">
  <p>Выберите режимы для нужных браузеров. Остальные настройки останутся прежними.</p>
  {browsers.slice(1).map(([key,label])=>{
@@ -231,7 +235,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   <details className="browser-controls" open><summary><span>Принудительное инкогнито</span><small>{targets.length} ПК</small></summary><p className="command-help">Выключение возвращает обычный режим с доступным инкогнито. Индивидуальные режимы сохраняются. Здесь показана политика клуба без исключений. После штатного перезапуска проверьте применение в браузере (chrome://policy, edge://policy, about:policies, browser://policy).</p>{browsers.map(([key,label])=>{const selectedModes=targets.flatMap(p=>(p.browserModes||[]).filter(b=>key==='all'||b.key===key)),states=selectedModes.map(b=>b.clubState||b.state);const ready=!missing&&targets.length>0&&targets.every(p=>browserReady(p,key));const forced=states.length>0&&states.every(s=>s==='forced');return <div key={key} className="browser-control-row"><div><strong>{label}</strong>{selectedModes.some(b=>b.override)&&<span className="policy-badge">Есть исключения</span>}<small>{!ready?'Нет свежего состояния / ПК занят':forced?'Принудительно':states.every(s=>s==='normal')?'Обычный режим':states.every(s=>s==='disabled')?'Запрещено политикой':'Смешанное состояние'}</small></div><Switch.Root className="browser-toggle" checked={forced} aria-label={(forced?'Выключить':'Включить')+' · '+label} disabled={!ready||m.busy||!fresh} onCheckedChange={v=>void browserMode(key,v)}><span className="browser-switch-track"><Switch.Thumb className="browser-switch-thumb"/></span><span>{forced?'Выключить':'Включить'}</span></Switch.Root></div>;})}</details></section>}
  </WorkspaceTabPanel></div>}
  {view==='pin'&&<section className="panel operations-policies"><div className="policy-access"><div><strong>Единый PIN клуба</strong><small>Для ручных команд на ПК. Веб-панель, Telegram и автоматические задания работают без PIN.</small></div><button type="button" className="secondary" disabled={m.busy} aria-expanded={pinOpen} onClick={()=>setPinOpen(x=>!x)}>{pinOpen?'Свернуть настройки PIN':'Настроить PIN'}</button></div> {pinOpen&&<form className="settings-card settings-form" onSubmit={e=>{e.preventDefault();const value=pin.current?.value||'';if(!/^\d{6,10}$/.test(value)||!window.confirm('Установить единый PIN для всех текущих и будущих ПК? Все прежние локальные сеансы будут отозваны.'))return;if(pin.current)pin.current.value='';void m.run(async()=>{await writeAdmin('/club-admin-pin',props.session,{pin:value,confirm:true});setPinOpen(false);fleet.refresh();m.setNotice('Единый PIN клуба обновлён. Старые сеансы отозваны.');});}}><h3>Единый PIN администратора</h3><p>Для всех игровых ПК клуба, включая новые подключения. Выбор станций не влияет на действие настройки.</p><label>PIN (6–10 цифр)<input ref={pin} type="password" inputMode="numeric" pattern="[0-9]{6,10}" autoComplete="new-password" required/></label><button disabled={m.busy}>Сохранить PIN</button></form>}</section>}
- {view==='desktop'&&<DesktopPanel {...props} stations={rows} selected={ids} fresh={fresh&&!missing} disabled={m.busy}/>}
+ {view==='desktop'&&<DesktopPanel {...props} stations={rows} selected={ids} fresh={fresh&&!missing} disabled={m.busy} allowSourceSelection/>}
  {view==='detail'&&!pc&&<section className="panel"><h3>{fleet.loading?'Загрузка компьютера…':'Компьютер недоступен'}</h3><p>Проверьте регистрацию или выберите другую станцию.</p><button className="secondary" onClick={()=>openDetail('')}>К станциям</button></section>}
  {view==='detail'&&pc&&<section className="station-workspace">
  <div className="station-heading" data-connection={connection(pc)}>
@@ -256,7 +260,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='equipment'&&<HardwarePanel key={pc.id} {...props} stationId={pc.id}/>}
  {detailTab==='desktop'&&<DesktopPanel {...props} stations={rows} selected={[pc.id]} fresh={fresh} disabled={m.busy}/>}
  {detailTab==='rgb'&&<StationLighting key={pc.id} {...props} pc={pc} blocked={m.busy||!fresh||active(pc)} refresh={fleet.refresh}/>}
- {detailTab==='tools'&&<><article className="settings-card inventory-card"><h3>Инвентаризация</h3><p>PIN: {pc.adminPinReady?'Готов':pc.adminPinConfigured?'Настроен':'Не настроен'}</p><p>FlaUI: {pc.automationReady?'Готов':'Не готов'}</p>{pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}<details><summary>Устройства ({pc.snapshot?.devices.length||0})</summary>{pc.snapshot?.devices.map((d,i)=><p key={i}>{d.class} · {d.name} · {d.status}</p>)}</details></article>
+ {detailTab==='tools'&&<><article className="settings-card inventory-card"><h3>Инвентаризация</h3><p>PIN: {pc.adminPinReady?'Готов':pc.adminPinConfigured?'Настроен':'Не настроен'}</p><WorkerStatus pc={pc}/>{pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}<details><summary>Устройства ({pc.snapshot?.devices.length||0})</summary>{pc.snapshot?.devices.map((d,i)=><p key={i}>{d.class} · {d.name} · {d.status}</p>)}</details></article>
  <ProcessesPanel key={pc.id} {...props} pcId={pc.id} pcName={pc.name} online={pc.online}/></>}{detailTab==='jobs'&&<><h3>Задания ПК</h3>{!pc.jobs.length&&<p>История команд пока пуста.</p>}{[...pc.jobs].reverse().slice(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))*12,(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))+1)*12).map(j=><article key={j.id} className="diagnostic-row"><strong>{names.get(j.kind)||j.kind} · {jobStates[j.state]||j.state}</strong><p>{date(j.updated||j.created)} · {j.progress||''}</p><Progress job={j}/>{fresh&&j.state==='queued'&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>void cancelQueued(pc,j)}>Отменить задание</button>}{j.cancelledBy&&<p>Отменил: {j.cancelledBy}</p>}{j.restartConsent&&<p>{j.restartConsent==='silent'?'Без уведомления гостя':j.restartConsent==='urgent'?'Срочная перезагрузка':'Запрос согласия'} · {j.origin||'—'} · {j.actor||'—'}</p>}{j.restartReason&&<p>Причина: {j.restartReason}</p>}{j.result&&<p className="job-result">{j.result}</p>}{j.kind==='device-test-local'?<PeripheralFindings findings={j.findings} note={j.operatorNote}/>:j.findings?.map((f,i)=><p key={i}>{f.key} · {f.state}</p>)}</article>)}<Pagination total={pc.jobs.length} page={jobPage} size={12} onPage={setJobPage} label="Страницы истории команд"/>
  <button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Удалить '+pc.name+', историю и отозвать токены?'))void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id),props.session);openDetail('');setSelected(old=>old.filter(x=>x!==pc.id));fleet.refresh();});}}>Удалить регистрацию ПК</button></>}</WorkspaceTabPanel></section>}</WorkspaceTabPanel></div>;
 }
@@ -266,19 +270,20 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const software=useResource<{sample?:{at:string;components:{key:string;state:string;version?:string}[]}}>('/agents/'+pc.id+'/software',props,15000);
  const [color,setColor]=useState('#FF7867');
  const m=useMutation(props),watch=pc.snapshot?.rgb,inventory=software.data?.sample;
- const live=pc.online&&!!watch&&Date.now()-Date.parse(watch.at)<=90000;
+ const age=Date.now()-Date.parse(watch?.at||'');
+ const live=pc.online&&age>=-5000&&age<=90000;
  const running=(key:string)=>live&&watch?.processes?.some(x=>x.key===key&&x.state==='observed');
  const installed=(key:string)=>inventory?.components.find(c=>c.key===key&&c.state==='installed');
  const present=Object.keys(providers).filter(key=>running(key)||installed(key));
  const busy=m.busy||blocked,locked=busy||!live||!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed;
  const conflict=running('signalrgb')||running('openrgb');
  async function send(kind:string,label:string,params?:object){
-  if(busy||!window.confirm(label+' · '+pc.name+'? Подтвердите свободный ПК.'))return;
+  if(busy||kind==='update-ghub'&&!!workerReason(pc)||!window.confirm(label+' · '+pc.name+'? Подтвердите свободный ПК.'))return;
   await m.run(async()=>{
    if(params)await writeAdmin('/agents/'+pc.id+'/'+kind,props.session,{...params,confirm:true});
    else{
     const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,color:kind.startsWith('rgb-')?color:null,confirmInstallation:kind.startsWith('update-')});
-    if(rows[0]?.status!=='queued')throw Error('Команда не поставлена в очередь · '+(rows[0]?.status||'нет ответа'));
+    if(rows[0]?.status!=='queued')throw Error('Команда не поставлена в очередь · '+(jobStates[rows[0]?.status]||rows[0]?.status||'нет ответа'));
    }
    m.setNotice('Задание отправлено. Результат появится в истории команд.');refresh();
   });
@@ -292,6 +297,7 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  <div className="lighting-state">{present.map(key=><span key={key} className={running(key)?'online':''}>{providers[key]} {installed(key)?.version} · {running(key)?'запущен':'установлен'}</span>)}</div>
  {!present.length&&<p>{inventory?'Контроллеры не обнаружены.':'Ожидаем инвентаризацию ПО.'}</p>}
  <small>Инвентаризация · {date(inventory?.at)} · Состояние процессов · {live?date(watch?.at):'нет свежих данных'}</small>
+ <SdkStatus sdks={watch?.sdks} live={live}/>
  {present.includes('msi')&&<p>Для управления ПК нужен модуль Mystic Light в MSI Center. Доступ к SDK проверяется при выполнении команды.</p>}
  {!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed&&<p>Для автоматической подсветки обновите Agent.</p>}
  {conflict&&present.some(key=>key==='ghub'||key==='msi')&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}
@@ -302,6 +308,9 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  {running('signalrgb')&&['on','off'].map(mode=><button key={mode} disabled={locked||present.some(k=>k!=='signalrgb'&&running(k))} onClick={()=>void send('signal-rgb','Изменить SignalRGB',{mode})}>SignalRGB · {mode==='on'?'Включить':'Выключить'}</button>)}
  {running('openrgb')&&watch?.openRgb?.filter(x=>x.direct&&x.target).map(x=><button key={x.target} disabled={locked||present.some(k=>k!=='openrgb'&&running(k))} onClick={()=>void send('open-rgb','Установить цвет '+x.name,{target:x.target,color})}>OpenRGB · {x.name}</button>)}
  {running('openrgb')&&!watch?.openRgb?.some(x=>x.direct&&x.target)&&<p>Нет доступных устройств режима Direct. Проверьте SDK Server в OpenRGB.</p>}
- <button disabled={busy||!pc.serviceOnline} className="secondary" onClick={()=>void send('update-ghub','Запустить официальный установщик Logitech G HUB')}>{present.includes('ghub')?'Обновить G HUB':'Установить Logitech G HUB'}</button>
+ </div>
+ <WorkerStatus pc={pc}/>
+ <div className="toolbar">
+ <button disabled={busy||!!workerReason(pc)} className="secondary" onClick={()=>void send('update-ghub','Запустить официальный установщик Logitech G HUB')}>{present.includes('ghub')?'Обновить G HUB':'Установить Logitech G HUB'}</button>
  </div></section>;
 }

@@ -42,6 +42,9 @@ with tempfile.TemporaryDirectory() as temp:
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
             station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station['automationStatus']='missing'
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.14','maintenanceAllowed':True,'devices':[],
+                                 'rgb':{'at':now,'processes':[],'sdks':[{'key':'ghub','version':'9.00','state':'cached'},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
@@ -385,6 +388,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('tab',name='Подсветка',exact=True).click()
             page.get_by_text('Logitech G HUB 2026.1.1 · установлен').wait_for()
+            page.get_by_text('Профиль 9.00',exact=True).wait_for()
+            page.get_by_text('Ожидает загрузки',exact=True).wait_for()
+            page.get_by_text('Нет сигнала Worker',exact=True).wait_for()
+            assert page.get_by_role('button',name='Обновить G HUB',exact=True).is_disabled()
+            assert page.get_by_role('button',name='Мышь · G HUB',exact=True).is_enabled()
             page.get_by_role('tab',name='Сеть',exact=True).click()
             timeline=page.get_by_role('slider',name=re.compile('История трафика'))
             timeline.wait_for()
@@ -574,6 +582,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='Группы ПК',exact=True).wait_for()
             fleet_tabs.get_by_role('tab',name='Рабочий стол',exact=True).click()
             page.get_by_role('heading',name='Рабочий стол',exact=True).wait_for()
+            page.get_by_role('combobox',name='Эталонный ПК',exact=True).select_option(pcid)
+            page.get_by_role('button',name='Только сетка',exact=True).click()
+            page.get_by_text('Файлы с рабочего стола не копируются.',exact=False).wait_for()
+            page.get_by_role('button',name='Содержимое и сетка',exact=True).click()
+            page.get_by_text('До 2 МиБ на файл',exact=False).wait_for()
             page.get_by_role('combobox',name='Эталон',exact=True).select_option(pcid)
             page.get_by_role('button',name='Редактировать сетку').click()
             icon=page.get_by_role('button',name='Steam.lnk',exact=True)

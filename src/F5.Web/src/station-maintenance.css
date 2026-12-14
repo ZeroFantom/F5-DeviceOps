@@ -1,0 +1,53 @@
+.worker-status,.sdk-status,.capture-panel {
+  min-width:0;
+  padding:15px 17px;
+  margin:14px 0;
+  background:var(--inset);
+  border:1px solid var(--surface-edge);
+  border-radius:14px;
+}
+.worker-status {display:flex;align-items:flex-start;gap:12px}
+.worker-status svg {flex:none;color:var(--lit);margin-top:2px}
+.worker-status span,.capture-title span {
+  display:inline-block;
+  margin-left:10px;
+  padding:3px 9px;
+  font-size:12px;
+  font-weight:600;
+  color:#ffd390;
+  border-radius:12px;
+  background:#433323;
+  overflow-wrap:anywhere;
+}
+.worker-status[data-ready=true] span {color:var(--good);background:#173737}
+.worker-status[data-ready=true] svg {color:var(--good)}
+.worker-status p,.sdk-status p,.capture-panel p {margin:6px 0 0}
+.sdk-status h4,.sdk-grid>div>div,.capture-title {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sdk-status h4,.capture-title h3 {margin:0}
+.sdk-status h4 svg,.capture-title span {color:var(--lit)}
+.sdk-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:10px;margin:12px 0}
+.sdk-grid>div {background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.sdk-grid>div>div:first-child,.capture-title {justify-content:space-between}
+.sdk-grid>div>div+div {margin-top:9px;color:#ffd390;font-size:13px}
+.sdk-grid [data-state=good]>div+div {color:var(--good)}
+.sdk-grid [data-state=missing]>div+div {color:#81dffa}
+.sdk-grid [data-state=manual]>div+div {color:var(--lit)}
+.sdk-grid small {overflow-wrap:anywhere}
+.capture-panel {display:grid;gap:12px;margin:0}
+.capture-title span {background:#302747;margin-left:0}
+.capture-panel>button {justify-self:start}
+.capture-switch {display:flex;max-width:100%;width:fit-content;border-radius:13px;padding:4px;gap:3px;background:var(--panel);border:1px solid var(--line)}
+.capture-switch button {color:var(--muted);background:transparent;min-height:37px;border-radius:9px}
+.capture-switch button[aria-pressed=true] {color:#f5f2ff;background:#543491;border-color:#9673db}
+.capture-switch button:hover:not(:disabled) {color:white;background:#6140a0}
+.capture-panel p {margin:0}
+.capture-error {background:#381f2c;color:#ffc2cb;padding:12px 14px;border:1px solid #7f4258;border-radius:10px;overflow-wrap:anywhere}
+.capture-error p {color:inherit;margin:4px 0}
+.capture-error small {color:#f2d6e0}
+@media (max-width:560px) {
+  .worker-status,.sdk-status,.capture-panel {padding:12px}
+  .worker-status span {display:table;margin:5px 0 0}
+  .capture-switch {width:100%;box-sizing:border-box}
+  .capture-switch button {flex:1;padding:8px}
+  .capture-panel>button {width:100%}
+}

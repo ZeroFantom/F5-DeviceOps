@@ -1,3 +1,4 @@
+import {WorkerStatus} from './StationReadiness';
 import {DataTable} from './DataTable';
 import {ActionLink} from './PanelCard';
 import {useState} from 'react';
@@ -74,7 +75,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
  const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
- function canUpdate(c:Component){return pc.serviceOnline&&pc.launcherWorkflowReady===true&&fresh&&Date.now()-stamp<=180000&&c.state==='installed'&&c.installDrive==='C:'&&!!c.version;}
+ function canUpdate(c:Component){return pc.serviceOnline&&pc.automationReady===true&&pc.launcherWorkflowReady===true&&fresh&&Date.now()-stamp<=180000&&c.state==='installed'&&c.installDrive==='C:'&&!!c.version;}
  async function updateLauncher(c:Component){
   if(!canUpdate(c)||m.busy||!window.confirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Подтвердите свободный ПК, окно обслуживания, отсутствие игр и загрузок. Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.'))return;
   await m.run(async()=>{
@@ -115,6 +116,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  });}
  return <div className="settings-stack"><div className="section-heading"><div><h3>Программы и игры</h3><p>Инвентаризация {pc.name} · только наблюдения, не гарантия запуска.</p></div><div className="toolbar"><button type="button" className="secondary" onClick={resource.refresh}>Обновить отчёт</button><button type="button" disabled={!pc.serviceOnline||m.busy} onClick={()=>void scan()}>Проверить ПО</button></div></div>
  <Feedback error={resource.error||m.error} notice={m.notice}/>
+ <WorkerStatus pc={pc}/>
  {!view?<p role="status">{resource.loading?'Чтение отчёта…':'Отчёт недоступен.'}</p>:!sample?<p>Нет отчёта об установленном ПО. Запросите проверку.</p>:<>
  <p role="status">Последний отчёт: {date(sample.at)} · {fresh?'Свежий по времени получения':'Устаревший или некорректный'}. {pc.serviceOnline?'Служба на связи.':'Служба не в сети; сохранённые данные.'}</p>
  <Metrics items={[{label:'Компоненты в отчёте',value:String(components.length)},{label:'Лаунчеры в отчёте',value:String(launchers.length)},{label:'Записи об играх',value:String(games.length)},{label:'Требуют обновления',value:fresh?String(view.assessments.filter(a=>!a.stale&&a.state==='update').length):'—',detail:'По сопоставимому каталогу или эталону'}]}/>
