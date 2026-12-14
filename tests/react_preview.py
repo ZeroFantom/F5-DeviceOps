@@ -620,6 +620,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить для выбранных',exact=True).click()
             page.get_by_text('Обработано: 1 из 1.',exact=False).wait_for()
             page.get_by_role('button',name='Простой режим',exact=True).click()
+            page.set_viewport_size({'width':1920,'height':1080})
+            assert page.locator('.simple-shell .fleet-list').bounding_box()['width']>1800
+            if page.evaluate('document.fullscreenEnabled'):
+                page.get_by_role('button',name='На весь экран',exact=True).click()
+                page.get_by_role('button',name='Выйти из полноэкранного режима').wait_for()
+                assert page.evaluate('document.fullscreenElement===document.documentElement')
+                page.get_by_role('button',name='Выйти из полноэкранного режима').click()
+                page.get_by_role('button',name='На весь экран',exact=True).wait_for()
+                assert page.evaluate('document.fullscreenElement===null')
+            page.set_viewport_size({'width':1440,'height':850})
             page.get_by_role('tab',name='Устройства',exact=True).click()
             page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
             page.get_by_role('listbox').get_by_role('option',name=re.compile('^LAB-01')).click()
@@ -736,6 +746,48 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_label('Масштаб',exact=True).select_option('fit')
             page.get_by_role('button',name='Вся сетка 24 × 18').click()
             fixtures['admin/accounts/me']={'personal':True,'owner':True,'name':'Владелец','login':'owner'}
+            # Dense rankings, sparse telemetry, 2D/3D and keyboard navigation.
+            analytics=fixtures['admin/analytics']
+            daily=[dict(at=f'2026-12-{day:02d}T00:00:00Z',name='Dota 2',game=True,runningSeconds=3600,activeSeconds=day*200,observedStarts=day) for day in [1,2,3,6,7]]
+            analytics.update(daily=daily,games=[dict(name='Dota 2',runningSeconds=18000,activeSeconds=3800,observedStarts=19,stations=1)],
+                applications=[dict(name=f'App-{n}',runningSeconds=n*100,activeSeconds=n*40,observedStarts=n,stations=1) for n in range(1,21)],
+                activity=[dict(id=pcid,name='LAB-01',activeSeconds=12200,gameSeconds=3800)])
+            nav.get_by_role('link',name='Аналитика',exact=True).click()
+            graph=page.get_by_role('slider',name=re.compile('Динамика по дням'))
+            expect(graph).to_have_attribute('data-mode','2d')
+            assert graph.locator('.trend-line').count()==2, 'Missing days must break the curve'
+            assert ' C' in graph.locator('.trend-line').first.get_attribute('d')
+            graph.click()
+            assert graph.evaluate("n=>getComputedStyle(n).outlineStyle==='none'")
+            graph.press('Home')
+            expect(graph).to_have_attribute('aria-valuenow','0')
+            assert graph.evaluate("n=>getComputedStyle(n).outlineStyle!=='none'")
+            page.get_by_role('button',name='Приблизить',exact=True).click()
+            zoomed=graph.get_attribute('aria-valuemax')
+            page.get_by_role('button',name='3D',exact=True).click()
+            expect(graph).to_have_attribute('data-mode','3d')
+            expect(graph).to_have_attribute('aria-valuemax',zoomed)
+            graph.locator('.ribbon').first.wait_for()
+            page.get_by_role('button',name='Весь период',exact=True).click()
+            leaders=page.locator('.leaders')
+            leaders.get_by_role('button',name='Приложения',exact=True).click()
+            expect(leaders.locator('.leader')).to_have_count(6)
+            leaders.get_by_role('button',name='Карточки').click()
+            leaders.get_by_role('button',name='Следующие места').click()
+            expect(leaders.locator('.as-cards')).to_contain_text('App-14')
+            page.get_by_role('button',name='По дням',exact=True).click()
+            expect(page.locator('.trend-chart')).to_have_attribute('data-mode','3d')
+            page.get_by_role('button',name='Карточки',exact=True).click()
+            expect(page.locator('.record-grid tbody tr')).to_have_count(5)
+            page.get_by_role('button',name='Список',exact=True).click()
+            page.get_by_role('button',name='2D',exact=True).click()
+            assert not page.locator('.ribbon').count()
+            analytics['daily']=daily[:1]
+            page.get_by_role('button',name='Обновить аналитику').click()
+            page.locator('.single-trend').wait_for()
+            assert not page.locator('.trend-chart').count()
+            page.get_by_role('button',name='Активность',exact=True).click()
+            page.get_by_role('button',name='15:00 · 30 мин',exact=True).wait_for()
             for link in ['Мониторинг','Карта клуба','Сеть','Аналитика','Развёртывание F5','Сценарии','Гости','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
@@ -911,4 +963,4 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         server.shutdown()
         server.server_close()
-print('PASS: React RC7 hashed assets, CSP, session, SignalR, 15 main sections, grouped tabs, exact station selectors, Admin AI settings and dialogue, incident and guest AI fixtures, batch request, NAS discovery, responsive keyboard navigation, reduced motion and logout')
+print('PASS: React RC7 hashed assets, CSP, session, SignalR, 15 main sections, grouped tabs, exact station selectors, Admin AI settings and dialogue, incident and guest AI fixtures, batch request, NAS discovery, full screen, 2D/3D charts and cards, responsive keyboard navigation, reduced motion and logout')

@@ -1,3 +1,4 @@
+import {DataTable} from './DataTable';
 import {useState,useEffect,useRef} from 'react';
 import {writeAdmin} from './api';
 import {useResource,date} from './TelemetryUi';
@@ -39,7 +40,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,...props}:PagePro
  <BlockReason reason={applyReason}/><button type="button" disabled={!!applyReason} onClick={()=>void send('apply',{sourceId:source,agentIds:selected,confirm:true,includeContent:content,excludeIcons:excluded,capturedAt:profile?.capturedAt},'Применить эталон на '+selected.length+' ПК? Существующие файлы сохраняются; ярлыки исправляются при синхронизации.')}>Применить к выбранным ПК</button>
  <BlockReason reason={common}/><button type="button" className="secondary" disabled={!!common} onClick={()=>void send('repair',{agentIds:selected,confirm:true,quarantineMissing:false},'Исправить ярлыки на выбранных ПК? Ненайденные и неоднозначные цели останутся на месте.')}>Исправить ярлыки</button>
  <button type="button" className="secondary" disabled={!!common} onClick={()=>void send('repair',{agentIds:selected,confirm:true,quarantineMissing:true},'Исправить ярлыки и переместить только подтверждённо отсутствующие цели в локальную резервную папку? Неоднозначные цели остаются на месте.')}>Исправить и убрать ненайденные ярлыки</button>
- <div className="table-scroll"><table><thead><tr><th>ПК</th><th>Операция</th><th>Статус</th><th>Результат</th></tr></thead><tbody>{jobs.slice(-30).reverse().map(j=><tr key={j.id}><td>{stations.find(s=>s.id===j.agentId)?.name||j.agentId}</td><td>{kinds[j.kind]||j.kind}</td><td>{states[j.state]||j.state}</td><td>{j.summary||'—'}</td></tr>)}</tbody></table></div></section>;
+ <DataTable columns={["ПК", "Операция", "Статус", "Результат"]}>{jobs.slice(-30).reverse().map(j=><tr key={j.id}><td>{stations.find(s=>s.id===j.agentId)?.name||j.agentId}</td><td>{kinds[j.kind]||j.kind}</td><td>{states[j.state]||j.state}</td><td>{j.summary||'—'}</td></tr>)}</DataTable></section>;
 }
 
 function DesktopImage({image}:{image:string}){

@@ -1,3 +1,4 @@
+import {DataTable} from './DataTable';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,messageOf,readAdmin,writeAdmin} from './api';
 import {useResource,Metrics,date} from './TelemetryUi';
@@ -83,7 +84,7 @@ export function UpdaterTransitionPanel({stations,activeIds,disabled,onBusy,onRef
  <p>Доступны станции с работающим Service и без активного назначения. Свежий SSH и отсутствие интерактивного входа проверяются отдельно. Не закрывайте страницу до завершения; при переходе из раздела дальнейшие операции не начнутся.</p>
  <StationPicker stations={eligible} selected={selected} max={30} disabled={!ready||phase!=='idle'} onChange={ids=>{setSelected(ids);setRows([]);reviewed.current=null;setApproval(false);setNotice('');}}/>
  {phase==='idle'&&<BlockReason reason={readinessReason}/>}<div className="toolbar"><button type="button" disabled={!ready||phase!=='idle'||!complete} onClick={()=>void check()}>Проверить выбранные ПК</button>{phase!=='idle'&&<button type="button" className="secondary" onClick={()=>{stop.current=true;setNotice('Остановка после текущей операции. Уже начатая замена не прерывается.');}}>Остановить очередь</button>}</div>
- {rows.length>0&&<div className="table-scroll"><table><thead><tr><th>ПК</th><th>Updater</th><th>Состояние</th><th>Подробности</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.name}</td><td>{r.previous||'—'}</td><td>{labels[r.state]}</td><td>{r.detail}{r.at&&<small> · {date(r.at)}</small>}</td></tr>)}</tbody></table></div>}
+ {rows.length>0&&<DataTable columns={["ПК", "Updater", "Состояние", "Подробности"]}>{rows.map(r=><tr key={r.id}><td>{r.name}</td><td>{r.previous||'—'}</td><td>{labels[r.state]}</td><td>{r.detail}{r.at&&<small> · {date(r.at)}</small>}</td></tr>)}</DataTable>}
  {rows.length>0&&phase==='idle'&&<p>Для запуска все выбранные ПК должны пройти проверку либо уже иметь целевую версию. Измените выбор и проверьте снова, если есть недоступные ПК.</p>}
  <label><input type="checkbox" checked={approval} disabled={!canApply||phase!=='idle'} onChange={e=>setApproval(e.target.checked)}/> Подтверждаю замену только Updater в свободное окно обслуживания.</label>
  {phase==='idle'&&<BlockReason reason={applyReason===readinessReason?null:applyReason}/>}<button type="button" disabled={!canApply||!approval||phase!=='idle'} onClick={()=>void apply()}>Запустить последовательную замену</button>

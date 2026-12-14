@@ -1,3 +1,4 @@
+import {Bar} from './ChartMode';
 import {SelectField} from './WorkspaceUi';
 import {useEffect,useState} from 'react';
 import {readAdmin,ApiError,messageOf} from './api';
@@ -47,6 +48,6 @@ export function bytes(n:number|null|undefined){if(n==null||!Number.isFinite(n))r
 export function Metrics({items}:{items:{label:string;value:string;detail?:string}[]}){return <div className="metrics">{items.map(x=><article key={x.label}><span>{x.label}</span><strong>{x.value}</strong>{x.detail&&<small>{x.detail}</small>}</article>)}</div>;}
 export function Rank({title,items,format=number}:{title:string;items:{name:string;value:number}[];format?:(n:number)=>string}){
  const rows=items.filter(x=>Number.isFinite(x.value)&&x.value>0).sort((a,b)=>b.value-a.value),max=rows[0]?.value||1;
- return <section className="panel rank-panel"><h3>{title}</h3>{rows.length?rows.slice(0,30).map((x,i)=><div className="rank-row" key={x.name+i}><div><span>{x.name}</span><strong>{format(x.value)}</strong></div><progress value={x.value} max={max}/></div>):<p>Нет измерений.</p>}</section>;
+ return <section className="panel rank-panel"><h3>{title}</h3>{rows.length?rows.slice(0,30).map((x,i)=><div className="rank-row" key={x.name+i}><div><span>{x.name}</span><strong>{format(x.value)}</strong></div><Bar ratio={x.value/max}/></div>):<p>Нет измерений.</p>}</section>;
 }
 export {Trend} from './Timeline';

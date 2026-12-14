@@ -1,3 +1,5 @@
+import {Maximize,Minimize} from 'lucide-react';
+import {ChartProvider} from './ChartMode';
 import {SectionSearch} from './SectionSearch';
 import React,{useEffect,useState} from 'react';
 import type {FormEvent,Dispatch,SetStateAction} from 'react';
@@ -34,6 +36,7 @@ import './style.css';
 import './components.css';
 import './workspace.css';
 import './surfaces.css';
+import './analytics.css';
 
 function Icon({path}:{path:string}){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}
 function Brand(){return <div className="brand"><b>F5</b><div>DeviceOps<small>LOCAL · УПРАВЛЕНИЕ</small></div></div>;}
@@ -62,6 +65,28 @@ function Login({onLogin}:{onLogin:(session:Session)=>void}){const [busy,setBusy]
  async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();if(busy)return;setBusy(true);setError('');const f=e.currentTarget;const data=new FormData(f),secret=String(data.get('secret')||'');const field=f.elements.namedItem('secret');if(field instanceof HTMLInputElement)field.value='';try{onLogin(await login(String(data.get('login')||'').trim(),secret));}catch(e){setError(e instanceof ApiError&&e.status===401?'Неверный логин, пароль или ключ.':messageOf(e));}finally{setBusy(false);}}
  return <form className="login" onSubmit={submit}><div className="login-icon"><Icon path="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"/></div><h2>Вход в F5 DeviceOps</h2><p>Личный аккаунт администратора. Для аварийного входа оставьте логин пустым.</p><label>Логин<input name="login" autoComplete="username"/></label><label>Пароль или ключ сервера<input name="secret" type="password" autoComplete="current-password" required/></label><button disabled={busy}>{busy?'Вход…':'Войти'}</button><p role="alert">{error}</p></form>;
 }
+function FullscreenSwitch(){
+ const [active,setActive]=useState(!!document.fullscreenElement);
+ const [failed,setFailed]=useState(false);
+ useEffect(()=>{
+  const sync=()=>{setActive(!!document.fullscreenElement);setFailed(false);};
+  document.addEventListener('fullscreenchange',sync);
+  return ()=>{
+   document.removeEventListener('fullscreenchange',sync);
+   if(document.fullscreenElement===document.documentElement)void document.exitFullscreen().catch(()=>{});
+  };
+ },[]);
+ if(!document.fullscreenEnabled)return null;
+ async function toggle(){
+  try{
+   if(document.fullscreenElement)await document.exitFullscreen();
+   else await document.documentElement.requestFullscreen();
+  }catch{setFailed(true);}
+ }
+ return <><button type="button" className="secondary" aria-pressed={active} onClick={toggle}>
+  {active?<Minimize size={16}/>:<Maximize size={16}/>}{active?'Выйти из полноэкранного режима':'На весь экран'}
+ </button>{failed&&<span role="alert">Браузер заблокировал полноэкранный режим.</span>}</>;
+}
 function App(){const [simple,setSimple]=useState(()=>{try{return localStorage.getItem('f5.simple')==='true';}catch{return false;}}),[currentRoute,setRoute]=useState(getRoute),[open,setOpen]=useState(false),[session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
  const route=simple?'stations':currentRoute;
  function changeWorkspace(){
@@ -77,7 +102,7 @@ function App(){const [simple,setSimple]=useState(()=>{try{return localStorage.ge
  useEffect(()=>{document.title=title+' · F5 DeviceOps';window.scrollTo(0,0);setOpen(false);},[route,title]);
  if(loading||!session)return <div className="auth-shell"><div className="auth-brand"><Brand/><span>Локальное управление инфраструктурой клуба</span></div><main className="auth-main">{error&&<p role="alert" className="feedback error">{error}</p>}{loading?<div className="login" role="status">Проверка сессии…</div>:<Login onLogin={s=>{setError('');setSession(s);}}/>}<p className="auth-note">Данные и настройки остаются на сервере клуба.</p></main></div>;
  const Page=page;
- return <RealtimeProvider session={session}><div className={simple?"shell simple-shell":"shell"}><a href="#main-content" className="skip-link" onClick={e=>{e.preventDefault();document.getElementById('main-content')?.focus();}}>К содержимому</a>{!simple&&<Sidebar route={parent} open={open} setOpen={setOpen}/>}<main id="main-content" tabIndex={-1}><header className="page-header"><div className="page-title"><div className="eyebrow"><span>{simple?"F5 DeviceOps · Local":group}</span></div><h1>{simple?"Управление станциями":title}</h1>{!simple&&<p>{descriptions[route]}</p>}</div><div className="header-actions"><button type="button" className="secondary" onClick={changeWorkspace}>{simple?"Полная панель":"Простой режим"}</button>{!simple&&<SectionSearch sections={sections} onNavigate={()=>setOpen(false)}/>}<RealtimeStatus/>{!simple&&<a className="profile-link" href="#staff?tab=profile" aria-label="Мой профиль"><Icon path="M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5 20v-2a7 7 0 0 1 14 0v2"/><span>{session.name||'Администратор'}</span></a>}<button className="secondary" onClick={signout}>Выйти</button></div></header>{error&&<p className="feedback error" role="alert">{error}</p>}<div className="page-content" key={parent}><SectionTabs route={route}>{simple?<StationsPanel simple session={session} onExpire={expire}/>:Page&&<Page session={session} onExpire={expire}/>}</SectionTabs></div></main></div></RealtimeProvider>;
+ return <RealtimeProvider session={session}><div className={simple?"shell simple-shell":"shell"}><a href="#main-content" className="skip-link" onClick={e=>{e.preventDefault();document.getElementById('main-content')?.focus();}}>К содержимому</a>{!simple&&<Sidebar route={parent} open={open} setOpen={setOpen}/>}<main id="main-content" tabIndex={-1}><header className="page-header"><div className="page-title"><div className="eyebrow"><span>{simple?"F5 DeviceOps · Local":group}</span></div><h1>{simple?"Управление станциями":title}</h1>{!simple&&<p>{descriptions[route]}</p>}</div><div className="header-actions">{simple&&<FullscreenSwitch/>}<button type="button" className="secondary" onClick={changeWorkspace}>{simple?"Полная панель":"Простой режим"}</button>{!simple&&<SectionSearch sections={sections} onNavigate={()=>setOpen(false)}/>}<RealtimeStatus/>{!simple&&<a className="profile-link" href="#staff?tab=profile" aria-label="Мой профиль"><Icon path="M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5 20v-2a7 7 0 0 1 14 0v2"/><span>{session.name||'Администратор'}</span></a>}<button className="secondary" onClick={signout}>Выйти</button></div></header>{error&&<p className="feedback error" role="alert">{error}</p>}<div className="page-content" key={parent}><SectionTabs route={route}>{simple?<StationsPanel simple session={session} onExpire={expire}/>:Page&&<Page session={session} onExpire={expire}/>}</SectionTabs></div></main></div></RealtimeProvider>;
 }
 const mount=document.getElementById('root');if(!mount)throw Error('Missing React root');// The server will expose /setup only during mandatory initialization. Do not mount ordinary session restoration here.
-createRoot(mount).render(<>{location.pathname==='/setup'?<InitializationWizard onComplete={()=>location.replace('/')}/>:<App/>}<FormValidationFeedback/></>);
+createRoot(mount).render(<>{location.pathname==='/setup'?<InitializationWizard onComplete={()=>location.replace('/')}/>:<ChartProvider><App/></ChartProvider>}<FormValidationFeedback/></>);

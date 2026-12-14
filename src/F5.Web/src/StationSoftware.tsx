@@ -1,3 +1,4 @@
+import {DataTable} from './DataTable';
 import {ActionLink} from './PanelCard';
 import {useState} from 'react';
 import {useResource,Metrics,date} from './TelemetryUi';
@@ -133,7 +134,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <h3>Штатная проверка и восстановление</h3>
  {view.repairGuides?.length?<><p>{view.repairPreconditions}</p><p>Инструкции для сотрудника; открытие справки не отправляет команду на ПК.</p><div className="settings-columns">{view.repairGuides.map(g=><article className="settings-card" key={g.key}><h4>Проверка: {g.name}</h4><p>{g.steps}</p><ActionLink href={g.sourceUrl} target="_blank" rel="noopener noreferrer">Официальная инструкция</ActionLink></article>)}</div><p>{view.repairCompletion}</p></>:<p>Каталог процедур недоступен на этой версии сервера.</p>}
  <h3>Каталог обнаруженных игр</h3><div className="toolbar"><input aria-label="Поиск игры" placeholder="Название игры" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/><label>Источник<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="all">Все источники</option>{[...new Set(games.map(g=>g.launcher))].sort().map(l=><option key={l}>{l}</option>)}</select></label></div>
- {!filtered.length?<p>Нет подходящих записей.</p>:<div className="table-scroll"><table><thead><tr><th>Игра</th><th>Источник обнаружения</th><th>Диск</th><th>ID лаунчера</th><th>Локальная сборка</th></tr></thead><tbody>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td><td>{g.productId||'—'}</td><td>{g.buildVersion||'Не определена'}</td></tr>)}</tbody></table></div>}
+ {!filtered.length?<p>Нет подходящих записей.</p>:<DataTable columns={["Игра", "Источник обнаружения", "Диск", "ID лаунчера", "Локальная сборка"]}>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td><td>{g.productId||'—'}</td><td>{g.buildVersion||'Не определена'}</td></tr>)}</DataTable>}
  <Pagination total={filtered.length} page={current} size={size} onPage={setPage} label="Страницы каталога игр"/>
  {sample.notes.length>0&&<details><summary>Ограничения инвентаризации</summary>{sample.notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
  </>}</div>;

@@ -51,7 +51,12 @@
 @media(max-width:700px){.page-header{align-items:flex-start;padding-bottom:10px}.header-actions{row-gap:6px}}
 
 .shell.simple-shell{grid-template-columns:minmax(0,1fr)}
-.simple-shell main{max-width:1360px;padding-inline:clamp(14px,4vw,60px)}
+.simple-shell main{max-width:none;min-height:100dvh;margin:0;padding:clamp(12px,1.3vw,26px);display:flex;flex-direction:column}
+.simple-shell .page-content,.simple-shell .fleet-workspace{flex:1;display:flex;flex-direction:column;min-width:0}
+.simple-shell .fleet-workspace>.ui-tab-panel,.simple-shell .fleet-workspace>[role=tabpanel]{flex:1;align-content:start}
+.simple-shell .fleet-card-grid:not(.compact-fleet){grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))}
+.simple-shell .command-grid{max-height:max(320px,calc(100dvh - 545px))}
+.simple-shell .record-table{max-height:max(280px,calc(100dvh - 360px))}
 .simple-shell .page-header{margin-bottom:18px}
 .simple-devices{display:grid;gap:14px}
 .simple-devices>button,.simple-devices>label{justify-self:start}

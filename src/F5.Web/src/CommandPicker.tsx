@@ -51,8 +51,8 @@ export function commandDescription(key:string){
  return 'Проверка состояния выбранных станций';
 }
 function Glyph({path}:{path:string}){return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}
-export function CommandPicker({entries,value,onChange,disabled=false}:{entries:readonly Entry[];value:string;onChange:(key:string)=>void;disabled?:boolean}){
- const [group,setGroup]=useState<Category>(()=>category(value)),[query,setQuery]=useState('');
+export function CommandPicker({entries,value,onChange,disabled=false,showAll=false}:{showAll?:boolean;entries:readonly Entry[];value:string;onChange:(key:string)=>void;disabled?:boolean}){
+ const [group,setGroup]=useState<Category>(()=>showAll?'all':category(value)),[query,setQuery]=useState('');
  useEffect(()=>{setGroup(old=>old==='all'||old===category(value)?old:category(value));},[value]);
  const q=query.trim().toLowerCase();
  const terms=q.split(/\s+/);
