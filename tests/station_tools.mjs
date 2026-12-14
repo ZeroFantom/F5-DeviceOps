@@ -144,6 +144,20 @@ try{
  await call('agent/'+a.id+'/process-view','POST',a.token,report,204);
  assert.deepEqual((await call(studio,'POST',key,inspect)).window.controls,window.controls);
  await call(studio+'/stop','POST',key,{leaseId},204);
+ // Studio transmits fixed failure codes only. No raw device error or subsequent scan after a terminal result.
+ const failedLease={leaseId:'9'.repeat(32),studioDialog:'application'};
+ await call(studio,'POST',key,failedLease);
+ const failScan=(result,code=204,extra={})=>call('agent/'+a.id+'/process-view','POST',a.token,{leaseId:failedLease.leaseId,processes:[],result,...extra},code);
+ await failScan('C:/Users/private',409);
+ await failScan('uia-unsupported',409,{requestId:'1'.repeat(32)});
+ await failScan('studio-busy');
+ assert.equal((await call(studio,'POST',key,failedLease)).result,'studio-busy');
+ assert.equal((await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection.studioDialog,'application');
+ await failScan('uia-unsupported');
+ assert.equal((await call(studio,'POST',key,failedLease)).result,'uia-unsupported');
+ assert.ok(!(await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection);
+ await failScan('studio-busy',409);
+ await call(studio+'/stop','POST',key,{leaseId:failedLease.leaseId},204);
  const appLease={leaseId:'e'.repeat(32),studioDialog:'application'};
  const appWindow={dialog:'application',application:'Example',pid:415,controls:[{name:'Открыть',kind:'button'}]};
  await call(studio,'POST',key,appLease);

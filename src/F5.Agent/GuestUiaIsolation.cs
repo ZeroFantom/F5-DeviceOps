@@ -26,7 +26,9 @@ internal static class GuestUiaIsolation
         mode == Mode.Recorder ? recorderDesktop : guestDesktop;
     private static bool OperationAllowed(Mode mode, string operation) =>
         mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
-    internal sealed class UncertainException(string message) : IOException(message);
+    internal sealed class UncertainException(string message,bool unsupported=false) : IOException(message){
+        internal bool Unsupported {get;}=unsupported;
+    }
 
     /// <summary>Сканирует окно в отдельном процессе. При неопределённом результате прерывает весь сценарий.</summary>
     internal static async Task<GuestWindowExplorer.Snapshot?> Inspect(Process target, string kind,
@@ -160,7 +162,7 @@ internal static class GuestUiaIsolation
                     permissionGranted = true;
                     continue;
                 }
-                if (message.Kind == Automation.UiaSupport.Code) throw new UncertainException(Automation.UiaSupport.Detail);
+                if (message.Kind == Automation.UiaSupport.Code) throw new UncertainException(Automation.UiaSupport.Detail,unsupported:true);
                 if (message.Kind != "result" || !permissionGranted)
                     throw new InvalidDataException("Unexpected or unauthorized UIA worker reply");
                 // An inspection may return an empty snapshot; a mutating operation must
@@ -326,7 +328,7 @@ internal static class GuestUiaIsolation
             OperationAllowed(Mode.Guest,"verify-game")||OperationAllowed(Mode.Recorder,"verify-game")||
             ModeAllowed(Mode.Recovery,false,true))throw new InvalidOperationException("Recovery mode isolation failed");
         try{await Exchange(new("test-unsupported",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(8),Mode.Guest);throw new InvalidOperationException("Unsupported guest operation accepted");}
-        catch(UncertainException e) when(e.Message==Automation.UiaSupport.Detail){}
+        catch(UncertainException e) when(e.Unsupported&&e.Message==Automation.UiaSupport.Detail){}
         var recoveryOk=await Exchange(new("test-result",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(8),Mode.Recovery);
         if(recoveryOk.Result?.Ok!=true)throw new InvalidOperationException("Recovery worker IPC failed");
         try{await Exchange(new("test-hang",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(2),Mode.Recovery);throw new InvalidOperationException("Hanging recovery accepted");}

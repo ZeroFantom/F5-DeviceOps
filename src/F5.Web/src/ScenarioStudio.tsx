@@ -182,11 +182,20 @@ export function ScenarioStudio(props:PageProps){
  return <section className="panel settings-form studio-page"><WorkspaceTabs id="studio" label="Редакторы сценариев" tabs={([['linear','Линейный редактор'],['graph','Граф'],['app','Из приложения'],['library','Библиотека']] as const)} value={tab} onChange={setTab}/><Feedback error={catalog.error}/>{catalog.data?<><div role="tabpanel" id="studio-panel-linear" aria-labelledby="studio-tab-linear" hidden={tab!=='linear'}><LinearEditor {...props} active={tab==='linear'} catalog={catalog.data}/></div><div role="tabpanel" id="studio-panel-graph" aria-labelledby="studio-tab-graph" hidden={tab!=='graph'}><GraphEditor {...props} active={tab==='graph'} catalog={catalog.data}/></div></>:tab!=='library'&&<p>Загрузка каталога…</p>}<div role="tabpanel" id="studio-panel-app" aria-labelledby="studio-tab-app" hidden={tab!=='app'}><ApplicationDraft {...props} active={tab==='app'}/></div>{tab==='library'&&<div role="tabpanel" id="studio-panel-library" aria-labelledby="studio-tab-library"><SignedLibrary {...props}/></div>}</section>;
 }
 
+const scanHints:Record<string,string>={
+ 'studio-busy':'Agent занят. Нужен свободный ПК без игры и гостевой сессии.',
+ 'studio-focus':'Оставьте нужное окно на переднем плане и проверьте тип окна в редакторе.',
+ 'uia-unsupported':'FlaUI запущен, но окно не поддерживает запрошенное свойство UI Automation. Проверьте, доступны ли элементы окна для чтения.',
+ 'studio-interrupted':'Исполнитель FlaUI не подтвердил чтение. Проверьте сеанс Windows и журнал Agent.',
+ 'studio-incomplete':'Agent не успел прочитать всё окно в пределах лимитов. Откройте нужный диалог отдельно.',
+ 'studio-empty':'FlaUI прочитал окно, но не нашёл доступных кнопок или вкладок с уникальными названиями.'
+};
 interface ConnectedWindow {dialog:string;pid:number;controls:Step[];application?:string}
 function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;disabled:boolean;add:(step:Step,snapshot:ConnectedWindow)=>void}){
  const application=dialog?.id==='application';
  const [open,setOpen]=useState(application),[pc,setPc]=useState(''),[lease,setLease]=useState('');
  const [windowData,setWindowData]=useState<ConnectedWindow>(),[error,setError]=useState('');
+ const [scanHint,setScanHint]=useState('');
  const fleet=useResource<Station[]>(open?'/agents':null,props);
  const {session,onExpire}=props;
  useEffect(()=>{
@@ -197,12 +206,16 @@ function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;
   function stop(){setLease('');}
   async function inspect(){
    try{
-    const report=await writeAdmin<{window?:ConnectedWindow}>(path,session,{leaseId:lease,studioDialog:dialog!.id});
+    const report=await writeAdmin<{window?:ConnectedWindow;result?:string|null}>(path,session,{leaseId:lease,studioDialog:dialog!.id});
     if(!active)return;
     if(report.window?.dialog===dialog!.id){
      setWindowData(report.window);stop();return;
     }
-    if(Date.now()>deadline){setError('Окно не найдено. Проверьте активное окно, отсутствие гостевой сессии и версию Agent.');stop();return;}
+    const reason=report.result||'';
+    const hint=Object.hasOwn(scanHints,reason)?scanHints[reason]:'';
+    if(hint&&reason!=='studio-busy'&&reason!=='studio-focus'){setError(hint);stop();return;}
+    setScanHint(hint);
+    if(Date.now()>deadline){setError(hint||'Окно не найдено. Проверьте активное окно, отсутствие гостевой сессии и версию Agent.');stop();return;}
     timer=window.setTimeout(inspect,1500);
    }catch(e){if(active){if(e instanceof ApiError&&e.status===401)onExpire();setError(messageOf(e));stop();}}
   }
@@ -219,8 +232,9 @@ function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;
   <p>На свободной станции без гостевой сессии оставьте нужное окно на переднем плане. Нажмите «Получить элементы окна», чтобы прочитать названия кнопок и вкладок.</p>
   <div className="toolbar"><label>ПК для подключения<select value={pc} disabled={!!lease} onChange={e=>{setPc(e.target.value);setWindowData(undefined);setError('');}}>
    <option value="">Выберите станцию</option>{fleet.data?.filter(p=>p.online).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-   <button type="button" disabled={!lease&&(!pc||!dialog||!!fleet.error||!fleet.data?.some(p=>p.id===pc&&p.online))} onClick={()=>{setWindowData(undefined);setError('');setLease(lease?'':guid());}}>{lease?'Остановить поиск':'Получить элементы окна'}</button>
+   <button type="button" disabled={!lease&&(!pc||!dialog||!!fleet.error||!fleet.data?.some(p=>p.id===pc&&p.online))} onClick={()=>{setWindowData(undefined);setError('');setScanHint('');setLease(lease?'':guid());}}>{lease?'Остановить поиск':'Получить элементы окна'}</button>
   </div>
+  {lease&&<p role="status">{scanHint||'FlaUI · ожидаем ответ Agent…'}</p>}
   {(error||fleet.error)&&<p role="alert">{error||fleet.error}</p>}
   {windowData&&<><h4>{windowData.application||dialog?.name} · PID {windowData.pid}</h4><div className="toolbar">{windowData.controls.map((step,i)=><button type="button" className="secondary" disabled={disabled} key={i} onClick={()=>add(step,windowData)}>＋ {step.kind==='tab'?'Вкладка':'Кнопка'} · {step.name}</button>)}</div></>}
  </details>;

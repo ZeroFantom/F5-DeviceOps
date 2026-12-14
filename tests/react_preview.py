@@ -139,6 +139,8 @@ with tempfile.TemporaryDirectory() as temp:
                 method = route.request.method
                 if path == 'admin/agents/'+pcid+'/process-view' and method=='POST':
                     assert route.request.post_data_json['studioDialog']=='application'
+                    if fixtures.get('studio-error'):
+                        return route.fulfill(json={'window':None,'result':fixtures['studio-error']})
                     return route.fulfill(json={'window':{'dialog':'application','application':'Example','pid':415,'controls':[{'name':'Выбор','kind':'tab'}]}})
                 if path == 'admin/agents/'+pcid+'/process-view/stop' and method=='POST':
                     return route.fulfill(status=204)
@@ -1012,6 +1014,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Сценарии',exact=True).click()
             page.get_by_role('tab',name='Из приложения',exact=True).click()
             page.get_by_role('combobox',name='ПК для подключения').select_option(pcid)
+            fixtures['studio-error']='uia-unsupported'
+            page.get_by_role('button',name='Получить элементы окна').click()
+            page.get_by_text('FlaUI запущен, но окно не поддерживает',exact=False).wait_for(timeout=4500)
+            fixtures.pop('studio-error')
             page.get_by_role('button',name='Получить элементы окна').click()
             page.get_by_role('button',name=re.compile('Вкладка · Выбор')).click()
             page.get_by_text('1. Example · Вкладка · Выбор',exact=True).wait_for()

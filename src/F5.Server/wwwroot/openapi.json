@@ -1875,7 +1875,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Для разового чтения активного поддерживаемого окна передайте studioDialog (sound или mouse) и новый leaseId. Откройте сеанс администратора на станции. Полученные элементы находятся в window.controls."
+        "description": "Для разового чтения задайте studioDialog (sound, mouse или application) и новый leaseId. Успешный ответ содержит window.controls. Промежуточные коды result — studio-focus и studio-busy. Конечные коды — uia-unsupported, studio-interrupted, studio-incomplete и studio-empty. Для новой попытки завершите просмотр и создайте другой leaseId."
       }
     },
     "/api/v1/admin/agents/{id}/process-view/stop": {

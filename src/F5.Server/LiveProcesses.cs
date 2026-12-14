@@ -10,11 +10,19 @@ sealed class LiveProcesses {
         if(dialog is not (null or "application")&&GuestScenarioCatalog.Find(dialog)==null)throw new InvalidDataException("Окно не поддерживается");
         lock(gate){if(!ValidId(lease))throw new InvalidDataException("Invalid lease");var s=Active(pc);if(s!=null&&(s.Id!=lease||s.Dialog!=dialog))throw new InvalidDataException("Другой оператор просматривает ПК");if(s==null){foreach(var id in states.Keys.ToArray())Active(id);if(states.Count>=16)throw new InvalidDataException("Лимит активных просмотров");states[pc]=s=new State{Id=lease,Dialog=dialog};}s.Until=DateTimeOffset.UtcNow.AddSeconds(15);return new {at=s.At,window=s.Window,processes=s.Rows,result=s.Result,pending=s.Pending!=null||s.Sent!=null};}}
     public void Stop(string pc,string lease){lock(gate){if(Active(pc)?.Id==lease)states.Remove(pc);}}
-    public ProcessLease? Poll(string pc){lock(gate){var s=Active(pc);if(s==null||s.Window!=null)return null;var p=s.Pending;s.Pending=null;if(p!=null){s.Sent=DateTimeOffset.UtcNow;s.SentId=p.RequestId;}if(s.Sent is {} t&&DateTimeOffset.UtcNow-t>TimeSpan.FromSeconds(20)){s.Sent=null;s.SentId=null;s.Result="Подтверждение закрытия не получено";}return new(s.Id,p,s.Dialog);}}
-    public bool Report(string pc,ProcessReport report){lock(gate){var s=Active(pc);if(s==null||s.Id!=report.LeaseId||report.Processes is not {Length:<=512}||report.Processes.Any(p=>p==null||p.Pid<=0||p.Name is not {Length:>0 and <=128}||!long.TryParse(p.StartedUtcTicks,out var ticks)||ticks<=0||p.MemoryBytes<0)||report.Result?.Length>256)return false;if(report.Window is {} window){
-            if(s.Dialog==null||s.Dialog!=window.Dialog||!window.Valid())return false;
-            s.Window=window;
-        }
+    // A one-shot Studio scan never repeats a provider error or a completed snapshot.
+    static bool StudioDone(State s)=>s.Dialog!=null&&(s.Window!=null||s.Result is "uia-unsupported" or "studio-incomplete" or "studio-interrupted" or "studio-empty");
+    public ProcessLease? Poll(string pc){lock(gate){var s=Active(pc);if(s==null||StudioDone(s))return null;var p=s.Pending;s.Pending=null;if(p!=null){s.Sent=DateTimeOffset.UtcNow;s.SentId=p.RequestId;}if(s.Sent is {} t&&DateTimeOffset.UtcNow-t>TimeSpan.FromSeconds(20)){s.Sent=null;s.SentId=null;s.Result="Подтверждение закрытия не получено";}return new(s.Id,p,s.Dialog);}}
+    public bool Report(string pc,ProcessReport report){lock(gate){var s=Active(pc);if(s==null||s.Id!=report.LeaseId||report.Processes is not {Length:<=512}||report.Processes.Any(p=>p==null||p.Pid<=0||p.Name is not {Length:>0 and <=128}||!long.TryParse(p.StartedUtcTicks,out var ticks)||ticks<=0||p.MemoryBytes<0)||report.Result?.Length>256)return false;
+        if(s.Dialog!=null){
+            if(StudioDone(s)||report.RequestId!=null||report.Processes.Length!=0)return false;
+            if(report.Window is {} window){
+                if(s.Dialog!=window.Dialog||!window.Valid()||report.Result!=null)return false;
+                s.Window=window;
+            }
+            if(report.Result is not (null or "studio-busy" or "studio-focus" or "uia-unsupported" or "studio-incomplete" or "studio-interrupted" or "studio-empty"))return false;
+            s.Result=report.Result;
+        }else if(report.Window!=null)return false;
         s.Rows=s.Dialog==null?report.Processes:[];
         s.At=DateTimeOffset.UtcNow;if(report.RequestId!=null&&s.Sent!=null&&report.RequestId==s.SentId){s.Sent=null;s.SentId=null;s.Result=report.Result??"Нет результата";Audit(pc,"result "+report.RequestId+" "+s.Result);}return true;}}
     public void Close(string pc,CloseRequest req){lock(gate){var s=Active(pc);if(s==null||s.Id!=req.LeaseId||s.At==null||DateTimeOffset.UtcNow-s.At>TimeSpan.FromSeconds(12)||s.Pending!=null||s.Sent!=null)throw new InvalidDataException("Просмотр устарел или команда выполняется");var row=s.Rows.FirstOrDefault(p=>p.Pid==req.Pid&&p.StartedUtcTicks==req.StartedUtcTicks&&p.CanClose)??throw new InvalidDataException("Процесс недоступен для закрытия");var cmd=new ProcessClose(Guid.NewGuid().ToString("N"),row.Pid,row.StartedUtcTicks);Audit(pc,"request "+cmd.RequestId+" PID="+row.Pid+" "+row.Name);s.Pending=cmd;s.Result=null;}}
