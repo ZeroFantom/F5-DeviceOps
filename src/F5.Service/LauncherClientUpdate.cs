@@ -5,8 +5,7 @@ static class LauncherClientUpdate {
     internal static bool WorkerReady(){
         try{
             var marker=Path.Combine(Operations.Root,"automation","launcher-workflow-ready.json");
-            var at=InstallerProtocol.Read<DateTimeOffset>(marker);
-            return at<=DateTimeOffset.UtcNow.AddSeconds(5)&&DateTimeOffset.UtcNow-at<=TimeSpan.FromSeconds(15)&&InteractiveInstall.IsReady();
+            return InteractiveInstall.FreshMarker(marker,DateTimeOffset.UtcNow)&&InteractiveInstall.State()=="ready";
         }catch{return false;}
     }
     static string Observe(LauncherWorkflow.Profile profile){

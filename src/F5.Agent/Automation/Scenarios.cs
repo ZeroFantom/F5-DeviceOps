@@ -43,7 +43,7 @@ internal static partial class Program {
         foreach(var w in automation.GetDesktop().FindAllChildren(cf=>cf.ByControlType(ControlType.Window)).Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&AllowedTitle(kind,w.Name))){
             foreach(var b in w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))){
                 if(!living.Contains(b.Properties.ProcessId.ValueOrDefault)||!b.IsEnabled||b.IsOffscreen||!b.Patterns.Invoke.IsSupported)continue;
-                var selector=new RecordedStep(w.Name,b.Name??"",b.AutomationId??"");if(!SafeText(selector.Name,160)||!SafeText(selector.AutomationId,256,true)||Forbidden(selector.Name)||Forbidden(selector.AutomationId))continue;
+                var selector=new RecordedStep(w.Name,b.Name??"",UiaSupport.OptionalId(b));if(!SafeText(selector.Name,160)||!SafeText(selector.AutomationId,256,true)||Forbidden(selector.Name)||Forbidden(selector.AutomationId))continue;
                 result.Add((selector,b));
             }
         }return result;

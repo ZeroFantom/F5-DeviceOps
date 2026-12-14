@@ -160,6 +160,7 @@ internal static class GuestUiaIsolation
                     permissionGranted = true;
                     continue;
                 }
+                if (message.Kind == Automation.UiaSupport.Code) throw new UncertainException(Automation.UiaSupport.Detail);
                 if (message.Kind != "result" || !permissionGranted)
                     throw new InvalidDataException("Unexpected or unauthorized UIA worker reply");
                 // An inspection may return an empty snapshot; a mutating operation must
@@ -224,80 +225,89 @@ internal static class GuestUiaIsolation
                 LocalTransport.Write(output, new Message("guard"), ct).GetAwaiter().GetResult();
                 return LocalTransport.Read<Permit>(input, ct).GetAwaiter().GetResult().Allowed;
             }
-            // Synthetic self-tests never touch UIA or any target. They still use the real process/IPC/watchdog.
-            if (request.Operation == "test-hang") { Thread.Sleep(Timeout.Infinite); return 9; }
-            if (request.Operation == "test-hang-after-guard")
+            try
             {
-                if (!Guard()) return 4;
-                Thread.Sleep(Timeout.Infinite);
-                return 9;
-            }
-            if (request.Operation == "test-deny")
-            {
-                if (!Guard()) return 4;
-                return 9;
-            }
-            if (request.Operation == "test-result-without-guard")
-            {
-                LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
-                return 0;
-            }
-            if (request.Operation == "test-invalid-result")
-            {
-                if (!Guard()) return 4;
-                LocalTransport.Write(output, new Message("result"), ct).GetAwaiter().GetResult();
-                return 0;
-            }
-            if (request.Operation == "test-invalid-guard")
-            {
-                LocalTransport.Write(output, new Message("guard", Result: new(true, "test")), ct).GetAwaiter().GetResult();
-                return 0;
-            }
-            if (request.Operation == "test-result")
-            {
-                if (!Guard()) return 4;
-                LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
-                return 0;
-            }
-            var mode = recovery ? Mode.Recovery : recorder ? Mode.Recorder : Mode.Guest;
-            if (!OperationAllowed(mode, request.Operation) ||
-                !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
-            if(mode==Mode.Recovery)
-            {
-                if(request.Operation=="update-pilot"){
-                    if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||!SteamUpdatePilot.Supports(request.Kind))return 4;
-                    var pilot=SteamUpdatePilot.TryInvoke(request.Kind,ct,Guard);
-                    LocalTransport.Write(output,new Message("result",Result:new(pilot.Invoked,pilot.Message)),ct).GetAwaiter().GetResult();
+                if(request.Operation=="test-unsupported")throw new NotImplementedException();
+                // Synthetic self-tests never touch UIA or any target. They still use the real process/IPC/watchdog.
+                if (request.Operation == "test-hang") { Thread.Sleep(Timeout.Infinite); return 9; }
+                if (request.Operation == "test-hang-after-guard")
+                {
+                    if (!Guard()) return 4;
+                    Thread.Sleep(Timeout.Infinite);
+                    return 9;
+                }
+                if (request.Operation == "test-deny")
+                {
+                    if (!Guard()) return 4;
+                    return 9;
+                }
+                if (request.Operation == "test-result-without-guard")
+                {
+                    LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
                     return 0;
                 }
-                if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||
-                    (!SteamGameVerification.Supports(request.Kind)&&!LauncherGameVerification.Supports(request.Kind)))return 4;
-                var outcome=SteamGameVerification.Supports(request.Kind)
-                    ?SteamGameVerification.TryInvoke(request.Kind,ct,Guard)
-                    :LauncherGameVerification.TryInvoke(request.Kind,ct,Guard);
-                LocalTransport.Write(output,new Message("result",Result:new(outcome.Invoked,outcome.Message)),ct).GetAwaiter().GetResult();
+                if (request.Operation == "test-invalid-result")
+                {
+                    if (!Guard()) return 4;
+                    LocalTransport.Write(output, new Message("result"), ct).GetAwaiter().GetResult();
+                    return 0;
+                }
+                if (request.Operation == "test-invalid-guard")
+                {
+                    LocalTransport.Write(output, new Message("guard", Result: new(true, "test")), ct).GetAwaiter().GetResult();
+                    return 0;
+                }
+                if (request.Operation == "test-result")
+                {
+                    if (!Guard()) return 4;
+                    LocalTransport.Write(output, new Message("result", Result: new(true, "test")), ct).GetAwaiter().GetResult();
+                    return 0;
+                }
+                var mode = recovery ? Mode.Recovery : recorder ? Mode.Recorder : Mode.Guest;
+                if (!OperationAllowed(mode, request.Operation) ||
+                    !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
+                if(mode==Mode.Recovery)
+                {
+                    if(request.Operation=="update-pilot"){
+                        if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||!SteamUpdatePilot.Supports(request.Kind))return 4;
+                        var pilot=SteamUpdatePilot.TryInvoke(request.Kind,ct,Guard);
+                        LocalTransport.Write(output,new Message("result",Result:new(pilot.Invoked,pilot.Message)),ct).GetAwaiter().GetResult();
+                        return 0;
+                    }
+                    if(request.Pid!=0||request.Started!=0||request.Snapshot!=null||request.Candidate!=null||
+                        (!SteamGameVerification.Supports(request.Kind)&&!LauncherGameVerification.Supports(request.Kind)))return 4;
+                    var outcome=SteamGameVerification.Supports(request.Kind)
+                        ?SteamGameVerification.TryInvoke(request.Kind,ct,Guard)
+                        :LauncherGameVerification.TryInvoke(request.Kind,ct,Guard);
+                    LocalTransport.Write(output,new Message("result",Result:new(outcome.Invoked,outcome.Message)),ct).GetAwaiter().GetResult();
+                    return 0;
+                }
+                using var target = Process.GetProcessById(request.Pid);
+                if (target.StartTime.ToUniversalTime().Ticks != request.Started || target.SessionId != self.SessionId) return 4;
+                Message result;
+                if (request.Operation == "inspect" && request.Kind is "sound" or "mouse" or "application" && request.Snapshot == null && request.Candidate == null)
+                {
+                    var snapshot = request.Kind=="application"
+                        ?GuestWindowExplorer.InspectApplication(target,Guard,ct)
+                        :GuestWindowExplorer.Inspect(target, request.Kind, Guard, ct, recorder);
+                    result = new("result", snapshot == null ? null : SnapshotWire.From(snapshot));
+                }
+                else if (request.Operation == "invoke" && request.Kind is "sound" or "mouse" &&
+                    request.Snapshot is {} wire && request.Candidate is {} candidate && wire.Kind == request.Kind &&
+                    wire.Pid == target.Id && wire.Items is {Length: <= GuestScenarioCatalog.MaxCandidates})
+                    result = new("result", Result: GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct, recorder));
+                else if (request.Operation == "select" && request.Kind is GuestPlanner.Recording or GuestPlanner.Playback &&
+                    request.Snapshot == null && request.Candidate == null)
+                    result = new("result", Result: GuestUiAutomation.Select(target, request.Kind, Guard, ct));
+                else return 4;
+                LocalTransport.Write(output, result, ct).GetAwaiter().GetResult();
                 return 0;
             }
-            using var target = Process.GetProcessById(request.Pid);
-            if (target.StartTime.ToUniversalTime().Ticks != request.Started || target.SessionId != self.SessionId) return 4;
-            Message result;
-            if (request.Operation == "inspect" && request.Kind is "sound" or "mouse" or "application" && request.Snapshot == null && request.Candidate == null)
+            catch(Exception e) when(Automation.UiaSupport.Unsupported(e))
             {
-                var snapshot = request.Kind=="application"
-                    ?GuestWindowExplorer.InspectApplication(target,Guard,ct)
-                    :GuestWindowExplorer.Inspect(target, request.Kind, Guard, ct, recorder);
-                result = new("result", snapshot == null ? null : SnapshotWire.From(snapshot));
+                LocalTransport.Write(output,new Message(Automation.UiaSupport.Code),ct).GetAwaiter().GetResult();
+                return 0;
             }
-            else if (request.Operation == "invoke" && request.Kind is "sound" or "mouse" &&
-                request.Snapshot is {} wire && request.Candidate is {} candidate && wire.Kind == request.Kind &&
-                wire.Pid == target.Id && wire.Items is {Length: <= GuestScenarioCatalog.MaxCandidates})
-                result = new("result", Result: GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct, recorder));
-            else if (request.Operation == "select" && request.Kind is GuestPlanner.Recording or GuestPlanner.Playback &&
-                request.Snapshot == null && request.Candidate == null)
-                result = new("result", Result: GuestUiAutomation.Select(target, request.Kind, Guard, ct));
-            else return 4;
-            LocalTransport.Write(output, result, ct).GetAwaiter().GetResult();
-            return 0;
         }
         catch { return 5; }
     }
@@ -315,6 +325,8 @@ internal static class GuestUiaIsolation
         if(!OperationAllowed(Mode.Recovery,"verify-game")||OperationAllowed(Mode.Recovery,"inspect")||
             OperationAllowed(Mode.Guest,"verify-game")||OperationAllowed(Mode.Recorder,"verify-game")||
             ModeAllowed(Mode.Recovery,false,true))throw new InvalidOperationException("Recovery mode isolation failed");
+        try{await Exchange(new("test-unsupported",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(8),Mode.Guest);throw new InvalidOperationException("Unsupported guest operation accepted");}
+        catch(UncertainException e) when(e.Message==Automation.UiaSupport.Detail){}
         var recoveryOk=await Exchange(new("test-result",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(8),Mode.Recovery);
         if(recoveryOk.Result?.Ok!=true)throw new InvalidOperationException("Recovery worker IPC failed");
         try{await Exchange(new("test-hang",0,0,""),()=>true,CancellationToken.None,TimeSpan.FromSeconds(2),Mode.Recovery);throw new InvalidOperationException("Hanging recovery accepted");}

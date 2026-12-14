@@ -20,6 +20,25 @@ const result=(p,body,code=204)=>call('agent/'+p.id+'/desktop/result','POST',p.to
 const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfer/'+op,'POST',p.token,{session,...body},code);
 try{
  const a=await create('Layout-A','LAB'),b=await create('Layout-B','LAB'),c=await create('Layout-C','LAB'),d=await create('Layout-D','LAB');
+ // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.14',...body});
+ const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
+ const update=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind:'update-ghub',confirmInstallation:true}))[0];
+ await serviceState({automationReady:true});
+ assert.equal((await station(d)).automationReady,true);
+ for(const status of ['missing','studio','pending','claimed','stale','unavailable','paused','unknown-value']){
+   await serviceState({automationStatus:status,automationReady:true});
+   const current=await station(d);
+   assert.equal(current.automationReady,false);
+   assert.equal(current.automationStatus,status==='unknown-value'?'unavailable':status);
+ }
+ assert.equal((await update()).status,'automation-not-ready');
+ await serviceState({automationStatus:'ready',automationReady:true});
+ const queued=await update();assert.equal(queued.status,'queued');
+ assert.equal((await serviceState({automationStatus:'stale',automationReady:false})).job,null);
+ const declined=(await station(d)).jobs.find(j=>j.id===queued.jobId);
+ assert.equal(declined.state,'declined');assert.match(declined.result,/FlaUI/);
+ assert.equal((await serviceState({automationStatus:'ready',automationReady:true})).job,null);
  const palette=p=>'admin/agents/'+p.id+'/rgb-profiles';const initial=await call(palette(a));assert.deepEqual(initial.profiles,[]);
  await call(palette(a),'GET',a.token,undefined,401);await call(palette(a),'POST',key,{confirm:false,revision:0,profiles:[]},400);
  await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'Invalid',color:'red'}]},400);
@@ -43,6 +62,12 @@ try{
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:[{...sdkDevices[0],leds:4097}]}},adminSession:a.session,pinProtection:true,stationTools:true},400);
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:Array.from({length:32},()=>({...sdkDevices[0],zones:Array(64).fill('X'.repeat(160))}))}},adminSession:a.session,pinProtection:true,stationTools:true},400);
  await call(hb,'POST',a.token,{snapshot:rgbSnapshot,adminSession:a.session,pinProtection:true,stationTools:true});
+ const sdks=[{key:'ghub',version:'9.00',state:'cached'},{key:'msi',version:'1.0.0.08',state:'manual'}];
+ const reportSdk=(rows,code=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,sdks:rows}},adminSession:a.session,pinProtection:true,stationTools:true},code);
+ await reportSdk([sdks[0],sdks[0]],400);
+ await reportSdk([sdks[0],{...sdks[1],state:'unknown'}],400);
+ await reportSdk([sdks[0],{...sdks[1],version:'incorrect'}],400);
+ await reportSdk(sdks);assert.deepEqual((await station(a)).snapshot.rgb.sdks,sdks);
  const recovery={persistent:false,controller:'openrgb',state:'armed',attempts:0,at:rgbAt};await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery:{...recovery,attempts:3}}},adminSession:a.session,pinProtection:true,stationTools:true},400);await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery}},adminSession:a.session,pinProtection:true,stationTools:true});
  const sdkView=(await call(view)).rgbRecommendations;assert.equal(Date.parse(sdkView.recovery.at),Date.parse(recovery.at));assert.deepEqual({...sdkView.recovery,at:recovery.at},recovery);assert.deepEqual(sdkView.openRgb,sdkDevices.map(d=>({...d,target:null})));assert(sdkView.controllers.find(x=>x.key==='openrgb').recommendation.includes('SDK'));
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,at:new Date(Date.now()-120000).toISOString()}},adminSession:a.session,pinProtection:true,stationTools:true});

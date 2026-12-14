@@ -49,7 +49,8 @@ internal static partial class Program {
                     void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&!message.Contains("сценарий",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
                     var outcome=IsolatedInstall(id,StepProgress);
                     result=new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
-                }catch(Exception e){result=new(false,"FlaUI: требуется ручная проверка ("+e.GetType().Name+").");}
+                }catch(UiaSupport.UnsupportedOperation e){result=new(false,e.Message);}
+                catch(Exception e){result=new(false,"FlaUI: требуется ручная проверка ("+e.GetType().Name+").");}
                 InstallerProtocol.Write(Path.Combine(Queue,id+".reply.json"),result);
                 ComponentEventSpool.Add(Root,"worker",release?"worker-job-completed":"worker-review",id);
                 // On an uncertain failure leave the claim: prevent overlapping installers.
@@ -90,7 +91,8 @@ internal static partial class Program {
                 if(done.Contains(step.Id)||step.Requires!=null&&!done.Contains(step.Requires))continue;
                 var buttons=windows.Where(w=>step.Titles.Any(t=>w.Name.Equals(t,StringComparison.OrdinalIgnoreCase))).SelectMany(w=>w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))).Where(b=>living.Contains(b.Properties.ProcessId.ValueOrDefault)&&b.IsEnabled&&!b.IsOffscreen&&step.Names.Any(n=>b.Name.Trim().Equals(n,StringComparison.OrdinalIgnoreCase))).ToArray();
                 if(buttons.Length!=1)continue;
-                if(!DesktopReady()||!buttons[0].Patterns.Invoke.IsSupported)continue; // never click by global coordinates
+                if(!DesktopReady())continue;
+                if(!buttons[0].Patterns.Invoke.IsSupported)throw new UiaSupport.UnsupportedOperation(); // never click by global coordinates
                 var pattern=buttons[0].Patterns.Invoke.Pattern;
                 if(!DesktopReady()||!ProcessTree.Update(tracked).Contains(buttons[0].Properties.ProcessId.ValueOrDefault))throw new InvalidOperationException("Installer control changed");
                 pulse();pattern.Invoke();done.Add(step.Id);progress("FlaUI: "+step.Id);Thread.Sleep(2000);break;

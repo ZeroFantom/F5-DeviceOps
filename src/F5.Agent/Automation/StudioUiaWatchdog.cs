@@ -79,6 +79,7 @@ internal static partial class Program
             await child.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
             if (child.ExitCode != 0 || result.Candidates == null || result.Candidates.Length > 100)
                 throw new InvalidDataException("Invalid Studio UIA reply");
+            if (result.Outcome == UiaSupport.Code) throw new UiaSupport.UnsupportedOperation();
             return result;
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
@@ -119,40 +120,54 @@ internal static partial class Program
             void Reply(StudioReply result)=>LocalTransport.Write(output,result,CancellationToken.None).GetAwaiter().GetResult();
             if (request.Operation=="test-hang"){Thread.Sleep(Timeout.Infinite);return 9;}
             if (request.Operation=="test-result"){Reply(new("scanned",[]));return 0;}
-            using var identity=WindowsIdentity.GetCurrent();
-            if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!DesktopReady()||
-                !Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||
-                !ValidStudioRequest(request)) return 4;
-            var claimPath=Path.Combine(Queue,"studio.claim");
-            bool Authorized()=>DesktopReady()&&InstallerProtocol.Read<StudioClaim>(claimPath)==request.Claim;
-            if(!Authorized())return 4;
-            var living=VerifiedStudioProcesses(request.Processes);
-            StudioReply result;
-            // Dispose UIA before sending a success frame: a hung provider during disposal is also a failure.
-            using(var automation=new UIA3Automation())
+            try
             {
-                if(request.Operation=="scan")
+                if(request.Operation=="test-unsupported")throw new System.Runtime.InteropServices.COMException("fixture",unchecked((int)0x80004001));
+                if(request.Operation=="test-provider")
                 {
-                    var candidates=Buttons(automation,living,request.Claim.Kind).Select(x=>x.Selector).Distinct().Take(100).ToArray();
-                    result=new("scanned",candidates);
+                    using(var provider=new UIA3Automation())
+                        if(provider.GetDesktop()==null)return 4;
+                    Reply(new("provider-ready",[]));return 0;
                 }
-                else
+                using var identity=WindowsIdentity.GetCurrent();
+                if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!DesktopReady()||
+                    !Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||
+                    !ValidStudioRequest(request)) return 4;
+                var claimPath=Path.Combine(Queue,"studio.claim");
+                bool Authorized()=>DesktopReady()&&InstallerProtocol.Read<StudioClaim>(claimPath)==request.Claim;
+                if(!Authorized())return 4;
+                var living=VerifiedStudioProcesses(request.Processes);
+                StudioReply result;
+                // Dispose UIA before sending a success frame: a hung provider during disposal is also a failure.
+                using(var automation=new UIA3Automation())
                 {
-                    var matches=Match(Buttons(automation,living,request.Claim.Kind),request.Step!);
-                    if(matches.Length!=1)result=new("missing",[]);
+                    if(request.Operation=="scan")
+                    {
+                        var candidates=Buttons(automation,living,request.Claim.Kind).Select(x=>x.Selector).Distinct().Take(100).ToArray();
+                        result=new("scanned",candidates);
+                    }
                     else
                     {
-                        var element=matches[0].Button;
-                        var pattern=element.Patterns.Invoke.Pattern;
-                        if(!Authorized()||!element.IsEnabled||element.IsOffscreen||
-                            !VerifiedStudioProcesses(request.Processes).Contains(element.Properties.ProcessId.ValueOrDefault))return 4;
-                        pattern.Invoke();
-                        result=new("invoked",[]);
+                        var matches=Match(Buttons(automation,living,request.Claim.Kind),request.Step!);
+                        if(matches.Length!=1)result=new("missing",[]);
+                        else
+                        {
+                            var element=matches[0].Button;
+                            var pattern=element.Patterns.Invoke.Pattern;
+                            if(!Authorized()||!element.IsEnabled||element.IsOffscreen||
+                                !VerifiedStudioProcesses(request.Processes).Contains(element.Properties.ProcessId.ValueOrDefault))return 4;
+                            pattern.Invoke();
+                            result=new("invoked",[]);
+                        }
                     }
                 }
+                if(!Authorized())return 4;
+                Reply(result);return 0;
             }
-            if(!Authorized())return 4;
-            Reply(result);return 0;
+            catch(Exception e) when(UiaSupport.Unsupported(e))
+            {
+                Reply(new(UiaSupport.Code,[]));return 0;
+            }
         }
         catch{return 5;}
     }
@@ -170,6 +185,10 @@ internal static partial class Program
         var synthetic=new StudioRequest("test-result",claim,[]);
         if((await StudioExchange(synthetic,TimeSpan.FromSeconds(8))).Outcome!="scanned")
             throw new InvalidOperationException("Studio IPC failed");
+        try{await StudioExchange(synthetic with{Operation="test-unsupported"},TimeSpan.FromSeconds(8));throw new InvalidOperationException("Unsupported Studio operation accepted");}
+        catch(UiaSupport.UnsupportedOperation){}
+        if((await StudioExchange(synthetic with{Operation="test-provider"},StudioCallBudget)).Outcome!="provider-ready")
+            throw new InvalidOperationException("FlaUI UIA3 desktop provider unavailable");
         var watch=Stopwatch.StartNew();
         try{await StudioExchange(synthetic with{Operation="test-hang"},TimeSpan.FromSeconds(2));throw new InvalidOperationException("Hanging Studio accepted");}
         catch(IOException){}

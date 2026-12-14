@@ -28287,6 +28287,24 @@
           },
           "extendedWebsiteRules": {
             "type": "boolean"
+          },
+          "automationStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ready",
+              "missing",
+              "stale",
+              "studio",
+              "claimed",
+              "pending",
+              "paused",
+              "unavailable",
+              null
+            ],
+            "description": "Состояние локального FlaUI Worker. У старых служб доступен только automationReady."
           }
         },
         "required": []
@@ -28682,6 +28700,17 @@
                 "type": "null"
               }
             ]
+          },
+          "sdks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/RgbSdkReport"
+            }
           }
         },
         "required": [
@@ -29199,6 +29228,24 @@
           },
           "remoteCommands": {
             "type": "boolean"
+          },
+          "automationStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ready",
+              "missing",
+              "stale",
+              "studio",
+              "claimed",
+              "pending",
+              "paused",
+              "unavailable",
+              null
+            ],
+            "description": "Состояние локального FlaUI Worker. У старых служб доступен только automationReady."
           }
         },
         "required": [
@@ -34591,6 +34638,40 @@
             "maxItems": 2
           }
         }
+      },
+      "RgbSdkReport": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "ghub",
+              "msi"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 24,
+            "description": "Версия проверенного профиля Agent. Версия импортированной DLL может отличаться."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installed",
+              "manual",
+              "cached",
+              "missing",
+              "damaged",
+              "setup-required",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "version",
+          "state"
+        ]
       }
     }
   }
