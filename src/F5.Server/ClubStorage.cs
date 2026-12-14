@@ -282,7 +282,10 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         using(token){
             // Synchronous SMB metadata calls must not execute on the HTTP request continuation.
             // Keep the semaphore and impersonation alive until the real operation finishes.
-            var result=await Task.Run(()=>WindowsIdentity.RunImpersonatedAsync(token,()=>action(effective)),CancellationToken.None);
+            var result=await Task.Run(()=>{
+                if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException();
+                return WindowsIdentity.RunImpersonatedAsync(token,()=>action(effective));
+            },CancellationToken.None);
             recovery.Complete(attempt.Value,Environment.TickCount64,true,0);attempt=null;
             return result;
         }
