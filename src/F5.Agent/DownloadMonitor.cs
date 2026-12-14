@@ -39,10 +39,11 @@ internal sealed class DownloadMonitor
         catch{watcher.Dispose();throw;}
     }
 
-    static DownloadMatch? Inspect(string file,bool browser)
+    volatile DownloadNameIndex? additional;
+    DownloadMatch? Inspect(string file,bool browser)
     {
         try{
-            if(DownloadRules.Classify(Path.GetFileName(file),browser) is not {} rule)return null;
+            if(DownloadRules.Classify(Path.GetFileName(file),browser,additional) is not {} rule)return null;
             var info=new FileInfo(file);
             if(!info.Exists||info.Length==0||(info.Attributes&FileAttributes.ReparsePoint)!=0)return null;
             var now=DateTimeOffset.UtcNow;
@@ -68,12 +69,30 @@ internal sealed class DownloadMonitor
         }
     }
 
-    internal async Task Run(Func<DownloadMatch,Task<bool>> report,CancellationToken ct)
+    internal async Task Run(Func<DownloadMatch,Task<bool>> report,Func<Task<DownloadName[]?>> readRules,CancellationToken ct)
     {
         FileSystemWatcher? watcher=null;
         var nextScan=DateTimeOffset.MinValue;
+        var nextSync=DateTimeOffset.MinValue;
+        DownloadName[] lastNames=[];
+        Task<DownloadName[]?>? sync=null;
         try{
             while(!ct.IsCancellationRequested){
+                // Never block filesystem events or delivery on a slow server or an older Service.
+                if(sync==null&&DateTimeOffset.UtcNow>=nextSync){
+                    nextSync=DateTimeOffset.UtcNow.AddMinutes(1);
+                    sync=readRules();
+                }
+                if(sync is {IsCompleted:true}){
+                    try{
+                        if(await sync is {} names&&!lastNames.SequenceEqual(names)){
+                            additional=new DownloadNameIndex(names);
+                            lastNames=names;
+                            nextScan=DateTimeOffset.MinValue;
+                        }
+                    }catch(Exception) when(!ct.IsCancellationRequested){/* retain the last good names */}
+                    sync=null;
+                }
                 if(DateTimeOffset.UtcNow>=nextScan){
                     nextScan=DateTimeOffset.UtcNow.AddMinutes(1);
                     try{
@@ -119,6 +138,13 @@ internal sealed class DownloadMonitor
            DownloadRules.Classify("Cisco Umbrella.exe",true)!=null)throw new Exception("ambiguous name");
         if(!LocalTransport.Valid(new(Guid.NewGuid().ToString("N"),new string('a',64),"POST","download-alert","{}")))
             throw new Exception("download relay");
+        var custom=DownloadName.Create("dota2","Клуб-Test.exe")!;
+        var index=new DownloadNameIndex([custom]);
+        if(DownloadRules.Classify("КЛУБ_test (1).rar",false,index)!=custom.Code||
+            DownloadRules.Classify("Клуб-test.exe.part",false,index)!=null||
+            DownloadName.Create("cs2","../bad.exe")!=null||DownloadName.Create("cs2","loader.exe")!=null||
+            !LocalTransport.Valid(new(Guid.NewGuid().ToString("N"),new string('a',64),"GET","download-rules",null)))
+            throw new Exception("download list");
         var folder=Directory.CreateTempSubdirectory();
         try{
             var monitor=new DownloadMonitor();
@@ -131,7 +157,7 @@ internal sealed class DownloadMonitor
             using var limit=new CancellationTokenSource(5000);
             while(!monitor.pending.Values.Any(x=>x.BrowserRename)){
                 var entry=await monitor.changes.Reader.ReadAsync(limit.Token);
-                monitor.Observe(entry.Completed??Inspect(entry.File,false));
+                monitor.Observe(entry.Completed??monitor.Inspect(entry.File,false));
             }
             monitor.Scan(folder.FullName,default);
             var match=monitor.pending.Values.Single();

@@ -23704,7 +23704,7 @@
     "/api/v1/agent/{id}/download-alert": {
       "post": {
         "summary": "Передать совпадение в загрузках",
-        "description": "Идентификатор файла для устранения повторов и фиксированное правило. Без имени и пути.",
+        "description": "Идентификатор файла для устранения повторов и код встроенного или действующего дополнительного правила. Без исходного имени и пути.",
         "security": [
           {
             "bearerAuth": []
@@ -23910,6 +23910,162 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/admin/download-rules": {
+      "get": {
+        "summary": "Настройки проверки загрузок",
+        "description": "Свои названия и последние списки GitHub для CS2 и Dota 2.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие настройки.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить настройки проверки загрузок",
+        "description": "Передайте текущую ревизию и весь ручной список. Полученные с GitHub записи хранятся отдельно.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие настройки.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "403": {
+            "description": "Недопустимый источник запроса."
+          },
+          "409": {
+            "description": "Версия изменилась, синхронизация уже выполняется или отключена."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadEdit"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/download-rules/refresh": {
+      "post": {
+        "summary": "Обновить списки с GitHub",
+        "description": "При сбое отдельного источника сохраняется предыдущий список и устанавливается признак failed.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие настройки.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "403": {
+            "description": "Недопустимый источник запроса."
+          },
+          "409": {
+            "description": "Версия изменилась, синхронизация уже выполняется или отключена."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/download-rules": {
+      "get": {
+        "summary": "Получить дополнительные названия",
+        "description": "Agent получает объединённый перечень правил клуба без повторов.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие настройки.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DownloadName"
+                  },
+                  "maxItems": 600
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   },
@@ -34034,6 +34190,114 @@
               "standard",
               "detailed"
             ]
+          }
+        }
+      },
+      "DownloadName": {
+        "type": "object",
+        "required": [
+          "game",
+          "name"
+        ],
+        "properties": {
+          "game": {
+            "type": "string",
+            "enum": [
+              "cs2",
+              "dota2"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 72
+          }
+        }
+      },
+      "DownloadEdit": {
+        "type": "object",
+        "required": [
+          "revision",
+          "useGitHub",
+          "manual"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "useGitHub": {
+            "type": "boolean"
+          },
+          "manual": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadName"
+            },
+            "maxItems": 200
+          }
+        }
+      },
+      "DownloadPolicy": {
+        "type": "object",
+        "required": [
+          "revision",
+          "useGitHub",
+          "manual",
+          "feeds"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "useGitHub": {
+            "type": "boolean"
+          },
+          "manual": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadName"
+            },
+            "maxItems": 200
+          },
+          "feeds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "game",
+                "names",
+                "updated",
+                "failed"
+              ],
+              "properties": {
+                "game": {
+                  "type": "string",
+                  "enum": [
+                    "cs2",
+                    "dota2"
+                  ]
+                },
+                "names": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 200
+                },
+                "updated": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "failed": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "maxItems": 2
           }
         }
       }

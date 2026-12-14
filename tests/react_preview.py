@@ -47,6 +47,9 @@ with tempfile.TemporaryDirectory() as temp:
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
             fixtures = {
+                'admin/download-rules':{'revision':0,'useGitHub':True,'manual':[],'feeds':[
+                    {'game':'cs2','names':['TestSource'],'updated':now,'failed':False},
+                    {'game':'dota2','names':['DotaFixture'],'updated':now,'failed':True}]},
                 'admin/download-alerts':[{'id':pcid,'name':'LAB-01','game':'Dota 2','reason':'Umbrella','extension':'.exe','at':now,'browserRename':True,'evidence':43,'count':1}],
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
@@ -149,6 +152,16 @@ with tempfile.TemporaryDirectory() as temp:
                     if path.split('/')[2]=='b'*32:
                         return route.fulfill(status=409,json={'error':'Fixture: результат не подтверждён'})
                     return route.fulfill(json={'state':'replaced','version':'1.1.3'})
+                if path == 'admin/download-rules/refresh' and method == 'POST':
+                    fixtures['admin/download-rules']['feeds'][1]['failed']=False
+                    return route.fulfill(json=fixtures['admin/download-rules'])
+                if path == 'admin/download-rules' and method == 'POST':
+                    value=route.request.post_data_json
+                    target=fixtures[path]
+                    assert value['revision']==target['revision']
+                    target.update(value)
+                    target['revision']+=1
+                    return route.fulfill(json=target)
                 if path == 'admin/agents/'+pcid+'/download-alerts/dismiss' and method == 'POST':
                     assert route.request.post_data_json=={'evidence':43}
                     fixtures['admin/download-alerts']=[]
@@ -745,6 +758,23 @@ with tempfile.TemporaryDirectory() as temp:
             checkbox.uncheck()
             expect(page.locator('form.settings-form textarea')).to_have_value('manual.test')
             page.locator('form.settings-form').get_by_role('button',name='Отмена',exact=True).click()
+            page.get_by_role('tab',name='Читы в загрузках').click()
+            panel=page.locator('.download-policy')
+            panel.get_by_text('Ошибка обновления. Сохранена предыдущая версия.').wait_for()
+            panel.get_by_role('button',name='Обновить из GitHub').click()
+            panel.get_by_text('Списки GitHub обновлены.').wait_for()
+            panel.get_by_label('Название чита').fill('ClubTest')
+            panel.get_by_role('button',name='Добавить').click()
+            panel.get_by_role('button',name='Изменить ClubTest').click()
+            panel.get_by_label('Название чита').fill('ClubTest2')
+            panel.get_by_role('button',name='Сохранить').click()
+            panel.get_by_text('ClubTest2',exact=True).wait_for()
+            panel.get_by_role('switch').click()
+            expect(panel.get_by_role('switch')).not_to_be_checked()
+            assert fixtures['admin/download-rules']['manual']==[{'game':'cs2','name':'ClubTest2'}]
+            panel.get_by_role('button',name='Удалить ClubTest2').click()
+            panel.get_by_text('Название удалено.').wait_for()
+            assert fixtures['admin/download-rules']['manual']==[]
             page.get_by_role('tab',name='Проверка правил').click()
             page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()
             matcher=page.get_by_role('combobox',name='Компьютер',exact=True)

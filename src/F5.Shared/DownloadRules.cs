@@ -26,11 +26,11 @@ public static partial class DownloadRules
     [GeneratedRegex(@"^umbrella(?:[ ._-]*v?\d+(?:\.\d+)*)?(?:\s*\(\d+\))?$", RegexOptions.CultureInvariant)]
     private static partial Regex UmbrellaName();
 
-    public static string? Classify(string name,bool browserRename=false)
+    public static string? Classify(string name,bool browserRename=false,DownloadNameIndex? additional=null)
     {
         if(!AllowedExtension(Path.GetExtension(name).ToLowerInvariant()))return null;
         var stem=Path.GetFileNameWithoutExtension(name).Normalize(NormalizationForm.FormKC).ToLowerInvariant();
-        var compact=new string(stem.Where(char.IsLetterOrDigit).ToArray());
+        var compact=DownloadName.Compact(stem);
         var dota=compact.Contains("dota")||compact.Contains("дота");
         var cs=compact.Contains("cs2")||compact.Contains("кс2")||compact.Contains("counterstrike2");
         if(compact.Contains("umbrella")&&(dota||compact.Contains("umbrellaloader")||
@@ -43,7 +43,7 @@ public static partial class DownloadRules
             (compact.StartsWith("чит",StringComparison.Ordinal)||compact.Contains("2чит")||compact.Contains("дотачит"))&&!compact.Contains("античит")||compact.Contains("wallhack")||
             compact.Contains("aimbot")||compact.Contains("maphack")||compact.Contains("triggerbot")))
             return dota?"dota-indicator":"cs-indicator";
-        return null;
+        return additional?.Find(compact);
     }
     public static (string Game,string Reason)? Describe(string? rule)=>rule switch
     {

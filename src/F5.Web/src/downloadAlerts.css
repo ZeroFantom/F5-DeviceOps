@@ -12,3 +12,19 @@
 .download-match small{display:block;margin-top:4px}
 .download-badge{display:inline-block;font-size:12px;font-weight:650;color:#ffce90;background:#483325;border-radius:7px;padding:3px 6px;margin:3px 0}
 .fleet-tile:has(.download-badge){border-color:#b77c40}
+.download-policy-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;align-items:start}
+.download-policy-grid .settings-card{min-width:0}
+.download-policy-grid h3{margin:0}
+.download-edit,.download-names>div,.download-tags{display:flex;align-items:center;gap:8px}
+.download-edit,.download-tags{flex-wrap:wrap}
+.download-edit input{flex:1 1 175px;min-width:0}
+.download-policy-grid input[type=search]{width:100%}
+.download-names,.download-tags{overflow:auto;max-height:34vh}
+.download-names>div,.download-source{border-bottom:1px solid var(--line);padding:10px 0}
+.download-names strong{flex:1;overflow-wrap:anywhere}
+.download-names span,.download-tags span{font-size:13px;border-radius:8px;background:var(--raised);color:var(--accent);padding:5px 8px;overflow-wrap:anywhere}
+.download-source{margin-bottom:12px}
+.download-source small{display:block;color:var(--muted);margin:5px 0}
+.download-source p[role=status]{color:#ffcd8b}
+.download-source summary{cursor:pointer;padding:7px 0}
+@media(max-width:1060px){.download-policy-grid{grid-template-columns:minmax(0,1fr)}}

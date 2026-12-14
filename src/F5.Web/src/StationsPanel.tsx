@@ -19,6 +19,7 @@ import * as Switch from '@radix-ui/react-switch';
 import {GroupsPanel} from './GroupsPanel';
 import type {Groups} from './GroupsPanel';
 import {ProcessesPanel} from './ProcessesPanel';
+import {DownloadRulesPanel} from './DownloadRulesPanel';
 import {DownloadBadge,DownloadReview} from './DownloadAlerts';
 import {writeAdmin,deleteAdmin} from './api';
 import {useResource,date,number,StationSelect,stationAvailable} from './TelemetryUi';
@@ -90,7 +91,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  function policyFromHash(){
   const [page,query]=location.hash.split('?');
   const sub=new URLSearchParams(query).get('policy');
-  return page==='#webrules'||sub==='sites'?'sites':sub==='check'?'check':'mode';
+  return page==='#webrules'||sub==='sites'?'sites':sub==='check'?'check':sub==='downloads'?'downloads':'mode';
  }
  const [policy,setPolicy]=useState(policyFromHash);
  const [cards,changeView]=useListView('f5.fleet.layout');
@@ -124,7 +125,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   return()=>window.removeEventListener('hashchange',update);
  },[simple]);
  function openView(next:FleetView,id=detailId,sub='mode'){
-  setPolicy(sub==='sites'||sub==='check'?sub:'mode');
+  setPolicy(sub==='sites'||sub==='check'||sub==='downloads'?sub:'mode');
   if(next==='detail'&&!id)next='fleet';
   setView(next);setDetailId(id);
   const query=new URLSearchParams();if(id)query.set('pc',id);
@@ -223,9 +224,9 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {result.length>0&&<div className="settings-card batch-results"><h3>Ответ сервера</h3><p>Поставлено в очередь: {result.filter(r=>r.status==='queued').length} из {result.length}. Принятие запроса не подтверждает выполнение.</p>{resultRows.map(({r,station,job})=><article key={r.id} className="batch-result"><p className={r.status==='queued'?'online':'feedback error'}>{station?.name||r.id} · {jobStates[r.status]||r.status}</p>{r.status==='queued'&&<><small>{!fresh?'Нет свежих данных о выполнении':job?'Исполнение: '+(jobStates[job.state]||job.state):'Ожидаем запись задания в истории'}</small>{fresh&&job&&<><Progress job={job}/>{job.result&&<p className="job-result">{job.result}</p>}{station&&job.state==='queued'&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>void cancelQueued(station,job)}>Отменить задание</button>}</>}{station&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>openDetail(station.id)}>Открыть ПК · {station.name}</button>}</>}</article>)}</div>}</section>
  <details className="operations-info"><summary>Обслуживание игр и лаунчеров</summary><p>Игры на подменяемом диске D: обновляет сервер клуба. F5 DeviceOps не ищет обновления игр в фоне и не распространяет игровые файлы. Диагностика и ремонт доступны по запросу; отдельное целевое обновление игры планируется. Лаунчеры и ПО постоянного диска C: обслуживаются отдельно; инвентаризация доступна в карточке ПК.</p></details></div>}
  {view==='policies'&&<div className="policy-workspace">
-  <WorkspaceTabs id="policy" label="Политики браузеров" value={policy} tabs={[['mode','Режим браузеров'],['sites','Правила сайтов'],['check','Проверка правил']]} onChange={sub=>openView('policies',detailId,sub)}/>
+  <WorkspaceTabs id="policy" label="Политики браузеров" value={policy} tabs={[['mode','Режим браузеров'],['sites','Правила сайтов'],['check','Проверка правил'],['downloads','Читы в загрузках']]} onChange={sub=>openView('policies',detailId,sub)}/>
   <WorkspaceTabPanel id="policy" value={policy}>
-  {policy!=='mode'?<WebsitePanel {...props} diagnostics={policy==='check'} stations={rows} fleetError={fleet.error} refreshFleet={fleet.refresh}/>:<section className="panel operations-policies"><div className="section-heading"><div><h2>Политики браузеров</h2></div></div>
+  {policy==='downloads'?<DownloadRulesPanel {...props}/>:policy!=='mode'?<WebsitePanel {...props} diagnostics={policy==='check'} stations={rows} fleetError={fleet.error} refreshFleet={fleet.refresh}/>:<section className="panel operations-policies"><div className="section-heading"><div><h2>Политики браузеров</h2></div></div>
   <details className="compact-station-picker"><summary>Выбор ПК · {ids.length}</summary><StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>browserReady(p,"all")}/></details>
   <details className="browser-controls" open><summary><span>Принудительное инкогнито</span><small>{targets.length} ПК</small></summary><p className="command-help">Выключение возвращает обычный режим с доступным инкогнито. Индивидуальные режимы сохраняются. Здесь показана политика клуба без исключений. После штатного перезапуска проверьте применение в браузере (chrome://policy, edge://policy, about:policies, browser://policy).</p>{browsers.map(([key,label])=>{const selectedModes=targets.flatMap(p=>(p.browserModes||[]).filter(b=>key==='all'||b.key===key)),states=selectedModes.map(b=>b.clubState||b.state);const ready=!missing&&targets.length>0&&targets.every(p=>browserReady(p,key));const forced=states.length>0&&states.every(s=>s==='forced');return <div key={key} className="browser-control-row"><div><strong>{label}</strong>{selectedModes.some(b=>b.override)&&<span className="policy-badge">Есть исключения</span>}<small>{!ready?'Нет свежего состояния / ПК занят':forced?'Принудительно':states.every(s=>s==='normal')?'Обычный режим':states.every(s=>s==='disabled')?'Запрещено политикой':'Смешанное состояние'}</small></div><Switch.Root className="browser-toggle" checked={forced} aria-label={(forced?'Выключить':'Включить')+' · '+label} disabled={!ready||m.busy||!fresh} onCheckedChange={v=>void browserMode(key,v)}><span className="browser-switch-track"><Switch.Thumb className="browser-switch-thumb"/></span><span>{forced?'Выключить':'Включить'}</span></Switch.Root></div>;})}</details></section>}
  </WorkspaceTabPanel></div>}

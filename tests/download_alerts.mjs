@@ -46,6 +46,28 @@ try{
  const events=await call(admin+'/events');
  assert.equal(events.filter(a=>a.code==='download-suspected-cheat').length,4);
  assert.equal(events.filter(a=>a.code==='download-alert-dismissed').length,3);
+ const rules='admin/download-rules',agentRules='agent/'+pc.id+'/download-rules';
+ const original=await call(rules);
+ await call(rules,'GET',pc.token,undefined,401);
+ await call(agentRules,'GET',pc.serviceToken,undefined,401);
+ const entry={game:'dota2',name:'Клуб_Test'};
+ const update={revision:original.revision,useGitHub:false,manual:[{...entry,name:' Клуб_Test.exe '}]};
+ await call(rules,'POST',pc.token,update,401);
+ await call(rules+'/refresh','POST',pc.token,undefined,401);
+ for(const manual of [[null],[{...entry,game:'bad'}],[{...entry,name:'../test.exe'}],[{...entry,name:'loader'}],[entry,{...entry,name:'КЛУБ.test'}]])
+  await call(rules,'POST',key,{...update,manual},400);
+ const saved=await call(rules,'POST',key,update);
+ assert.deepEqual(saved.manual,[entry]);
+ assert.deepEqual(await call(agentRules,'GET',pc.token),[entry]);
+ await call(rules,'POST',key,update,409);
+ await call(rules+'/refresh','POST',key,undefined,409);
+ const custom={...report,key:randomBytes(32).toString('hex'),rule:'list:dota2:'+entry.name};
+ await send({...custom,rule:'list:dota2:Unregistered'},400);
+ await send(custom);
+ assert.equal((await alerts())[0].reason,entry.name);
+ await call(rules,'POST',key,{revision:saved.revision,useGitHub:original.useGitHub,manual:original.manual});
+ assert.equal((await alerts())[0].reason,entry.name);
+ await send({...custom,key:randomBytes(32).toString('hex')},400);
 }finally{await call(admin,'DELETE',key,undefined,204);}
 assert.equal((await alerts()).length,0);
 console.log('PASS download alerts: authentication, validation, deduplication, concurrent dismiss and station deletion');

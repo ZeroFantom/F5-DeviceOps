@@ -6,8 +6,10 @@ internal sealed class DownloadAlertStore
     internal record Dismissal(long Evidence);
     internal record Alert(string Id,string Name,string Game,string Reason,string Extension,DateTimeOffset At,bool BrowserRename,long Evidence,int Count);
     readonly Database db;
-    internal DownloadAlertStore(Database database)
+    readonly DownloadPolicies policies;
+    internal DownloadAlertStore(Database database,DownloadPolicies rules)
     {
+        policies=rules;
         db=database;
         using var c=db.Open();
         Database.Execute(c,null,"""
@@ -33,7 +35,8 @@ internal sealed class DownloadAlertStore
     internal IResult Record(string id,DownloadMatch item,Action notify)
     {
         var now=DateTimeOffset.UtcNow;
-        if(item.Key is not {Length:64}||!item.Key.All(Uri.IsHexDigit)||DownloadRules.Describe(item.Rule)==null||
+        if(item.Key is not {Length:64}||!item.Key.All(Uri.IsHexDigit)||
+            (DownloadRules.Describe(item.Rule)==null&&!policies.Accepts(item.Rule))||
             !DownloadRules.AllowedExtension(item.Extension)||item.At<now.AddDays(-1)||item.At>now.AddMinutes(5))
             return Results.BadRequest();
 
@@ -69,7 +72,8 @@ internal sealed class DownloadAlertStore
         using var reader=cmd.ExecuteReader();
         while(reader.Read()){
             var id=reader.GetString(0);
-            if(DownloadRules.Describe(reader.GetString(1)) is not {} label||!names.Value.TryGetValue(id,out var name))continue;
+            var code=reader.GetString(1);
+            if((DownloadRules.Describe(code)??DownloadName.StoredLabel(code)) is not {} label||!names.Value.TryGetValue(id,out var name))continue;
             results.Add(new(id,name,label.Game,label.Reason,reader.GetString(2),DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3)),
                 reader.GetBoolean(4),reader.GetInt64(5),reader.GetInt32(6)));
         }

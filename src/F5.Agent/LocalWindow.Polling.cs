@@ -77,6 +77,10 @@ internal sealed partial class LocalWindow {
             downloadLoop=Task.Run(()=>new DownloadMonitor().Run(async item=>{
                 using var response=await Send(HttpMethod.Post,"download-alert",item);
                 return response.IsSuccessStatusCode||(int)response.StatusCode==400;
+            },async ()=>{
+                using var response=await Send(HttpMethod.Get,"download-rules");
+                return response.IsSuccessStatusCode
+                    ?await response.Content.ReadFromJsonAsync<DownloadName[]>(cancellationToken:stop):null;
             },stop),stop);
         }
         audioStatusEnabled=data?.AudioStatusEnabled==true;serviceJob=data?.ServiceJob;remoteJobPending=data?.Job!=null;
