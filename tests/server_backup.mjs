@@ -51,7 +51,13 @@ try{
  assert(!originalAccountFile.includes(creds.password),'plaintext password persisted');
  assert.notEqual(await backup(),0,'live backup was allowed');
  assert.notEqual(await due(),0,'scheduled live backup was allowed');
- await stop();assert.equal(await backup(),0);
+ await stop();
+ const extraDir=join(root,'restore-test','nested');
+ await mkdir(extraDir,{recursive:true});
+ const large=randomBytes(1024*1024+57);
+ await writeFile(join(extraDir,'large.bin'),large);
+ await writeFile(join(extraDir,'empty.bin'),'');
+ assert.equal(await backup(),0);
  const folder=join(root,'.backups');const dirs=await readdir(folder);assert.equal(dirs.length,1);
  const snapshot=join(folder,dirs[0]);assert((await stat(join(snapshot,'.backup-complete.json'))).isFile());assert((await stat(join(snapshot,'deviceops.sqlite3'))).size>0);
  assert(!(await readdir(snapshot)).includes('.server-instance.lock'));
@@ -70,11 +76,33 @@ try{
    assert(!encryptedBytes.includes(Buffer.from(guestCredentials.nick)),'guest nick exposed in ciphertext');
    assert.notEqual(await keyed(root,secret,'--export-encrypted-backup',snapshot,archive),0,'encrypted archive overwritten');
    assert.deepEqual(await readFile(archive),encryptedBytes);
+   const restore=(input,dest,withKey=secret)=>keyed(root,withKey,'--stage-encrypted-backup',input,dest);
+   const decrypted=join(stagingParent,'decrypted');
+   const assertClean=async()=>{
+     const names=await readdir(stagingParent);
+     assert(!names.includes('rejected-archive')&&!names.some(n=>n.startsWith('.f5-restore-')),'incomplete restore left files');
+   };
+   const rejectedArchive=join(stagingParent,'rejected-archive');
+   assert.notEqual(await restore(archive,rejectedArchive,randomBytes(32)),0,'wrong restore key accepted');
+   await assertClean();
+   assert.notEqual(await restore(archive,join(root,'restore')),0,'restored into live data');
+   assert.notEqual(await restore(archive,archive),0,'overwrote input archive');
+   assert.equal(await restore(archive,decrypted),0,'encrypted staging failed');
+   assert.equal(await verify(decrypted),0,'restored inventory failed verification');
+   for(const name of ['deviceops.sqlite3','.backup-complete.json','admin-accounts.json','restore-test/nested/empty.bin','restore-test/nested/large.bin']){
+     assert.deepEqual(await readFile(join(decrypted,name)),await readFile(join(snapshot,name)),name+' changed after decryption');
+   }
+   assert.notEqual(await restore(archive,decrypted),0,'existing decrypted snapshot overwritten');
+   assert.equal(await verify(decrypted),0);
+   assert.deepEqual(await readFile(archive),encryptedBytes);
+   await assertClean();
    const broken=join(stagingParent,'broken.f5backup');
    const changed=Buffer.from(encryptedBytes);changed[changed.length-17]^=1;
    for(const bad of [changed,encryptedBytes.subarray(0,-1),Buffer.concat([encryptedBytes,Buffer.from([0])])]){
      await writeFile(broken,bad);
      assert.notEqual(await keyed(root,secret,'--verify-encrypted-backup',broken),0,'invalid encrypted archive accepted');
+     assert.notEqual(await restore(broken,rejectedArchive),0,'damaged archive published');
+     await assertClean();
    }
    const staged=join(stagingParent,'staged');
    assert.equal(await offline(root,'--stage-backup',snapshot,staged),0,'verified snapshot staging failed');
@@ -96,6 +124,10 @@ try{
      ?{...x,Bytes:invalidDb.length,Sha256:createHash('sha256').update(invalidDb).digest('hex').toUpperCase()}:x);
    await writeFile(invalidMarker,JSON.stringify(invalidManifest));
    assert.equal(await verify(invalidSnapshot),0,'invalid SQLite fixture inventory does not match');
+   const invalidArchive=join(stagingParent,'invalid.f5backup');
+   assert.equal(await keyed(root,secret,'--export-encrypted-backup',invalidSnapshot,invalidArchive),0);
+   assert.notEqual(await restore(invalidArchive,rejectedArchive),0,'authenticated but invalid SQLite published');
+   await assertClean();
    const invalidDestination=join(stagingParent,'invalid-destination');
    assert.notEqual(await offline(root,'--stage-backup',invalidSnapshot,invalidDestination),0,'unreadable SQLite staged despite matching hashes');
    assert(!(await readdir(stagingParent)).includes('invalid-destination'),'unreadable database published');

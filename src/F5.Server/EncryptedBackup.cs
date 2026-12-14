@@ -97,7 +97,23 @@ internal static partial class ServerDataSafety {
             crypt.Write(output,ReadOnlySpan<byte>.Empty,cipher);
         }finally{CryptographicOperations.ZeroMemory(meta);CryptographicOperations.ZeroMemory(plain);}
     }
-    static void VerifyEncrypted(Stream input,byte[] key){
+    // The archive can have been created on another OS. Reject Windows device aliases and
+    // overly deep trees before creating any files, even when staging on a Unix test host.
+    static void CheckRestoreNames(SnapshotManifest manifest){
+        foreach(var entry in manifest.files){
+            var parts=entry.Path.Split('/');
+            if(parts.Length>128)throw new InvalidDataException("Слишком глубокий каталог снимка.");
+            foreach(var part in parts){
+                var name=part.Split('.',2)[0].TrimEnd(' ').ToUpperInvariant();
+                if(part.Length>255||part.IndexOfAny(['<','>','"','|','?','*'])>=0||
+                   name is "AUX" or "CON" or "PRN" or "NUL" or "CONIN$" or "CONOUT$"||
+                   (name.Length==4&&(name.StartsWith("COM",StringComparison.Ordinal)||name.StartsWith("LPT",StringComparison.Ordinal))&&
+                    "0123456789¹²³".Contains(name[3])))
+                    throw new InvalidDataException("Недопустимое имя файла в снимке.");
+            }
+        }
+    }
+    static SnapshotManifest ReadEncrypted(Stream input,byte[] key,string? stage=null){
         var header=new byte[40];input.ReadExactly(header);
         if(!header.AsSpan(0,8).SequenceEqual(BackupMagic))throw new InvalidDataException("Unknown backup format");
         using var crypt=new BackupCipher(key,header);
@@ -109,24 +125,41 @@ internal static partial class ServerDataSafety {
             crypt.Read(input,meta,cipher);
             var manifest=JsonSerializer.Deserialize<SnapshotManifest>(meta)??throw new InvalidDataException("Missing backup manifest");
             CheckEncryptedManifest(manifest);
+            if(stage!=null)CheckRestoreNames(manifest);
             foreach(var entry in manifest.files){
+                using var output=stage==null?null:CreateStagedFile(stage,entry.Path);
                 using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 long remaining=entry.Bytes;
                 while(remaining>0){
                     int n=(int)Math.Min(remaining,BackupChunk);crypt.Read(input,plain.AsSpan(0,n),cipher);
+                    output?.Write(plain,0,n);
                     hash.AppendData(plain.AsSpan(0,n));remaining-=n;
                 }
                 if(!Convert.ToHexString(hash.GetHashAndReset()).Equals(entry.Sha256,StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Backup checksum mismatch");
+                output?.Flush(true);
             }
             crypt.Read(input,Span<byte>.Empty,cipher);
             if(input.ReadByte()!=-1)throw new InvalidDataException("Trailing backup data");
+            if(stage!=null){
+                using var marker=CreateStagedFile(stage,Marker);
+                marker.Write(meta);marker.Flush(true);
+            }
+            return manifest;
         }finally{CryptographicOperations.ZeroMemory(meta);CryptographicOperations.ZeroMemory(plain);}
+    }
+    /// <summary>Проверяет и извлекает архив в новый изолированный каталог без запуска сервера.</summary>
+    internal static void StageEncryptedBackup(string archive,string destination,byte[] key){
+        archive=Path.GetFullPath(archive);
+        StageVerified(archive,destination,stage=>{
+            using var input=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read);
+            return ReadEncrypted(input,key,stage);
+        });
     }
     internal static void VerifyEncryptedBackup(string archive,byte[] key){
         CheckAncestors(archive);
         using var input=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read);
-        VerifyEncrypted(input,key);
+        ReadEncrypted(input,key);
     }
     internal static void ExportEncryptedBackup(string source,string archive,byte[] key){
         source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));archive=Path.GetFullPath(archive);

@@ -39,6 +39,16 @@ if(args is ["--verify-encrypted-backup",var verifyArchive]){
     finally{if(backupKey!=null)CryptographicOperations.ZeroMemory(backupKey);}
     return;
 }
+if(args is ["--stage-encrypted-backup",var encryptedSource,var encryptedDestination]){
+    byte[]? backupKey=null;
+    try{
+        backupKey=ServerDataSafety.ReadBackupKey();
+        ServerDataSafety.StageEncryptedBackup(encryptedSource,encryptedDestination,backupKey);
+        Console.WriteLine("Архив расшифрован и проверен в отдельном каталоге. Сервер не запущен. Перед восстановлением сверьте клуб и актуальность регистраций.");
+    }catch(Exception e){Console.Error.WriteLine("Подготовка зашифрованного снимка отклонена. "+e.GetType().Name);Environment.ExitCode=1;}
+    finally{if(backupKey!=null)CryptographicOperations.ZeroMemory(backupKey);}
+    return;
+}
 if(args is ["--stage-backup",var stageSource, var stageDestination]){
     try{ServerDataSafety.StageBackup(stageSource,stageDestination);Console.WriteLine("Проверенный снимок подготовлен в отдельном каталоге. Сервер не запущен, действующая база не изменена.");}
     catch(Exception e){Console.Error.WriteLine("Подготовка снимка отклонена: "+e.GetType().Name);Environment.ExitCode=1;}
@@ -52,6 +62,11 @@ if(args is ["--backup-if-due",var hoursText]){
         Console.WriteLine(backup==null?"Свежая проверенная резервная копия уже существует.":"Резервная копия: "+backup);
     }catch(Exception e){Console.Error.WriteLine("Плановое копирование не выполнено: "+e.Message);Environment.ExitCode=1;}
     return;
+}
+// Never fall through to a live server when an offline command has missing or extra arguments.
+if(args.Length>0&&args[0] is "--stage-backup" or "--stage-encrypted-backup" or "--export-encrypted-backup" or "--verify-encrypted-backup" or "--verify-backup" or "--backup-data" or "--backup-if-due"){
+    Console.Error.WriteLine("Неверные аргументы команды резервного копирования. Сервер не запущен.");
+    Environment.ExitCode=1;return;
 }
 var startupStage="launch-options";
 try{
