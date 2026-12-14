@@ -213,7 +213,32 @@ try{
   const path2='admin/agents/'+eventPc.id+'/hardware',s2='service/'+eventPc.id;
   const report={at:stamp,oldest:new Date(Date.parse(stamp)-8*86400000).toISOString(),groups:['whea','display','storage','controller','restart'].map(k=>({key:k,count24h:k==='whea'?3:0,count7d:k==='whea'?3:0,latest:k==='whea'?stamp:null,capped:false}))};
   await call(s2+'/hardware','POST',eventPc.serviceToken,{...sample,eventHealth:{...report,groups:report.groups.map(g=>g.key==='whea'?{...g,count24h:4}:g)}},400);
-  await call(s2+'/hardware','POST',eventPc.serviceToken,{...sample,eventHealth:report},204);
+  const incidents='admin/incidents?id='+eventPc.id;
+  assert.equal((await call(incidents)).coverage.missing,1);
+  const bootAt=new Date(Date.parse(stamp)-100000).toISOString();
+  const wmi={recordId:45,at:stamp,provider:'User32',eventId:1074,process:'wmiprvse.exe',reasonCode:0x50001};
+  await call(s2+'/hardware','POST',eventPc.serviceToken,{...sample,eventHealth:{...report,restartEvents:[wmi],restartEventsCapped:false}},204);
+  const sendEvidence=(events,status=204)=>call(s2+'/restart-evidence','POST',eventPc.serviceToken,{at:new Date().toISOString(),events},status);
+  const kernel={recordId:46,at:stamp,provider:'Microsoft-Windows-Kernel-Power',eventId:41,bugCheckCode:278,bootAt};
+  await sendEvidence([{...kernel,reasonCode:1}],400);
+  await sendEvidence([{...wmi,bootAt:new Date(Date.parse(stamp)+1000).toISOString()}],400);
+  await sendEvidence([{...wmi,reasonCode:undefined,bootAt},kernel]);
+  await sendEvidence([wmi,kernel]);
+  const overview=await call(incidents+'&limit=1');
+  checkResponse('get','/api/v1/admin/incidents',overview);
+  assert.equal(overview.total,2);assert.equal(overview.rows.length,1);assert.equal(overview.wmiRequests,1);
+  assert.equal(overview.affectedStations,1);assert.equal(overview.linkedJobs,0);
+  assert.deepEqual(overview.coverage,{stations:1,missing:0,stale:0,limited:0});
+  const filtered=await call(incidents+'&process=WmiPrvSE.exe&reasonCode=327681&origin=unknown');
+  assert.equal(filtered.total,1);
+  assert.equal(Date.parse(filtered.rows[0].detail.evidence.bootAt),Date.parse(bootAt));
+  assert.equal(filtered.rows[0].detail.evidence.reasonCode,0x50001);
+  assert.equal((await call(incidents+'&process=shutdown.exe')).total,0);
+  assert.equal((await call(incidents+'&reasonCode=0')).total,0);
+  assert.equal((await call(incidents+'&limit=1&offset=1')).rows[0].detail.evidence.recordId,45);
+  for(const param of ['process=dir%2Fapp.exe','reasonCode=-1','days=8','limit=0'])
+    await call(incidents+'&'+param,'GET',key,undefined,400);
+  await call(incidents,'GET',pc.token,undefined,401);
   const eventData=await call(path2);assert.equal(eventData.health.factors.find(f=>f.key==='events').score,25);assert.equal(eventData.health.coverage,72);assert(eventData.health.score<100);assert.equal(eventData.latest.sample.eventHealth.groups[0].count24h,3);assert.equal(eventData.history.at(-1).healthScore,eventData.health.score);
   await call(path2,'GET',pc.token,undefined,401);
  }finally{await call('admin/agents/'+eventPc.id,'DELETE',key,undefined,204);}

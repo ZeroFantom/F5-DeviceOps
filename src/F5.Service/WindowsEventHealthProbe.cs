@@ -42,17 +42,25 @@ try{
     $events=@(Get-WinEvent -LogName System -FilterXPath $q -MaxEvents 101)
     $restartCapped=$events.Count -gt 100
     $restart=@($events|Select-Object -First 100|ForEach-Object{
-        $e=$_;$proc=$null;$job=$null
-        if($e.Id -eq 1074){
+        $e=$_;$proc=$null;$job=$null;$reason=$null;$bug=$null
+        if($e.Id -eq 41){
+            try{
+                $xml=[xml]$e.ToXml()
+                $value=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'BugcheckCode'}|Select-Object -First 1).'#text'
+                if($value -cmatch '\A[0-9]{1,10}\z'){$bug=[uint32]::Parse($value,[Globalization.CultureInfo]::InvariantCulture)}
+            }catch{}
+        }elseif($e.Id -eq 1074){
             try{
                 $xml=[xml]$e.ToXml()
                 $p=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'param1'}|Select-Object -First 1).'#text'
                 $comment=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'param6'}|Select-Object -First 1).'#text'
                 if($p -match '(?i)(?:^|[\\/])([a-z0-9_.-]{1,128}\.exe)(?:\s+\([^)]*\))?$'){$proc=$Matches[1].ToLowerInvariant()}
                 if($proc -eq 'shutdown.exe' -and $comment -cmatch '^F5 DeviceOps job:([a-f0-9]{32})$'){$job=$Matches[1]}
+                $value=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'param4'}|Select-Object -First 1).'#text'
+                if($value -match '\A0x([a-f0-9]{1,8})\z'){$reason=[Convert]::ToUInt32($Matches[1],16)}
             }catch{}
         }
-        @{recordId=[long]$e.RecordId;at=$e.TimeCreated.ToUniversalTime().ToString('o');provider=[string]$e.ProviderName;eventId=[int]$e.Id;process=$proc;jobId=$job}
+        @{recordId=[long]$e.RecordId;at=$e.TimeCreated.ToUniversalTime().ToString('o');provider=[string]$e.ProviderName;eventId=[int]$e.Id;process=$proc;jobId=$job;reasonCode=$reason;bugCheckCode=$bug}
     })
 }catch{
     if($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*'){$restart=@();$restartCapped=$false}

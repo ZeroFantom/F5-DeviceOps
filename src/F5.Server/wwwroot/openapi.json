@@ -3715,7 +3715,7 @@
         "summary": "Диагностика текущего сетевого режима (без изменения настроек)",
         "responses": {
           "200": {
-            "description": "Локальные интерфейсы, адреса прослушивания и режим HTTPS"
+            "description": "Локальные интерфейсы, адреса прослушивания и режим HTTPS. interfacesComplete=false при недоступном или неполном списке адаптеров."
           },
           "401": {
             "description": "Требуется авторизация"
@@ -16167,7 +16167,7 @@
     "/api/v1/admin/incidents": {
       "get": {
         "summary": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
-        "description": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
+        "description": "История Windows за 1–7 дней. Фильтры и счётчики применяются ко всей выборке до разбивки на страницы. Охват учитывает ПК и период независимо от фильтров событий.",
         "parameters": [
           {
             "name": "id",
@@ -16235,6 +16235,27 @@
                 "admin-api",
                 "local-service"
               ]
+            }
+          },
+          {
+            "name": "process",
+            "description": "Точное имя процесса User32 без пути, регистр не учитывается.",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,128}\\.[Ee][Xx][Ee]$"
+            }
+          },
+          {
+            "name": "reasonCode",
+            "description": "Числовой код причины User32 1074 в десятичной записи.",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
             }
           }
         ],
@@ -32071,6 +32092,31 @@
             "minimum": 0,
             "maximum": 4294967295,
             "description": "Kernel-Power 41 BugcheckCode; 0 не доказывает отсутствие BSOD."
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Код причины User32 1074. Может отсутствовать."
+          },
+          "bootAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время предыдущей записи Kernel-General 12 для этой станции в журнале System. Не подтверждает причину выключения."
           }
         },
         "required": [
@@ -32179,6 +32225,49 @@
           "from": {
             "type": "string",
             "format": "date-time"
+          },
+          "coverage": {
+            "type": "object",
+            "description": "Количество выбранных станций и взаимоисключающие причины неполноты фоновой проверки журнала.",
+            "properties": {
+              "stations": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "missing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stale": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limited": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "stations",
+              "missing",
+              "stale",
+              "limited"
+            ]
+          },
+          "affectedStations": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Станции с событиями по фильтру"
+          },
+          "wmiRequests": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Запросы User32 от wmiprvse.exe"
+          },
+          "linkedJobs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "События с сопоставленным заданием F5"
           }
         },
         "required": [

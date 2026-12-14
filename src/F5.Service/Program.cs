@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+if(args is ["--restart-evidence-self-test"]){RestartEventCollector.SelfTest();Console.WriteLine("PASS: restart event parsing, boot boundaries, merge and queue");return;}
 if(args is ["--station-policy-self-test"]){await F5.Network.NetworkSetup.SelfTest();DesktopLayout.SelfTest();BrowserPolicy.SelfTest();BrowserModes.SelfTest();LauncherWorkflow.SelfTest();return;}
 if(args is ["--network-package-self-test"]){await F5.Network.NetworkSetup.SelfTest();BrowserPolicy.SelfTest();F5.Network.ZapretPackageStage.SelfTest();SshManagement.SelfTest();StationCompatibility.SelfTest();StationStateProbe.SelfTest();StationPreparation.SelfTest();WindowsHealth.SelfTest();WindowsServicing.SelfTest();StorageHealth.SelfTest();BootHealth.SelfTest();GameNetworkDiagnostic.SelfTest();BrowserPolicyRollback.SelfTest();NetworkMonitor.SelfTest();WebsitePolicyAgent.SelfTest();ResultRetry.SelfTest();ConnectionRetry.SelfTest();ServiceTransport.SelfTest();ServiceRecovery.SelfTest();JobSignal.SelfTest();await LocalTransport.SelfTestAsync();await EventJournal.SelfTestAsync();await ComponentEventSpool.SelfTestAsync();UpdaterEvidence.SelfTest();await DurableJobJournal.SelfTestAsync();await RestartOperation.SelfTestAsync();RestartEventCollector.SelfTest();PeripheralInventory.SelfTest();SoftwareInventory.SelfTest();LauncherInventory.SelfTest();GameManifestReader.SelfTest();AntiCheatInventory.SelfTest();return;}
 var builder=Host.CreateApplicationBuilder(args);

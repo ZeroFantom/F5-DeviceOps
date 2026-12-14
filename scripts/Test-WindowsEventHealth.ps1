@@ -21,8 +21,13 @@ try{
     if(-not $p.WaitForExit(20000)){$p.Kill();throw 'Event probe timed out'}
     if($p.ExitCode -ne 0){throw 'Event probe failed'}
     $raw=$out.GetAwaiter().GetResult()
-    if($raw.Length -gt 8192){throw 'Unexpected report length'}
+    if($raw.Length -gt 65536){throw 'Unexpected report length'}
     $r=$raw|ConvertFrom-Json
+    if($r.restartEvents.Count -gt 100){throw 'Unbounded restart history'}
+    foreach($event in $r.restartEvents){
+        if($null -ne $event.reasonCode -and $event.eventId -ne 1074){throw 'Unexpected User32 reason'}
+        if($null -ne $event.bugCheckCode -and $event.eventId -ne 41){throw 'Unexpected bugcheck'}
+    }
     if($r.groups.Count -ne 5 -or @($r.groups.key|Sort-Object -Unique).Count -ne 5){throw 'Invalid categories'}
     if($null -eq $r.oldest){throw 'System log retention not read'}
     foreach($g in $r.groups){

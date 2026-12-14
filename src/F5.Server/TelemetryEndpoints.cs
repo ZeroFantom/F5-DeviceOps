@@ -65,11 +65,13 @@ internal static class TelemetryEndpoints
             if(!FleetInventory.FilterValid(category,query,manufacturer)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();
             return Results.Ok(hardware.ReadCatalog(store.Views(),category,query,manufacturer,freshOnly??false,page??0,size??25,DateTimeOffset.UtcNow,stationId));
         });
-        admin.MapGet("/incidents",(string? id,int? days,int? limit,int? offset,int? eventId,string? origin)=>{
+        admin.MapGet("/incidents",(string? id,int? days,int? limit,int? offset,int? eventId,string? origin,string? process,uint? reasonCode)=>{
+            process=process?.ToLowerInvariant();
+            if(process!=null&&!RestartEvidenceRules.ProcessName(process)||days is <1 or >7||limit is <1 or >200)return Results.BadRequest();
             if(eventId!=null&&eventId is not (41 or 1074 or 6008 or 1001)||origin!=null&&origin is not ("unknown" or "telegram" or "admin-api" or "local-service")||offset<0)return Results.BadRequest();
             var stations=store.Views();
             if(id!=null&&!stations.Any(a=>a.Id==id))return Results.NotFound();
-            return Results.Ok(hardware.ReadFleetRestarts(id==null?stations:stations.Where(a=>a.Id==id).ToArray(),days??7,limit??50,offset??0,eventId,origin,DateTimeOffset.UtcNow));
+            return Results.Ok(hardware.ReadFleetRestarts(id==null?stations:stations.Where(a=>a.Id==id).ToArray(),days??7,limit??50,offset??0,eventId,origin,DateTimeOffset.UtcNow,process,reasonCode,includeCoverage:true));
         });
         admin.MapGet("/agents/{id}/hardware", (string id) => store.Views().FirstOrDefault(a=>a.Id==id) is {} a ? Results.Ok(hardware.ReadStation(a)) : Results.NotFound());
         admin.MapPost("/agents/{id}/hardware/preparation-recheck",(string id,PreparationRecheckRequest req,HttpContext ctx)=>{
