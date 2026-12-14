@@ -27,6 +27,12 @@ sealed partial class Updater {
         else if(File.Exists(PausePath))ResumeAgent();
         if(HandoffBlocksRollout())return;
         var cfg=Package.Read<Config>(Path.Combine(Root,"settings.json"));if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var uri)||uri.Scheme is not ("https" or "http")||(uri.Scheme!="https"&&!(uri.IsLoopback&&cfg.AllowInsecureLab))||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid service settings");
+        // Scheduled runs must not contact vendors on every five-minute poll.
+        // On enrolled stations a manual run can repair SDKs even without a new release.
+        if(Environment.UserInteractive&&uri.Scheme=="https"&&!cfg.AllowInsecureLab){
+            var sdk=await RgbSdkProvisioning.PrepareMachine(CancellationToken.None);
+            Console.WriteLine(sdk.Summary);
+        }
         using var http=new HttpClient(LocalTls.Handler(uri,cfg.TlsPin)){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);http.DefaultRequestHeaders.Add("X-F5-Repair-Protocol","2");
         async Task<bool> Fetch(string path,string file,long limit){
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(15));

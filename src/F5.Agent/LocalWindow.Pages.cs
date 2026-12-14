@@ -33,7 +33,7 @@ namespace F5.AgentInternal;
 internal sealed partial class LocalWindow {
     void BuildLighting(){
         var rgb=New("Подсветка");var sdkStatus=new FluentAvalonia.UI.Controls.InfoBar{Title="RGB SDK",Message=Lighting.Status(),IsOpen=true,IsClosable=false,Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational};rgb.Children.Add(sdkStatus);rgb.Children.Add(Btn("Проверить наличие SDK",()=>{sdkStatus.Message=Lighting.Status();return Task.CompletedTask;}));
-        rgb.Children.Add(Label("Agent проверяет архив и DLL по SHA-256. Загрузка использует версию, утверждённую в этой сборке F5. Для замены ручного импорта откройте Setup.",12,Muted));
+        rgb.Children.Add(Label("Agent проверяет архив и DLL по SHA-256. Загрузка использует версию, утверждённую в этой сборке F5. Для всех пользователей библиотеки загружает служба F5. Ручной импорт сохраняется.",12,Muted));
         foreach(var (key,title) in new[]{("ghub","Logitech LED"),("msi","Mystic Light")}){
             rgb.Children.Add(Btn("Проверить и загрузить SDK · "+title,()=>Local("Проверка SDK",async()=>{
                 RequirePin();var epoch=lockEpoch;var ct=adminActions.Token;

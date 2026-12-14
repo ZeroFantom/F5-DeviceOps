@@ -14,6 +14,8 @@ static class Operations {
         {
         JobResult result;
         try {
+            if(j.Kind==RgbSdkProvisioning.Command)
+                return j.Origin=="admin-api"?await RgbSdkProvisioning.PrepareMachine(CancellationToken.None,progress):new("declined","Загрузку SDK запускает администратор из веб-панели.");
             using var worker=await WorkerLaunch.Prepare(j,progress);
             if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
             _ when DesktopApps.Valid(j.Kind)=>await AppDispatch.Run(j,progress,refreshSoftware),

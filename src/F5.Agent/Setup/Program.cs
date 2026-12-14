@@ -45,6 +45,7 @@ sealed partial class SetupForm : F5Dialog {
         Grid.SetRow(commands,1);panel.Children.Add(commands);Grid.SetRow(output,2);panel.Children.Add(output);Grid.SetRow(progress,3);panel.Children.Add(progress);Body=panel;
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
         if(upgradeOnOpen)Opened+=async(_,_)=>await Perform(UpgradeInstalledStation);
+        Add("Проверить и загрузить SDK подсветки",PrepareLighting);
         Add("Импорт Logitech LED SDK (x64)",()=>ImportRgbSdk("LogitechLedEnginesWrapper.dll"));
         Add("Импорт Mystic Light SDK (x64)",()=>ImportRgbSdk("MysticLight_SDK_x64.dll"));
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});

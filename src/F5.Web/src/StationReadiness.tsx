@@ -38,14 +38,16 @@ const sdkStates:Record<string,[string,string]>={
  installed:['В Program Files','SHA-256 совпадает'],
  manual:['Локальная DLL','SHA-256 отличается. Замена через Setup'],
  cached:['В кэше Agent','SHA-256 совпадает'],
- missing:['Ожидает загрузки','Скачается при первой команде'],
- damaged:['Повреждён кэш','Повторите загрузку в Agent'],
- 'setup-required':['Нужен Setup','Импортируйте x64 DLL или откройте Agent без повышения прав'],
- unavailable:['DLL недоступна','Проверьте файл и разрядность в Setup']
+ missing:['Ожидает загрузки','Служба F5 или Agent загрузит x64 DLL'],
+ damaged:['Не совпал SHA-256','Повторите загрузку SDK'],
+ 'setup-required':['Нет общей DLL','Этот Agent запущен с повышенными правами. Загрузите SDK через службу F5 или Updater.'],
+ unavailable:['DLL недоступна','Проверьте права чтения и разрядность локальной библиотеки']
 };
-export function SdkStatus({sdks,live}:{sdks?:SdkReport[]|null;live:boolean}){
+export function SdkStatus({sdks,live,serviceOnline,supported,busy,install}:{sdks?:SdkReport[]|null;live:boolean;serviceOnline:boolean;supported:boolean;busy:boolean;install:()=>void}){
  return <div className="sdk-status">
-  <h4><Layers3 size={17} aria-hidden="true"/> Библиотеки подсветки</h4>
+  <div className="section-heading"><h4><Layers3 size={17} aria-hidden="true"/> Библиотеки подсветки</h4>
+   <button className="secondary" disabled={busy||!serviceOnline||!supported} onClick={install}><Download size={15} aria-hidden="true"/> Загрузить SDK</button>
+  </div>
   {!live||!sdks?.length?<p>{live?'Этот Agent не сообщает о версиях SDK. Обновите Agent для проверки библиотек.':'Нет свежих данных от Agent. Состояние библиотек пока неизвестно.'}</p>:
   <><div className="sdk-grid">{sdks.map(item=>{
    const [label,detail]=sdkStates[item.state]||sdkStates.unavailable;
@@ -56,6 +58,7 @@ export function SdkStatus({sdks,live}:{sdks?:SdkReport[]|null;live:boolean}){
     <div><Mark size={16} aria-hidden="true"/><b>{label}</b></div><small>{detail}</small>
    </div>;
   })}</div>
-  <small>Проверить или загрузить SDK без смены цвета можно на ПК в Agent → Подсветка. Установка G HUB выполняется отдельно.</small></>}
+  </>}
+  <small>{!serviceOnline?'Для общей загрузки SDK дождитесь подключения службы F5.':!supported?'Запустите Updater 1.1.16 или новее на этом ПК. Для загрузки из панели обновите службу F5.':'Служба проверит обе DLL и загрузит недостающие. Цвет не изменится. G HUB и MSI Center устанавливаются отдельно.'}</small>
  </div>;
 }

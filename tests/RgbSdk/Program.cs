@@ -9,6 +9,13 @@ foreach(var name in new[]{"MysticLight_SDK_x64.dll","LogitechLedEnginesWrapper.d
     if(!string.Equals((string?)pathFor.Invoke(null,[name]),expected,StringComparison.OrdinalIgnoreCase))
         throw new Exception("Test requires isolated fixture SDKs");
 }
+F5.Shared.RgbSdkProvisioning.SelfTest();
+var profiles=F5.Shared.RgbSdkProvisioning.Report();
+if(profiles.Length!=2||profiles.Any(x=>x.State!="manual"))
+    throw new Exception("Protected local imports must override downloads for both SDKs");
+foreach(var profile in profiles)
+    if(!(await F5.Shared.RgbSdkProvisioning.Refresh(profile.Key,()=>true,CancellationToken.None)).Contains("приоритет"))
+        throw new Exception("Manual x64 DLL unexpectedly replaced");
 Func<bool> allowed=()=>true;
 var msi=lighting.GetMethod("Msi")!.CreateDelegate<Func<string,Func<bool>,bool,string>>();
 var mouse=lighting.GetMethod("Mouse")!;

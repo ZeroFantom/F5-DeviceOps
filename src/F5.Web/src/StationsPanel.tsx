@@ -48,6 +48,7 @@ const groupTitles:Record<string,string>={...appGroups,'fix-apex-network':'Zapret
 const commandCards=commands.filter(([,key])=>key!=='fix-network-stage-zapret'&&representative(key)===key).map(([label,key])=>[groupTitles[key]||label,key] as const);
 const groupSearch=Object.fromEntries(Object.keys(groupTitles).map(k=>[k,commands.filter(([,key])=>representative(key)===k).flat().join(' ')]));
 const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
+names.set('update-rgb-sdk','Библиотеки подсветки');
 const browsers=[['all','Все браузеры'],['edge','Microsoft Edge'],['yandex','Яндекс Браузер'],['firefox','Firefox'],['chrome','Google Chrome']] as const;
 for(const [key,label] of browsers){names.set('browser-'+key+'-force',label+' · принудительное инкогнито');names.set('browser-'+key+'-normal',label+' · обычный режим');}
 const jobStates:Record<string,string>={queued:'В очереди',delivered:'Передано',completed:'Завершено',failed:'Ошибка',declined:'Отклонено',expired:'Истекло',cancelled:'Отменено',busy:'Занят',offline:'Не в сети','service-offline':'Служба не в сети','old-service':'Требуется совместимая служба','old-agent':'Обновите агент','automation-not-ready':'FlaUI не готов','not-ready':'Обслуживание недоступно','firmware-unavailable':'Вход в UEFI не подтверждён','network-profile-not-ready':'Сетевой профиль не утверждён','warp-profile-not-ready':'Обновите службу и проверьте утверждение Zapret и WARP','not-found':'ПК не найден','admin-required':'Нужен администратор'};
@@ -302,7 +303,10 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  <div className="lighting-state">{present.map(key=><span key={key} className={running(key)?'online':''}>{providers[key]} {installed(key)?.version} · {running(key)?'запущен':'установлен'}</span>)}</div>
  {!present.length&&<p>{inventory?'Контроллеры не обнаружены.':'Ожидаем инвентаризацию ПО.'}</p>}
  <small>Инвентаризация · {date(inventory?.at)} · Состояние процессов · {live?date(watch?.at):'нет свежих данных'}</small>
- <SdkStatus sdks={watch?.sdks} live={live}/>
+ <SdkStatus sdks={watch?.sdks} live={live} busy={busy} serviceOnline={!!pc.serviceOnline}
+  supported={/^1\.1\.\d+$/.test(pc.serviceVersion||'')&&Number(pc.serviceVersion?.split('.')[2])>=16}
+  install={()=>void send('update-rgb-sdk','Проверить и загрузить SDK Logitech и MSI без смены цвета')}/>
+ {running('fury-ctrl')&&<p>Kingston FURY CTRL может конфликтовать с Mystic Light. Перед изменением цвета ПК закройте FURY CTRL. Загрузке SDK и управлению мышью G HUB это не мешает.</p>}
  {present.includes('msi')&&<p>Для управления ПК нужен модуль Mystic Light в MSI Center. Доступ к SDK проверяется при выполнении команды.</p>}
  {!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed&&<p>Для автоматической подсветки обновите Agent.</p>}
  {conflict&&present.some(key=>key==='ghub'||key==='msi')&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}

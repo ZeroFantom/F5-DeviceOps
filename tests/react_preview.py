@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.16','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['automationStatus']='missing'
             station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.14','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'processes':[],'sdks':[{'key':'ghub','version':'9.00','state':'cached'},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
@@ -240,8 +240,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','rgb-pc','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
+                    if payload['kind']=='update-rgb-sdk': assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
                         assert payload['browserChanges']==[{'key':'edge','state':'disabled'},{'key':'chrome','state':'forced'}]
@@ -392,6 +393,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Logitech G HUB 2026.1.1 · установлен').wait_for()
             page.get_by_text('Профиль 9.00',exact=True).wait_for()
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
+            page.get_by_role('button',name='Загрузить SDK',exact=True).click()
+            page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
+            assert commands.pop()['kind']=='update-rgb-sdk'
             page.get_by_text('Нет сигнала Worker',exact=True).wait_for()
             assert page.get_by_role('button',name='Обновить G HUB',exact=True).is_disabled()
             assert page.get_by_role('button',name='Мышь · G HUB',exact=True).is_enabled()
@@ -1124,7 +1128,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(nav.locator('a[href="#deployment"]')).to_have_attribute('aria-current','page')
             expect(page.get_by_role('tab',name='Обновления F5')).to_have_attribute('aria-selected','true')
             page.get_by_text('В хранилище сервера пока нет релизов.',exact=False).wait_for()
-            fixtures['admin/releases']['versions']=['1.1.15']
+            fixtures['admin/releases']['versions']=['1.1.16']
             page.get_by_role('button',name='Обновить',exact=True).click()
             page.get_by_role('button',name='Выбрать видимые',exact=True).click()
             expect(page.get_by_role('button',name='Назначить обновление',exact=True)).to_be_enabled()

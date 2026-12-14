@@ -78,8 +78,21 @@ sealed partial class SetupForm {
     static async Task StartService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);sc.Refresh();if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Running){if(sc.Status==System.ServiceProcess.ServiceControllerStatus.Stopped)sc.Start();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Running,TimeSpan.FromSeconds(30)));}}
     void Stage(int completed,string label){progress.IsIndeterminate=false;progress.Maximum=6;progress.Value=completed;Say(label);}
     sealed record RegisteredStation(string Server,string Id,string Token,string? TlsPin);
+    async Task PrepareLighting(){
+        RequireAdmin();
+        Say("Проверка библиотек Logitech LED и MSI Mystic Light. Цвет и регистрация не изменятся.");
+        var result=await RgbSdkProvisioning.PrepareMachine(CancellationToken.None);
+        Say((result.State=="completed"?"Библиотеки подсветки проверены. ":"Загружены не все библиотеки. ")+result.Summary);
+    }
     async Task UpgradeInstalledStation(){
         RequireAdmin();RequireExternalKit();
+        // The public Updater opens this window on an enrolled PC. SDKs live outside
+        // the component transaction and also work with the 1.1.15 Agent still running.
+        await PrepareLighting();
+        if(!Idle()){
+            Say("Agent или Worker работает. Для одной подсветки можно закрыть это окно. Для замены компонентов закройте Agent и Worker и выберите обновление из комплекта.");
+            return;
+        }
         if(!await Upgrade())return;
         if(Directory.Exists(UpdaterRoot)){
             _=ReleaseTrust.PublicKey(ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),4096));

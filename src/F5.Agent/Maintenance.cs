@@ -56,25 +56,11 @@ static class Lighting {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] [return:MarshalAs(UnmanagedType.I1)] delegate bool LogiSet(int type,int zone,int r,int g,int b);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void LogiShutdown();
     static T Export<T>(IntPtr h,string name) where T:Delegate=>Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(h,name));
-    internal static string? SdkPath(string file){
-        // Only protected Program Files locations; never PATH, CWD, Downloads or network shares.
-        var candidates=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-RgbSdk",file),Path.Combine(Sdk,file),Path.Combine(AppContext.BaseDirectory,"x64",file),
-            Path.Combine(AppContext.BaseDirectory,"x64",file=="MysticLight_SDK_x64.dll"?"MysticLight_SDK.dll":file)};
-        var programFiles=Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))+Path.DirectorySeparatorChar;
-        foreach(var candidate in candidates){
-            var p=Path.GetFullPath(candidate);if(!p.StartsWith(programFiles,StringComparison.OrdinalIgnoreCase)||!File.Exists(p))continue;
-            bool safe=true;for(var current=p;current.Length>=programFiles.Length;current=Path.GetDirectoryName(current)??""){
-                try{if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0){safe=false;break;}}catch{safe=false;break;}
-            }
-            if(safe)return p;
-        }
-        return null;
-    }
-    internal static bool Installed(string name)=>SdkPath(name)!=null;
-    public static string Status()=>F5.AgentInternal.RgbSdkProvisioning.Summary();
+    internal static string? SdkPath(string file)=>RgbSdkProvisioning.ManualPath(file);
+    public static string Status()=>RgbSdkProvisioning.Summary();
     static IntPtr Load(string file){
         var p=SdkPath(file);
-        try{return p!=null?NativeLibrary.Load(p,typeof(Lighting).Assembly,DllImportSearchPath.UseDllDirectoryForDependencies|DllImportSearchPath.System32):F5.AgentInternal.RgbSdkProvisioning.Load(file);}
+        try{return p!=null?NativeLibrary.Load(p,typeof(Lighting).Assembly,DllImportSearchPath.UseDllDirectoryForDependencies|DllImportSearchPath.System32):RgbSdkProvisioning.Load(file);}
         catch(BadImageFormatException){throw new IOException("SDK должен быть x64: "+file);}
         catch(DllNotFoundException){throw new IOException("Не удалось загрузить SDK или его зависимость: "+file);}
     }

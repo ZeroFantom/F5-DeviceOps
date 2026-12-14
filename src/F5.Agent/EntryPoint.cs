@@ -49,8 +49,8 @@ internal static class EntryPoint {
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }
         if(args is ["--migration-self-test"]){LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.UpdaterTransitionKit.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
-        if(args is ["--rgb-sdk-self-test"]){Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
-        if(args is ["--scenario-self-test"]){Automation.Program.AppSelfTest();Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
+        if(args is ["--rgb-sdk-self-test"]){F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
+        if(args is ["--scenario-self-test"]){Automation.Program.AppSelfTest();Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(()=>new GuestScenarioRecorder()):3;
         if(args is ["--worker-job" or "--record-window",var demand]&&Guid.TryParseExact(demand,"N",out _))return Automation.Program.RunMode(args);
         if(args is ["--worker"])return Automation.Program.RunMode([]);

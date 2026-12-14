@@ -44,6 +44,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         using var publicHttp=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(4)};
         var trace=network.Trace(stoppingToken);
 
+        Task? sdkCheck=null;
         int maintenanceActive=0;
         var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
         using var softwareGate=new SemaphoreSlim(1,1);
@@ -89,6 +90,17 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.NetworkSetup.Ready(false),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:F5.Network.NetworkSetup.Ready(true),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
                 heartbeatPending=false;failedHeartbeats=0;connectionRetry.Reset();
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
+                // Includes first enrollment and signed updates performed by an older Updater.
+                // Keep vendor downloads out of the installation and heartbeat critical paths.
+                if(sdkCheck==null&&!migrationPaused&&u.Scheme=="https"&&!cfg.AllowInsecureLab){
+                    sdkCheck=Task.Run(async()=>{
+                        try{
+                            var result=await RgbSdkProvisioning.PrepareMachine(stoppingToken);
+                            if(result.State!="completed")log.LogWarning("RGB SDK: {Details}",result.Summary);
+                        }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){}
+                        catch(Exception e){log.LogWarning("RGB SDK: {Type}",e.GetType().Name);}
+                    });
+                }
                 if(!migrationPaused&&data.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){
                     try{webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
                     catch(Exception policyError){webChecked=DateTimeOffset.UtcNow;log.LogWarning("Website policy apply: {Type}",policyError.GetType().Name);}
@@ -139,6 +151,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await softwareMonitoring;
         await componentLogging;
         await sshRefresh;
+        if(sdkCheck!=null)await sdkCheck;
         // A running installer is not killed deliberately. The durable journal prevents automatic replay.
         return recovered;
     }

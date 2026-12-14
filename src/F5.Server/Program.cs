@@ -772,6 +772,11 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.Servicing(req.Kind)&&(!req.ConfirmServicing||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Выберите один ПК и подтвердите окно системного обслуживания."});
     if(MaintenanceJobs.Servicing(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На ПК применяется релиз F5."});
+    if(req.Kind==RgbSdkProvisioning.Command){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!req.ConfirmInstallation)return Results.BadRequest(new{error="Подтвердите загрузку библиотек подсветки."});
+        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
+    }
     if(DesktopApps.Valid(req.Kind)){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(DesktopApps.Network(req.Kind)&&!req.ConfirmNetwork||DesktopApps.Upgrade(req.Kind)&&!req.ConfirmInstallation)
