@@ -19,7 +19,14 @@ static SAFEARRAY* strings(const wchar_t* a, const wchar_t* b) {
 
 static bool initialized;
 static bool written[2];
-SDK int MLAPI_Initialize() { initialized = true; return 0; }
+static int writes[2];
+SDK int FixtureZoneWrites(int index) { return index >= 0 && index < 2 ? writes[index] : -1; }
+SDK int MLAPI_Initialize() {
+    initialized = true;
+    written[0] = true; written[1] = false;
+    writes[0] = writes[1] = 0;
+    return 0;
+}
 SDK int MLAPI_Release() { initialized = false; return 0; }
 SDK int MLAPI_GetDeviceInfo(SAFEARRAY** types, SAFEARRAY** counts) {
     if (!initialized) return -1;
@@ -29,11 +36,13 @@ SDK int MLAPI_GetDeviceInfo(SAFEARRAY** types, SAFEARRAY** counts) {
 }
 SDK int MLAPI_SetLedColor(BSTR type, DWORD index, DWORD r, DWORD g, DWORD b) {
     if (!initialized || wcscmp(type, L"MB") || index >= 2 || r != 255 || g != 128 || b != 0) return -1;
+    ++writes[index];
     written[index] = true;
     return 0;
 }
 SDK int MLAPI_GetLedColor(BSTR type, DWORD index, DWORD* r, DWORD* g, DWORD* b) {
-    if (wcscmp(type, L"MB") || index >= 2 || !written[index]) return -1;
+    if (!initialized || wcscmp(type, L"MB") || index >= 2) return -1;
+    if (!written[index]) { *r = *g = *b = 0; return 0; }
     *r = 255; *g = 128; *b = 0;
     return 0;
 }

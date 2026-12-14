@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 
 // Invoke the shipped binding, including its protected-path loader and result handling.
 var lighting=Assembly.Load("F5.Agent").GetType("Lighting",throwOnError:true)!;
@@ -9,10 +10,18 @@ foreach(var name in new[]{"MysticLight_SDK_x64.dll","LogitechLedEnginesWrapper.d
         throw new Exception("Test requires isolated fixture SDKs");
 }
 Func<bool> allowed=()=>true;
-var msi=lighting.GetMethod("Msi")!;
+var msi=lighting.GetMethod("Msi")!.CreateDelegate<Func<string,Func<bool>,bool,string>>();
 var mouse=lighting.GetMethod("Mouse")!;
-var msiResult=(string)msi.Invoke(null,["#FF8000",allowed])!;
-if(!msiResult.Contains("для 2 зон"))throw new Exception("MSI enumeration, target exclusion, write or readback");
+// Hold the fixture module open to inspect its counters after the binding releases its handle.
+var fixture=NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory,"x64","MysticLight_SDK_x64.dll"));
+try{
+    var writes=Marshal.GetDelegateForFunctionPointer<ZoneWrites>(NativeLibrary.GetExport(fixture,"FixtureZoneWrites"));
+    foreach(bool repairOnly in new[]{false,true}){
+        var msiResult=msi("#FF8000",allowed,repairOnly);
+        if(!msiResult.Contains("для 2 зон")||writes(0)!=(repairOnly?0:1)||writes(1)!=1)
+            throw new Exception($"MSI zone selection, correction or readback failed (repairOnly={repairOnly})");
+    }
+}finally{NativeLibrary.Free(fixture);}
 var logi=await (Task<string>)mouse.Invoke(null,["#FF8000",allowed])!;
 if(!logi.Contains("2/3"))throw new Exception("Logitech partial zone acknowledgement");
 try{
@@ -20,7 +29,10 @@ try{
     throw new Exception("Rejected Logitech write reported as success");
 }catch(InvalidOperationException e) when(e.Message.Contains("отклонил все зоны")){}
 try{
-    msi.Invoke(null,["#FF8000",(Func<bool>)(()=>false)]);
+    msi("#FF8000",()=>false,false);
     throw new Exception("Revoked MSI command accepted");
-}catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){}
+}catch(InvalidOperationException ex) when(ex.Message.Contains("отозвано")){}
 Console.WriteLine("PASS: native x64 G HUB and Mystic Light ABI, BSTR arrays, zones, permission and rejection handling");
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+delegate int ZoneWrites(int index);
