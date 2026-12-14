@@ -1,4 +1,6 @@
 using F5.Shared;
+using Avalonia.Controls;
+using Avalonia.Layout;
 
 namespace F5.AgentInternal;
 
@@ -10,7 +12,49 @@ internal sealed partial class LocalWindow {
         if(peripheralTest is not {} panel)return;
         peripheralTest=null;
         panel.Cancel();
-        pageScroll.Content=page;pageScroll.Offset=default;
+        if(remotePanel.Child is ScrollViewer scroll&&ReferenceEquals(scroll.Content,panel))ClearRemotePanel();
+        else {pageScroll.Content=page;pageScroll.Offset=default;}
+    }
+    void ClearRemotePanel(){remotePanel.Child=null;remotePanel.IsVisible=false;pinOverlay.IsEnabled=true;}
+    void ShowRemotePanel(Control content){
+        pinOverlay.IsEnabled=false;
+        remotePanel.Child=new ScrollViewer{Content=content};
+        remotePanel.IsVisible=true;
+        Reveal();
+    }
+    // A server job exposes only its own controls, never the navigation or local admin pages.
+    async Task<JobResult> RemoteWebTests(Job job){
+        if(!RemoteJob(job)||localBusy||GuestResources.GameRunning())return new("declined","Для проверки нужен свободный ПК.");
+        var result=new TaskCompletionSource<JobResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var body=new StackPanel{Spacing=12,MaxWidth=650};
+        var rows=DeviceTests.Names.Select(_=>new ComboBox{ItemsSource=new[]{"Не проверено","Исправно","Неисправно"},SelectedIndex=0,MinWidth=185}).ToArray();
+        body.Children.Add(Label("Проверка устройств по запросу клуба",22,Ink));
+        var status=Label("Проверьте устройства в браузере и отметьте результаты.",14,Muted);
+        body.Children.Add(status);
+        for(int i=0;i<rows.Length;i++){
+            var row=new StackPanel{Orientation=Orientation.Horizontal,Spacing=14};
+            row.Children.Add(Label(DeviceTests.Names[i],15,Ink));row.Children.Add(rows[i]);body.Children.Add(row);
+        }
+        var finish=new Button{Content="Отправить результат"};
+        finish.Click+=(_,_)=>{
+            if(rows.Any(c=>c.SelectedIndex<=0)){status.Text="Отметьте результат каждого теста.";return;}
+            if(RemoteJob(job))result.TrySetResult(new("completed",string.Join("; ",DeviceTests.Names.Select((name,i)=>name+": "+rows[i].SelectedItem))));
+        };
+        var cancel=new Button{Content="Отмена"};
+        cancel.Click+=(_,_)=>result.TrySetResult(new("declined","Проверка отменена на станции."));
+        body.Children.Add(finish);body.Children.Add(cancel);
+        LockAdmin();
+        ShowRemotePanel(body);
+        try{
+            foreach(var address in DeviceTests.Urls){
+                if(!RemoteJob(job))return new("declined","Задание недоступно.");
+                try{Open(address);}catch{status.Text="Не все страницы открылись. Проверьте браузер или отмените задание.";}
+            }
+            var until=DateTimeOffset.UtcNow.AddMinutes(10);
+            while(!result.Task.IsCompleted&&RemoteJob(job)&&DateTimeOffset.UtcNow<until)
+                await Task.WhenAny(result.Task,Task.Delay(500,lifetime.Token));
+            return result.Task.IsCompleted?await result.Task:new("declined","Проверка прервана или истекло время.");
+        }finally{ClearRemotePanel();}
     }
     async Task OpenPeripheralHealth(){
         RequirePin();var initialEpoch=lockEpoch;var result=await RunPeripheralHealth(null);
@@ -23,15 +67,27 @@ internal sealed partial class LocalWindow {
         catch(Exception e){if(Unlocked&&initialEpoch==lockEpoch)ShowPeripheralStatus("Заключение не подтверждено сервером. "+result.Summary);WriteLog("Peripheral report: "+e.GetType().Name);}
     }
     async Task<JobResult> RunPeripheralHealth(Job? job){
-        if(!Unlocked||!IsActive||peripheralTest!=null||localBusy||serviceJob!=null||guest.ActionRunning||
+        if((job==null?!Unlocked||!IsActive:!RemoteJob(job))||peripheralTest!=null||localBusy||serviceJob!=null||guest.ActionRunning||
             (job==null?active!=null:active?.Id!=job.Id)||GuestResources.GameRunning())
-            return new("declined","Нужен свободный ПК без запущенной игры и активное окно с PIN администратора.");
-        Navigate("Периферия");
+            return new("declined","Нужен свободный ПК без запущенной игры.");
+        if(job==null)Navigate("Периферия");
+        else{
+            LockAdmin();
+            // Windows can defer foreground activation. Do not start the focus-sensitive test until the operator switches back.
+            ShowRemotePanel(Label("Для проверки устройств перейдите в окно F5 Agent.",16,Ink));
+            try{
+                var deadline=DateTimeOffset.UtcNow.AddSeconds(45);
+                while(!IsActive&&RemoteJob(job)&&IsVisible&&DateTimeOffset.UtcNow<deadline)
+                    await Task.Delay(200,lifetime.Token);
+                if(!IsActive||!IsVisible||!RemoteJob(job)||GuestResources.GameRunning())
+                    return new("declined","Не удалось начать проверку в активном окне.");
+            }finally{ClearRemotePanel();}
+        }
         var epoch=lockEpoch;
-        bool Allowed()=>IsActive&&IsVisible&&connected&&Unlocked&&epoch==lockEpoch&&!exiting&&serviceJob==null&&(job==null?active==null:active?.Id==job.Id);
+        bool Allowed()=>IsActive&&IsVisible&&RemoteReady&&serviceJob==null&&(job==null?Unlocked&&epoch==lockEpoch&&active==null:RemoteJob(job)&&remotePanel.IsVisible);
         var panel=new PeripheralHealthPanel(Allowed,job!=null);
         peripheralTest=panel;
-        pageScroll.Content=panel;pageScroll.Offset=default;
+        if(job!=null)ShowRemotePanel(panel);else{pageScroll.Content=panel;pageScroll.Offset=default;}
         try{
             var result=await panel.Result;
             if(job!=null&&Unlocked&&epoch==lockEpoch)ShowPeripheralStatus(result.Summary);

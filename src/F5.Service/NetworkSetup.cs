@@ -5,8 +5,7 @@ using System.Security.Cryptography;
 
 namespace F5.Network;
 
-// Only an administrator of this PC can stage and approve an installer.
-// Neither the job nor the server supplies installer arguments, paths or hashes.
+// A local approval takes precedence over a signed package from the enrolled HTTPS server.
 internal static class NetworkSetup {
     const string Key=@"SOFTWARE\F5\DeviceOps\NetworkProfiles\Apex";
     static string Package(bool warp)=>Path.Combine(Operations.Root,"network-profiles",warp?"warp.msi":"zapret.msi");
@@ -26,15 +25,78 @@ internal static class NetworkSetup {
     internal static bool Ready(bool warp){
         try{if(!Installed(warp))_=Pin(warp);return true;}catch{return false;}
     }
-    static async Task Prepare(bool warp,Action<string> progress){
+    static async Task VerifySigner(string file,NetworkInstaller spec){
+        var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};
+        const string verify="""
+            $ErrorActionPreference='Stop'
+            $s=Get-AuthenticodeSignature -LiteralPath $env:F5_MSI
+            if($s.Status -ne 'Valid' -or -not $s.SignerCertificate){exit 1}
+            $h=[Security.Cryptography.SHA256]::Create()
+            if([BitConverter]::ToString($h.ComputeHash($s.SignerCertificate.RawData)).Replace('-','') -ine $env:F5_SIGNER){exit 2}
+            $n=$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)
+            if($env:F5_PRODUCT -eq 'warp' -and $n -notin @('Cloudflare, Inc.','Cloudflare Inc.','Cloudflare, Inc')){exit 3}
+            """;
+        foreach(var arg in new[]{"-NoProfile","-NonInteractive","-Command",verify})si.ArgumentList.Add(arg);
+        si.Environment["F5_MSI"]=file;si.Environment["F5_SIGNER"]=spec.Signer;si.Environment["F5_PRODUCT"]=spec.Product;
+        using var verifier=Process.Start(si)??throw new IOException("Проверка подписи MSI недоступна.");
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        try{await verifier.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){verifier.Kill();throw new IOException("Тайм-аут проверки подписи.");}
+        if(verifier.ExitCode!=0)throw new InvalidDataException("Недействительная подпись MSI или издатель отличается от утверждённого.");
+    }
+    static bool Present(bool warp){
+        if(warp)return File.Exists(WarpFallback.Exe);
+        using var service=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
+        return service!=null;
+    }
+    static void Bind(NetworkInstaller spec){
+        var warp=spec.Product=="warp";
+        using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+        string actual;
+        if(warp){
+            LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);
+            using var file=File.OpenRead(WarpFallback.Exe);
+            actual=Convert.ToHexString(SHA256.HashData(file));
+        }else{
+            using var service=machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
+            var image=service?.GetValue("ImagePath",null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            if(string.IsNullOrWhiteSpace(image))throw new IOException("Служба Zapret отсутствует.");
+            actual=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image)));
+        }
+        if(!ApexNetworkPolicy.Matches(spec.RuntimeSha256,actual))throw new IOException("Установка отличается от эталона клуба.");
+        using var profile=machine.CreateSubKey(Key);
+        var field=warp?"WarpFallbackSha256":"ServiceImageSha256";
+        if(profile.GetValue(field) is string previous&&!ApexNetworkPolicy.Matches(previous,actual))throw new IOException("Локальная политика отличается от эталона клуба.");
+        if(!warp)profile.SetValue("Name",spec.Name);
+        profile.SetValue(field,actual);
+    }
+    static async Task Prepare(Job job,CentralClient central,bool warp,Action<string> progress){
         if(Installed(warp))return;
         var name=warp?"WARP":"Zapret";
         progress(name+" · проверка пакета станции");
-        var expected=Pin(warp);
         var file=Package(warp);
+        if(File.Exists(file)){
+            await Install(file,Pin(warp),name,null,progress);
+        }else{
+            var folder=Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            if(folder.Attributes.HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("Недопустимый каталог профилей.");
+            file=Path.Combine(folder.FullName,Guid.NewGuid().ToString("N")+".msi");
+            try{
+                progress(name+" · получение утверждённого установщика клуба");
+                var spec=await central.NetworkPackage(job,warp?"warp":"zapret",file);
+                await Install(file,spec.Sha256,name,spec,progress);
+            }finally{File.Delete(file);}
+        }
+        if(!Installed(warp))throw new IOException(name+" · установка или профиль не подтверждены.");
+    }
+    static async Task Install(string file,string expected,string name,NetworkInstaller? spec,Action<string> progress){
+        LauncherWorkflow.RequireOrdinaryFile(file);
         await using var locked=File.OpenRead(file);
         if(locked.Length is <=0 or >CentralAssets.MaxPackage||!ApexNetworkPolicy.Matches(expected,Convert.ToHexString(await SHA256.HashDataAsync(locked))))
             throw new InvalidDataException(name+" · пакет не соответствует утверждённому SHA-256.");
+        if(spec!=null){
+            await VerifySigner(file,spec);
+            if(Present(spec.Product=="warp")){Bind(spec);return;}
+        }
         progress(name+" · установка");
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"msiexec.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(file)!};
         foreach(var arg in new[]{"/i",file,"/qn","/norestart"})si.ArgumentList.Add(arg);
@@ -43,9 +105,10 @@ internal static class NetworkSetup {
         try{await p.WaitForExitAsync(timeout.Token);}
         catch(OperationCanceledException){throw new IOException("Установка ещё не подтверждена. Проверьте Windows Installer перед повтором.");}
         if(p.ExitCode==3010)throw new IOException(name+" · требуется плановая перезагрузка.");
-        if(p.ExitCode!=0||!Installed(warp))throw new IOException(name+" · установка или профиль не подтверждены. Код MSI "+p.ExitCode);
+        if(p.ExitCode!=0)throw new IOException(name+" · установка или профиль не подтверждены. Код MSI "+p.ExitCode);
+        if(spec!=null)Bind(spec);
     }
-    internal static Task<string> Run(string kind,Action<string> progress)=>Execute(kind,progress,Prepare,
+    internal static Task<string> Run(Job job,CentralClient central,Action<string> progress)=>Execute(job.Kind,progress,(warp,log)=>Prepare(job,central,warp,log),
         restart=>ApexNetwork.Run(restart,CancellationToken.None),()=>WarpFallback.Run(CancellationToken.None));
     static async Task<string> Execute(string kind,Action<string> progress,Func<bool,Action<string>,Task> prepare,
         Func<bool,string> start,Func<Task<string>> connect){

@@ -75,7 +75,8 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/agents/'+pcid+'/peripheral-presence':{'at':now,'state':'observed','devices':[{'instance':'a'*64,'kind':'mouse','name':'PnP fixture mouse','errorCode':0}],'changes':[]},
                 'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}],'wear':[{'control':'left','count':12000000,'source':'Fixture counter','at':now,'generation':0}],'maintenance':[{'at':now,'action':'reading','control':'left','previousCount':None,'count':12000000,'source':'Fixture counter','note':None,'generation':0}]}],
                 'admin/lan':{'enabled':True,'state':'ready','networks':[],'lastCycle':now,'hosts':[],'approvals':[]},
-                'admin/website-rules':{'revision':0,'categories':[]},
+                'admin/website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['manual.test'],'enabled':True,'agentIds':[pcid]}],
+                    'feeds':[{'id':'casino','domains':['one.test','two.test'],'updated':now,'failed':True}]},
                 'admin/website-rules/status':[{'id':pcid,'name':'LAB-01','state':'conflict','revision':0,'reportedRevision':0,'serviceOnline':True,'reason':'external-policy','browser':'chrome','checkedAt':now,'receivedAt':now,'categoryCount':1,'domainCount':1,'domains':['example.org']}],
                 'admin/network-traffic':[traffic],
                 'admin/network-traffic/'+pcid:traffic,
@@ -493,7 +494,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Исполнение: Завершено',exact=True).wait_for()
             page.get_by_text('Fixture terminal result',exact=True).wait_for()
             station['jobs']=[]
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.2','maintenanceAllowed':True,'devices':[]}
+            station['remoteCommands']=True
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.2','maintenanceAllowed':False,'devices':[]}
             page.get_by_role('button',name='Подсветка',exact=True).click()
             page.get_by_role('button',name='Подсветка ПК',exact=True).click()
             page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
@@ -720,6 +722,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.locator('.browser-controls').wait_for()
             page.get_by_role('tab',name='Правила сайтов').click()
             page.get_by_role('button',name='Новая категория').wait_for()
+            page.get_by_text('Загрузка не удалась. Сохранена предыдущая версия.',exact=True).wait_for()
+            page.get_by_text('Посмотреть домены из GitHub',exact=True).click()
+            page.get_by_label('Найти в списке доменов').fill('two')
+            expect(page.locator('.website-domain-list span')).to_have_text(['two.test'])
+            page.locator('article').filter(has_text='manual.test').get_by_role('button',name='Изменить',exact=True).click()
+            checkbox=page.get_by_role('checkbox',name='Добавлять актуальные домены из GitHub')
+            expect(checkbox).to_be_checked()
+            checkbox.uncheck()
+            expect(page.locator('form.settings-form textarea')).to_have_value('manual.test')
+            page.locator('form.settings-form').get_by_role('button',name='Отмена',exact=True).click()
             page.get_by_role('tab',name='Проверка правил').click()
             page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()
             matcher=page.get_by_role('combobox',name='Компьютер',exact=True)

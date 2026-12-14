@@ -69,9 +69,9 @@ internal sealed class PeripheralHealthPanel:UserControl {
         var root=new StackPanel{Spacing=10};
         var header=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=8};
         header.Children.Add(NeonUi.Text("Локальная проверка устройств",22));
-        var back=Btn("К устройствам",Cancel);Grid.SetColumn(back,1);header.Children.Add(back);
+        var back=Btn(remote?"Отменить проверку":"К устройствам",Cancel);Grid.SetColumn(back,1);header.Children.Add(back);
         root.Children.Add(header);
-        root.Children.Add(Label(remote?"Тест только для администратора. На сервер отправятся подтверждённая оценка, категории и обозначение проблемной клавиши или кнопки. Проверяйте одно устройство каждого типа.":"Локальный тест: результаты отдельных нажатий не сохраняются и не отправляются. Проверяйте одно устройство каждого типа."));
+        root.Children.Add(Label(remote?"Проверка по запросу администратора. На сервер отправятся подтверждённая оценка, категории и обозначение проблемной клавиши или кнопки. Проверяйте одно устройство каждого типа.":"Локальный тест: результаты отдельных нажатий не сохраняются и не отправляются. Проверяйте одно устройство каждого типа."));
         root.Children.Add(hint);
         var hardware=Label("Не проверено.");var hardwarePanel=new StackPanel{Spacing=6,Children={Btn("Прочитать дескрипторы",()=>_ = ReadHardware(hardware)),hardware}};
         root.Children.Add(new Expander{Header="Подробности HID / OpenRGB",Content=hardwarePanel});

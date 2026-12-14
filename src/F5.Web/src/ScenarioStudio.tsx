@@ -202,7 +202,7 @@ function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;
     if(report.window?.dialog===dialog!.id){
      setWindowData(report.window);stop();return;
     }
-    if(Date.now()>deadline){setError('Окно не найдено. Проверьте PIN, активное окно и версию Agent.');stop();return;}
+    if(Date.now()>deadline){setError('Окно не найдено. Проверьте активное окно, отсутствие гостевой сессии и версию Agent.');stop();return;}
     timer=window.setTimeout(inspect,1500);
    }catch(e){if(active){if(e instanceof ApiError&&e.status===401)onExpire();setError(messageOf(e));stop();}}
   }
@@ -216,7 +216,7 @@ function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;
  },[pc,lease,dialog?.id,session,onExpire]);
  return <details className="studio-connect" open={open} onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)setLease('');}}>
   <summary>Подключиться к открытому окну · {dialog?.name}</summary>
-  <p>На свободном ПК откройте нужное окно. В Agent по PIN откройте «Процессы», обновите список и выберите процесс{!application&&' rundll32'}. Разрешите разовое чтение, переключитесь на окно и запросите элементы в течение 30 секунд. Нажмите на полученный элемент, чтобы добавить шаг.</p>
+  <p>На свободной станции без гостевой сессии оставьте нужное окно на переднем плане. Нажмите «Получить элементы окна», чтобы прочитать названия кнопок и вкладок.</p>
   <div className="toolbar"><label>ПК для подключения<select value={pc} disabled={!!lease} onChange={e=>{setPc(e.target.value);setWindowData(undefined);setError('');}}>
    <option value="">Выберите станцию</option>{fleet.data?.filter(p=>p.online).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
    <button type="button" disabled={!lease&&(!pc||!dialog||!!fleet.error||!fleet.data?.some(p=>p.id===pc&&p.online))} onClick={()=>{setWindowData(undefined);setError('');setLease(lease?'':guid());}}>{lease?'Остановить поиск':'Получить элементы окна'}</button>

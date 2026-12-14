@@ -7,6 +7,33 @@ using F5.Shared;
 sealed class CentralClient(Uri server,string id,string token,string? tlsPin=null) : IDisposable {
     readonly HttpClient http=new(LocalTls.Handler(server,tlsPin)){Timeout=Timeout.InfiniteTimeSpan};
     HttpRequestMessage Request(HttpMethod method,string path){var r=new HttpRequestMessage(method,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/{path}");r.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);return r;}
+    internal bool CanFetchNetwork=>server.Scheme==Uri.UriSchemeHttps;
+    internal async Task<NetworkInstaller> NetworkPackage(Job job,string product,string destination){
+        if(!CanFetchNetwork||!NetworkInstaller.InScope(job.Kind,product)||!Guid.TryParseExact(job.Id,"N",out _))
+            throw new InvalidOperationException("Для получения сетевых пакетов нужен HTTPS и активное сетевое задание.");
+        var route=$"jobs/{job.Id}/network/{product}/";
+        using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        var ct=limit.Token;
+        using var meta=Request(HttpMethod.Get,route+"manifest");
+        using var info=await http.SendAsync(meta,HttpCompletionOption.ResponseHeadersRead,ct);
+        if(!info.IsSuccessStatusCode||info.Content.Headers.ContentLength>4096)throw new IOException("На сервере нет утверждённого пакета "+product);
+        await info.Content.LoadIntoBufferAsync(4096,ct);
+        var spec=await info.Content.ReadFromJsonAsync<NetworkInstaller>(cancellationToken:ct);
+        if(spec?.Valid(product)!=true)throw new InvalidDataException("Проверьте манифест пакета "+product);
+        using var request=Request(HttpMethod.Get,route+spec.Sha256);
+        using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
+        response.EnsureSuccessStatusCode();
+        if(response.Content.Headers.ContentLength!=spec.Bytes)throw new IOException("Размер MSI не подтверждён.");
+        await using var source=await response.Content.ReadAsStreamAsync(ct);
+        await using var file=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        var buffer=new byte[128*1024];long count=0;int n;
+        while((n=await source.ReadAsync(buffer,ct))>0){
+            count+=n;if(count>spec.Bytes)throw new IOException("Превышен размер пакета.");
+            await file.WriteAsync(buffer.AsMemory(0,n),ct);
+        }
+        if(count!=spec.Bytes)throw new IOException("Неполная загрузка MSI.");
+        return spec;
+    }
     public async Task<string> Download(string kind,string jobId,Uri? url,string file,Action<string> progress,PackageRequest? pinned=null){
         if(pinned==null?!CentralAssets.AllowedUrl(kind,url):url!=null||!pinned.IsLauncherPackage(kind))throw new InvalidDataException("Недопустимый URL пакета производителя");
         using var ct=new CancellationTokenSource(TimeSpan.FromMinutes(60));using var request=Request(HttpMethod.Post,$"jobs/{jobId}/package");request.Content=JsonContent.Create(pinned??new PackageRequest(url!.AbsoluteUri));

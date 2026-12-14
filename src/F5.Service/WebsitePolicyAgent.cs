@@ -7,7 +7,7 @@ static class WebsitePolicyAgent {
     static string[] Read(RegistryKey root,string path){
         using var k=root.OpenSubKey(path);if(k==null)return [];
         var names=k.GetValueNames();
-        if(names.Length>200)throw new InvalidDataException("Существующая политика браузера");
+        if(names.Length>WebsiteDomains.Limit)throw new InvalidDataException("Существующая политика браузера");
         var list=new List<string>();
         for(int i=1;i<=names.Length;i++){var n=i.ToString(System.Globalization.CultureInfo.InvariantCulture);if(!names.Contains(n)||k.GetValueKind(n)!=RegistryValueKind.String||k.GetValue(n) is not string v||!WebsiteDomains.Valid(v))throw new InvalidDataException("Существующая политика браузера");list.Add(v);}
         return list.ToArray();
@@ -33,13 +33,13 @@ static class WebsitePolicyAgent {
         WebsitePolicyReport Result(string state,string? reason=null,string? browser=null)=>new(policy.Revision,state,reason,browser,DateTimeOffset.UtcNow);
         string? Browser(string path)=>path==Paths[0]?"chrome":path==Paths[1]?"edge":null;
         try{
-            if(policy.Revision<0||policy.Domains is not {Length:<=200}||!policy.Domains.All(WebsiteDomains.Valid)||policy.Domains.Distinct().Count()!=policy.Domains.Length)return Result("failed","invalid-policy");
+            if(policy.Revision<0||policy.Domains is not {Length:<=WebsiteDomains.Limit}||!policy.Domains.All(WebsiteDomains.Valid)||policy.Domains.Distinct().Count()!=policy.Domains.Length)return Result("failed","invalid-policy");
             if(!OperatingSystem.IsWindows())return Result("failed","unsupported");
             string[] owned;
             try{owned=File.Exists(FilePath)?JsonSerializer.Deserialize<string[]>(File.ReadAllText(FilePath))??throw new InvalidDataException("Файл владения повреждён"):Array.Empty<string>();}
             catch(JsonException){return Result("conflict","ownership-invalid");}
             catch(InvalidDataException){return Result("conflict","ownership-invalid");}
-            if(owned.Length>200||!owned.All(WebsiteDomains.Valid))return Result("conflict","ownership-invalid");
+            if(owned.Length>WebsiteDomains.Limit||!owned.All(WebsiteDomains.Valid))return Result("conflict","ownership-invalid");
             using var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
             // Do not touch pre-existing third-party URLBlocklist. Only replace exact F5-owned values.
             foreach(var path in Paths){

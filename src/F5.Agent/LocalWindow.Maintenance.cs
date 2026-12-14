@@ -38,8 +38,8 @@ internal sealed partial class LocalWindow {
     void RefreshActivity(){var job=serviceJob;guest.MaintenanceActivity(!exiting&&(localBusy||testing||work!=null||active!=null||job!=null||pending!=null));var value=localPercent??(testing?checks.Count(x=>x.SelectedIndex>0)*25:(int?)null);if(value==null&&job!=null){var match=System.Text.RegularExpressions.Regex.Match(job.Progress??"",@"(\d{1,3})\s*%");if(match.Success&&int.TryParse(match.Groups[1].Value,out var n))value=Math.Clamp(n,0,99);}stage.Text=localStage??(testing?"Проверка устройств":pending!=null?"Отправка результата":work!=null?"Обслуживание":job?.Progress??(job!=null?job.Kind:"Готов к работе"));progress.IsVisible=IsVisible&&(localBusy||testing||work!=null||job!=null||pending!=null);progress.IsIndeterminate=value==null&&progress.IsVisible;progress.Value=value??0;decline.IsEnabled=active?.Kind=="device-test";webResults.IsVisible=testing||active?.Kind=="device-test";submit.IsEnabled=testing;RefreshOverview();refreshBrowserModes?.Invoke();}
     // Bulk model data is not JSON IPC: only this fixed endpoint uses the registered station HTTPS origin.
 
-    async Task<JobResult> RemoteOpenRgb(Job job,int epoch){
-        bool Permitted()=>Unlocked&&epoch==lockEpoch&&!exiting&&allowRgb.IsChecked==true&&active?.Id==job.Id&&serviceJob==null&&DateTimeOffset.UtcNow-job.Created<=TimeSpan.FromSeconds(90)&&job.Created<=DateTimeOffset.UtcNow.AddSeconds(5);
+    async Task<JobResult> RemoteOpenRgb(Job job){
+        bool Permitted()=>RemoteJob(job)&&DateTimeOffset.UtcNow-job.Created<=TimeSpan.FromSeconds(90)&&job.Created<=DateTimeOffset.UtcNow.AddSeconds(5);
         if(!Permitted()||!OpenRgbCommand.Ready(rgbWatch,job.Color,DateTimeOffset.UtcNow))return new("declined","OpenRGB: истёк запрос, разрешение или данные устройства");
         try{return new("completed",await OpenRgbSdk.ApplyRemote(job.Color,Permitted));}catch(Exception){return new("failed","OpenRGB: результат не подтверждён; обновите список и проверьте цвет визуально. Автоповтора нет.");}
     }
@@ -47,7 +47,7 @@ internal sealed partial class LocalWindow {
     async Task DesktopWork(){
         if(exiting)return;
         if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 400 or 404 or 409 or 413)desktopPending=null;return;}
-        if(remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle()){desktopJobPending=false;return;}
+        if(!RemoteReady||remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle()){desktopJobPending=false;return;}
         using var response=await Send(HttpMethod.Get,"desktop/work");
         if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
         var job=await response.Content.ReadFromJsonAsync<DesktopTask>(cancellationToken:lifetime.Token);
@@ -56,7 +56,7 @@ internal sealed partial class LocalWindow {
         desktopJobPending=true;
         // Preempt only on a real delivered job. The server repeats delivered jobs until result or expiry.
         if(guest.ActionRunning){guest.PauseGuestActions();return;}
-        if(!DesktopShell.Idle()){desktopJobPending=false;return;}
+        if(!RemoteReady||!DesktopShell.Idle()){desktopJobPending=false;return;}
         if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
         try{desktopPending=job.Kind switch{
             "apply-edited" or "apply-content-edited" when DesktopLayout.Valid(job.Grid)&&job.Renames is {Length:>0}&&
@@ -107,8 +107,8 @@ internal sealed partial class LocalWindow {
         }catch{return false;}
     }
     async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide){
-        if(!Unlocked||DateTimeOffset.UtcNow-job.Created>TimeSpan.FromMinutes(10))return new("declined","Сеанс или запрос истёк.");
-        var epoch=lockEpoch;var update=GameRecovery.UpdateGame(job.Kind);
+        if(!RemoteJob(job)||guest.HasGuestSession||DateTimeOffset.UtcNow-job.Created>TimeSpan.FromMinutes(10))return new("declined","Сеанс или запрос истёк.");
+        var update=GameRecovery.UpdateGame(job.Kind);
         using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);recoveryAutomation=autoCancel;
         var dialog=new Window{Title="F5 · "+guide.Name,Width=540,Height=440,Background=Canvas,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         recoveryDialog=dialog;
@@ -123,31 +123,31 @@ internal sealed partial class LocalWindow {
         var ok=new Button{Content="Проверено техником: запуск успешен",IsEnabled=false};
         var fail=new Button{Content="Проверено техником: проблема осталась",IsEnabled=false};
         consent.IsCheckedChanged+=(_,_)=>{open.IsEnabled=consent.IsChecked==true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true&&began;};
-        open.Click+=(_,_)=>{if(!Unlocked||lockEpoch!=epoch||consent.IsChecked!=true)return;try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;}catch{body.Children.Add(Label("Не удалось открыть источник.",13,Accent));}};
-        ok.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("completed",guide.Name+": техник подтвердил успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));};
-        fail.Click+=(_,_)=>{if(Unlocked&&lockEpoch==epoch&&began&&consent.IsChecked==true)dialog.Close(new JobResult("failed",guide.Name+": техник сообщил, что проблема осталась."));};
+        open.Click+=(_,_)=>{if(!RemoteJob(job)||consent.IsChecked!=true)return;try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;}catch{body.Children.Add(Label("Не удалось открыть источник.",13,Accent));}};
+        ok.Click+=(_,_)=>{if(RemoteJob(job)&&began&&consent.IsChecked==true)dialog.Close(new JobResult("completed",guide.Name+": на станции отмечен успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));};
+        fail.Click+=(_,_)=>{if(RemoteJob(job)&&began&&consent.IsChecked==true)dialog.Close(new JobResult("failed",guide.Name+": на станции отмечено, что проблема осталась."));};
         var cancel=new Button{Content="Отменить / не проверено"};cancel.Click+=(_,_)=>dialog.Close(new JobResult("declined","Техник не подтвердил результат."));
         body.Children.Add(open);
         if(update!=null||SteamGameVerification.Supports(job.Kind)||LauncherGameVerification.Supports(job.Kind)){
             bool steam=SteamGameVerification.Supports(job.Kind);
             body.Children.Add(Label(update!=null?"FlaUI: заранее откройте отдельное окно выбранной игры с кнопкой обновления.":steam?"FlaUI: заранее откройте в Steam свойства нужной игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Muted));
-            body.Children.Add(Label("Окно лаунчера должно быть подготовлено до разблокировки агента. Один вызов только при однозначном распознавании игры и элемента. Не переключайтесь в другое приложение до вызова. Завершение проверки подтверждает техник.",13,Muted));
+            body.Children.Add(Label("Окно лаунчера должно быть подготовлено до отправки задания. Один вызов только при однозначном распознавании игры и элемента. Не переключайтесь в другое приложение до вызова. Завершение проверки подтверждает техник.",13,Muted));
             var automationStatus=Label("Ожидает локального подтверждения.",13,Muted);
             var verify=new Button{Content=update!=null?"FlaUI · запросить обновление игры":"FlaUI · запустить проверку файлов",IsEnabled=false};
             bool attempted=false;
             consent.IsCheckedChanged+=(_,_)=>{verify.IsEnabled=consent.IsChecked==true&&!attempted;if(attempted&&consent.IsChecked!=true)autoCancel.Cancel();};
             verify.Click+=async(_,_)=>
             {
-                if(attempted||!Unlocked||lockEpoch!=epoch||consent.IsChecked!=true)return;
+                if(attempted||!RemoteJob(job)||consent.IsChecked!=true)return;
                 attempted=true;verify.IsEnabled=false;automationStatus.Text="Поиск разрешённого элемента в лаунчере…";
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(autoCancel.Token);
-                var remaining=adminExpires-DateTimeOffset.UtcNow;
-                if(remaining<=TimeSpan.Zero){automationStatus.Text="PIN-сеанс истёк.";return;}
+                var remaining=job.Created.AddMinutes(10)-DateTimeOffset.UtcNow;
+                if(remaining<=TimeSpan.Zero){automationStatus.Text="Срок задания истёк.";return;}
                 deadline.CancelAfter(remaining<TimeSpan.FromSeconds(15)?remaining:TimeSpan.FromSeconds(15));
                 var token=deadline.Token;
                 try{
                     int guards=0;
-                    bool Ready()=>!token.IsCancellationRequested&&Unlocked&&lockEpoch==epoch&&consent.IsChecked==true&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id&&!guest.HasGuestSession&&serviceJob==null;
+                    bool Ready()=>!token.IsCancellationRequested&&RemoteJob(job)&&consent.IsChecked==true&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id&&!guest.HasGuestSession&&serviceJob==null;
                     bool Allowed(){
                         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                         var count=Interlocked.Increment(ref guards);
@@ -156,7 +156,7 @@ internal sealed partial class LocalWindow {
                                 if(!Ready()){check.TrySetResult(false);return;}
                                 if(update==null||count==1){check.TrySetResult(true);return;}
                                 if(count!=2){check.TrySetResult(false);return;}
-                                using var permit=await Send(HttpMethod.Post,"admin-pin/game-update-permit/"+job.Id,new AdminPinSession(adminSession!));
+                                using var permit=await Send(HttpMethod.Post,"jobs/"+job.Id+"/game-update-permit",new {});
                                 check.TrySetResult(permit.StatusCode==System.Net.HttpStatusCode.NoContent&&Ready());
                             }catch{check.TrySetResult(false);}
                         });
@@ -165,7 +165,7 @@ internal sealed partial class LocalWindow {
                     verification=Task.Run(()=>update!=null?GuestUiaIsolation.UpdatePilot(Allowed,token,update):GuestUiaIsolation.VerifyGame(job.Kind,Allowed,token),token);
                     var outcome=await verification;
                     automationStatus.Text=outcome.Message;
-                    if(outcome.Ok&&Unlocked&&lockEpoch==epoch){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
+                    if(outcome.Ok&&RemoteJob(job)){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
                 }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте лаунчер вручную: нажатие могло уже произойти. Повтор не выполняется.";}
                 catch(Exception){automationStatus.Text="FlaUI: результат не подтверждён. Продолжите вручную.";}
                 finally{deadline.Cancel();}

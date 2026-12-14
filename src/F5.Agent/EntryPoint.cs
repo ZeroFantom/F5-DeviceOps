@@ -51,7 +51,7 @@ internal static class EntryPoint {
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(()=>new GuestScenarioRecorder()):3;
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
-        if(args is ["--local-operation",var kind])return LocalAdmin.Run(kind).GetAwaiter().GetResult();
+        if(args is ["--local-operation",var kind,var requestId])return LocalAdmin.Run(kind,requestId).GetAwaiter().GetResult();
         if(args is ["--setup"] or ["--station-upgrade"]){
             // Managed station maintenance cannot be opened directly by a guest account.
             var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");

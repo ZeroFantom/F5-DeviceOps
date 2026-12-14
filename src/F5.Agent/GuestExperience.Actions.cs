@@ -121,11 +121,48 @@ internal sealed partial class GuestExperience {
     }
     async Task<bool> BrowserDecision(string id,string state){try{using var response=await send(HttpMethod.Post,"guest-browser-request/decision",new GuestBrowserDecision(id,state));return response.IsSuccessStatusCode;}catch{return false;}}
     void ClearAction(bool report=true){if(report&&pendingAction?.RemoteId is {} remote)_=BrowserDecision(remote,"declined");pendingAction=null;pendingUntil=default;displayConsent?.TrySetResult(false);explorationConsent?.TrySetResult(false);UpdateButtons();}
+    // A guest can ask for a maintenance operation, but cannot authorize it in chat.
+    async Task<bool> ApproveLocalMaintenance(GuestAction action,DateTimeOffset expires,CancellationToken cancel){
+        if(widget==null||!CanExecute(action))return false;
+        var owner=widget;var epoch=accountEpoch;
+        var input=new TextBox{PasswordChar='●',MaxLength=10,Watermark="PIN администратора"};
+        var approve=new Button{Content="Подтвердить действие"};
+        var dismiss=new Button{Content="Отмена"};
+        var prompt=new Window{
+            Title="F5 · Подтверждение на станции",Width=390,SizeToContent=SizeToContent.Height,CanResize=false,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            Content=new StackPanel{Spacing=12,Margin=new Thickness(20),Children={
+                new TextBlock{Text=action.Label,TextWrapping=TextWrapping.Wrap},input,approve,dismiss}}
+        };
+        approve.Click+=(_,_)=>prompt.Close(true);
+        dismiss.Click+=(_,_)=>prompt.Close(false);
+        var remaining=expires-DateTimeOffset.UtcNow;
+        if(remaining<=TimeSpan.Zero)return false;
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(remaining);
+        using var stop=limit.Token.Register(()=>Dispatcher.UIThread.Post(()=>{if(prompt.IsVisible)prompt.Close(false);}));
+        try{
+            if(!await prompt.ShowDialog<bool>(owner)||limit.IsCancellationRequested||input.Text is not {Length:>=6 and <=10} code||!code.All(char.IsAsciiDigit))return false;
+            input.Text="";
+            using var response=await send(HttpMethod.Post,"admin-pin/verify",new AdminPinAttempt(code));
+            if(!response.IsSuccessStatusCode)return false;
+            var grant=await response.Content.ReadFromJsonAsync<AdminPinGrant>();
+            if(grant==null||grant.ExpiresAt<=DateTimeOffset.UtcNow)return false;
+            using var logout=await send(HttpMethod.Post,"admin-pin/logout",new AdminPinSession(grant.Session));
+            return logout.IsSuccessStatusCode&&epoch==accountEpoch&&!limit.IsCancellationRequested&&CanExecute(action);
+        }finally{input.Text="";}
+    }
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction(false);if(DateTimeOffset.UtcNow>=expires)return;
         if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
         working=true;ActionRunning=true;activityStage="Выполняем действие";active=new();UpdateButtons();
         try{if(action.RemoteId is {} remoteId){var epoch=accountEpoch;if(!await BrowserDecision(remoteId,"approved")||epoch!=accountEpoch||DateTimeOffset.UtcNow>=expires||!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · Запрос администратора больше не доступен.";return;}}
+            if(action.RemoteId==null&&action.Name is not ("ticket_create" or "ticket_status" or "guest_idea")&&!action.Name.StartsWith("lan_",StringComparison.Ordinal)){
+                if(!await ApproveLocalMaintenance(action,expires,active.Token)){
+                    if(history!=null)history.Text+="\n\nF5 · Для обслуживания на станции нужен PIN администратора. Действие отменено.";
+                    return;
+                }
+            }
             var result=action.Name==GuestFaceitRepair.ActionName?await GuestFaceitRepair.Run(action,()=>CanExecute(action),active.Token):action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.GraphPlaybackAction?await RunSignedGraph(action,active.Token):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);if(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(action.Name)){lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;}if(action.RemoteId is {} remoteResult)await BrowserDecision(remoteResult,result.Ok?(action.Name=="browser_wiki_sections"?"completed":"requested"):"failed");if(history!=null)history.Text+="\n\nF5 · AI: "+result.Message;}
         catch(OperationCanceledException){}catch{if(history!=null)history.Text+="\n\nF5 · AI: "+GuestPrompt.UnknownReply;}
         finally{working=false;ActionRunning=false;active.Dispose();active=null;UpdateButtons();}

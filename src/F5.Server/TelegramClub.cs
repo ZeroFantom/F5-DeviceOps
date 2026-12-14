@@ -49,9 +49,26 @@ sealed class TelegramClub
             if(!first[(at+1)..].Equals(botUsername,StringComparison.OrdinalIgnoreCase))return "";
             first=first[..at];
         }
-        return first is "/start" or "/help" or "/status" or "/panel" or "/power" or "/notifications" or "/tickets" or "/ticket_confirm" or "/wake" or "/wake_confirm"?first:"";
+        return first is "/start" or "/help" or "/status" or "/panel" or "/power" or "/notifications" or "/tickets" or "/ticket_confirm" or "/wake" or "/wake_confirm" or "/rgb" or "/network"?first:"";
+    }
+    static (string Station,string Kind,string? Color)? RemoteAction(string command,string? text){
+        var args=(text??"").Trim().Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        if(args.Length<3||args[1].Length>80||args[1].Any(char.IsControl))return null;
+        if(command=="/rgb"&&args.Length==4){
+            var kind=args[2].ToLowerInvariant() switch{"pc"=>"rgb-pc","mouse"=>"rgb-mouse",_=>""};
+            if(MaintenanceJobs.Valid(kind,args[3]))return (args[1],kind,args[3]);
+        }
+        if(command=="/network"&&args.Length==4&&args[3]=="confirm"){
+            var kind=args[2].ToLowerInvariant() switch{"zapret"=>"fix-apex-network","restart"=>"fix-apex-network-restart","warp"=>"fix-apex-warp",_=>""};
+            if(MaintenanceJobs.NetworkFix(kind))return (args[1],kind,null);
+        }
+        return null;
     }
     internal static void MenuSelfTest(){
+        if(RemoteAction("/rgb","/rgb PC01 mouse #aa1234")?.Kind!="rgb-mouse"||
+            RemoteAction("/rgb","/rgb PC01 pc bad")!=null||RemoteAction("/network","/network PC01 warp")!=null||
+            RemoteAction("/network","/network PC01 warp confirm")?.Kind!="fix-apex-warp"||
+            RemoteAction("/network","/network PC01 other confirm")!=null)throw new InvalidOperationException("Telegram station commands");
         foreach(var pair in new[]{(PanelButton,"/panel"),(StatusButton,"/status"),(HelpButton,"/help"),(NoticesButton,"/notifications"),(TicketsButton,"/tickets"),("/ticket_confirm ABC","/ticket_confirm"),("/wake PC-1","/wake"),("/wake_confirm ABC","/wake_confirm"),("/wake@other_bot PC-1",""),("/ticket_confirm@other_bot ABC",""),("/notifications@F5_Test_Bot","/notifications"),("/notifications@other_bot",""),("/start","/start"),("/panel@F5_Test_Bot","/panel"),("/status@other_bot",""),("/power VIP-07","/power"),("/power@other_bot VIP-07",""),("restart",""),("Панель клуба","")}){
             if(ChatCommand(pair.Item1,"f5_test_bot")!=pair.Item2)throw new InvalidOperationException("Telegram menu command routing");
         }
@@ -539,7 +556,7 @@ sealed class TelegramClub
             return Results.NoContent();
         }finally{writes.Release();}
     }
-    // Read-only chat commands, no public server or webhook. Account and invitation checks remain mandatory.
+    // Private chat only. Commands always require a linked, active employee account.
     public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null){
         long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
@@ -649,6 +666,27 @@ sealed class TelegramClub
                     }
                     string reply;
                     if(account==null)reply="F5: попросите администратора клуба привязать ваш Telegram ID к активному аккаунту в локальной панели.";
+                    else if(command is "/rgb" or "/network"){
+                        var age=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-date.GetInt64();
+                        if(age is <0 or >60||message.TryGetProperty("forward_origin",out _))reply="F5 · Отправьте свежую команду напрямую.";
+                        else if(RemoteAction(command,text.GetString()) is not {} action)
+                            reply=command=="/rgb"?"F5 · /rgb PC01 pc #3366FF или /rgb PC01 mouse #3366FF":"F5 · /network PC01 warp confirm. Варианты: zapret, restart, warp. Команда может установить ПО и изменить подключение.";
+                        else if(PowerStation(store.Views(),club.Club,action.Station) is not {} target)reply="F5 · Не найдено однозначное имя ПК клуба.";
+                        else{
+                            await writes.WaitAsync(ct);
+                            try{
+                                if(!ReferenceEquals(Find(club.Id),club)||operational?.Invoke()==false||blocked?.Invoke()==true||
+                                    accounts.FindTelegram(user)?.Id!=account.Id||!Employees(club).Any(e=>e.UserId==user&&Allowed(e,action.Kind))||
+                                    PowerStation(store.Views(),club.Club,action.Station)?.Id!=target.Id||releases?.Target(target.Id)?.State=="applying")
+                                    reply="F5 · Проверьте права, состояние станции и обновления.";
+                                else{
+                                    var request=new BatchJob([target.Id],action.Kind,action.Color,ConfirmNetwork:MaintenanceJobs.NetworkFix(action.Kind));
+                                    var status=JsonSerializer.SerializeToElement(store.Batch(request,"telegram",account.Id).Single()).GetProperty("status").GetString();
+                                    reply="F5 · "+target.Name+" · "+(status=="queued"?"В очереди. Результат появится в истории станции.":"Задание не принято · "+status);
+                                }
+                            }finally{writes.Release();}
+                        }
+                    }
                     else if(command=="/status"){
                         var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToArray();
                         reply=$"F5 · {club.Club}\nПК онлайн: {stations.Count(x=>x.Online)} / {stations.Length}\nСлужбы онлайн: {stations.Count(x=>x.ServiceOnline)}";
@@ -721,7 +759,7 @@ sealed class TelegramClub
                             }
                         }
                     }else if(command=="/notifications")reply=NotificationStatus(current,user);
-                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. «Обращения» — список и одноразовые команды подтверждения. /power <имя ПК> — только чтение состояния питания. /wake <имя ПК> — подтверждённый Wake-on-LAN.";
+                    else reply="F5 · Главное меню\nВыберите кнопку: «Панель клуба» — интерактивный виджет, «Состояние ПК» — текстовая сводка, «Уведомления» — ваши настройки и проверка ответа бота, «Помощь» — это меню. «Обращения» — список и одноразовые команды подтверждения. /power <имя ПК> — только чтение состояния питания. /wake <имя ПК> — подтверждённый Wake-on-LAN.\nПодсветка · /rgb PC01 mouse #3366FF или /rgb PC01 pc #3366FF.\nСеть · /network для справки.";
                     if(ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==user)&& (account==null||accounts.FindTelegram(user)!=null)){
                         try{
                             await Call(token,"sendMessage",new{chat_id=user,text=reply,reply_markup=account!=null?ReplyMenu():new{remove_keyboard=true}},ct);

@@ -77,6 +77,12 @@ try{
  await work(b,204);
  await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id,c.id],confirm:true},204);
  for(const p of [b,c]){const task=await work(p);assert.equal(task.kind,'apply');assert.deepEqual(task.grid,grid);await result(p,{id:task.id,success:true,summary:'Mock only'});}
+ const remote=await call('admin/agents','POST',key,{name:'NO-PIN-'+Date.now(),club:'LAB'});peers.push(remote);
+ await call('agent/'+remote.id+'/heartbeat','POST',remote.token,{snapshot:null,stationTools:true,remoteCommands:true,pinProtection:true});
+ await call('admin/desktop/repair','POST',key,{agentIds:[remote.id],confirm:true},204);
+ const task=await work(remote);assert.equal(task.kind,'repair');await result(remote,{id:task.id,success:true,summary:'No local session'});
+ await call('agent/'+remote.id+'/admin-pin/software','POST',remote.token,{session:'invalid'},403);
+ console.log('PASS: remote desktop work without configured PIN leaves local tools locked');
  await call('admin/desktop/repair','POST',key,{agentIds:[b.id],confirm:false},400);
  await call('admin/desktop/repair','POST',key,{agentIds:[b.id],confirm:true},204);const repair=await work(b);assert.equal(repair.kind,'repair');await result(b,{id:repair.id,success:true,summary:'Mock only'});
  const source=dashboard.profiles.find(p=>p.sourceId===a.id);

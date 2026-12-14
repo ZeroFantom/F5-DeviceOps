@@ -13,19 +13,29 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null,bool IpmiConfigured=false,string IpmiState="not-configured",string[]? IpmiActions=null,string? ConsoleUrl=null,bool FirmwareReady=false);
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null,bool IpmiConfigured=false,string IpmiState="not-configured",string[]? IpmiActions=null,string? ConsoleUrl=null,bool FirmwareReady=false,bool AutomaticConsole=false);
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly AmtReadOnly dash;
     readonly RedfishReadOnly redfish;
     readonly IpmiReadOnly ipmi;
     readonly Dictionary<string,Target> targets;
+    readonly Dictionary<string,Target> byName;
+    readonly Func<string,string,bool>? uniqueStation;
     readonly SemaphoreSlim operations=new(1,1);
     static readonly JsonSerializerOptions ConfigJson=new(JsonSerializerDefaults.Web){UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow};
-    public PowerControl(Database db,ILogger log){
+    public PowerControl(Database db,ILogger log,Func<string,string,bool>? uniqueStation=null){
+        this.uniqueStation=uniqueStation;
         this.db=db;amt=new AmtReadOnly(log);dash=new AmtReadOnly(log,true);redfish=new RedfishReadOnly(log);ipmi=new IpmiReadOnly(log);
         try{targets=Parse(Environment.GetEnvironmentVariable("F5_POWER_TARGETS"));}
         catch(Exception e) when(e is JsonException or InvalidDataException){targets=new(StringComparer.Ordinal);log.LogWarning("Invalid F5_POWER_TARGETS; hardware power control disabled.");}
+        try{
+            byName=Parse(Environment.GetEnvironmentVariable("F5_PIKVM_BY_STATION"),true);
+            var explicitUrls=targets.Values.Where(t=>t.PiKvmUrl!=null).Select(t=>new Uri(t.PiKvmUrl!)).ToHashSet();
+            if(byName.Values.Any(t=>explicitUrls.Contains(new Uri(t.PiKvmUrl!))))throw new InvalidDataException("Duplicate console");
+        }catch(Exception e) when(e is JsonException or InvalidDataException){
+            byName=new();log.LogWarning("Invalid F5_PIKVM_BY_STATION; automatic PiKVM association disabled.");
+        }
     }
     internal static string Key(string id)=>"power-history:"+id;
     internal static byte[]? Mac(string? value){
@@ -56,19 +66,21 @@ internal sealed class PowerControl {
             !Address(p.Host,out _)||p.Port!=443)return false;
         uri=p;return true;
     }
-    internal static Dictionary<string,Target> Parse(string? json){
-        var map=new Dictionary<string,Target>(StringComparer.Ordinal);
+    internal static Dictionary<string,Target> Parse(string? json,bool byName=false){
+        var map=new Dictionary<string,Target>(byName?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
         if(string.IsNullOrWhiteSpace(json))return map;
         if(json.Length>256*1024)throw new InvalidDataException("Power target limit");
         using var doc=JsonDocument.Parse(json);
         if(doc.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Power targets must be an object");
         var macs=new HashSet<string>(StringComparer.Ordinal);var atx=new HashSet<string>(StringComparer.Ordinal);
         foreach(var p in doc.RootElement.EnumerateObject()){
-            if(!Guid.TryParseExact(p.Name,"N",out var id)||p.Name!=id.ToString("N")||p.Value.ValueKind!=JsonValueKind.Object||
+            var validName=byName?System.Text.RegularExpressions.Regex.IsMatch(p.Name,@"\A[a-zA-Z0-9][a-zA-Z0-9-]{0,62}\z"):
+                Guid.TryParseExact(p.Name,"N",out var id)&&p.Name==id.ToString("N");
+            if(!validName||p.Value.ValueKind!=JsonValueKind.Object||
                 p.Value.EnumerateObject().Select(x=>x.Name.ToLowerInvariant()).Distinct().Count()!=p.Value.EnumerateObject().Count())throw new InvalidDataException("Invalid station");
             var t=p.Value.Deserialize<Target>(ConfigJson)??throw new InvalidDataException("Invalid target");
             bool wol=t.Mac!=null||t.Broadcast!=null,pi=t.PiKvmUrl!=null||t.User!=null||t.PasswordEnv!=null;
-            if(!wol&&!pi||wol&&(Mac(t.Mac) is not {} m||!Address(t.Broadcast,out _)||!macs.Add(Convert.ToHexString(m)))||
+            if(byName&&wol||!wol&&!pi||wol&&(Mac(t.Mac) is not {} m||!Address(t.Broadcast,out _)||!macs.Add(Convert.ToHexString(m)))||
                 pi&&(!Root(t.PiKvmUrl,out var u)||!atx.Add(u.AbsoluteUri)||t.User is not {Length:>=1 and <=64}||t.User.Any(c=>char.IsControl(c)||c==':')||
                 t.PasswordEnv is not {Length:>=14 and <=96}||!t.PasswordEnv.StartsWith("F5_PIKVM_PASS_",StringComparison.Ordinal)||!t.PasswordEnv.All(c=>c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_'))||
                 !map.TryAdd(p.Name,t)||map.Count>5000)throw new InvalidDataException("Invalid or duplicate target");
@@ -132,11 +144,16 @@ internal sealed class PowerControl {
     }
     internal async Task<View> Read(AgentView a,CancellationToken ct){
         targets.TryGetValue(a.Id,out var t);
+        // A name can bind only a console preview. Execute still requires an explicit station ID for hard power actions.
+        var automatic=false;
+        if(t?.PiKvmUrl==null&&byName.TryGetValue(a.Name,out var console)&&uniqueStation?.Invoke(a.Id,a.Name)==true){
+            t=console with{Mac=t?.Mac,Broadcast=t?.Broadcast};automatic=true;
+        }
         var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);var redfishTask=redfish.Read(a.Id,ct);var ipmiTask=ipmi.Read(a.Id,ct);
         var snapshot=await amtTask;var dashSnapshot=await dashTask;var redfishSnapshot=await redfishTask;var ipmiSnapshot=await ipmiTask;
         var atxState=await atxTask;
         return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,atxState,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions,ipmi.Configured(a.Id),ipmiSnapshot.State,ipmiSnapshot.Actions,
-            atxState is "on" or "off"&&Root(t?.PiKvmUrl,out var root)?root.AbsoluteUri:null,a.ServiceOnline&&a.FirmwareRestartReady);
+            atxState is "on" or "off"&&Root(t?.PiKvmUrl,out var root)?root.AbsoluteUri:null,a.ServiceOnline&&a.FirmwareRestartReady,automatic);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
         r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset" or "redfish-on" or "redfish-off" or "redfish-reset" or "ipmi-on" or "ipmi-off" or "ipmi-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);
@@ -205,6 +222,9 @@ internal sealed class PowerControl {
         var id=new string('a',32);
         var config=JsonSerializer.Serialize(new Dictionary<string,Target>{{id,new("00:11:22:33:44:55","192.168.10.255","https://192.168.10.2/","operator","F5_PIKVM_PASS_A")}});
         if(Parse(config).Count!=1||Parse(null).Count!=0||Root("https://127.0.0.1/",out _)||Root("https://192.168.1.1/api/",out _)||Root("http://192.168.1.1/",out _))throw new Exception("Power config");
+        var named=JsonSerializer.Serialize(new{PC01=new Target(null,null,"https://192.168.10.2/","operator","F5_PIKVM_PASS_A")});
+        if(!Parse(named,true).ContainsKey("pc01"))throw new Exception("Named PiKVM");
+        try{Parse(config,true);throw new Exception("Named WOL accepted");}catch(InvalidDataException){}
         bool rejected=false;try{Parse(config.Replace("192.168.10.255","8.8.8.8"));}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Public WOL target");
         using var state=JsonDocument.Parse("""{"ok":true,"result":{"busy":false,"enabled":true,"leds":{"power":true}}}""");
         if(DecodeAtx(state.RootElement)!="on"||!Valid(new(id,"atx-off-hard","Boot hung",true))||Valid(new(id,"atx-off-hard","",true))||Valid(new(id,"wake","test",false)))throw new Exception("ATX validation");

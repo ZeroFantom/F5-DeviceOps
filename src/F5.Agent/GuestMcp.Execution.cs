@@ -46,7 +46,10 @@ internal sealed partial class GuestMcp {
                     return new(true,"Запрос на запуск Fixnet отправлен. Проверьте окно приложения.");
                 case "warp_connect":
                 case "apex_warp":
+                    if(!F5.Network.ApexNetwork.Ready())return new(false,"Сетевой профиль не подготовлен. Обратитесь к администратору.");
                     if(!F5.Network.WarpFallback.Ready())return new(false,"Резервный WARP не утверждён на этом ПК. Обратитесь к администратору.");
+                    await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct);
+                    if(!allowed())return new(false,Denied);
                     return new(true,await F5.Network.WarpFallback.Run(ct));
                 case "apex_network_fix":
                     if(!F5.Network.ApexNetwork.Ready())return new(false,"Сетевой профиль Apex не утверждён на этом ПК. Обратитесь к администратору.");

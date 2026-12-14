@@ -54,13 +54,12 @@ try{
  await call('admin/jobs/batch','POST',key,{...steamReq,confirmInstallation:false},400);
  const [steamBlocked]=await call('admin/jobs/batch','POST',key,steamReq);
  assert.equal(steamBlocked.status,'not-ready');assert.equal(steamBlocked.jobId??null,null);
- const [steamLocalBlocked]=await call(s+'/local-job','POST',pc.serviceToken,{kind:'update-steam'});
- assert.equal(steamLocalBlocked.status,'not-ready');
+ await call(s+'/local-job','POST',pc.serviceToken,{kind:'update-steam'},403);
  for(const launcher of ['steam','epic','riot','battlenet','tlauncher','ea-app','ubisoft','gog']){
    const req={agentIds:[pc.id],kind:'update-launcher-'+launcher,confirmInstallation:true};
    await call('admin/jobs/batch','POST',key,{...req,confirmInstallation:false},400);
    const [blocked]=await call('admin/jobs/batch','POST',key,req);assert.equal(blocked.status,'not-ready');assert.equal(blocked.jobId??null,null);
-   const [localBlocked]=await call(s+'/local-job','POST',pc.serviceToken,{kind:req.kind});assert.equal(localBlocked.status,'not-ready');
+   await call(s+'/local-job','POST',pc.serviceToken,{kind:req.kind},403);
  }
 
 

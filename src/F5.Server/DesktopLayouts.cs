@@ -9,7 +9,7 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
     readonly Dictionary<string,Entry> jobs=new(StringComparer.Ordinal);
     const int MaxJobs=500,MaxProfiles=100;
     void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in jobs.Where(x=>!store.Exists(x.Value.AgentId)||x.Value.Task.ExpiresAt.AddMinutes(30)<=now).Select(x=>x.Key).ToArray())jobs.Remove(id);foreach(var id in jobs.Where(x=>x.Value.Task.ExpiresAt<=now&&x.Value.State is "queued" or "delivered").Select(x=>x.Key).ToArray())jobs[id]=jobs[id] with{State="expired"};var deleted=profiles.Keys.Where(id=>!store.Exists(id)).ToArray();if(deleted.Length>0){var next=new Dictionary<string,DesktopLayoutProfile>(profiles,StringComparer.Ordinal);foreach(var id in deleted)next.Remove(id);SaveProfiles(next);}}
-    bool Ready(AgentView? a)=>a!=null&&a.Online&&a.AdminPinReady&&a.AdminPinConfigured&&a.StationToolsReady;
+    bool Ready(AgentView? a)=>a!=null&&a.Online&&a.StationToolsReady&&(a.RemoteCommands||a.AdminPinReady&&a.AdminPinConfigured);
     bool Busy(string id)=>jobs.Values.Any(j=>j.AgentId==id&&j.State is "queued" or "delivered");
     IResult Queue(string[] ids,string kind,DesktopGrid? grid=null,string? source=null,DesktopContent? content=null,DesktopRename[]? renames=null){
         if(ids is not {Length:>=1 and <=100}||ids.Any(id=>!TransferPolicyId(id)))return Results.BadRequest();
@@ -17,7 +17,7 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
             if(source!=null&&(unique.Contains(source)||!store.Exists(source)))return Results.BadRequest(new{error="Эталон должен существовать и не входить в список целевых ПК."});
             if(kind is ("capture-content" or "apply-content")&&unique.Any(id=>fleet.FirstOrDefault(x=>x.Id==id)?.Snapshot?.AgentVersion!=ReleaseVersion.Current))return Results.Conflict(new{error="Для полного эталона обновите Agent до текущего релиза."});
             if(kind=="repair-only"&&unique.Any(id=>fleet.FirstOrDefault(x=>x.Id==id)?.Snapshot?.AgentVersion!=ReleaseVersion.Current))return Results.Conflict(new{error="Для ремонта без перемещения ярлыков обновите Agent до текущего релиза."});
-            if(unique.Any(id=>!Ready(fleet.FirstOrDefault(x=>x.Id==id))||Busy(id)))return Results.Conflict(new{error="Все выбранные станции должны быть в сети, поддерживать PIN и не иметь активного задания рабочего стола."});
+            if(unique.Any(id=>!Ready(fleet.FirstOrDefault(x=>x.Id==id))||Busy(id)))return Results.Conflict(new{error="Все выбранные станции должны быть в сети, поддерживать задания рабочего стола и не иметь активного задания рабочего стола."});
             if(source!=null&&unique.Any(id=>store.ClubOf(id)!=store.ClubOf(source)))return Results.BadRequest(new{error="Перенос разрешён внутри одного клуба."});
             foreach(var id in unique){var t=new DesktopTask(Guid.NewGuid().ToString("N"),renames is {Length:>0}?kind+"-edited":kind,grid,DateTimeOffset.UtcNow.AddMinutes(20),content,renames);jobs[t.Id]=new(id,t);signals.Wake(id,false);}return Results.NoContent();}
     }

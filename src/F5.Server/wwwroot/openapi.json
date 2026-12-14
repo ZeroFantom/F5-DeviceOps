@@ -2952,7 +2952,7 @@
     "/api/v1/service/{id}/local-job": {
       "post": {
         "summary": "Поставить задание текущему ПК через службу",
-        "description": "Только токен службы соответствующей станции. Локальный IPC проверяет административную учётную запись Windows.",
+        "description": "Требуются токен службы, подтверждение Windows и одноразовое разрешение после локального PIN.",
         "parameters": [
           {
             "name": "id",
@@ -2970,11 +2970,16 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "kind"
+                  "kind",
+                  "requestId"
                 ],
                 "properties": {
                   "kind": {
                     "type": "string"
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{32}$"
                   }
                 }
               }
@@ -3005,6 +3010,9 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          },
+          "403": {
+            "description": "Команда не подтверждена или разрешение уже использовано"
           }
         },
         "security": [
@@ -23455,6 +23463,243 @@
           }
         }
       }
+    },
+    "/api/v1/agent/{id}/jobs/{jobId}/game-update-permit": {
+      "post": {
+        "summary": "Одноразовый допуск доставленного задания обновления игры",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Разрешение сохранено и израсходовано"
+          },
+          "400": {
+            "description": "Некорректный ID задания"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "403": {
+            "description": "Задание недоступно или допуск уже использован"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/jobs/{jobId}/network/{product}/{item}": {
+      "get": {
+        "summary": "Загрузка манифеста или MSI для активного сетевого задания службы",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zapret",
+                "warp"
+              ]
+            }
+          },
+          {
+            "name": "item",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(manifest|[a-fA-F0-9]{64})$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Манифест или проверяемый пакет",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "product": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "runtimeSha256": {
+                      "type": "string"
+                    },
+                    "signer": {
+                      "type": "string"
+                    },
+                    "bytes": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "404": {
+            "description": "Нет задания или пакета"
+          },
+          "409": {
+            "description": "Пакет изменился"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/website-rules/refresh": {
+      "post": {
+        "summary": "Обновить домены из GitHub",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Проверка завершена, статус в feeds"
+          },
+          "401": {
+            "description": "Не авторизовано"
+          },
+          "409": {
+            "description": "Обновление выполняется или недавно завершилось"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/admin-pin/local-operation": {
+      "post": {
+        "summary": "Подтверждение одной локальной операции перед UAC",
+        "description": "Требуется PIN-сеанс текущей станции. Разрешение действует 60 секунд.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "requestId",
+                  "session"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{32}$"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "Некорректная команда"
+          },
+          "401": {
+            "description": "Неверный токен"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          },
+          "403": {
+            "description": "Команда не подтверждена или разрешение уже использовано"
+          },
+          "204": {
+            "description": "Операция подтверждена"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -26361,6 +26606,9 @@
               "pattern": "^[a-fA-F0-9]{32}$"
             },
             "maxItems": 1000
+          },
+          "useGitHub": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -26384,6 +26632,39 @@
               "$ref": "#/components/schemas/WebsiteCategory"
             },
             "maxItems": 50
+          },
+          "feeds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "enum": [
+                    "casino",
+                    "adult"
+                  ]
+                },
+                "domains": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 1200
+                },
+                "updated": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failed": {
+                  "type": "boolean"
+                }
+              }
+            }
           }
         },
         "required": [
@@ -26437,6 +26718,13 @@
           "revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "domainLimit": {
+            "type": "integer",
+            "enum": [
+              200,
+              1000
+            ]
           }
         },
         "required": [
@@ -26905,7 +27193,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 1000
           }
         },
         "required": [
@@ -27184,6 +27473,9 @@
                 "type": "null"
               }
             ]
+          },
+          "remoteCommands": {
+            "type": "boolean"
           }
         },
         "required": []
@@ -27399,6 +27691,12 @@
           "combinedNetworkReady": {
             "type": "boolean",
             "description": "Поддерживает запуск Zapret перед WARP"
+          },
+          "clubNetworkInstallers": {
+            "type": "boolean"
+          },
+          "extendedWebsiteRules": {
+            "type": "boolean"
           }
         },
         "required": []
@@ -28308,6 +28606,9 @@
                 "type": "null"
               }
             ]
+          },
+          "remoteCommands": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -32611,6 +32912,9 @@
             ]
           },
           "firmwareReady": {
+            "type": "boolean"
+          },
+          "automaticConsole": {
             "type": "boolean"
           }
         },

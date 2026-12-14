@@ -26,7 +26,7 @@ static class Operations {
             "fix-game-network-diagnose"=>await GameNetworkDiagnostic.Run(progress),
             "fix-storage-health"=>await StorageHealth.Run(progress),
             "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
-            _ when MaintenanceJobs.NetworkFix(j.Kind)=>await F5.Network.NetworkSetup.Run(j.Kind,progress),
+            _ when MaintenanceJobs.NetworkFix(j.Kind)=>await F5.Network.NetworkSetup.Run(j,central,progress),
             BrowserModes.OverrideCommand=>BrowserPolicy.Change(j.BrowserChanges),
             "browser-normal"=>BrowserPolicy.Club("legacy",0),"browser-private"=>BrowserPolicy.Club("legacy",2),"browser-no-private"=>BrowserPolicy.Club("legacy",1),
             _ when BrowserModes.TryCommand(j.Kind,out var scope,out var mode)=>BrowserPolicy.Club(scope,mode),

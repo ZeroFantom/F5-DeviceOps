@@ -69,8 +69,7 @@ internal sealed partial class LocalWindow {
         })));
         rgb.Children.Add(Btn("Отключить автовосстановление",()=>{rgbRecovery.Disable();rgbWatch=null;rgbRecoveryLabel.Text="Автовосстановление выключено";return Task.CompletedTask;}));
         rgb.Children.Add(rgbRecoveryLabel);
-        allowRgb.IsCheckedChanged+=(_,_)=>rgbAllowed=allowRgb.IsChecked==true;
-        rgb.Children.Add(allowRgb);
+        rgb.Children.Add(Label("Цвет из панели клуба применяется автоматически. Местные настройки доступны администратору.",13,Muted));
     }
 
     void BuildSoftware(){
@@ -84,7 +83,7 @@ internal sealed partial class LocalWindow {
     }
 
     void BuildProcesses(){
-        var processes=New("Процессы");processes.Children.Add(Btn("Обновить процессы",()=>Local("Читаем процессы",ReadProcesses),true));processes.Children.Add(processesList.View);processes.Children.Add(allowStudio);processesList.SelectionChanged+=()=>{allowStudio.IsChecked=false;confirmClose.IsChecked=false;};processes.Children.Add(confirmClose);processes.Children.Add(Btn("Закрыть окно",()=>Local("Закрываем окно",async()=>{var r=processesList.Selected;if(confirmClose.IsChecked!=true||r==null||!r.CanClose)throw new InvalidOperationException("Выберите доступное окно и подтвердите закрытие.");var epoch=lockEpoch;var ct=adminActions.Token;confirmClose.IsChecked=false;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",new ProcessClose(Guid.NewGuid().ToString("N"),r.Pid,r.StartedUtcTicks)),true,ct));if(!Unlocked||epoch!=lockEpoch)return;detail.Text=result.Result;RenderProcesses(result.Processes);journal.Add("process-close-request");})));processes.Children.Add(allowClose);
+        var processes=New("Процессы");processes.Children.Add(Btn("Обновить процессы",()=>Local("Читаем процессы",ReadProcesses),true));processes.Children.Add(processesList.View);processesList.SelectionChanged+=()=>{confirmClose.IsChecked=false;};processes.Children.Add(confirmClose);processes.Children.Add(Btn("Закрыть окно",()=>Local("Закрываем окно",async()=>{var r=processesList.Selected;if(confirmClose.IsChecked!=true||r==null||!r.CanClose)throw new InvalidOperationException("Выберите доступное окно и подтвердите закрытие.");var epoch=lockEpoch;var ct=adminActions.Token;confirmClose.IsChecked=false;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",new ProcessClose(Guid.NewGuid().ToString("N"),r.Pid,r.StartedUtcTicks)),true,ct));if(!Unlocked||epoch!=lockEpoch)return;detail.Text=result.Result;RenderProcesses(result.Processes);journal.Add("process-close-request");})));
     }
 
     Action? refreshBrowserModes,resetMaintenanceConsent;
@@ -99,7 +98,11 @@ internal sealed partial class LocalWindow {
             if(confirmation.IsChecked!=true)throw new InvalidOperationException("Подтвердите, что ПК свободен.");
             confirmation.IsChecked=false;
             await Local("Отправляем запрос службе",async()=>{
-                using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--local-operation "+kind){UseShellExecute=true,Verb="runas"})??throw new IOException("Не запущено подтверждение Windows");
+                RequirePin();
+                var requestId=Guid.NewGuid().ToString("N");var epoch=lockEpoch;
+                using var approval=await Send(HttpMethod.Post,"admin-pin/local-operation",new LocalApproval(kind,requestId,adminSession!));
+                if(!approval.IsSuccessStatusCode||epoch!=lockEpoch||!Unlocked)throw new InvalidOperationException("Не удалось подтвердить команду. Проверьте PIN и связь с сервером.");
+                using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--local-operation "+kind+" "+requestId){UseShellExecute=true,Verb="runas"})??throw new IOException("Не запущено подтверждение Windows");
                 await child.WaitForExitAsync();
                 detail.Text=child.ExitCode==0?"Задание принято сервером. Результат появится после выполнения.":"Задание не принято. Проверьте службу, сервер и разрешения.";
             });

@@ -7,7 +7,7 @@ import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,BlockReason} from './AdminUi';
 type Profile={sourceId:string;sourceName:string;capturedAt:string;contentCount?:number;preview?:string;grid:Grid};
 type Job={id:string;agentId:string;kind:string;state:string;summary?:string|null;expiresAt:string};
-type Pc=Station&{adminPinConfigured?:boolean;adminPinReady?:boolean;stationToolsReady?:boolean;snapshot?:{agentVersion?:string}|null};
+type Pc=Station&{remoteCommands?:boolean;adminPinConfigured?:boolean;adminPinReady?:boolean;stationToolsReady?:boolean;snapshot?:{agentVersion?:string}|null};
 export function DesktopPanel({stations,selected,fresh,disabled,...props}:PageProps&{stations:Pc[];selected:string[];fresh:boolean;disabled:boolean}){
  const [source,setSource]=useState(''),[content,setContent]=useState(true);
  const [editing,setEditing]=useState<Profile|null>(null);
@@ -26,11 +26,11 @@ export function DesktopPanel({stations,selected,fresh,disabled,...props}:PagePro
   });
  }
  const chosen=stations.filter(s=>selected.includes(s.id));
- const common=disabled||m.busy?'Выполняется запрос.':!fresh||data.error||!data.data?'Нет актуальных данных станций или эталонов.':!selected.length?'Выберите ПК в списке выше.':selected.length>100?'Максимум 100 целевых ПК.':chosen.length!==selected.length?'Часть ПК больше недоступна.':chosen.some(s=>!s.online||!s.adminPinConfigured||!s.adminPinReady||!s.stationToolsReady)?'Требуются Agent в сети, настроенный PIN и поддержка инструментов станции.':chosen.some(s=>jobs.some(j=>j.agentId===s.id&&['queued','delivered'].includes(j.state)))?'На выбранном ПК уже есть задача рабочего стола.':null;
+ const common=disabled||m.busy?'Выполняется запрос.':!fresh||data.error||!data.data?'Нет актуальных данных станций или эталонов.':!selected.length?'Выберите ПК в списке выше.':selected.length>100?'Максимум 100 целевых ПК.':chosen.length!==selected.length?'Часть ПК больше недоступна.':chosen.some(s=>!s.online||!s.stationToolsReady||!s.remoteCommands&&(!s.adminPinConfigured||!s.adminPinReady))?'Нужен подключённый Agent с поддержкой инструментов станции.':chosen.some(s=>jobs.some(j=>j.agentId===s.id&&['queued','delivered'].includes(j.state)))?'На выбранном ПК уже есть задача рабочего стола.':null;
  const captureReason=common||(chosen.length!==1?'Выберите ровно один эталонный ПК.':null);
  const applyReason=common||(!profile||!sourcePc?'Выберите сохранённый эталон.':selected.includes(source)?'Исключите эталон из целевых ПК.':chosen.some(s=>s.club!==sourcePc.club)?'Перенос разрешён внутри одного клуба.':!content&&excluded.length>=profile.grid.icons.length?'Выберите хотя бы один значок.':content&&!profile.contentCount?'У эталона нет сохранённого содержимого. Сохраните его заново или отключите копирование.':null);
  async function send(kind:string,body:object,confirmText:string){if(!window.confirm(confirmText))return;await m.run(async()=>{await writeAdmin('/desktop/'+kind,props.session,body);data.refresh();m.setNotice('Задание назначено. Выполнение подтверждается отдельно.');});}
- const eligible=stations.filter(s=>s.id!==source&&sourcePc&&s.club===sourcePc.club&&s.online&&s.adminPinConfigured&&s.adminPinReady&&s.stationToolsReady&&
+ const eligible=stations.filter(s=>s.id!==source&&sourcePc&&s.club===sourcePc.club&&s.online&&(s.remoteCommands||s.adminPinConfigured&&s.adminPinReady)&&s.stationToolsReady&&
   !jobs.some(j=>j.agentId===s.id&&['queued','delivered'].includes(j.state)));
  const sendToClub=async()=>{
   if(!profile||!eligible.length||!fresh||data.error||editing||content&&!profile.contentCount||!content&&excluded.length>=profile.grid.icons.length)return;

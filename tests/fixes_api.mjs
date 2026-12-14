@@ -173,7 +173,7 @@ try{
  assert.equal(op.job.id,oj.id);assert.equal(op.job.kind,'rgb-openrgb-device');assert.equal(op.job.color,target+':#112233');
  await call(a+'/jobs/'+oj.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture OpenRGB only'});
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
- const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.11',maintenanceAllowed:true},adminSession:pin,pinProtection:true};
+ const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.11',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
  await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
  for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-pc','#FFFFFF','failed']]){
   const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
@@ -184,7 +184,33 @@ try{
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null,pinProtection:true})).desiredRgb,null);
  await call('admin/agents/'+pc.id+'/rgb-targets','DELETE',key,undefined,204);
  assert.equal((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).desiredRgb,null);
- console.log('PASS: RGB target retention, failed job isolation, PIN gate and removal');
+ for(const [url,watch,body] of [[sig,rgb,{mode:'off',confirm:true}],[open,openWatch,request]]){
+  const beat={...rgbHeartbeat,snapshot:{...rgbHeartbeat.snapshot,rgb:watch}};
+  await call(a+'/heartbeat','POST',pc.token,beat);
+  const remote=await call(url,'POST',key,body);
+  assert.equal((await call(a+'/heartbeat','POST',pc.token,beat)).job.id,remote.id);
+  await call(a+'/jobs/'+remote.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture remote RGB'});
+ }
+ console.log('PASS: RGB, SignalRGB, OpenRGB and automatic targets without a local PIN session');
+ const peripheralBeat={...rgbHeartbeat,snapshot:{...rgbHeartbeat.snapshot,peripheralHealthReady:true}};
+ await call(a+'/heartbeat','POST',pc.token,peripheralBeat);
+ const [test]=await call('admin/jobs/batch','POST',key,batch('device-test-local'));
+ assert.equal(test.status,'queued');
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,peripheralBeat)).job.id,test.jobId);
+ await call(a+'/jobs/'+test.jobId+'/result','POST',pc.token,{state:'declined',summary:'Fixture only'});
+ const grant={kind:'fix-windows-diagnose',requestId:'9'.repeat(32)}, local=a+'/admin-pin/local-operation';
+ await call(s+'/local-job','POST',pc.serviceToken,grant,403);
+ await call(local,'POST',pc.token,{...grant,session:'wrong'},403);
+ await call(local,'POST',pc.token,{...grant,session:pin},204);
+ await call(s+'/local-job','POST',pc.serviceToken,{...grant,kind:'fix-boot-diagnose'},403);
+ await call(s+'/local-job','POST',pc.serviceToken,{...grant,requestId:'8'.repeat(32)},403);
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
+ const [queuedLocal]=await call(s+'/local-job','POST',pc.serviceToken,grant);
+ assert.equal(queuedLocal.status,'queued');
+ await call(s+'/local-job','POST',pc.serviceToken,grant,403);
+ await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
+ await call(s+'/jobs/'+queuedLocal.jobId+'/result','POST',pc.serviceToken,{state:'declined',summary:'Fixture only'});
+ console.log('PASS: local operations require a one-use PIN grant for the exact command');
  console.log('PASS: SignalRGB and selected OpenRGB command, unique target and PIN gate');
  await call('admin/jobs/batch','POST',key,batch('fix-apex-network'),400);
  const enqueue=async(kind,extra={})=>(await call('admin/jobs/batch','POST',key,batch(kind,extra)))[0];

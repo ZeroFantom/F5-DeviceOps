@@ -35,24 +35,22 @@ internal sealed partial class LocalWindow {
     void RequirePin(){if(!Unlocked){LockAdmin();throw new InvalidOperationException("Требуется PIN администратора.");}}
 
     async Task RevokePin(string token){try{using var response=await Send(HttpMethod.Post,"admin-pin/logout",new AdminPinSession(token));}catch{/* local lock is already effective; server lease expires independently */}}
-    void LockAdmin(bool keepStudioPermit=false){
-        // A single, read-only snapshot of a locally selected PID can outlive focus loss.
-        var permit=keepStudioPermit&&Unlocked?studioPermit:null;
-        studioPermit=null;
+    void LockAdmin(){
         LeavePeripheralTest();peripheralStatus.Text="";peripheralStatus.IsVisible=false;
         var previousSession=adminSession;
-        recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;closingRecovery?.Close(new JobResult("declined","PIN-сеанс завершён; результат восстановления не подтверждён."));
-        rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";allowRgb.IsChecked=false;allowClose.IsChecked=false;allowStudio.IsChecked=false;resetMaintenanceConsent?.Invoke();
+        if(!desktopAvailable||!connected){
+            recoveryAutomation?.Cancel();var closingRecovery=recoveryDialog;recoveryDialog=null;
+            closingRecovery?.Close(new JobResult("declined","Рабочий стол или сервер недоступен. Результат восстановления не подтверждён."));
+        }
+        rgbRecovery.Lock();rgbRecoveryLabel.Text=rgbRecovery.Persistent?"Watchdog: сохранённое разрешение":"Автовосстановление выключено";rgbWatch=null;lockEpoch++;adminSession=null;adminExpires=default;pinBox.Text="";resetMaintenanceConsent?.Invoke();
         usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";adminBody.IsVisible=false;adminBody.IsEnabled=false;pinOverlay.IsVisible=true;guest.SetAdministratorMode(false);
         adminActions.Cancel();adminActions.Dispose();adminActions=new();software.Text="Получите снимок программ и игр";softwareList.Clear();gameList.Clear();logs.Clear();logStatus.Text="Журнал ещё не открыт";processesList.Clear();confirmClose.IsChecked=false;transfers?.Locked();
         if(testing){if(testResumeUntil==default)testResumeUntil=DateTimeOffset.UtcNow.AddMinutes(5);}
         else{testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;}
-        studioPermit=permit;
         if(previousSession!=null)_=RevokePin(previousSession);
         pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора.":"Введите PIN администратора."):"PIN ещё не настроен либо нет связи. Обратитесь к администратору.";
     }
     async Task Unlock(){
-        studioPermit=null;
         if(checkingPin||!desktopAvailable)return;checkingPin=true;var epoch=lockEpoch;var code=pinBox.Text??"";pinBox.Text="";
         try{
             if(cfg==null){pinHint.Text="Станция не зарегистрирована. Требуется техническая настройка.";return;}
