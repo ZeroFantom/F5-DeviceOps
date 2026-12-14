@@ -19,6 +19,7 @@ internal static class EntryPoint {
         if(args is ["--recovery-uia-worker",var recoveryParent,var recoveryStarted,var recoveryBudget])return GuestUiaIsolation.Worker(recoveryParent,recoveryStarted,recoveryBudget,recovery:true);
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
+        if(args is ["--download-self-test"]){DownloadMonitor.SelfTest().GetAwaiter().GetResult();return 0;}
         if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
         if(args is ["--desktop-layout-self-test"]){
             var stage="shared desktop layout";

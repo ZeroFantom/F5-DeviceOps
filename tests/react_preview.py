@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
             fixtures = {
+                'admin/download-alerts':[{'id':pcid,'name':'LAB-01','game':'Dota 2','reason':'Umbrella','extension':'.exe','at':now,'browserRename':True,'evidence':43,'count':1}],
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
                 'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
@@ -148,6 +149,10 @@ with tempfile.TemporaryDirectory() as temp:
                     if path.split('/')[2]=='b'*32:
                         return route.fulfill(status=409,json={'error':'Fixture: результат не подтверждён'})
                     return route.fulfill(json={'state':'replaced','version':'1.1.3'})
+                if path == 'admin/agents/'+pcid+'/download-alerts/dismiss' and method == 'POST':
+                    assert route.request.post_data_json=={'evidence':43}
+                    fixtures['admin/download-alerts']=[]
+                    return route.fulfill(status=204)
                 if path == 'admin/agents/'+pcid+'/device-care/dismiss' and method == 'POST':
                     assert route.request.post_data_json=={'control':'test-F2','evidence':1741700000000}
                     fixtures['admin/device-care'][0]['alerts']=[]
@@ -281,8 +286,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.locator('input[name=login]').fill('fixture')
             page.locator('input[name=secret]').fill('test-only')
             page.get_by_role('button', name='Войти').click()
-            page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
+            page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
+            page.locator('.download-badge').wait_for()
+            page.locator('.download-notice button').click()
+            page.locator('.download-review').get_by_text('Dota 2 · Umbrella · .exe',exact=True).wait_for()
+            page.locator('.download-review').get_by_role('button',name='Снять отметку').click()
+            page.locator('.download-notice').wait_for(state='detached')
+            page.get_by_role('button',name='Закрыть',exact=True).first.click()
+            page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
+            assert not page.locator('.download-badge').count()
             assert page.locator('nav a').evaluate_all("nodes=>nodes.map(n=>n.getAttribute('href'))") == [
                 '#stations','#hardware','#operations','#clubmap','#network','#deployment','#storage','#analytics',
                 '#guests','#gamerooms','#studio','#ai','#telegram','#staff','#api'

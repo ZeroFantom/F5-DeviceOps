@@ -1,0 +1,14 @@
+.download-notice,.download-review{
+ border:1px solid #815732;background:#2c231e;color:#ffcd8b;
+ padding:12px 16px;border-radius:14px;margin-bottom:14px;min-width:0;
+}
+.download-notice,.download-match,.download-stations{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.download-stations{flex:1 1 270px;max-height:96px;overflow:auto;gap:6px;min-width:0}
+.download-stations button.secondary{color:#ffe0b6;background:#423227;border-color:#745236;white-space:normal;overflow-wrap:anywhere}
+.download-stations button.secondary:hover{background:#5b412c}
+.download-review h3,.download-review p{margin:0 0 6px}
+.download-review p,.download-match small{color:#e2c8a9}
+.download-match{justify-content:space-between;padding-top:10px;margin-top:8px;border-top:1px solid #62462e}
+.download-match small{display:block;margin-top:4px}
+.download-badge{display:inline-block;font-size:12px;font-weight:650;color:#ffce90;background:#483325;border-radius:7px;padding:3px 6px;margin:3px 0}
+.fleet-tile:has(.download-badge){border-color:#b77c40}

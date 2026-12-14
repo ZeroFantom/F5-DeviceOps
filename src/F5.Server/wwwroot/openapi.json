@@ -23700,6 +23700,217 @@
           }
         ]
       }
+    },
+    "/api/v1/agent/{id}/download-alert": {
+      "post": {
+        "summary": "Передать совпадение в загрузках",
+        "description": "Идентификатор файла для устранения повторов и фиксированное правило. Без имени и пути.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "404": {
+            "description": "Станция или запись не найдена."
+          },
+          "204": {
+            "description": "Операция принята."
+          },
+          "429": {
+            "description": "Достигнут лимит станции за час."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key",
+                  "rule",
+                  "extension",
+                  "at",
+                  "browserRename"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{64}$"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "extension": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "browserRename": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/download-alerts/dismiss": {
+      "post": {
+        "summary": "Снять отметку о подозрительной загрузке",
+        "description": "Закрывает совпадения одного правила на выбранном ПК до указанной записи включительно.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "400": {
+            "description": "Некорректная запись."
+          },
+          "404": {
+            "description": "Станция или запись не найдена."
+          },
+          "204": {
+            "description": "Операция принята."
+          },
+          "403": {
+            "description": "Недопустимый источник запроса."
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "evidence"
+                ],
+                "properties": {
+                  "evidence": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/download-alerts": {
+      "get": {
+        "summary": "Подозрительные загрузки",
+        "description": "Последняя открытая запись и число совпадений по каждому ПК и правилу.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Требуется авторизация."
+          },
+          "500": {
+            "description": "Неожиданная ошибка сервера."
+          },
+          "200": {
+            "description": "Список предупреждений.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "reason",
+                      "game",
+                      "extension",
+                      "at",
+                      "browserRename",
+                      "evidence",
+                      "count"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "game": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "browserRename": {
+                        "type": "boolean"
+                      },
+                      "evidence": {
+                        "type": "integer",
+                        "format": "int64"
+                      },
+                      "count": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

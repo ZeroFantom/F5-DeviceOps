@@ -578,6 +578,13 @@ admin.MapPost("/agents/{id}/updater-transition",async Task<IResult>(string id,St
 });
 new PeripheralAssets(database).Map(admin,store);
 var peripheralPresence=new PeripheralPresenceStore(database);
+var downloadAlerts=new DownloadAlertStore(database);
+RegisterOperational("download-alert-cleanup",downloadAlerts.Cleanup);
+admin.MapGet("/download-alerts",()=>downloadAlerts.View(store.Views));
+admin.MapPost("/agents/{id}/download-alerts/dismiss",(HttpContext ctx,string id,DownloadAlertStore.Dismissal request)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.StatusCode(403);
+    return downloadAlerts.Dismiss(id,request.Evidence);
+});
 var deviceUse=new DeviceUseStore(database);
 RegisterOperational("device-use-cleanup",deviceUse.Cleanup);
 admin.MapGet("/device-care",()=>deviceUse.View(store.Views(),DateTimeOffset.UtcNow));
@@ -868,6 +875,8 @@ RegisterOperational("ai-profile", async ct =>
     } while (await timer.WaitForNextTickAsync(ct));
 });
 RegisterOperational("guest-knowledge", ct => guestSupport.Run(ct));
+agent.MapPost("/download-alert",(HttpContext ctx,string id,DownloadMatch report)=>
+    store.Auth(id,Bearer(ctx))?downloadAlerts.Record(id,report,signals.Events):Results.Unauthorized());
 agent.MapPost("/device-use/record",(HttpContext ctx,string id,DeviceUseMinute report)=>store.Auth(id,Bearer(ctx))?deviceUse.Record(id,report,DateTimeOffset.UtcNow):Results.Unauthorized());
 agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():events.Append(id,"agent",batch)?Results.NoContent():Results.BadRequest());
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {

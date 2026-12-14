@@ -36,7 +36,7 @@ internal sealed partial class LocalWindow : Window {
     readonly IClassicDesktopStyleApplicationLifetime desktop;
     readonly string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent");
 
-    readonly CancellationTokenSource lifetime=new();Task? hintLoop;
+    readonly CancellationTokenSource lifetime=new();Task? hintLoop,downloadLoop;
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(10)};
     readonly UsageCollector usageCollector=new();
     readonly TextBlock status=Label("Ожидание подключения",12,Muted), stage=Label("Готов к работе",13,Ink), detail=Label("Нет активных заданий",14,Muted), inventory=Label("Устройства ещё не проверены",14,Ink);
@@ -106,6 +106,7 @@ internal sealed partial class LocalWindow : Window {
         pinPanel.Children.Add(pinHint);
         var guestPanel=new StackPanel{Spacing=10};
         guestPanel.Children.Add(brandMark);useNotice.IsVisible=false;guestPanel.Children.Add(useNotice);
+        guestPanel.Children.Add(Label("F5 проверяет названия файлов в «Загрузках» на признаки читов. При совпадении администратор получает уведомление.",12,Muted));
         guestPanel.Children.Add(Label(Environment.MachineName,20,Ink));
         guestPanel.Children.Add(Label("F5 Agent  ·  v"+ReleaseVersion.Current,12,Violet));
         var guestButton=Btn("Гостевой вход и профиль",async()=>{if(!guest.GuestEntryAvailable){pinHint.Text="Гостевой режим отключён или нет связи.";return;}LockAdmin();guest.OpenLan();await Task.CompletedTask;},guard:false);guestButton.HorizontalAlignment=HorizontalAlignment.Stretch;guestButton.HorizontalContentAlignment=HorizontalAlignment.Center;guestButton.Margin=new Thickness(0);guestPanel.Children.Add(guestButton);

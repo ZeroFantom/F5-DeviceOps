@@ -19,6 +19,7 @@ import * as Switch from '@radix-ui/react-switch';
 import {GroupsPanel} from './GroupsPanel';
 import type {Groups} from './GroupsPanel';
 import {ProcessesPanel} from './ProcessesPanel';
+import {DownloadBadge,DownloadReview} from './DownloadAlerts';
 import {writeAdmin,deleteAdmin} from './api';
 import {useResource,date,number,StationSelect,stationAvailable} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
@@ -62,7 +63,7 @@ function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect}:{pc:P
  const state=connection(p),score=validScore(p),job=[...p.jobs].reverse().find(j=>j.state==='queued'||j.state==='delivered');
  return <article className={'fleet-tile '+(opened?'opened ':'')+(selected?'chosen':'')} data-connection={fresh?state:'unknown'}>
  <button type="button" className="fleet-tile-main" disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-current={opened?'true':undefined}>
- <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><strong title={p.name}>{p.name}</strong>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small></div><span className="fleet-state"><i/>{fresh?connectionLabels[state]:'Нет свежих данных'}</span></div>
+ <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><strong title={p.name}>{p.name}</strong><DownloadBadge id={p.id}/>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small></div><span className="fleet-state"><i/>{fresh?connectionLabels[state]:'Нет свежих данных'}</span></div>
  <div className="fleet-components"><span><i data-up={fresh&&p.online}/>Agent <b>{fresh?(p.online?'В сети':'Офлайн'):'—'}</b></span><span><i data-up={fresh&&p.serviceOnline}/>Service <b>{fresh?(p.serviceOnline?'В сети':'Офлайн'):'—'}</b></span></div>
  <div className="fleet-versions" data-mismatch={versionMismatch(p)}>
   <span>Agent <b>{p.snapshot?.agentVersion||'—'}</b></span><span>Service <b>{p.serviceVersion||'—'}</b></span>
@@ -192,6 +193,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   <button className="secondary" disabled={m.busy} onClick={()=>setSelected(ids.filter(id=>visible.some(p=>p.id===id)))}>Оставить по фильтру</button></div>}
  <div className="fleet-selection"><span>Показано {visible.length} из {rows.length} · выбрано {ids.length}</span><div className="toolbar"><button type="button" className="secondary" disabled={!pageRows.some(p=>selectable(p)&&!ids.includes(p.id))||m.busy||!fresh||ids.length>=100} onClick={()=>setSelected(old=>[...new Set([...old,...pageRows.filter(selectable).map(p=>p.id)])].slice(0,100))}>Выбрать страницу</button><button type="button" className="secondary" disabled={!ids.length||m.busy} onClick={()=>setSelected([])}>Снять выбор</button><button type="button" disabled={!ids.length||m.busy||!fresh} onClick={()=>openView('commands')}>К командам · {ids.length}</button></div></div>
  {fleet.loading&&!fleet.data?<p role="status">Загрузка…</p>:!visible.length?<p>Нет компьютеров по текущему фильтру.</p>:<div className={'fleet-card-grid'+(cards?'':' compact-fleet')}>{pageRows.map(p=><StationTile key={p.id} pc={p} opened={p.id===detailId} selected={ids.includes(p.id)} disabled={m.busy} fresh={fresh} onOpen={()=>openDetail(p.id)} onSelect={()=>toggleStation(p.id)}/>)}</div>}{visible.length>0&&<Pagination total={visible.length} page={current} size={size} onPage={setPage} onSize={setSize} label="Страницы парка ПК"/>}</section></div>}
+ {view==='devices'&&pc&&<DownloadReview {...props} id={pc.id}/>}
  {view==='devices'&&<section className="panel simple-devices"><div className="section-heading"><h2>Устройства станции</h2><button className="secondary" onClick={fleet.refresh}>Обновить</button></div>
  <StationSelect stations={rows} value={pc?.id||''} onChange={id=>openView('devices',id)} disabled={!fresh}/>
  {pc&&<><p>{pc.online?'Agent в сети':'Последняя известная конфигурация'} · {date(pc.lastSeen)}</p>
@@ -239,7 +241,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  </div>
  <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);openView('commands');}}>Выполнить команду на этом ПК</button>
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
- <WorkspaceTabs id="station-details" label="Разделы компьютера" tabs={([['overview','Обзор и графики'],['features','Гостевой AI'],['software','Программы и игры'],['tools','Устройства'],['rgb','Подсветка'],['network','Сеть'],['equipment','Оборудование'],['power','Питание'],['desktop','Рабочий стол'],['jobs','История команд']] as const)} value={detailTab} onChange={v=>{
+ <DownloadReview {...props} id={pc.id}/>
+  <WorkspaceTabs id="station-details" label="Разделы компьютера" tabs={([['overview','Обзор и графики'],['features','Гостевой AI'],['software','Программы и игры'],['tools','Устройства'],['rgb','Подсветка'],['network','Сеть'],['equipment','Оборудование'],['power','Питание'],['desktop','Рабочий стол'],['jobs','История команд']] as const)} value={detailTab} onChange={v=>{
   setDetailTab(v);
   const query=new URLSearchParams(location.hash.split('?')[1]);
   if(v==='features')query.set('tab','ai');else query.delete('tab');
