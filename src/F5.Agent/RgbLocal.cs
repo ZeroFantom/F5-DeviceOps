@@ -13,13 +13,22 @@ internal static class RgbLocal {
         }).ToArray());
     }
     internal static bool OpenRgbExclusive(){var w=Observe();if(!Seen(w,"openrgb"))return false;try{foreach(var key in Names.Keys.Where(k=>k!="openrgb"))foreach(var name in Names[key]){var ps=Process.GetProcessesByName(name);try{if(ps.Length!=0)return false;}finally{foreach(var p in ps)p.Dispose();}}return true;}catch{return false;}}
-    internal static async Task<RgbWatch> ObserveWithSdk(){var w=Observe();if(!Seen(w,"openrgb"))return w;try{var devices=await OpenRgbSdk.List();var observed=w with{OpenRgb=devices.Select(x=>x.Public with{Target=devices.Count(d=>d.Identity==x.Identity)==1?OpenRgbSdk.Target(x.Identity):null}).ToArray()};return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;}catch{return w;}}
+    internal static async Task<RgbWatch> ObserveWithSdk(){var w=Observe() with{Sdks=RgbSdkProvisioning.Report()};if(!Seen(w,"openrgb"))return w;try{var devices=await OpenRgbSdk.List();var observed=w with{OpenRgb=devices.Select(x=>x.Public with{Target=devices.Count(d=>d.Identity==x.Identity)==1?OpenRgbSdk.Target(x.Identity):null}).ToArray()};return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;}catch{return w;}}
     static bool Seen(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="observed");
     static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
     static bool NativeAllowed(RgbWatch w,string key)=>Clear(w,"signalrgb")&&Clear(w,"openrgb")&&(key!="msi"||Clear(w,"fury-ctrl"));
-    internal static Task<string> Native(string key,Func<Task<string>> apply){
+    internal static async Task<string> Native(string key,Func<Task<string>> apply,string? sdk=null,Func<bool>? permitted=null){
+        CheckControllers(key);
+        if(sdk!=null){
+            await RgbSdkProvisioning.Ensure(sdk,permitted);
+            // Downloads can take up to a minute. Check the live session again before touching hardware.
+            if(permitted?.Invoke()==false)throw new OperationCanceledException("Разрешение RGB отозвано.");
+            CheckControllers(key);
+        }
+        return await apply();
+    }
+    static void CheckControllers(string key){
         var watch=Observe();if(!NativeAllowed(watch,key))throw new InvalidOperationException("Конфликт RGB-контроллеров: "+string.Join(", ",watch.Processes.Where(p=>p.Key!=key&&p.State!="not-observed").Select(p=>p.Key+"="+p.State))+". Закройте конфликтующий контроллер штатно; автоматического переключения нет.");
-        return apply();
     }
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:16038/api/v1/"),Timeout=TimeSpan.FromSeconds(4),MaxResponseContentBufferSize=65536};
     static async Task<JsonDocument> Read(HttpResponseMessage response){

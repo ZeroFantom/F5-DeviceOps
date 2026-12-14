@@ -27,7 +27,8 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
-                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",async()=>{await F5.AgentInternal.RgbSdkProvisioning.Ensure("MysticLight_SDK_x64.dll",permitted);return Lighting.Msi(j.Color!,permitted);}), "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",async()=>{await F5.AgentInternal.RgbSdkProvisioning.Ensure("LogitechLedEnginesWrapper.dll",permitted);return await Lighting.Mouse(j.Color!,permitted);}),
+                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.FromResult(Lighting.Msi(j.Color!,permitted)),"MysticLight_SDK_x64.dll",permitted),
+                    "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!,permitted),"LogitechLedEnginesWrapper.dll",permitted),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
                     "rgb-signal-off"=>await F5.AgentInternal.RgbLocal.Signal("off",0,permitted),
                     "rgb-signal-brightness"=>await F5.AgentInternal.RgbLocal.Signal("brightness",int.Parse(j.Color!,System.Globalization.CultureInfo.InvariantCulture),permitted),
@@ -55,7 +56,7 @@ static class Lighting {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] [return:MarshalAs(UnmanagedType.I1)] delegate bool LogiSet(int type,int zone,int r,int g,int b);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void LogiShutdown();
     static T Export<T>(IntPtr h,string name) where T:Delegate=>Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(h,name));
-    static string? SdkPath(string file){
+    internal static string? SdkPath(string file){
         // Only protected Program Files locations; never PATH, CWD, Downloads or network shares.
         var candidates=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-RgbSdk",file),Path.Combine(Sdk,file),Path.Combine(AppContext.BaseDirectory,"x64",file),
             Path.Combine(AppContext.BaseDirectory,"x64",file=="MysticLight_SDK_x64.dll"?"MysticLight_SDK.dll":file)};
@@ -70,8 +71,7 @@ static class Lighting {
         return null;
     }
     internal static bool Installed(string name)=>SdkPath(name)!=null;
-    static bool Available(string name)=>Installed(name)||F5.AgentInternal.RgbSdkProvisioning.Available(name);
-    public static string Status()=> "Logitech LED SDK: "+(Available("LogitechLedEnginesWrapper.dll")?"DLL найдена":"будет загружена при использовании")+" · Mystic Light SDK: "+(Available("MysticLight_SDK_x64.dll")?"DLL найдена":"будет загружена при использовании");
+    public static string Status()=>F5.AgentInternal.RgbSdkProvisioning.Summary();
     static IntPtr Load(string file){
         var p=SdkPath(file);
         try{return p!=null?NativeLibrary.Load(p,typeof(Lighting).Assembly,DllImportSearchPath.UseDllDirectoryForDependencies|DllImportSearchPath.System32):F5.AgentInternal.RgbSdkProvisioning.Load(file);}

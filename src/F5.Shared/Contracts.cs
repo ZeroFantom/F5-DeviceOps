@@ -117,10 +117,15 @@ public static class GameRecovery {
 
 public record RgbProcess(string Key,string State);
 public record OpenRgbDevice(string Name,string Vendor,int Type,int Leds,string Mode,string[] Zones,bool Direct,string? Target=null);
-public record RgbWatch(DateTimeOffset At,RgbProcess[] Processes,OpenRgbDevice[]? OpenRgb=null,RgbRecoveryReport? Recovery=null);
+public record RgbSdkReport(string Key,string Version,string State);
+public record RgbWatch(DateTimeOffset At,RgbProcess[] Processes,OpenRgbDevice[]? OpenRgb=null,RgbRecoveryReport? Recovery=null,RgbSdkReport[]? Sdks=null);
 public static class RgbControllers {
     public static readonly string[] Keys=["ghub","msi","signalrgb","fury-ctrl","openrgb"];
-    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5&&RgbRecoveryPolicy.Valid(watch.Recovery,now)&&(watch.OpenRgb==null||watch.OpenRgb.Length<=32&&watch.OpenRgb.All(d=>d!=null&&Safe(d.Name,160)&&Safe(d.Vendor,160)&&Safe(d.Mode,160)&&d.Leds is >=0 and <=4096&&d.Zones is {Length:<=64}&&d.Zones.All(z=>Safe(z,160))&&(d.Target==null||OpenRgbCommand.ValidTarget(d.Target)))&&watch.OpenRgb.Sum(d=>d.Name.Length+d.Vendor.Length+d.Mode.Length+d.Zones.Sum(z=>z.Length))<=24000);
+    static bool ValidSdks(RgbSdkReport[]? rows)=>rows==null||rows.Length==2&&
+        rows.All(r=>r!=null&&r.Key is "ghub" or "msi"&&r.Version is {Length:>0 and <=24}&&Version.TryParse(r.Version,out _)&&
+            r.State is "installed" or "manual" or "cached" or "missing" or "damaged" or "setup-required" or "unavailable")&&
+        rows.Select(x=>x.Key).Distinct().Count()==rows.Length;
+    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||ValidSdks(watch.Sdks)&&watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5&&RgbRecoveryPolicy.Valid(watch.Recovery,now)&&(watch.OpenRgb==null||watch.OpenRgb.Length<=32&&watch.OpenRgb.All(d=>d!=null&&Safe(d.Name,160)&&Safe(d.Vendor,160)&&Safe(d.Mode,160)&&d.Leds is >=0 and <=4096&&d.Zones is {Length:<=64}&&d.Zones.All(z=>Safe(z,160))&&(d.Target==null||OpenRgbCommand.ValidTarget(d.Target)))&&watch.OpenRgb.Sum(d=>d.Name.Length+d.Vendor.Length+d.Mode.Length+d.Zones.Sum(z=>z.Length))<=24000);
     static bool Safe(string? s,int max)=>s!=null&&s.Length<=max&&!s.Any(char.IsControl);
 }
 
