@@ -77,8 +77,7 @@ var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal)||(arg
 ManagedServerSettings? hosted=null;
 if(serviceMode){
     if(!OperatingSystem.IsWindows()||args.Length>1)throw new InvalidOperationException("Некорректный запуск сервера с настроенным HTTPS.");
-    hosted=JsonSerializer.Deserialize<ManagedServerSettings>(File.ReadAllText(ManagedServerSettings.SettingsPath))??throw new InvalidDataException("Нет конфигурации сервера.");
-    if(!hosted.Valid())throw new InvalidDataException("Некорректная конфигурация HTTPS.");
+    hosted=StartupDiagnostics.ReadHttpsSettings(ManagedServerSettings.SettingsPath);
 }
 startupStage="host-builder";
 var builder = serviceMode?WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory}):WebApplication.CreateBuilder(new WebApplicationOptions{Args=args,ContentRootPath=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"wwwroot"))?AppContext.BaseDirectory:null});
