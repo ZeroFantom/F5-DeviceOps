@@ -11,6 +11,7 @@ async function call(path,method='GET',body,status=200,token=key){
 assert.equal((await call('server-club')).name,null);
 await call('network-setup','GET',undefined,401,'invalid');
 const setup=await call('network-setup');assert(Array.isArray(setup.interfaces));assert(Array.isArray(setup.listeners));assert.equal(typeof setup.requestHttps,'boolean');
+assert.equal(typeof setup.interfacesComplete,'boolean');assert(setup.interfaces.length<=64);
 await call('server-club','POST',{name:'LAB',confirm:true},401,'invalid');
 await call('agents','POST',{name:'BEFORE-SETUP'},409);
 await call('server-club','POST',{name:'LAB',confirm:false},400);
