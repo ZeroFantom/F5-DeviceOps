@@ -28415,6 +28415,9 @@
           "extendedWebsiteRules": {
             "type": "boolean"
           },
+          "desktopAppsReady": {
+            "type": "boolean"
+          },
           "automationStatus": {
             "type": [
               "string",
@@ -29369,6 +29372,9 @@
             ]
           },
           "remoteCommands": {
+            "type": "boolean"
+          },
+          "desktopAppsReady": {
             "type": "boolean"
           },
           "automationStatus": {

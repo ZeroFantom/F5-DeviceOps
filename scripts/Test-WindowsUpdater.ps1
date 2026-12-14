@@ -93,7 +93,10 @@ function Wait-Heartbeat([string]$v){
 }
 function Publish-Fixture([string]$base,[bool]$broken){
     $release=Join-Path $data "releases/$target"
-    if(Test-Path $release){Remove-Item -LiteralPath $release -Recurse -Force}
+    # The fixture server may still be verifying bundle.zip. Build off-path, then
+    # swap complete directories after the final reader releases its handle.
+    $published=$release
+    $release=Join-Path $work ('fixture-next-'+[Guid]::NewGuid().ToString('N'))
     $null=New-Item -ItemType Directory -Path $release
     $zip=Join-Path $release 'bundle.zip'
     $exe=Join-Path $base 'service/F5.Service.exe'
@@ -116,6 +119,23 @@ function Publish-Fixture([string]$base,[bool]$broken){
     $bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $manifest -Compress))
     [IO.File]::WriteAllBytes((Join-Path $release 'manifest.json'),$bytes)
     [IO.File]::WriteAllBytes((Join-Path $release 'manifest.sig'),$rsa.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1))
+    $null=New-Item -ItemType Directory -Path (Split-Path -Parent $published) -Force
+    $previous=Join-Path $work ('fixture-old-'+[Guid]::NewGuid().ToString('N'))
+    if(Test-Path -LiteralPath $published){
+        for($attempt=0;;$attempt++){
+            try{[IO.Directory]::Move($published,$previous);break}
+            catch [System.IO.IOException],[System.UnauthorizedAccessException]{
+                if($attempt -ge 60){throw}
+                Start-Sleep -Milliseconds 250
+            }
+        }
+    }
+    try{[IO.Directory]::Move($release,$published)}
+    catch{
+        if(Test-Path -LiteralPath $previous){[IO.Directory]::Move($previous,$published)}
+        throw
+    }
+    # Keep retired fixtures inside the temporary work directory until the server stops.
 }
 function Start-FixtureServer {
     $proc=Start-Process -FilePath (Join-Path $root 'out/server/F5.Server.exe') -WorkingDirectory (Join-Path $root 'out/server') -ArgumentList '--urls',$url -PassThru -RedirectStandardOutput (Join-Path $logs ('server-'+[guid]::NewGuid().ToString('N')+'.log')) -RedirectStandardError (Join-Path $logs ('server-error-'+[guid]::NewGuid().ToString('N')+'.log'))

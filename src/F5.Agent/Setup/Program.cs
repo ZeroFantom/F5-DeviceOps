@@ -223,17 +223,20 @@ sealed partial class SetupForm : F5Dialog {
     async Task ManageInstallerTrust(){
         RequireAdmin();CheckNoMigration();
         NoLink(Root);
-        var settings=Path.Combine(Root,"settings.json");
-        NoLink(settings);
-        var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(settings,65536),Json);
-        if(station==null||!Uri.TryCreate(station.Server,UriKind.Absolute,out var server)||server.Scheme!=Uri.UriSchemeHttps)
-            throw new IOException("Для центральных сценариев зарегистрируйте службу на сервере HTTPS.");
         var marker=Path.Combine(Root,"allow-central-scenarios");
         bool enabled=File.Exists(marker);
-        if(enabled)NoLink(marker);
-        var origin=server.GetLeftPart(UriPartial.Authority);
-        if(!await Confirm(enabled?"Отключить получение сценариев установщиков с "+origin+"? Локальные сценарии сохранятся.":
-            "Разрешить сценарии G HUB и NVIDIA с "+origin+"? Проверенные установщики запускаются с правами администратора. Шаги применяются только при совпадении SHA-256. Локальный сценарий имеет приоритет."))return;
+        if(enabled){
+            NoLink(marker);
+            if(!await Confirm("Отключить получение сценариев установщиков с сервера? Локальные сценарии сохранятся."))return;
+        }else{
+            var settings=Path.Combine(Root,"settings.json");
+            NoLink(settings);
+            var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(settings,65536),Json);
+            if(station==null||!Uri.TryCreate(station.Server,UriKind.Absolute,out var server)||server.Scheme!=Uri.UriSchemeHttps)
+                throw new IOException("Для центральных сценариев зарегистрируйте службу на сервере HTTPS.");
+            var origin=server.GetLeftPart(UriPartial.Authority);
+            if(!await Confirm("Разрешить сценарии G HUB и NVIDIA с "+origin+"? Проверенные установщики запускаются с правами администратора. Шаги применяются только при совпадении SHA-256. Локальный сценарий имеет приоритет."))return;
+        }
         using var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
         CheckNoMigration();
         if(enabled)File.Delete(marker);

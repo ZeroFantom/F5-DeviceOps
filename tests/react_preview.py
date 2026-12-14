@@ -490,10 +490,18 @@ with tempfile.TemporaryDirectory() as temp:
             sort_field.press('Escape')
             assert sort_field.get_attribute('aria-expanded')=='false'
             assert sort_field.evaluate('el=>document.activeElement===el')
+            plan=page.get_by_role('button',name='План зала',exact=True)
+            plan.click()
+            page.get_by_role('heading',name='Установка ПО',exact=True).wait_for()
+            page.get_by_role('button',name='3D',exact=True).click()
+            assert not page.locator('.hall-model').first.is_visible()
+            page.get_by_role('button',name='2D',exact=True).click()
+            assert page.locator('.hall-model').first.is_visible()
+            plan.click()
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==25
+            assert picker.locator('.command-card').count()==31
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -502,13 +510,21 @@ with tempfile.TemporaryDirectory() as temp:
                 command_bounds()
             page.set_viewport_size({'width':1440,'height':850})
             picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
-            assert picker.locator('.command-card').count()==1
+            assert picker.locator('.command-card').count()==4
+            for action in ('Открыть лаунчер','Сайт лаунчера','Обновить у издателя'):
+                picker.get_by_role('button',name=action,exact=True).click()
+                page.get_by_role('combobox',name='Лаунчер',exact=True).click()
+                assert page.get_by_role('option').count()==8
+                page.get_by_role('option',name='Steam',exact=True).click()
             picker.get_by_role('button',name='Обновить лаунчер',exact=True).click()
             page.get_by_role('combobox',name='Лаунчер',exact=True).click()
             assert page.get_by_role('option').count()==8
             page.get_by_role('option',name='Battle.net',exact=True).click()
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
-            assert picker.locator('.command-card').count()==1
+            assert picker.locator('.command-card').count()==4
+            for action in ('Открыть YouTube','Запустить Discord','Остановить профиль F5'):
+                picker.get_by_role('button',name=action,exact=True).click()
+                assert picker.get_by_role('button',name=action,exact=True).get_attribute('aria-pressed')=='true'
             picker.get_by_role('button',name='Zapret и WARP',exact=True).click()
             page.get_by_role('combobox',name='Подключение',exact=True).click()
             page.get_by_role('option',name='Zapret → WARP',exact=True).click()

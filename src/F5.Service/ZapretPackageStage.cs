@@ -72,6 +72,36 @@ internal static class ZapretPackageStage {
             if(written!=entry.Length)throw new InvalidDataException("Неполный элемент ZIP.");
         }
     }
+    // Each run gets a clean expansion from the verified ZIP. An edited staging folder
+    // must never become executable input to the service.
+    internal static async Task<string> MediaPackage(string root,Action<string> progress,CancellationToken ct){
+        CheckAncestors(Operations.Root);
+        Directory.CreateDirectory(root);
+        CheckAncestors(root);
+        var staged=Path.Combine(Operations.Root,"network-staging",Version+"-"+ArchiveSha[..12],"zapret.zip");
+        var archive=Path.Combine(root,"zapret.zip");
+        if(File.Exists(staged)){
+            CheckAncestors(staged);Verify(staged,ArchiveBytes,ArchiveSha);
+            File.Copy(staged,archive,true);
+        }else if(!File.Exists(archive)){
+            var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".download");
+            try{
+                progress("Загрузка Zapret "+Version+" из релиза Flowseal");
+                await Download(temp,ct);Verify(temp,ArchiveBytes,ArchiveSha);
+                File.Move(temp,archive);
+            }finally{File.Delete(temp);}
+        }
+        CheckAncestors(archive);
+        Verify(archive,ArchiveBytes,ArchiveSha);
+        var fresh=Path.Combine(root,"session-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fresh);
+        try{
+            Extract(archive,fresh);
+            var expected=Path.Combine(fresh,"zapret-discord-youtube-"+Version);
+            if(!File.Exists(Path.Combine(expected,"bin","winws2.exe")))throw new InvalidDataException("Состав архива Zapret изменился.");
+            return expected;
+        }catch{Directory.Delete(fresh,true);throw;}
+    }
     internal static async Task<string> Run(Action<string> progress,CancellationToken ct){
         var parent=Path.Combine(Operations.Root,"network-staging");
         CheckAncestors(Operations.Root);Directory.CreateDirectory(parent);CheckAncestors(parent);

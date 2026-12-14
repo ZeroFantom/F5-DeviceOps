@@ -45,6 +45,15 @@ internal static partial class Program {
             "update-ghub"=>"Logitech G HUB","update-nvidia-app"=>"NVIDIA App","update-nvidia-driver"=>"Драйвер NVIDIA",
             _=>LauncherWorkflow.FromKind(kind)?.Name??GuestScenarioCatalog.Find(kind)?.Name??"Выбранное приложение"
         };
+        async Task<FileStream?> TakeRecordingLock(){
+            // The service briefly owns this file during each heartbeat. Never wait
+            // indefinitely or claim an installer after the operator stops the session.
+            for(int i=0;i<24&&CanStart();i++){
+                try{return new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+                catch(IOException){await Task.Delay(150);}
+            }
+            return null;
+        }
         async Task Begin(){
             if(!CanStart()||target==null||preparing||capture!=null)return;
             preparing=true;begin.IsEnabled=false;
@@ -70,8 +79,8 @@ internal static partial class Program {
                         Stop("cancelled");return;
                     }
                     if(!CanStart()){Stop("expired");return;}
-                    using(var gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
-                        if(Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||
+                    using(var gate=await TakeRecordingLock()){
+                        if(gate==null||!CanStart()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||
                            File.Exists(Path.Combine(Root,"migration.json"))){Stop("busy");return;}
                         ClaimStudio(Path.Combine(Queue,"studio.claim"),new StudioClaim(id,kind,digest));
                         claimed=true;

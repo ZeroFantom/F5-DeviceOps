@@ -67,6 +67,33 @@ try{
  }
  console.log('PASS: G HUB, NVIDIA App and driver use ready or on-demand Worker, preserve failures and never requeue');
  {
+ const ready={automationStatus:'on-demand',desktopAppsReady:true};
+ const start=(kind,more={},code=200)=>call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind,...more},code);
+ for(const kind of ['app-youtube','app-discord','app-stop-media','app-refresh-steam','app-open-unknown','app-open-../x'])await start(kind,{},400);
+ await start('app-open-steam',{agentIds:[a.id,d.id]},400);
+ await start('app-open-steam',{color:'https://example.org'},400);
+ assert.equal((await start('app-open-steam'))[0].status,'not-ready');
+ await serviceState(ready);
+ assert.equal((await station(d)).desktopAppsReady,true);
+ const [revoked]=await start('app-open-steam');assert.equal(revoked.status,'queued');
+ assert.equal((await serviceState({})).job,null);
+ assert.equal((await station(d)).jobs.find(j=>j.id===revoked.jobId).state,'declined');
+ await serviceState(ready);
+ const apps=(await call('admin/jobs/catalog')).filter(x=>x.kind.startsWith('app-'));
+ assert.equal(apps.length,27);
+ for(const {kind,maxTargets,executor} of apps){
+   assert.equal(maxTargets,1);assert.equal(executor,'service');
+   const [result]=await start(kind,{confirmInstallation:true,confirmNetwork:true});
+   assert.equal(result.status,'queued',kind);
+   const {job}=await serviceState(ready);
+   assert.equal(job.id,result.jobId);assert.equal(job.origin,'admin-api');assert.equal(job.kind,kind);
+   const dispatch=await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,stationTools:true,remoteCommands:true});
+   assert.equal(dispatch.serviceJob.id,job.id);assert.equal(dispatch.job,null);
+   await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
+ }
+ console.log('PASS: 27 approved app commands, single target, no custom arguments, revocation and matching desktop delivery');
+ }
+ {
  const rec='admin/agents/'+d.id+'/recording',rx='service/'+d.id+'/recording';
  const leaseId=randomBytes(16).toString('hex');
  const control=(command,expected=200,extra={})=>call(rec,'POST',key,{leaseId,command,...extra},expected);

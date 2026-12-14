@@ -54,6 +54,22 @@ internal static class GuestBrowserPilot {
         catch{return new(false,"Поиск через Selenium не подтверждён. Проверьте Chrome, ChromeDriver и политики клуба.");}
     }
 
+    internal static bool VerifyYouTube(Func<bool> guard){
+        if(!guard()||!Ready||!HashMatches(Driver,Digest)||!Ordinary(Chrome))return false;
+        using var service=ChromeDriverService.CreateDefaultService(Root,"chromedriver.exe");
+        service.HideCommandPromptWindow=true;
+        service.InitializationTimeout=TimeSpan.FromSeconds(10);
+        var options=new ChromeOptions{BinaryLocation=Chrome,PageLoadStrategy=PageLoadStrategy.Eager};
+        options.AddArgument("--headless=new");
+        if(!guard())return false;
+        using var browser=new ChromeDriver(service,options,TimeSpan.FromSeconds(15));
+        browser.Manage().Timeouts().PageLoad=TimeSpan.FromSeconds(12);
+        if(!guard())return false;
+        browser.Navigate().GoToUrl("https://www.youtube.com/");
+        return guard()&&Uri.TryCreate(browser.Url,UriKind.Absolute,out var page)&&page.Scheme=="https"&&page.IsDefaultPort&&
+            page.Host is "www.youtube.com" or "youtube.com"&&browser.Title.Contains("YouTube",StringComparison.OrdinalIgnoreCase);
+    }
+
     static WikiBrowser.PilotResult? RunPlan(string kind,string value,Func<bool> guard,CancellationToken ct){
         ct.ThrowIfCancellationRequested();
         // Администратор вручную размещает проверенный драйвер и хеш в защищённом Program Files.

@@ -1,0 +1,177 @@
+using F5.Shared;
+using System.Diagnostics;
+using System.Net;
+
+namespace F5.AgentInternal.Automation;
+
+internal static partial class Program {
+    // Official, interactive, in-place client maintenance. The vendor owns replacement of
+    // obsolete files and any authentication. Never execute registry uninstall strings.
+    static string? InstallerUrl(string key)=>key switch{
+        "steam"=>"https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe",
+        "epic"=>"https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi",
+        "battlenet"=>"https://downloader.battle.net/download/getInstaller?os=win&installer=Battle.net-Setup.exe",
+        "ea-app"=>"https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe",
+        "ubisoft"=>"https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe",
+        "gog"=>"https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe",
+        _=>null
+    };
+    static bool Official(string key,Uri url)=>url.IsAbsoluteUri&&url.Scheme=="https"&&url.IsDefaultPort&&url.UserInfo.Length==0&&
+        url.Fragment.Length==0&&InstallerUrl(key) is {} source&&
+        (url.IdnHost==new Uri(source).IdnHost||key=="epic"&&url.IdnHost=="epicgames-download1.akamaized.net");
+    static async Task FetchInstaller(string key,string file,Func<bool> guard,CancellationToken ct){
+        const long max=512L*1024*1024;
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromMinutes(4));
+        using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(45)};
+        var url=new Uri(InstallerUrl(key)!);
+        for(int i=0;i<5;i++){
+            if(!Official(key,url))throw new InvalidDataException("Переход за пределы сайта издателя.");
+            if(!guard())throw new OperationCanceledException();
+            using var response=await http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,limit.Token);
+            if((int)response.StatusCode is 301 or 302 or 303 or 307 or 308){
+                url=new(url,response.Headers.Location??throw new InvalidDataException());continue;
+            }
+            if(response.StatusCode!=HttpStatusCode.OK)throw new HttpRequestException("Vendor download unavailable");
+            var expected=response.Content.Headers.ContentLength;
+            if(expected is <=0 or >max)throw new InvalidDataException("Размер пакета за пределами лимита.");
+            await using var input=await response.Content.ReadAsStreamAsync(limit.Token);
+            await using var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            var bytes=new byte[128*1024];long total=0,last=0;
+            while(true){
+                var count=await input.ReadAsync(bytes,limit.Token);if(count==0)break;
+                if((total+=count)>max)throw new InvalidDataException("Превышен размер пакета.");
+                if(Environment.TickCount64-last>3000){
+                    if(!guard())throw new OperationCanceledException();
+                    last=Environment.TickCount64;
+                }
+                await output.WriteAsync(bytes.AsMemory(0,count),limit.Token);
+            }
+            if(total<65536||expected!=null&&expected!=total)throw new InvalidDataException("Загрузка неполна.");
+            return;
+        }
+        throw new InvalidDataException("Не удалось получить установщик с сайта издателя.");
+    }
+
+    static void CheckApp(Func<bool> guard){if(!guard())throw new OperationCanceledException();}
+    static string BrowseSite(string url,Func<bool> guard,string code){
+        CheckApp(guard);
+        using var browser=Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
+        return code;
+    }
+
+    static string? DiscordPath(){
+        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Discord");
+        if(!Directory.Exists(root))return null;
+        return Directory.EnumerateDirectories(root,"app-*").Take(100)
+            .Select(x=>(Version:Version.TryParse(Path.GetFileName(x)[4..],out var v)?v:null,File:Path.Combine(x,"Discord.exe")))
+            .Where(x=>x.Version!=null&&File.Exists(x.File)).OrderByDescending(x=>x.Version).Select(x=>x.File).FirstOrDefault();
+    }
+    static string OpenClient(string path,string[] publishers,Func<bool> guard){
+        LauncherWorkflow.RequireOrdinaryFile(path);
+        using var pin=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        VerifyLauncherFile(path,publishers,null,()=>CheckApp(guard));
+        CheckApp(guard);
+        using var process=Process.Start(new ProcessStartInfo(path){WorkingDirectory=Path.GetDirectoryName(path)!,UseShellExecute=false});
+        return process!=null?"opened":"failed";
+    }
+    static (string? File,InstalledComponent State) Locate(string key){
+        string? found=null;
+        var state=LauncherInventory.Collect(resolved:(name,path)=>{if(name==key)found=path;}).Single(x=>x.Key==key);
+        return (found,state);
+    }
+    static bool Running(string file){
+        var rows=Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file));
+        try{return rows.Length>0;}finally{foreach(var p in rows)p.Dispose();}
+    }
+
+    internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct){
+        if(!DesktopApps.Allowed(job)||!guard())return "declined";
+        if(job.Kind==DesktopApps.Youtube){
+            var confirmed=false;
+            try{confirmed=GuestBrowserPilot.VerifyYouTube(guard);}catch{ /* Opening the fixed URL does not depend on WebDriver. */ }
+            return BrowseSite("https://www.youtube.com/",guard,confirmed?"youtube":"browser");
+        }
+        if(job.Kind==DesktopApps.Discord){
+            if(DiscordPath() is not {} discord)return BrowseSite("https://discord.com/download",guard,"manual");
+            return OpenClient(discord,["Discord Inc.","Discord Inc","Discord, Inc."],guard);
+        }
+        if(DesktopApps.Product(job.Kind) is not {} product)return "declined";
+        var key=product.Key;
+        if(job.Kind=="app-site-"+key)return BrowseSite(DesktopApps.Website(key),guard,"site");
+        var (client,before)=Locate(key);
+        if(client==null)return "missing";
+        if(!DesktopApps.Upgrade(job.Kind))return OpenClient(client,product.Publishers,guard);
+        if(before.InstallDrive!="C:")return "missing";
+        bool Updated(){
+            CheckApp(guard);
+            var (path,after)=Locate(key);
+            if(path==null||!path.Equals(client,StringComparison.OrdinalIgnoreCase)||!LauncherLocation.Candidate(after)||before.Version==null||
+                !LauncherWorkflow.Increased(key,before.Version,after.Version!))return false;
+            VerifyLauncherFile(path,product.Publishers,null,()=>CheckApp(guard));
+            return true;
+        }
+        async Task<string> Manual(){
+            if(key=="riot")OpenClient(client,product.Publishers,guard);
+            else BrowseSite(DesktopApps.Website(key),guard,"manual");
+            return await waitForVendor()&&Updated()?"updated":"manual";
+        }
+        if(InstallerUrl(key)==null){
+            // Riot updates through the native client. Java wrapper versions cannot prove
+            // a TLauncher upgrade. Give the user the official entry point in either case.
+            return await Manual();
+        }
+        if(!LauncherLocation.Candidate(before))return "missing";
+        if(Running(client))return "busy";
+        VerifyLauncherFile(client,product.Publishers,null,()=>CheckApp(guard));
+        var folder=Directory.CreateTempSubdirectory("F5-client-");
+        var msi=key=="epic";
+        var file=Path.Combine(folder.FullName,msi?"EpicInstaller.msi":key+"-setup.exe");
+        var canRemove=true;
+        try{
+            try{await FetchInstaller(key,file,guard,ct);}
+            catch(HttpRequestException){return await Manual();}
+            LauncherWorkflow.RequireOrdinaryFile(file);
+            using(var pin=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                VerifyLauncherFile(file,product.Publishers,null,()=>CheckApp(guard));
+                if(Running(client))return "busy";
+                var latest=Locate(key);
+                if(latest.File!=client||latest.State.Version!=before.Version)return "unverified";
+                CheckApp(guard);
+                // No silent flags, forced removal, PATH resolution, automatic EULA acceptance or password handling.
+                var info=new ProcessStartInfo(msi?Path.Combine(Environment.SystemDirectory,"msiexec.exe"):file){
+                    UseShellExecute=true,WorkingDirectory=folder.FullName};
+                if(msi){info.ArgumentList.Add("/i");info.ArgumentList.Add(file);}
+                using var process=Process.Start(info);
+                if(process==null)return "unverified";
+                canRemove=false;
+                try{await process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromMinutes(5),ct);}
+                catch(TimeoutException){return "unverified";}
+                if(process.ExitCode!=0)return "unverified";
+            }
+            for(int i=0;i<12;i++){
+                await Task.Delay(TimeSpan.FromSeconds(3),ct);CheckApp(guard);
+                if(!Updated())continue;
+                canRemove=true;
+                return "updated";
+            }
+            if(await waitForVendor()&&Updated()){canRemove=true;return "updated";}
+            return "unverified";
+        }finally{
+            // A detached updater may still need the package. Never recursively delete a vendor directory.
+            if(canRemove)try{File.Delete(file);folder.Delete(false);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+
+    internal static void AppSelfTest(){
+        foreach(var p in LauncherWorkflow.Products){
+            if(!Uri.TryCreate(DesktopApps.Website(p.Key),UriKind.Absolute,out var page)||page.Scheme!="https")throw new Exception("Manufacturer site");
+            if(InstallerUrl(p.Key) is {} source){
+                if(!Official(p.Key,new(source))||Official(p.Key,new(source.Replace("https://","http://")))||
+                   Official(p.Key,new("https://example.com/installer.exe"))||Official(p.Key,new(source.Replace("https://","https://user@"))))
+                    throw new Exception("Vendor download trust");
+            }
+        }
+        if(DesktopApps.Allowed(new(Guid.NewGuid().ToString("N"),DesktopApps.Youtube,DateTimeOffset.UtcNow,Origin:"telegram")))throw new Exception("App channel");
+    }
+}

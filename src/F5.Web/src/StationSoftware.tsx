@@ -1,3 +1,5 @@
+import {appHelp,appCommands} from './DesktopApps';
+import {Play,Globe,Download} from 'lucide-react';
 import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
 import {ActionLink} from './PanelCard';
@@ -106,12 +108,32 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
    m.setNotice('Итог сотрудника сохранён. Повторное обслуживание требует отдельного решения.');recoveryJobs.refresh();maintenance.refresh();
   });
  }
+ async function desktopApp(kind:string){
+  const label=appCommands.find(([,key])=>key===kind)?.[0];
+  if(!label||m.busy||!pc.desktopAppsReady||!pc.online||!pc.serviceOnline||!window.confirm(label+' · '+pc.name+'\n'+appHelp(kind)))return;
+  await m.run(async()=>{
+   const [r]=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,confirmInstallation:kind.startsWith('app-refresh-')});
+   if(r?.id!==pc.id||r.status!=='queued'||!r.jobId){m.setError('Команда не принята. Проверьте готовность станции и историю заданий.');return;}
+   m.setNotice(label+' · команда поставлена в очередь. Результат появится в заданиях ПК.');
+  });
+ }
+ function launcherControls(c:Component){
+  const enabled=pc.desktopAppsReady&&pc.online&&pc.serviceOnline&&!m.busy;
+  const located=fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');
+  const native=c.key==='riot'||c.key==='tlauncher';
+  const client=names[c.key]||c.key;
+  return <div className="toolbar app-actions">
+    <button type="button" aria-label={'Открыть '+client} disabled={!enabled||!located} onClick={()=>void desktopApp('app-open-'+c.key)}><Play size={15}/>Открыть</button>
+    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!located||c.installDrive!=='C:'||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{native?'Обновить вручную':'Обновить'}</button>
+    <button type="button" className="secondary" aria-label={'Сайт издателя · '+client} disabled={!enabled} onClick={()=>void desktopApp('app-site-'+c.key)}><Globe size={15}/>Сайт</button>
+  </div>;
+ }
  function rows(items:Component[],launcher=false){return items.map(c=>{const a=assessments.get(c.key);
   return <article className="settings-card software-component" key={c.key}><h4>{names[c.key]||c.key}</h4>
    <p>{fresh?(states[c.state]||'Не определено'):'Устаревшее наблюдение'} · {c.version||'Версия неизвестна'}</p>
    <p>{fresh&&!a?.stale?(a?.label||'Актуальность не подтверждена'):'Нужен свежий отчёт'}</p>
    {a?.available&&<p>Версия для сравнения: {a.available} · {sources[a.source||'']||'Источник не определён'}</p>}
-   {launcher&&<p>{!fresh?'Расположение: устаревшие данные':c.installDrive==='C:'?'Диск C: · '+(c.state==='installed'&&c.version?'кандидат для обслуживания клиента':'версия клиента не подтверждена'):c.installDrive==='D:'?'Диск D: · исключён из обслуживания':c.installDrive==='ambiguous'?'Расположение неоднозначно · обслуживание заблокировано':'Расположение не подтверждено · обслуживание заблокировано'}</p>}{launcher&&<button type="button" disabled={m.busy||!canUpdate(c)} onClick={()=>void updateLauncher(c)}>Обслужить клиент · {names[c.key]||c.key}</button>}{c.evidence&&<small>{c.evidence}</small>}{c.activity&&<p>{c.activity}</p>}
+   {launcher&&<p>{!fresh?'Расположение: устаревшие данные':c.installDrive==='C:'?'Диск C: · '+(c.state==='installed'&&c.version?'кандидат для обслуживания клиента':'версия клиента не подтверждена'):c.installDrive==='D:'?'Диск D: · исключён из обслуживания':c.installDrive==='ambiguous'?'Расположение неоднозначно · обслуживание заблокировано':'Расположение не подтверждено · обслуживание заблокировано'}</p>}{launcher&&launcherControls(c)}{launcher&&<button type="button" className="secondary" disabled={m.busy||!canUpdate(c)} onClick={()=>void updateLauncher(c)}>Обслужить клиент · {names[c.key]||c.key}</button>}{c.evidence&&<small>{c.evidence}</small>}{c.activity&&<p>{c.activity}</p>}
   </article>;
  });}
  return <div className="settings-stack"><div className="section-heading"><div><h3>Программы и игры</h3><p>Инвентаризация {pc.name} · только наблюдения, не гарантия запуска.</p></div><div className="toolbar"><button type="button" className="secondary" onClick={resource.refresh}>Обновить отчёт</button><button type="button" disabled={!pc.serviceOnline||m.busy} onClick={()=>void scan()}>Проверить ПО</button></div></div>
@@ -121,7 +143,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <p role="status">Последний отчёт: {date(sample.at)} · {fresh?'Свежий по времени получения':'Устаревший или некорректный'}. {pc.serviceOnline?'Служба на связи.':'Служба не в сети; сохранённые данные.'}</p>
  <Metrics items={[{label:'Компоненты в отчёте',value:String(components.length)},{label:'Лаунчеры в отчёте',value:String(launchers.length)},{label:'Записи об играх',value:String(games.length)},{label:'Требуют обновления',value:fresh?String(view.assessments.filter(a=>!a.stale&&a.state==='update').length):'—',detail:'По сопоставимому каталогу или эталону'}]}/>
  <h3>Системное и клубное ПО</h3><div className="settings-columns">{rows(components)}</div>
- <h3>Лаунчеры</h3><p role="status">{pc.launcherWorkflowReady?'Launcher Manager доступен. Сервер проверит допуск пилотной станции.':'Новый Launcher Manager Worker не готов или не подтверждён.'}</p><p>Единый пилот обслуживания клиента на C: CLI, до трёх безопасных попыток FlaUI без входа в аккаунт, затем утверждённая переустановка. Для запуска нужны свежая опись, локальный профиль и допуск сервера. Не является обновлением игровых файлов.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
+ <h3>Лаунчеры</h3><p>{pc.desktopAppsReady?'Открытие и обновление доступны на этом ПК. Если потребуется вход, используйте официальное окно на станции.':'Для запуска приложений нужны обновлённые Agent и Service и открытый сеанс Windows без гостя и активной игры.'}</p><p role="status">{pc.launcherWorkflowReady?'Launcher Manager доступен. Сервер проверит допуск пилотной станции.':'Новый Launcher Manager Worker не готов или не подтверждён.'}</p><p>Единый пилот обслуживания клиента на C: CLI, до трёх безопасных попыток FlaUI без входа в аккаунт, затем утверждённая переустановка. Для запуска нужны свежая опись, локальный профиль и допуск сервера. Не является обновлением игровых файлов.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
  <details><summary>Ручная сверка обслуживания лаунчера</summary><label>Лаунчер<select value={manualLauncher} onChange={e=>setManualLauncher(e.target.value)}><option value="">Выберите лаунчер</option>{launchers.map(x=><option key={x.key} value={x.key}>{names[x.key]||x.key}</option>)}</select></label>{manualLauncher&&<ManualLauncherMaintenance key={pc.id+":"+manualLauncher} launcher={manualLauncher} pc={pc} {...props}/>}</details>
  <h3>Античиты</h3><p>Только регистрация известных компонентов защиты. Не подтверждает работу, совместимость или необходимость ремонта.</p>
  {sample.antiCheats?.length?<div className="settings-columns">{sample.antiCheats.map(c=><article className="settings-card" key={c.key}><h4>{antiCheatNames[c.key]||'Неизвестный компонент защиты'}</h4><p>{fresh?(antiCheatStates[c.state]||'Не удалось проверить регистрацию'):'Устаревшее наблюдение'}</p></article>)}</div>:<p>Отчёт об античитах ещё не получен. Обновите службу и запросите проверку ПО.</p>}
