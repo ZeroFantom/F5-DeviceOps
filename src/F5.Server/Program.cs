@@ -159,6 +159,8 @@ store.GameMaintenanceWindow=GameWindow;
 var traffic=new NetworkTrafficStore(analytics);
 var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
+var recordings = new RecordingSessions();
+store.RecordingActive=recordings.Busy;
 var software = new SoftwareStore(database);
 store.TargetGameUpdateAllowed=(id,kind)=>{
     try{
@@ -259,10 +261,10 @@ app.Use(async (ctx,next)=>{
     await next();
     if(ctx.Response.StatusCode is >=200 and <300 && ctx.Request.Method!="GET"){
         var path=ctx.Request.Path.Value??"";
-        if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
+        if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal) && !path.EndsWith("/recording",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
         else if((path.StartsWith("/api/v1/service/",StringComparison.Ordinal)||path.StartsWith("/api/v1/agent/",StringComparison.Ordinal)) && (path.EndsWith("/events",StringComparison.Ordinal)||path.Contains("/component-events/",StringComparison.Ordinal)))signals.Events();
     }
-    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e,diagnosticStore);}}
+    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401 && !ctx.Items.ContainsKey("recording-poll")){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e,diagnosticStore);}}
 });
 // The root and historical entry URL always serve React; never expose the retired admin scripts.
 app.Use(async (ctx,next)=>{
@@ -539,6 +541,12 @@ new DeploymentPreflight(discovery,bootstrap,dataDir,deploymentGate).Map(admin);
 new DeploymentAcceptance(store,releases).Map(admin);
 admin.MapPost("/lan/approvals", (ApproveHost req) => {try{return Results.Ok(discovery.Approve(req with{Club=store.RequireClub(req.Club)}));}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/lan/approvals/{id}", (string id)=>discovery.Revoke(id)?Results.NoContent():Results.NotFound());
+admin.MapPost("/agents/{id}/recording",(HttpContext ctx,string id,RecordingControl req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(req.Command=="read")ctx.Items["recording-poll"]=true;
+    bool eligible=req.Command=="start"&&releases.Target(id)?.State!="applying"&&store.CanRecord(id);
+    return recordings.Control(id,Secrets.Hash(Bearer(ctx)),req,eligible);
+});
 admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
@@ -922,11 +930,11 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     var pause=releases.Target(id)?.State=="applying";Job? job=null;
     if(!store.AgentWrite(id,Bearer(ctx),()=>{
         if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.Analytics,e);/* Optional analytics must not block heartbeat. */}}
-        job=store.Poll(id,req.Snapshot,false,pause:pause,adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools,remoteCommands:req.RemoteCommands);
+        job=store.Poll(id,req.Snapshot,false,pause:pause||recordings.Busy(id),adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools,remoteCommands:req.RemoteCommands);
         if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
         if(req.AudioStatus is {} audio&&AudioStatusPolicy.Valid(audio,DateTimeOffset.UtcNow)){try{audioStatus.Observe(id,audio,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException){app.Logger.LogWarning("Optional audio status unavailable");}}
     }))return Results.Unauthorized();
-    return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id),DesiredRgb:req.RemoteCommands||store.PinStatus(id,req.AdminSession).SessionValid?store.Colors(id):null));
+    return Results.Ok(new PollResponse(job,pause||recordings.Busy(id)?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id),DesiredRgb:req.RemoteCommands||store.PinStatus(id,req.AdminSession).SessionValid?store.Colors(id):null,Recording:pause?null:recordings.Offer(id,req.RecordingDeclined)));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req)=>{
@@ -1050,9 +1058,12 @@ service.MapPost("/hardware", (HttpContext ctx,string id,HardwareSample sample) =
 });
 service.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():events.Append(id,"service",batch)?Results.NoContent():Results.BadRequest());
 service.MapPost("/component-events/{source}",(HttpContext ctx,string id,string source,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():!ComponentEventSpool.SourceValid(source)?Results.BadRequest():events.Append(id,source,batch)?Results.NoContent():Results.BadRequest());
+service.MapPost("/recording",(HttpContext ctx,string id,RecordingFrame frame)=>
+    store.ServiceWrite(id,Bearer(ctx),()=>releases.Target(id)?.State=="applying"?Results.Conflict():recordings.Exchange(id,frame)));
 service.MapPost("/heartbeat", (HttpContext ctx, string id, ServiceHeartbeat req) => {
     if (!store.Auth(id, Bearer(ctx), true)) return Results.Unauthorized();
     if(req.Version?.Length>20||req.Progress?.Length>500||req.JobId?.Length>32)return Results.BadRequest();
+    if(recordings.Busy(id))req=req with{AutomationReady=false,AutomationStatus="recording",MaintenancePaused=true};
     req=networkPackages.Capabilities(req);
     websitePolicies.Report(id,req.WebsitePolicyReport);
     compatibilityMonitor.Observe(id,req.Compatibility,DateTimeOffset.UtcNow);

@@ -12,6 +12,22 @@ namespace F5.AgentInternal.Automation;
 internal static partial class Program {
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
     static string Queue=>Path.Combine(Root,"automation");
+    internal static void Launch(string id,bool elevate,bool recording=false){
+        var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
+        if(!Guid.TryParseExact(id,"N",out _)||!string.Equals(Environment.ProcessPath,exe,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Для автоматизации нужен установленный Agent.");
+        var start=new ProcessStartInfo(exe){UseShellExecute=elevate,WorkingDirectory=Path.GetDirectoryName(exe)!};
+        if(elevate)start.Verb="runas";
+        start.ArgumentList.Add(recording?"--record-window":"--worker-job");
+        start.ArgumentList.Add(id);
+        using var child=Process.Start(start)??throw new IOException("Windows не запустила FlaUI.");
+    }
+    static WorkerDemand? ReadDemand(string id){
+        try{
+            var demand=InstallerProtocol.Read<WorkerDemand>(Path.Combine(Queue,id+".demand.json"));
+            return demand.Matches(id,DateTimeOffset.UtcNow)?demand:null;
+        }catch(Exception e) when(e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException){return null;}
+    }
     [STAThread] internal static int RunMode(string[] args){
         if(args.Length==1&&args[0]=="--self-test")return ScenarioSelfTest();
         using var identity=WindowsIdentity.GetCurrent();
@@ -19,21 +35,36 @@ internal static partial class Program {
         if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||Process.GetCurrentProcess().SessionId==0||!DesktopReady())return Error("Нужен разблокированный локальный сеанс администратора.",2);
         if(!Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))return Error("Запускайте автоматизацию только из установленного F5 Agent.",2);
         Directory.CreateDirectory(Queue);
-        FileStream singleton;try{singleton=new FileStream(Path.Combine(Queue,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){return Error("Автоматизация или редактор уже работает.",3);}
+        WorkerDemand? demand=null;
+        if(args is ["--worker-job",var id]&&Guid.TryParseExact(id,"N",out _)){
+            // Local dispatch can reach the desktop before the service receives the job.
+            var deadline=Environment.TickCount64+40_000;
+            do{
+                if(!DesktopReady()||GuestResources.GameRunning())return 3;
+                demand=ReadDemand(id);
+                if(demand!=null)break;
+                Thread.Sleep(400);
+            }while(Environment.TickCount64<deadline);
+            if(demand==null)return 3;
+        }
+        FileStream singleton;try{singleton=new FileStream(Path.Combine(Queue,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){if(demand!=null)return 3;return Error("Автоматизация или редактор уже работает.",3);}
         using var lifetime=singleton;
         File.Delete(Path.Combine(Queue,"ready.json"));File.Delete(Path.Combine(Queue,"launcher-workflow-ready.json"));
         if(File.Exists(Path.Combine(Queue,"studio.claim")))return Error("Есть незавершённая запись. Требуется ручная проверка.",3);
         if(args.Length==1&&args[0]=="--studio")return EntryPoint.RunWindow(()=>new StudioWindow());
-        if(args.Length!=0)return 2;
-        WorkerWindow? window=null;EntryPoint.RunWindow(()=>window=new WorkerWindow());return window?.Result??1;
+        if(args is ["--record-window",var session]&&Guid.TryParseExact(session,"N",out _))
+            return EntryPoint.RunWindow(()=>new RecordingWindow(session));
+        if(args.Length!=0&&demand==null)return 2;
+        WorkerWindow? window=null;EntryPoint.RunWindow(()=>window=new WorkerWindow(demand));return window?.Result??1;
     }
 
-    static int WorkerLoop(Func<bool> stop,Action<string> display){
+    static int WorkerLoop(Func<bool> stop,Action<string> display,WorkerDemand? demand){
         var ready=Path.Combine(Queue,"ready.json");var launcherReady=Path.Combine(Queue,"launcher-workflow-ready.json");
         ComponentEventSpool.Add(Root,"worker","worker-started");
         var providerError=Path.Combine(Queue,"provider-error.json");
         bool providerReady=false;
         try{while(!stop()){
+            if(demand!=null&&ReadDemand(demand.Id)!=demand)return 0;
             if(!DesktopReady()){providerReady=false;File.Delete(ready);File.Delete(launcherReady);display("Рабочий стол недоступен. Ожидание.");Thread.Sleep(1000);continue;}
             if(Directory.EnumerateFiles(Queue,"*.claimed.json").Any()){display("Незавершённая установка. Требуется ручная проверка.");ComponentEventSpool.Add(Root,"worker","worker-review");return 3;}
             if(!providerReady){
@@ -51,16 +82,17 @@ internal static partial class Program {
                 // The user may have locked the session or stopped the Worker while the child was starting.
                 continue;
             }
-            InstallerProtocol.Write(ready,DateTimeOffset.UtcNow);InstallerProtocol.Write(launcherReady,DateTimeOffset.UtcNow);display("Готов к заданиям сервера");
+            InstallerProtocol.Write(launcherReady,DateTimeOffset.UtcNow);InstallerProtocol.Write(ready,DateTimeOffset.UtcNow);display("Готов к заданиям сервера");
             foreach(var request in Directory.EnumerateFiles(Queue,"*.request.json")){
                 if(stop())break;
                 var id=Path.GetFileName(request).Split('.')[0];if(!Guid.TryParseExact(id,"N",out _))continue;
+                if(demand!=null&&(id!=demand.Id||ReadDemand(id)!=demand))continue;
                 var claim=Path.Combine(Queue,id+".claimed.json");try{File.Move(request,claim);}catch(IOException){continue;}
                 File.Delete(ready);File.Delete(launcherReady);var status=Path.Combine(Queue,id+".progress.json");
                 void Progress(string s){display(s);InstallerProtocol.Write(status,s);}
                 ComponentEventSpool.Add(Root,"worker","worker-job-started",id);
                 InstallerReply result;bool release=false;
-                try{var r=InstallerProtocol.Read<InstallerRequest>(claim);if(!InstallerProtocol.Valid(r)||r.Id!=id||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))throw new InvalidDataException("Invalid or expired request");
+                try{var r=InstallerProtocol.Read<InstallerRequest>(claim);if(!InstallerProtocol.Valid(r)||r.Id!=id||demand!=null&&demand.Kind!=r.Kind||GuestResources.GameRunning()||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))throw new InvalidDataException("Invalid or expired request");
                     Progress("FlaUI: запуск изолированного исполнителя и проверка пакета");
                     int stepNo=0;
                     void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&!message.Contains("сценарий",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
@@ -72,6 +104,7 @@ internal static partial class Program {
                 ComponentEventSpool.Add(Root,"worker",release?"worker-job-completed":"worker-review",id);
                 // On an uncertain failure leave the claim: prevent overlapping installers.
                 if(release)File.Delete(claim);else {display(result.Detail);return 3;}
+                if(demand!=null)return 0;
                 break;
             }
             Thread.Sleep(1000);

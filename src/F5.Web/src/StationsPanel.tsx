@@ -167,7 +167,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?window.prompt('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.')?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
-  if(!window.confirm('Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(silent?'\nБез уведомления гостя. Несохранённая работа может быть потеряна.':urgent?'\nСрочная перезагрузка без согласия гостя. Убедитесь в необходимости; старая служба может не показать предупреждение.':kind.startsWith('restart-')?'\nНа ПК с вошедшим пользователем будет запрошено согласие. Без ответа запрос отменится.':'\nПодтвердите окно обслуживания, сохранение работы и отсутствие гостей.')+special))return;
+  if(!window.confirm('Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(silent?'\nБез уведомления гостя. Несохранённая работа может быть потеряна.':urgent?'\nСрочная перезагрузка без согласия гостя. Убедитесь в необходимости; старая служба может не показать предупреждение.':kind.startsWith('restart-')?'\nНа ПК с вошедшим пользователем будет запрошено согласие. Без ответа запрос отменится.':needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special))return;
   await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:networkFix.has(kind),confirmServicing:servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
       r.some(x=>!x||!ids.includes(x.id)||typeof x.status!=='string'))
@@ -177,7 +177,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  async function browserMode(key:string,force:boolean){
   if(!fresh||missing||!targets.length||targets.some(p=>!browserReady(p,key)))return;
   const command='browser-'+key+(force?'-force':'-normal');
-  if(!window.confirm(names.get(command)+' · '+targets.map(p=>p.name).join(', ')+'? Подтвердите свободные ПК. Браузеры не закрываются принудительно.'))return;
+  if(!window.confirm(names.get(command)+' · '+targets.map(p=>p.name).join(', ')+'? Браузеры не закрываются принудительно.'))return;
   await m.run(async()=>{const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind:command,color:null});setResult(r);fleet.refresh();m.setNotice('В очереди: '+r.filter(x=>x.status==='queued').length+' из '+r.length+'. Состояние обновится после чтения политики службой.');});
  }
  async function cancelQueued(station:Pc,job:Job){if(!fresh||m.busy||job.state!=='queued'||!window.confirm('Отменить недоставленное задание «'+(names.get(job.kind)||job.kind)+'» на '+station.name+'? После передачи отмена недоступна.'))return;await m.run(async()=>{try{await writeAdmin<Job>('/agents/'+encodeURIComponent(station.id)+'/jobs/'+encodeURIComponent(job.id)+'/cancel',props.session);m.setNotice('Задание отменено до доставки.');}finally{fleet.refresh();}});}
@@ -278,7 +278,7 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const busy=m.busy||blocked,locked=busy||!live||!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed;
  const conflict=running('signalrgb')||running('openrgb');
  async function send(kind:string,label:string,params?:object){
-  if(busy||kind==='update-ghub'&&!!workerReason(pc)||!window.confirm(label+' · '+pc.name+'? Подтвердите свободный ПК.'))return;
+  if(busy||kind==='update-ghub'&&!!workerReason(pc)||!window.confirm(label+' · '+pc.name+'?'))return;
   await m.run(async()=>{
    if(params)await writeAdmin('/agents/'+pc.id+'/'+kind,props.session,{...params,confirm:true});
    else{

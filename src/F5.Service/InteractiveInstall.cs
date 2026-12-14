@@ -35,7 +35,7 @@ static class InteractiveInstall {
             "stale"=>"FlaUI Worker не обновляет состояние. Проверьте время Windows и окно Worker.",
             "provider-failed"=>"FlaUI Worker не смог открыть UI Automation. Проверьте Agent и локальный сеанс Windows.",
             "unavailable"=>"Служба не смогла прочитать состояние FlaUI. Проверьте установку через Setup.",
-            _=>"На свободном ПК откройте Setup в разблокированном локальном сеансе администратора и подтвердите запуск FlaUI Worker."
+            _=>"Проверьте доступ к локальному сеансу Windows, установленный Agent и службу F5."
         });
     }
     internal static void SelfTest(){
@@ -47,6 +47,7 @@ static class InteractiveInstall {
         Directory.CreateDirectory(dir);
         try{
             Check("missing");
+            WorkerLaunch.SelfTest(dir).GetAwaiter().GetResult();
             var fault=Path.Combine(dir,"provider-error.json");
             InstallerProtocol.Write(fault,now);Check("provider-failed");
             InstallerProtocol.Write(fault,now.AddSeconds(-121));Check("missing");
@@ -63,6 +64,8 @@ static class InteractiveInstall {
     }
     internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null){
         RequireReady();
+        if(File.Exists(Path.Combine(Queue,id+".demand.json"))&&!WorkerLaunch.Available)
+            throw new InvalidOperationException("Agent больше не подтверждает доступ к рабочему столу. Установщик не запущен.");
         var request=Path.Combine(Queue,id+".request.json");var claim=Path.Combine(Queue,id+".claimed.json");var reply=Path.Combine(Queue,id+".reply.json");var status=Path.Combine(Queue,id+".progress.json");
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
         InstallerProtocol.Write(request,new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion));

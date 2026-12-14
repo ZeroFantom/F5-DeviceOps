@@ -26,7 +26,7 @@ try{
  const update=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind:'update-ghub',confirmInstallation:true}))[0];
  await serviceState({automationReady:true});
  assert.equal((await station(d)).automationReady,true);
- for(const status of ['missing','provider-failed','studio','pending','claimed','stale','unavailable','paused','unknown-value']){
+ for(const status of ['missing','occupied','starting','recording','provider-failed','studio','pending','claimed','stale','unavailable','paused','unknown-value']){
    await serviceState({automationStatus:status,automationReady:true});
    const current=await station(d);
    assert.equal(current.automationReady,false);
@@ -51,8 +51,9 @@ try{
    };
    const web=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind,confirmInstallation:true}))[0];
    for(const issue of [local,web])assert.equal((await issue()).status,'automation-not-ready');
-   const ready={automationStatus:'ready',automationReady:true};
+   for(const ready of [{automationStatus:'ready',automationReady:true},{automationStatus:'on-demand',automationReady:false}]){
    await serviceState(ready);
+   assert.equal((await station(d)).automationReady,ready.automationReady);
    for(const issue of [local,web]){
      const result=await issue();assert.equal(result.status,'queued');
      const {job}=await serviceState(ready);assert.equal(job.id,result.jobId);assert.equal(job.kind,kind);
@@ -63,7 +64,59 @@ try{
      assert.equal((await serviceState(ready)).job,null);
    }
  }
- console.log('PASS: G HUB, NVIDIA App and driver require Worker, preserve failures and never requeue from local or web');
+ }
+ console.log('PASS: G HUB, NVIDIA App and driver use ready or on-demand Worker, preserve failures and never requeue');
+ {
+ const rec='admin/agents/'+d.id+'/recording',rx='service/'+d.id+'/recording';
+ const leaseId=randomBytes(16).toString('hex');
+ const control=(command,expected=200,extra={})=>call(rec,'POST',key,{leaseId,command,...extra},expected);
+ const agentPoll=()=>call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,remoteCommands:true,stationTools:true});
+ await call(rec,'POST',d.token,{leaseId,command:'start',target:'application'},401);
+ await control('start',400,{target:'unknown'});
+ await control('start',200,{target:'update-ghub'});
+ await control('start',409,{target:'update-ghub',leaseId:randomBytes(16).toString('hex')});
+ await control('read',404,{leaseId:randomBytes(16).toString('hex')});
+ const order=(await agentPoll()).recording;
+ assert.equal(order.command,'start');assert.equal(order.target,'update-ghub');assert.notEqual(order.id,leaseId);
+ assert.equal((await call('agent/'+a.id+'/heartbeat','POST',a.token,{snapshot:null})).recording,null);
+ assert.notEqual((await update()).status,'queued');
+ const id=order.id,exchange=(phase,steps=[],extra={},expected=200)=>call(rx,'POST',d.serviceToken,{id,phase,steps,...extra},expected);
+ await call(rx,'POST',d.token,{id,phase:'waiting',steps:[]},401);
+ await call('service/'+a.id+'/recording','POST',a.serviceToken,{id,phase:'waiting',steps:[]},409);
+ await exchange('waiting');assert.equal((await agentPoll()).recording,null);
+ const hash={sha256:'A'.repeat(64),application:'Logitech G HUB'};
+ const button={kind:'button',window:'Logitech G HUB',name:'Install',automationId:'install',atMs:420};
+ for(const unsafe of [{kind:'setText'},{name:'Restart'},{window:'Other'},{kind:'tab'},{atMs:-5}])
+   await exchange('recording',[{...button,...unsafe}],hash,400);
+ await exchange('recording',[button],{},400);
+ await exchange('recording',[button],hash);
+ await exchange('recording',[],hash,400);
+ await exchange('recording',[button],{...hash,sha256:'B'.repeat(64)},400);
+ assert.equal((await control('read')).frame.steps[0].name,'Install');
+ await control('pause');assert.equal((await exchange('recording',[button],hash)).command,'pause');
+ await exchange('paused',[button],hash);await control('resume');
+ assert.equal((await exchange('paused',[button],hash)).command,'resume');
+ const recorded=[button,{...button,name:'Close',automationId:'close',atMs:1500}];
+ await exchange('recording',recorded,hash);await control('stop');
+ assert.equal((await exchange('recording',recorded,hash)).command,'stop');
+ await exchange('stopped',recorded,hash);await exchange('stopped',recorded,hash,409);
+ assert.deepEqual((await control('read')).frame.steps,recorded);
+ await serviceState({automationStatus:'on-demand'});
+ const next=await control('start',200,{target:'mouse'});
+ assert.notEqual(next.frame.id,id);
+ await exchange('waiting',[],{},409);
+ await exchange('waiting',[],{id:next.frame.id});
+ const tab={atMs:80,kind:'tab',name:'Кнопки мыши'};
+ await exchange('recording',[{...tab,name:'Other'}],{id:next.frame.id},400);
+ await exchange('stopped',[tab],{id:next.frame.id});
+ await serviceState({automationStatus:'on-demand'});
+ const general=await control('start',200,{target:'application'});
+ await exchange('waiting',[],{id:general.frame.id});
+ await exchange('recording',[{...tab,kind:'edit'}],{id:general.frame.id},400);
+ await exchange('recording',[tab],{id:general.frame.id,application:'C:/Private.exe'},400);
+ await exchange('stopped',[tab],{id:general.frame.id,application:'Test'});
+ console.log('PASS: visible recording contract, exclusive lease, pause, resume, immutable steps, trusted targets and station isolation');
+ }
  const palette=p=>'admin/agents/'+p.id+'/rgb-profiles';const initial=await call(palette(a));assert.deepEqual(initial.profiles,[]);
  await call(palette(a),'GET',a.token,undefined,401);await call(palette(a),'POST',key,{confirm:false,revision:0,profiles:[]},400);
  await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'Invalid',color:'red'}]},400);

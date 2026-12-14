@@ -1,0 +1,115 @@
+using F5.Shared;
+using System.Text.Json;
+
+// Only a currently authenticated, installed Agent can advertise an interactive desktop.
+// The service never starts a UI process in session zero or accepts an executable path.
+internal static class WorkerLaunch {
+    sealed record Availability(bool Available,long At);
+    static Availability? observed;
+    static WorkerDemand? pending;
+    static string? declined;
+    static string Folder=>Path.Combine(Operations.Root,"automation");
+    static string PathFor(string folder,string id)=>Path.Combine(folder,id+".demand.json");
+
+    static bool Recent(Availability? state)=>state!=null&&Environment.TickCount64-state.At<35_000;
+    internal static bool Available=>Volatile.Read(ref observed) is {Available:true} s&&Recent(s);
+
+    internal static string? Observe(bool available,string? refused){
+        Volatile.Write(ref observed,new(available,Environment.TickCount64));
+        var request=Volatile.Read(ref pending);
+        if(request==null)return null;
+        if(request.Id==refused||!available){Volatile.Write(ref declined,request.Id);return null;}
+        return request.Id;
+    }
+    internal static string Status(){
+        var status=InteractiveInstall.State();
+        var s=Volatile.Read(ref observed);
+        if(status is not ("missing" or "stale"))return status=="ready"&&Recent(s)&&!s!.Available?"occupied":status;
+        if(Volatile.Read(ref pending)!=null)return "starting";
+        return Recent(s)?s!.Available?"on-demand":"occupied":status;
+    }
+    // A local operation already has an elevated, PIN-authorized helper. Reuse its
+    // interactive session for this single accepted job, avoiding a second UAC prompt.
+    internal static string? LocalStart(string kind,string body){
+        if(!MaintenanceJobs.NeedsAutomation(kind)||InteractiveInstall.State()=="ready")return null;
+        return AcceptedJob(body);
+    }
+    static string? AcceptedJob(string body){
+        try{
+            using var response=JsonDocument.Parse(body);
+            var rows=response.RootElement;
+            if(rows.ValueKind==JsonValueKind.Array&&rows.GetArrayLength()==1&&rows[0].ValueKind==JsonValueKind.Object&&
+               rows[0].TryGetProperty("status",out var status)&&status.ValueKind==JsonValueKind.String&&status.ValueEquals("queued")&&
+               rows[0].TryGetProperty("jobId",out var key)&&key.ValueKind==JsonValueKind.String&&Guid.TryParseExact(key.GetString(),"N",out _))
+                return key.GetString();
+        }catch(JsonException){}
+        return null;
+    }
+    sealed class DemandFile(string path):IDisposable {
+        public void Dispose(){
+            try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
+    internal static async Task<IDisposable?> Prepare(Job job,Action<string> progress){
+        if(!MaintenanceJobs.NeedsAutomation(job.Kind))return null;
+        var state=Status();
+        if(state=="ready")return null;
+        if(state!="on-demand"||!Guid.TryParseExact(job.Id,"N",out _))
+            throw new InvalidOperationException("FlaUI недоступен. Проверьте текущий сеанс Agent и незавершённые задания.");
+        return await AwaitStart(job,progress,Folder,InteractiveInstall.State);
+    }
+    static async Task<IDisposable> AwaitStart(Job job,Action<string> progress,string folder,Func<string> status){
+        Directory.CreateDirectory(folder);
+        var demand=new WorkerDemand(job.Id,job.Kind,DateTimeOffset.UtcNow.AddMinutes(50));
+        var path=PathFor(folder,job.Id);
+        var file=new DemandFile(path);
+        try{
+            InstallerProtocol.Write(path,demand);
+            Volatile.Write(ref declined,null);
+            if(job.Origin!="local-service")Volatile.Write(ref pending,demand);
+            progress("Автозапуск FlaUI Worker. Ожидаем разрешение Windows и проверку UI Automation.");
+            var until=Environment.TickCount64+90_000;
+            do{
+                if(Volatile.Read(ref declined)==job.Id)
+                    throw new InvalidOperationException("Запуск FlaUI отменён или рабочий стол занят. Установщик не запущен.");
+                var current=status();
+                if(current=="ready")return file;
+                if(current is not ("missing" or "stale"))InteractiveInstall.RequireReady();
+                await Task.Delay(350);
+            }while(Environment.TickCount64<until);
+            throw new TimeoutException("FlaUI не подтвердил готовность за 90 секунд. Проверьте локальный сеанс и запрос Windows. Установщик не запущен.");
+        }catch{file.Dispose();throw;}
+        finally{Volatile.Write(ref pending,null);}
+    }
+
+    internal static async Task SelfTest(string folder){
+        var now=DateTimeOffset.UtcNow;
+        var id=Guid.NewGuid().ToString("N");
+        var job=new Job(id,"update-ghub",now,Origin:"admin-api");
+        var path=PathFor(folder,id);
+        var demand=new WorkerDemand(id,job.Kind,now.AddSeconds(5));
+        if(!demand.Matches(id,now)||demand.Matches(Guid.NewGuid().ToString("N"),now)||demand.Matches(id,now.AddSeconds(5))||
+           (demand with{Kind="update-nvidia-check"}).Matches(id,now)||
+           AcceptedJob(JsonSerializer.Serialize(new[]{new{status="queued",jobId=id}}))!=id||
+           AcceptedJob("[{}]")!=null||AcceptedJob("[{\"status\":\"busy\"}]")!=null||
+           await Prepare(job with{Kind="update-software-scan"},_=>{})!=null)
+            throw new InvalidOperationException("Worker activation scope");
+        try{
+            foreach(var origin in new[]{"admin-api","local-service"}){
+                int checks=0;
+                using var ready=await AwaitStart(job with{Origin=origin},_=>{},folder,()=>{
+                    if(!InstallerProtocol.Read<WorkerDemand>(path).Matches(id,DateTimeOffset.UtcNow)||
+                       Observe(true,null)!=(origin=="admin-api"?id:null))throw new InvalidOperationException("Worker activation channel");
+                    return ++checks==1?"missing":"ready";
+                });
+                if(checks!=2||Observe(true,null)!=null)throw new InvalidOperationException("Worker activation not withdrawn");
+            }
+            if(File.Exists(path))throw new InvalidOperationException("Worker demand leaked");
+            try{
+                using var unexpected=await AwaitStart(job,_=>Observe(true,id),folder,()=>"ready");
+                throw new Exception("Worker refusal ignored");
+            }catch(InvalidOperationException e) when(e.Message.Contains("отменён")){}
+            if(File.Exists(path)||Observe(true,null)!=null)throw new InvalidOperationException("Worker refusal leaked");
+        }finally{observed=null;declined=null;pending=null;}
+    }
+}

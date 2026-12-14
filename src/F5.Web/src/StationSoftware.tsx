@@ -1,4 +1,4 @@
-import {WorkerStatus} from './StationReadiness';
+import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
 import {ActionLink} from './PanelCard';
 import {useState} from 'react';
@@ -47,7 +47,7 @@ function ManualLauncherMaintenance({pc,launcher,...props}:PageProps&{pc:Station;
  const labels:Record<string,string>={'active':'Ожидает обслуживания и новой проверки ПО','unchanged':'Версия не изменилась','version-increased':'Наблюдаемая версия увеличилась','version-decreased':'Наблюдаемая версия уменьшилась','changed-unclassified':'Версия изменилась; направление не подтверждено','unverified':'Завершено без подтверждения'};
  async function change(action:'start'|'finish'|'cancel'){
   if(m.busy||resource.error||resource.loading&&!resource.data)return;
-  if(action==='start'&&!window.confirm('Подтвердите свободный ПК, окно обслуживания и отсутствие загрузок. Это только запись исходной версии клиента, без запуска установки.'))return;
+  if(action==='start'&&!window.confirm('Записать исходную версию клиента без запуска установки?'))return;
   if(action==='finish'&&!window.confirm('Подтвердите, что обслуживание завершено, и после него выполнена новая проверка ПО. Изменение версии не подтверждает запуск клиента или сохранность игр.'))return;
   if(action==='cancel'&&!note.trim())return;
   await m.run(async()=>{await writeAdmin(path+'/'+action,props.session,{confirm:true,note:note.trim()||null});setNote('');resource.refresh();m.setNotice('Запись обслуживания сохранена.');});
@@ -75,9 +75,9 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
  const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
- function canUpdate(c:Component){return pc.serviceOnline&&pc.automationReady===true&&pc.launcherWorkflowReady===true&&fresh&&Date.now()-stamp<=180000&&c.state==='installed'&&c.installDrive==='C:'&&!!c.version;}
+ function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&fresh&&Date.now()-stamp<=180000&&c.state==='installed'&&c.installDrive==='C:'&&!!c.version;}
  async function updateLauncher(c:Component){
-  if(!canUpdate(c)||m.busy||!window.confirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Подтвердите свободный ПК, окно обслуживания, отсутствие игр и загрузок. Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.'))return;
+  if(!canUpdate(c)||m.busy||!window.confirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.'))return;
   await m.run(async()=>{
    const result=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind:'update-launcher-'+c.key,confirmInstallation:true});
    const row=result.find(x=>x.id===pc.id);
@@ -94,7 +94,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   });
  }
  async function recovery(game:string,name:string,action:'repair'|'update'='repair'){
-  if(!readiness?.ready||m.busy||!window.confirm('Подтвердите, что '+pc.name+' свободен, игра закрыта, открыто окно обслуживания и выбран '+name+'. Операция: '+(action==='update'?'целевое обновление игры':'проверка и ремонт')+'. Задание потребует локального согласия; результат подтверждается отдельно.'))return;
+  if(!readiness?.ready||m.busy||!window.confirm('Выполнить на '+pc.name+' для '+name+' действие «'+(action==='update'?'целевое обновление игры':'проверка и ремонт')+'»? Действие выполняет техник на станции.'))return;
   await m.run(async()=>{const job=await writeAdmin<{id:string;state:string}>('/agents/'+encodeURIComponent(pc.id)+'/game-recovery/'+encodeURIComponent(game),props.session,action==='update'?{confirm:true,action}:{confirm:true});
    if(job.state!=='queued'){m.setError('Задание не подтверждено сервером.');return;}
    m.setNotice('Задание поставлено в очередь: '+job.id+'. Проверьте журнал и фактический итог в лаунчере.');maintenance.refresh();recoveryJobs.refresh();
@@ -121,7 +121,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <p role="status">Последний отчёт: {date(sample.at)} · {fresh?'Свежий по времени получения':'Устаревший или некорректный'}. {pc.serviceOnline?'Служба на связи.':'Служба не в сети; сохранённые данные.'}</p>
  <Metrics items={[{label:'Компоненты в отчёте',value:String(components.length)},{label:'Лаунчеры в отчёте',value:String(launchers.length)},{label:'Записи об играх',value:String(games.length)},{label:'Требуют обновления',value:fresh?String(view.assessments.filter(a=>!a.stale&&a.state==='update').length):'—',detail:'По сопоставимому каталогу или эталону'}]}/>
  <h3>Системное и клубное ПО</h3><div className="settings-columns">{rows(components)}</div>
- <h3>Лаунчеры</h3><p role="status">{pc.launcherWorkflowReady?'Worker нового Launcher Manager готов; сервер проверяет допуск пилота.':'Новый Launcher Manager Worker не готов или не подтверждён.'}</p><p>Единый пилот обслуживания клиента на C: CLI, до трёх безопасных попыток FlaUI без входа в аккаунт, затем утверждённая переустановка. Для запуска нужны свежая опись, локальный профиль и допуск сервера. Не является обновлением игровых файлов.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
+ <h3>Лаунчеры</h3><p role="status">{pc.launcherWorkflowReady?'Launcher Manager доступен. Сервер проверит допуск пилотной станции.':'Новый Launcher Manager Worker не готов или не подтверждён.'}</p><p>Единый пилот обслуживания клиента на C: CLI, до трёх безопасных попыток FlaUI без входа в аккаунт, затем утверждённая переустановка. Для запуска нужны свежая опись, локальный профиль и допуск сервера. Не является обновлением игровых файлов.</p>{!sample.additionalLaunchers&&<p>Расширенный отчёт EA app, Ubisoft Connect и GOG GALAXY ещё не получен.</p>}{launchers.length?<div className="settings-columns">{rows(launchers,true)}</div>:<p>Этот отчёт не содержит сведений о лаунчерах.</p>}
  <details><summary>Ручная сверка обслуживания лаунчера</summary><label>Лаунчер<select value={manualLauncher} onChange={e=>setManualLauncher(e.target.value)}><option value="">Выберите лаунчер</option>{launchers.map(x=><option key={x.key} value={x.key}>{names[x.key]||x.key}</option>)}</select></label>{manualLauncher&&<ManualLauncherMaintenance key={pc.id+":"+manualLauncher} launcher={manualLauncher} pc={pc} {...props}/>}</details>
  <h3>Античиты</h3><p>Только регистрация известных компонентов защиты. Не подтверждает работу, совместимость или необходимость ремонта.</p>
  {sample.antiCheats?.length?<div className="settings-columns">{sample.antiCheats.map(c=><article className="settings-card" key={c.key}><h4>{antiCheatNames[c.key]||'Неизвестный компонент защиты'}</h4><p>{fresh?(antiCheatStates[c.state]||'Не удалось проверить регистрацию'):'Устаревшее наблюдение'}</p></article>)}</div>:<p>Отчёт об античитах ещё не получен. Обновите службу и запросите проверку ПО.</p>}

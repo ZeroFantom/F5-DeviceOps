@@ -129,17 +129,15 @@ internal sealed partial class LocalWindow {
         dialog.Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(ReferenceEquals(recoveryDialog,dialog)&&!dialog.IsActive&&!IsActive&&Unlocked)LockAdmin();});
         var body=new StackPanel{Spacing=12,Margin=new Thickness(20)};
         body.Children.Add(Label((update!=null?"Обновление · ":"Восстановление · ")+guide.Name,22,Ink));
-        body.Children.Add(Label("Подтвердите, что ПК выделен для обслуживания и игра закрыта. Действия выполняет техник вручную. Не отключайте защиту и не вводите данные клиентов.",14,Muted));
+        body.Children.Add(Label("Действия выполняет техник вручную. Не отключайте защиту и не вводите данные клиентов.",14,Muted));
         body.Children.Add(Label(guide.Steps,15,Ink));
-        var consent=new CheckBox{Content="ПК свободен, согласен выполнить проверку",Foreground=Ink};body.Children.Add(consent);
         bool began=false;Task<GuestActionResult>? verification=null;
-        var open=new Button{Content="Открыть официальную инструкцию",IsEnabled=false};
+        var open=new Button{Content="Открыть официальную инструкцию"};
         var ok=new Button{Content="Проверено техником: запуск успешен",IsEnabled=false};
         var fail=new Button{Content="Проверено техником: проблема осталась",IsEnabled=false};
-        consent.IsCheckedChanged+=(_,_)=>{open.IsEnabled=consent.IsChecked==true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true&&began;};
-        open.Click+=(_,_)=>{if(!RemoteJob(job)||consent.IsChecked!=true)return;try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;}catch{body.Children.Add(Label("Не удалось открыть источник.",13,Accent));}};
-        ok.Click+=(_,_)=>{if(RemoteJob(job)&&began&&consent.IsChecked==true)dialog.Close(new JobResult("completed",guide.Name+": на станции отмечен успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));};
-        fail.Click+=(_,_)=>{if(RemoteJob(job)&&began&&consent.IsChecked==true)dialog.Close(new JobResult("failed",guide.Name+": на станции отмечено, что проблема осталась."));};
+        open.Click+=(_,_)=>{if(!RemoteJob(job))return;try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;}catch{body.Children.Add(Label("Не удалось открыть источник.",13,Accent));}};
+        ok.Click+=(_,_)=>{if(RemoteJob(job)&&began)dialog.Close(new JobResult("completed",guide.Name+": на станции отмечен успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));};
+        fail.Click+=(_,_)=>{if(RemoteJob(job)&&began)dialog.Close(new JobResult("failed",guide.Name+": на станции отмечено, что проблема осталась."));};
         var cancel=new Button{Content="Отменить / не проверено"};cancel.Click+=(_,_)=>dialog.Close(new JobResult("declined","Техник не подтвердил результат."));
         body.Children.Add(open);
         if(update!=null||SteamGameVerification.Supports(job.Kind)||LauncherGameVerification.Supports(job.Kind)){
@@ -147,12 +145,11 @@ internal sealed partial class LocalWindow {
             body.Children.Add(Label(update!=null?"FlaUI: заранее откройте отдельное окно выбранной игры с кнопкой обновления.":steam?"FlaUI: заранее откройте в Steam свойства нужной игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Muted));
             body.Children.Add(Label("Окно лаунчера должно быть подготовлено до отправки задания. Один вызов только при однозначном распознавании игры и элемента. Не переключайтесь в другое приложение до вызова. Завершение проверки подтверждает техник.",13,Muted));
             var automationStatus=Label("Ожидает локального подтверждения.",13,Muted);
-            var verify=new Button{Content=update!=null?"FlaUI · запросить обновление игры":"FlaUI · запустить проверку файлов",IsEnabled=false};
+            var verify=new Button{Content=update!=null?"FlaUI · запросить обновление игры":"FlaUI · запустить проверку файлов"};
             bool attempted=false;
-            consent.IsCheckedChanged+=(_,_)=>{verify.IsEnabled=consent.IsChecked==true&&!attempted;if(attempted&&consent.IsChecked!=true)autoCancel.Cancel();};
             verify.Click+=async(_,_)=>
             {
-                if(attempted||!RemoteJob(job)||consent.IsChecked!=true)return;
+                if(attempted||!RemoteJob(job))return;
                 attempted=true;verify.IsEnabled=false;automationStatus.Text="Поиск разрешённого элемента в лаунчере…";
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(autoCancel.Token);
                 var remaining=job.Created.AddMinutes(10)-DateTimeOffset.UtcNow;
@@ -161,7 +158,7 @@ internal sealed partial class LocalWindow {
                 var token=deadline.Token;
                 try{
                     int guards=0;
-                    bool Ready()=>!token.IsCancellationRequested&&RemoteJob(job)&&consent.IsChecked==true&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id&&!guest.HasGuestSession&&serviceJob==null;
+                    bool Ready()=>!token.IsCancellationRequested&&RemoteJob(job)&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id&&!guest.HasGuestSession&&serviceJob==null;
                     bool Allowed(){
                         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                         var count=Interlocked.Increment(ref guards);
@@ -179,7 +176,7 @@ internal sealed partial class LocalWindow {
                     verification=Task.Run(()=>update!=null?GuestUiaIsolation.UpdatePilot(Allowed,token,update):GuestUiaIsolation.VerifyGame(job.Kind,Allowed,token),token);
                     var outcome=await verification;
                     automationStatus.Text=outcome.Message;
-                    if(outcome.Ok&&RemoteJob(job)){began=true;ok.IsEnabled=fail.IsEnabled=consent.IsChecked==true;}
+                    if(outcome.Ok&&RemoteJob(job)){began=true;ok.IsEnabled=fail.IsEnabled=true;}
                 }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте лаунчер вручную: нажатие могло уже произойти. Повтор не выполняется.";}
                 catch(Exception){automationStatus.Text="FlaUI: результат не подтверждён. Продолжите вручную.";}
                 finally{deadline.Cancel();}

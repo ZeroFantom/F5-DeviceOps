@@ -85,7 +85,7 @@ export function GameUpdatePlan({stations,...props}:PageProps&{stations:Station[]
   await m.run(async()=>{await writeAdmin('/game-updates/plans/'+encodeURIComponent(p.id)+'/start',props.session,{reservationId:p.active!.id,confirm:true});saved.refresh();m.setNotice('Активная волна сохранена. Обновите игры штатными лаунчерами, затем выполните проверку ПО.');});
  }
  async function scan(p:SavedPlan,run:WaveRun,stationId:string){
-  if(m.busy||!window.confirm('Запросить инвентаризацию ПО выбранного ПК? Убедитесь, что штатная загрузка закончилась и станция свободна.'))return;
+  if(m.busy||!window.confirm('Запросить инвентаризацию ПО выбранного ПК? Проверьте, что штатная загрузка закончилась.'))return;
   await m.run(async()=>{const job=await writeAdmin<{id:string;state:string}>('/game-updates/plans/'+encodeURIComponent(p.id)+'/scan',props.session,{runId:run.id,stationId,confirm:true});m.setNotice('Проверка ПО поставлена в очередь: '+job.id+'. Дождитесь завершения задания в карточке ПК, затем сверяйте итог.');});
  }
  async function review(p:SavedPlan,run:WaveRun,stationId:string,outcome:string){

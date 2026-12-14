@@ -11,7 +11,7 @@ internal static class EntryPoint {
     internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=factory;return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
         if(args is ["--studio-uia-worker",var studioParent,var studioStarted])return Automation.Program.StudioUiaWorker(studioParent,studioStarted);
-        if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return 0;}
+        if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return Automation.Program.RecordingSelfTest();}
         if(args is ["--installer-uia-worker",var installerParent,var installerStarted,var job,var channel])return Automation.Program.InstallerWorker(installerParent,installerStarted,job,channel);
         if(args is ["--installer-uia-self-test"]){Automation.Program.InstallerWatchdogSelfTest().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-uia-worker",var parent,var started,var budget])return GuestUiaIsolation.Worker(parent,started,budget);
@@ -52,6 +52,7 @@ internal static class EntryPoint {
         if(args is ["--rgb-sdk-self-test"]){Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
         if(args is ["--scenario-self-test"]){Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(()=>new GuestScenarioRecorder()):3;
+        if(args is ["--worker-job" or "--record-window",var demand]&&Guid.TryParseExact(demand,"N",out _))return Automation.Program.RunMode(args);
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
         if(args is ["--local-operation",var kind,var requestId])return LocalAdmin.Run(kind,requestId).GetAwaiter().GetResult();

@@ -100,27 +100,13 @@ internal sealed partial class LocalWindow {
         var processes=New("Процессы");processes.Children.Add(Btn("Обновить процессы",()=>Local("Читаем процессы",ReadProcesses),true));processes.Children.Add(processesList.View);processesList.SelectionChanged+=()=>{confirmClose.IsChecked=false;};processes.Children.Add(confirmClose);processes.Children.Add(Btn("Закрыть окно",()=>Local("Закрываем окно",async()=>{var r=processesList.Selected;if(confirmClose.IsChecked!=true||r==null||!r.CanClose)throw new InvalidOperationException("Выберите доступное окно и подтвердите закрытие.");var epoch=lockEpoch;var ct=adminActions.Token;confirmClose.IsChecked=false;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",new ProcessClose(Guid.NewGuid().ToString("N"),r.Pid,r.StartedUtcTicks)),true,ct));if(!Unlocked||epoch!=lockEpoch)return;detail.Text=result.Result;RenderProcesses(result.Processes);journal.Add("process-close-request");})));
     }
 
-    Action? refreshBrowserModes,resetMaintenanceConsent;
+    Action? refreshBrowserModes;
     void BuildMaintenance(){
         var view=New("Обслуживание");
-        view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Обслуживание",Message="Для системных изменений требуется свободный ПК и подтверждение Windows.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
-        var confirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
-        view.Children.Add(confirm);
-        view.Children.Add(Label("Для установки G HUB, NVIDIA App и драйвера нужен FlaUI Worker. Для проверки версий запускать его не требуется.",13,Muted));
-        view.Children.Add(Btn("Запустить FlaUI Worker",()=>{
-            RequirePin();
-            if(confirm.IsChecked!=true||guest.HasGuestSession||guest.ActionRunning||GuestResources.GameRunning()||active!=null||serviceJob!=null||localBusy)
-                throw new InvalidOperationException("Нужен свободный ПК без игр, активных заданий и гостевой сессии. Подтвердите, что ПК свободен.");
-            confirm.IsChecked=false;
-            StartMode("--worker",true);
-            detail.Text="Подтвердите запуск в окне Worker. Дождитесь готовности и отдельно выберите обновление. Установка ещё не запущена.";
-            return Task.CompletedTask;
-        }));
-        var browserConfirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};resetMaintenanceConsent=()=>{confirm.IsChecked=false;browserConfirm.IsChecked=false;};
+        view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Автоматизация",Message="При обновлении G HUB, NVIDIA и выполнении сценариев FlaUI запускается автоматически. Windows может запросить права администратора.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
         async Task Run(string kind){
-            var confirmation=BrowserModes.Command(kind)?browserConfirm:confirm;
-            if(confirmation.IsChecked!=true)throw new InvalidOperationException("Подтвердите, что ПК свободен.");
-            confirmation.IsChecked=false;
+            if(MaintenanceJobs.NeedsAutomation(kind)&&(!CanUseAutomation()||serviceJob!=null))
+                throw new InvalidOperationException("Станция занята. Завершите игру, гостевой сеанс или текущее задание.");
             await Local("Отправляем запрос службе",async()=>{
                 RequirePin();
                 var requestId=Guid.NewGuid().ToString("N");var epoch=lockEpoch;
@@ -132,7 +118,7 @@ internal sealed partial class LocalWindow {
             });
             await Tick();
         }
-        var browserView=New("Браузеры");browserView.Children.Add(browserConfirm);
+        var browserView=New("Браузеры");
         var browserPanel=new StackPanel{Spacing=8};
         browserPanel.Children.Add(Label("Принудительный приватный режим",19,Ink));
         browserPanel.Children.Add(Label("Выключение возвращает обычный режим с доступным инкогнито. Показана машинная политика Windows, не состояние открытых окон. После штатного перезапуска проверьте применение в самом браузере.",12,Muted));

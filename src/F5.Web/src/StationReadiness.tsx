@@ -2,8 +2,12 @@ import {AppWindow, Box, CircleCheck, CircleAlert, Download, Layers3} from 'lucid
 import type {Station} from './TelemetryUi';
 
 const workerStates:Record<string,[string,string]>={
+ 'on-demand':['Автозапуск','FlaUI откроется при запуске обновления или сценария. Windows может запросить права администратора.'],
+ starting:['Запускается','Ожидаем доступ к UI Automation в сеансе Windows.'],
+ recording:['Идёт запись','Завершите запись действий перед обновлением.'],
+ occupied:['Станция занята','Завершите игру или гостевой сеанс и разблокируйте рабочий стол.'],
  offline:['Служба вне сети','Проверьте подключение службы F5 на компьютере.'],
- missing:['Нет сигнала Worker','На свободном ПК откройте Setup → Автоматизация → Запустить FlaUI Worker. Подтвердите запуск в разблокированном локальном сеансе администратора.'],
+ missing:['Нет сигнала Worker','Проверьте, что установленный Agent работает в локальном сеансе Windows. Для автозапуска обновите Agent и службу.'],
  'provider-failed':['Ошибка запуска UI Automation','Worker не смог открыть UI Automation. Проверьте установку Agent и локальный сеанс Windows. Установщик не запущен.'],
  stale:['Сигнал устарел','Проверьте время Windows и окно Worker. Дождитесь нового сигнала готовности.'],
  studio:['Запись сценария','Завершите запись в Scenario Studio. Если редактор закрыт, проверьте незавершённую автоматизацию в Setup.'],
@@ -19,10 +23,10 @@ function state(pc:Station){
  return workerStates[pc.automationStatus||'legacy']||workerStates.unavailable;
 }
 export function workerReason(pc:Station){
- return pc.serviceOnline&&pc.automationReady?null:'FlaUI · '+state(pc)[0];
+ return pc.serviceOnline&&(pc.automationReady||pc.automationStatus==='on-demand')?null:'FlaUI · '+state(pc)[0];
 }
 export function WorkerStatus({pc}:{pc:Station}){
- const [label,detail]=state(pc),ready=pc.serviceOnline&&pc.automationReady;
+ const [label,detail]=state(pc),ready=workerReason(pc)===null;
  return <div className="worker-status" data-ready={!!ready}>
   <AppWindow size={19} aria-hidden="true"/>
   <div><strong>FlaUI Worker</strong><span>{label}</span><p>{detail}</p></div>

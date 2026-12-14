@@ -524,7 +524,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Обновления NVIDIA/G HUB выполняются существующим FlaUI Worker. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
+        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
       }
     },
     "/api/v1/service/{id}/heartbeat": {
@@ -24290,6 +24290,122 @@
           }
         ]
       }
+    },
+    "/api/v1/admin/agents/{id}/recording": {
+      "post": {
+        "summary": "Управление записью действий на одной станции",
+        "description": "Запрос start с новым leaseId и target. Продление через read в течение 25 секунд. Доступны pause, resume и stop. Максимум 15 минут. Для приложения доступна ручная инструкция, для установщиков предусмотрено отдельное утверждение по SHA-256.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingControl"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Текущее состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый формат или набор шагов"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись недоступна"
+          },
+          "409": {
+            "description": "Станция занята, завершён сеанс или команда неприменима"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/recording": {
+      "post": {
+        "summary": "Передать состояние видимого редактора записи",
+        "description": "Служба передаёт текущий список событий UI Automation для выданного станции идентификатора. Удаление и подмена шагов отклоняются. Ответ задаёт режим записи.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingFrame"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Текущее состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingOrder"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый формат или набор шагов"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись недоступна"
+          },
+          "409": {
+            "description": "Станция занята, завершён сеанс или команда неприменима"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -28066,6 +28182,17 @@
           },
           "remoteCommands": {
             "type": "boolean"
+          },
+          "recordingDeclined": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": []
@@ -28295,6 +28422,10 @@
             ],
             "enum": [
               "ready",
+              "on-demand",
+              "starting",
+              "occupied",
+              "recording",
               "provider-failed",
               "missing",
               "stale",
@@ -28305,7 +28436,7 @@
               "unavailable",
               null
             ],
-            "description": "Состояние локального FlaUI Worker. У старых служб доступен только automationReady."
+            "description": "on-demand разрешает запуск Worker на одно задание. Только ready подтверждает пройденную проверку UI Automation. Старые службы передают automationReady."
           }
         },
         "required": []
@@ -28575,6 +28706,16 @@
                     ]
                   }
                 }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recording": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordingOrder"
               },
               {
                 "type": "null"
@@ -29237,6 +29378,10 @@
             ],
             "enum": [
               "ready",
+              "on-demand",
+              "starting",
+              "occupied",
+              "recording",
               "provider-failed",
               "missing",
               "stale",
@@ -29247,7 +29392,7 @@
               "unavailable",
               null
             ],
-            "description": "Состояние локального FlaUI Worker. У старых служб доступен только automationReady."
+            "description": "on-demand разрешает запуск Worker на одно задание. Только ready подтверждает пройденную проверку UI Automation. Старые службы передают automationReady."
           }
         },
         "required": [
@@ -34673,6 +34818,217 @@
           "key",
           "version",
           "state"
+        ]
+      },
+      "RecordingOrder": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "start",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "command"
+        ]
+      },
+      "RecordingControl": {
+        "type": "object",
+        "properties": {
+          "leaseId": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "start",
+              "read",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          }
+        },
+        "required": [
+          "leaseId",
+          "command"
+        ]
+      },
+      "RecordingStep": {
+        "type": "object",
+        "properties": {
+          "atMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 900000
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "button",
+              "tab"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "window": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "automationId": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "atMs",
+          "kind",
+          "name"
+        ]
+      },
+      "RecordingFrame": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "waiting",
+              "recording",
+              "paused",
+              "stopped",
+              "failed"
+            ]
+          },
+          "application": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "focus",
+                  "listening",
+                  "missed",
+                  "closed",
+                  "local-pause"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cancelled",
+                  "busy",
+                  "unavailable",
+                  "unsupported",
+                  "package",
+                  "expired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "$ref": "#/components/schemas/RecordingStep"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "phase",
+          "steps"
+        ]
+      },
+      "RecordingView": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "start",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          },
+          "frame": {
+            "$ref": "#/components/schemas/RecordingFrame"
+          }
+        },
+        "required": [
+          "target",
+          "command",
+          "frame"
         ]
       }
     }

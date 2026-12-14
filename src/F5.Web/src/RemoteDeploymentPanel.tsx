@@ -39,7 +39,7 @@ export function RemoteDeploymentPanel(props:PageProps){
   if(Boolean(username)!==Boolean(secret)){m.setError(username?'Введите пароль Windows либо оставьте оба поля пустыми для Kerberos.':'Введите пользователя Windows либо оставьте оба поля пустыми для Kerberos.');(username?password.current:user.current)?.focus();return;}
   if(!useClubPolicy&&!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,19}$/.test(account)){m.setError('Пользователь агента: 1–20 символов, латинские буквы, цифры, точка, дефис или подчёркивание; первый символ — буква или цифра.');return;}
   const machine=host.hostname.split('.')[0];if(!/^[A-Za-z0-9][A-Za-z0-9-]{0,14}$/.test(machine)){m.setError('Некорректное имя Windows.');return;}
-  if(!window.confirm('Установить F5 на '+machine+' ('+host.ip+') по '+activeChannel+'? Убедитесь, что ПК свободен.'))return;
+  if(!window.confirm('Установить F5 на '+machine+' ('+host.ip+') по '+activeChannel+'?'))return;
   if(fingerprint&&!window.confirm('Подтвердите доверенный отпечаток ключа: '+fingerprint))return;
   if(user.current)user.current.value='';if(password.current)password.current.value='';
   await m.run(async()=>{try{const request={hostname:host.hostname,username,password:secret,confirmed:true,agentUser:account||null,updaterFingerprint:fingerprint||null,useClubPolicy};const result=plan?await writeAdmin<Result>('/lan/approvals/'+encodeURIComponent(plan.id)+'/execute',props.session,request):await writeAdmin<Result>('/deployment/remote/execute',props.session,{ip:host.ip,club:club.data!.name,channel:activeChannel,request});setSelected(result.id);if(result.state==='completed')m.setNotice(result.detail);else m.setError(result.detail);}finally{lan.refresh();}});
