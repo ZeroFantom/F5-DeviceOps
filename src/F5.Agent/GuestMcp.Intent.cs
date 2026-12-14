@@ -35,7 +35,7 @@ internal sealed partial class GuestMcp {
             if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:запусти(?:те)?|открой(?:те)?)\s+(?:apex(?: legends)?|апекс(?: легендс)?)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
                 return (new("apex_launch",null,"Запросить запуск Apex Legends через Steam"),null);
             if(Regex.IsMatch(s,@"^\s*(?:пожалуйста,?\s*)?(?:(?:включи(?:те)?|запусти(?:те)?)\s+)?(?:apex(?: legends)?|апекс(?: легендс)?)\s+через\s+(?:warp|варп|уорп)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
-                return (new("apex_warp",null,"Подключить утверждённый резервный WARP для Apex"),null);
+                return (new("apex_warp",null,"Запустить утверждённый Zapret и подключить WARP для Apex"),null);
             if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не подключа","не соединя","не пуска","не заходит","не входит","не грузит","не находит матч","не видно сервер","unable to connect","бесконечная загрузка","черный экран","чёрный экран","не работает в россии","сетевой фикс","почини apex","почини апекс"}.Any(v=>Has(s,v))&&!Regex.IsMatch(s,@"^\s*(?:не\s+(?:включай|запускай|почини)|как|почему|можно ли|зачем|что будет)\b",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100)))
                 return (new("apex_network_fix",null,"Запустить утверждённый сетевой профиль Apex (Zapret)"),null);
             if((Has(s,"apex")||Has(s,"апекс"))&&new[]{"не запуска","не открыва","ошиб","вылет","античит","anti-cheat","eac","почин","фикс","не работает"}.Any(v=>Has(s,v)))
@@ -57,7 +57,7 @@ internal sealed partial class GuestMcp {
                 if(url==null&&!Has(s,"браузер"))return (null,"Пожалуйста, пришлите адрес страницы.");
                 actions.Add(url==null?new("open_browser",null,"Открыть браузер на странице F5"):new("open_page",url,"Открыть "+url));
             }
-            if(Has(s,"warp")||Has(s,"варп")||Has(s,"уорп"))actions.Add(new("warp_connect",null,"Включить WARP"));
+            if(Has(s,"warp")||Has(s,"варп")||Has(s,"уорп"))actions.Add(new("warp_connect",null,"Запустить утверждённый Zapret и подключить WARP"));
             if(Has(s,"fixnet")||Has(s,"фикснет")||Has(s,"фикс нет"))actions.Add(new("fixnet_launch",null,"Запустить Fixnet"));
             if(Has(s,"zapret")||Has(s,"запрет"))actions.Add(new("zapret_start",null,"Включить Zapret"));
             if(Has(s,"подсвет")||Has(s,"rgb")){

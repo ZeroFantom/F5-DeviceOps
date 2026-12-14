@@ -34,6 +34,30 @@ sealed class AssetStore {
     public AssetStore(string root){packages=Path.Combine(root,"package-cache");scenarios=Path.Combine(root,"central-scenarios");Directory.CreateDirectory(packages);Directory.CreateDirectory(scenarios);http.DefaultRequestHeaders.UserAgent.ParseAdd("F5DeviceOps/0.4.3");foreach(var p in Directory.EnumerateFiles(packages,"*.part"))File.Delete(p);}
     record Meta(string Sha256,long Size,DateTimeOffset Stored);
     public record Cached(FileStream Stream,string Sha256,bool Hit);
+    static async Task<bool> Verified(string file,Meta m,CancellationToken ct){
+        if(!File.Exists(file))return false;
+        await using var stream=Open(file);
+        return stream.Length==m.Size&&Convert.ToHexString(await SHA256.HashDataAsync(stream,ct)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase);
+    }
+    public async Task<Cached> LauncherPackage(string club,string kind,PackageRequest request,CancellationToken cancel){
+        if(!request.IsLauncherPackage(kind))throw new InvalidDataException("Invalid package identity");
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(10));
+        var ct=limit.Token;
+        var meta=new Meta(request.Sha256!.ToUpperInvariant(),request.Size!.Value,DateTimeOffset.UtcNow);
+        var key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(club+"\n"+kind+"\n"+meta.Sha256)));
+        var file=Path.Combine(packages,key+".exe");
+        await gate.WaitAsync(ct);
+        try{
+            if(!await Verified(file,meta,ct)){
+                File.Delete(file);
+                MakeRoom(meta.Size);
+                if(!await Restore(club,file,meta,ct))throw new IOException("Approved launcher package unavailable");
+                InstallerProtocol.Write(file+".json",meta);
+            }
+            return new(Open(file),meta.Sha256,true);
+        }finally{gate.Release();}
+    }
     public async Task<Cached> Get(string club,string kind,Uri uri,CancellationToken cancel){
         if(!CentralAssets.AllowedUrl(kind,uri))throw new InvalidDataException("Недопустимый URL установщика");
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);limit.CancelAfter(TimeSpan.FromMinutes(45));var ct=limit.Token;
@@ -43,7 +67,7 @@ sealed class AssetStore {
             if(File.Exists(side)){
                 Meta? m=null;try{m=InstallerProtocol.Read<Meta>(side);}catch{Log("Package cache: invalid local metadata");}
                 if(m!=null&&CentralAssets.HashValid(m.Sha256)&&m.Size>0&&m.Size<=CentralAssets.MaxPackage&&DateTimeOffset.UtcNow-m.Stored<Ttl){
-                    if(File.Exists(file)&&m.Size==new FileInfo(file).Length){await Mirror(club,file,m,ct);return new(Open(file),m.Sha256,true);}
+                    if(await Verified(file,m,ct)){await Mirror(club,file,m,ct);return new(Open(file),m.Sha256,true);}
                     if(File.Exists(file))File.Delete(file);
                     if(Nas?.Revision(club)!=null){MakeRoom(m.Size);if(await Restore(club,file,m,ct))return new(Open(file),m.Sha256,true);}
                 }

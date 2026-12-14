@@ -15,7 +15,7 @@ static class LauncherClientUpdate {
         if(!LauncherLocation.Candidate(item)||local==null||item.Version!=local)throw new InvalidDataException("Однозначная установка лаунчера на C: и версия клиента не подтверждены.");
         return local;
     }
-    internal static async Task<string> Run(Job job,Action<string> progress){
+    internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress){
         if(job.Origin!="admin-api")throw new InvalidOperationException("Требуется явно подтверждённое задание администратора.");
         var product=LauncherWorkflow.FromKind(job.Kind)??throw new InvalidDataException("Unknown launcher");
         if(!WorkerReady())throw new InvalidOperationException("Новый FlaUI Worker не готов.");
@@ -23,6 +23,22 @@ static class LauncherClientUpdate {
         var before=Observe(profile);
         var resultPath=Path.Combine(Operations.Root,"automation",job.Id+".launcher-result.json");
         if(File.Exists(resultPath))throw new InvalidOperationException("Обнаружена прежняя запись результата. Повтор запрещён.");
+        if(profile.TargetClientVersion is {} target){
+            if(LauncherWorkflow.CompareVersions(product.Key,before,target)<0)throw new InvalidOperationException("Установлен более новый клиент. Откат отключён.");
+        }
+        var file=LauncherWorkflow.ApprovedPackage(Operations.Root,profile);
+        if(profile.TargetClientVersion!=before&&profile.AllowReinstall&&profile.PackageBytes is {} bytes&&!File.Exists(file)){
+            var folder=Path.GetDirectoryName(file)!;
+            Directory.CreateDirectory(folder);
+            if(File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("Недопустимый каталог пакетов.");
+            progress("Получение утверждённого установщика из кеша клуба или с NAS");
+            try{
+                await central.Download(job.Kind,job.Id,null,file,progress,new("",profile.PackageSha256,bytes));
+            }catch(HttpRequestException) when(profile.AllowCli||profile.AllowUi){
+                progress("NAS недоступен. Проверяем штатное обновление клиента.");
+            }
+        }
+        if(LauncherWorkflow.ReadProfile(Operations.Root,product.Key).Digest!=digest)throw new InvalidDataException("Профиль изменён при подготовке.");
         await InteractiveInstall.Run(job.Kind,job.Id,profile.PackageSha256.ToUpperInvariant(),progress,digest,before);
         var result=InstallerProtocol.Read<LauncherWorkflow.ExecutionResult>(resultPath);
         if(LauncherWorkflow.ReadProfile(Operations.Root,product.Key).Digest!=digest)throw new InvalidOperationException("Профиль изменён во время обслуживания.");

@@ -17,18 +17,19 @@ static class Operations {
             MaintenanceJobs.PreparationRecheck=>await RecheckPreparation(stationId,progress),
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
-            _ when LauncherWorkflow.FromKind(j.Kind)!=null=>await LauncherClientUpdate.Run(j,progress),
+            _ when LauncherWorkflow.FromKind(j.Kind)!=null=>await LauncherClientUpdate.Run(j,central,progress),
+            "fix-browser-privacy" when BrowserPolicy.LegacyLocked()=>throw new InvalidOperationException("Сначала снимите индивидуальные режимы Chrome и Edge."),
+            MaintenanceJobs.BrowserRollback when BrowserPolicy.LegacyLocked()=>throw new InvalidOperationException("Сначала снимите индивидуальные режимы Chrome и Edge."),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
             MaintenanceJobs.BrowserRollback=>BrowserPolicyRollback.Run(j,Root),
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
             "fix-game-network-diagnose"=>await GameNetworkDiagnostic.Run(progress),
             "fix-storage-health"=>await StorageHealth.Run(progress),
             "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
-            "fix-apex-warp"=>await F5.Network.WarpFallback.Run(CancellationToken.None),
-            "fix-apex-network"=>F5.Network.ApexNetwork.Run(false,CancellationToken.None),
-            "fix-apex-network-restart"=>F5.Network.ApexNetwork.Run(true,CancellationToken.None),
-            "browser-normal"=>Browser(0),"browser-private"=>Browser(2),"browser-no-private"=>Browser(1),
-            _ when BrowserModes.TryCommand(j.Kind,out var scope,out var mode)=>Browser(mode,scope:scope),
+            _ when MaintenanceJobs.NetworkFix(j.Kind)=>await F5.Network.NetworkSetup.Run(j.Kind,progress),
+            BrowserModes.OverrideCommand=>BrowserPolicy.Change(j.BrowserChanges),
+            "browser-normal"=>BrowserPolicy.Club("legacy",0),"browser-private"=>BrowserPolicy.Club("legacy",2),"browser-no-private"=>BrowserPolicy.Club("legacy",1),
+            _ when BrowserModes.TryCommand(j.Kind,out var scope,out var mode)=>BrowserPolicy.Club(scope,mode),
             "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j.Kind,j.Id,central,progress),
             _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }}
         catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
@@ -42,13 +43,13 @@ static class Operations {
         var r=await StationPreparation.CaptureRecheck(Root,id!,CancellationToken.None);
         return r.WakeOnLan=="manual-review"?"Снимок сохранён. MSI: модель подтверждена документацией, значения BIOS нужно сверить вручную; физическое пробуждение не проверено.":r.WakeOnLan=="manual-required"?"Снимок сохранён. Требуется настройка Wake on LAN при обслуживании.":r.WakeOnLan=="enabled"?"Снимок сохранён. Wake on LAN включён в BIOS.":"Снимок сохранён. BIOS не подтверждён; обязательных действий нет.";
     }
-    static string Browser(int mode,bool privacy=false,string? jobId=null,string? scope=null){
+    internal static string Browser(int mode,bool privacy=false,string? jobId=null,string? scope=null,Dictionary<string,int>? values=null){
         using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
         var paths=new List<(string Path,string Name,int Value)>{(@"SOFTWARE\Policies\Google\Chrome","IncognitoModeAvailability",mode),(@"SOFTWARE\Policies\Microsoft\Edge","InPrivateModeAvailability",mode)};
         if(scope!=null){
-            paths=BrowserModes.Browsers.Where(b=>scope=="all"||b.Key==scope).Select(b=>(b.Path,b.Name,mode)).ToList();
+            paths=BrowserModes.Browsers.Where(b=>values?.ContainsKey(b.Key)??(scope=="all"||b.Key==scope)).Select(b=>(b.Path,b.Name,values?[b.Key]??mode)).ToList();
             if(paths.Count==0)throw new InvalidOperationException("Неизвестный браузер");
-            if(scope is "all" or "firefox"){
+            if(values?.ContainsKey("firefox")??(scope is "all" or "firefox")){
                 using var firefox=h.OpenSubKey(@"SOFTWARE\Policies\Mozilla\Firefox");
                 var legacy=firefox?.GetValue("DisablePrivateBrowsing",null,RegistryValueOptions.DoNotExpandEnvironmentNames);
                 if(legacy!=null&&(legacy is not int n||n!=0||firefox!.GetValueKind("DisablePrivateBrowsing")!=RegistryValueKind.DWord))throw new IOException("Firefox: действует прежняя политика DisablePrivateBrowsing. Требуется проверка администратора; существующая политика не изменена.");
@@ -71,6 +72,7 @@ static class Operations {
             foreach(var (path,name,value) in paths){attempted++;using var k=h.CreateSubKey(path,true);k.SetValue(name,value,RegistryValueKind.DWord);if(k.GetValue(name) is not int v||v!=value)throw new IOException("Ошибка чтения после записи: "+path+"/"+name);}
         }catch(Exception e){var failures=new List<string>();foreach(var old in before.Take(attempted).Reverse()){try{using var k=h.CreateSubKey(old.Path,true);if(old.Value==null)k.DeleteValue(old.Name,false);else k.SetValue(old.Name,old.Value,old.Kind);}catch(Exception r){failures.Add(r.Message);}}throw new IOException(e.Message+(failures.Count==0?"; прежние значения восстановлены.":"; ошибка отката: "+string.Join("; ",failures)));}
         if(privacy)return "Chrome/Edge: записаны и прочитаны политики инкогнито, запрета истории, паролей и автозаполнения. Существующие данные не удалялись. Резервная копия прежних значений: "+jobId+".browser-backup.json. Проверьте chrome://policy и edge://policy после обычного перезапуска.";
+        if(values!=null)return "Политики браузеров записаны и проверены.";
         if(scope!=null)return "Политика "+string.Join(", ",BrowserModes.Browsers.Where(b=>scope=="all"||b.Key==scope).Select(b=>b.Label))+" записана и прочитана: "+(mode==2?"принудительный приватный режим":"обычный режим с доступным инкогнито")+". Проверьте применение в браузере после штатного перезапуска. Данные не удалялись.";
         return $"Chrome/Edge: политика {mode} записана и прочитана. Проверьте chrome://policy и edge://policy после обычного перезапуска браузеров. История, пароли и автозаполнение не изменялись.";
     }

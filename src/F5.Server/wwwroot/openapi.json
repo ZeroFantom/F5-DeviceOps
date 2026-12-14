@@ -449,6 +449,39 @@
                       "null"
                     ],
                     "maxLength": 200
+                  },
+                  "browserChanges": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "key",
+                        "state"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "enum": [
+                            "chrome",
+                            "edge",
+                            "yandex",
+                            "firefox"
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "normal",
+                            "disabled",
+                            "forced",
+                            "inherit"
+                          ]
+                        }
+                      }
+                    },
+                    "description": "Только для browser-overrides. Не более одного изменения на браузер."
                   }
                 }
               }
@@ -845,7 +878,16 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "format": "uri"
+                    "description": "HTTPS производителя или пустая строка для лаунчера с NAS"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{64}$"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483648
                   }
                 }
               }
@@ -23297,6 +23339,122 @@
           }
         }
       }
+    },
+    "/api/v1/admin/desktop/edit": {
+      "post": {
+        "summary": "Сохранить позиции и имена ярлыков в существующем эталоне",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "sourceId",
+                  "capturedAt",
+                  "icons"
+                ],
+                "properties": {
+                  "sourceId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "capturedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "icons": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "key",
+                        "x",
+                        "y"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "newKey": {
+                          "type": "string",
+                          "description": "Только ярлык .lnk или .url с сохранением расширения"
+                        },
+                        "x": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "y": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Эталон сохранён"
+          },
+          "400": {
+            "description": "Недопустимая сетка или имя"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Эталон не найден"
+          },
+          "409": {
+            "description": "Эталон изменён или занят"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/rgb-targets": {
+      "delete": {
+        "summary": "Прекратить восстановление цвета ПК и мыши",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Назначение снято"
+          },
+          "409": {
+            "description": "Станция занята или не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -26603,6 +26761,46 @@
             ],
             "maxLength": 500,
             "description": "Явное заключение администратора о дефекте. Не данные ввода."
+          },
+          "browserChanges": {
+            "anyOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "state"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "enum": [
+                        "chrome",
+                        "edge",
+                        "yandex",
+                        "firefox"
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "normal",
+                        "disabled",
+                        "forced",
+                        "inherit"
+                      ]
+                    }
+                  }
+                },
+                "description": "Только для browser-overrides. Не более одного изменения на браузер."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -27162,10 +27360,45 @@
                     "forced",
                     "unknown"
                   ]
+                },
+                "clubState": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "normal",
+                        "disabled",
+                        "forced",
+                        "unknown"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "override": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "normal",
+                        "disabled",
+                        "forced"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             },
             "description": "Наблюдаемая машинная политика Windows, не подтверждение эффективного режима браузера."
+          },
+          "combinedNetworkReady": {
+            "type": "boolean",
+            "description": "Поддерживает запуск Zapret перед WARP"
           }
         },
         "required": []
@@ -27406,6 +27639,40 @@
           },
           "deviceUseEnabled": {
             "type": "boolean"
+          },
+          "desiredRgb": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "pc": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "mouse": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -27972,10 +28239,75 @@
                     "forced",
                     "unknown"
                   ]
+                },
+                "clubState": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "normal",
+                        "disabled",
+                        "forced",
+                        "unknown"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "override": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "normal",
+                        "disabled",
+                        "forced"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             },
             "description": "Наблюдаемая машинная политика Windows, не подтверждение эффективного режима браузера."
+          },
+          "desiredRgb": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "pc": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "mouse": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -32266,6 +32598,20 @@
               ]
             },
             "description": "Configured and state-compatible admin API transitions at observation; not proof of BMC capability or authorization for Telegram."
+          },
+          "consoleUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "firmwareReady": {
+            "type": "boolean"
           }
         },
         "required": [

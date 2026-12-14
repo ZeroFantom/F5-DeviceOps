@@ -45,10 +45,6 @@ internal sealed partial class GuestMcp {
                     Process.Start(new ProcessStartInfo(fix){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(fix)!})?.Dispose();
                     return new(true,"Запрос на запуск Fixnet отправлен. Проверьте окно приложения.");
                 case "warp_connect":
-                    var warp=Path.Combine(pf,"Cloudflare","Cloudflare WARP","warp-cli.exe");
-                    if(!File.Exists(warp))return new(false,"WARP не найден. Пожалуйста, обратитесь к администратору.");
-                    if(!await RunFixed(warp,"connect",ct))return new(false,"Не удалось включить WARP. Пожалуйста, обратитесь к администратору.");
-                    return new(true,"WARP принял запрос на подключение. Проверьте состояние соединения.");
                 case "apex_warp":
                     if(!F5.Network.WarpFallback.Ready())return new(false,"Резервный WARP не утверждён на этом ПК. Обратитесь к администратору.");
                     return new(true,await F5.Network.WarpFallback.Run(ct));

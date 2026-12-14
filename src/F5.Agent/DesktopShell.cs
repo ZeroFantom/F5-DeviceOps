@@ -110,6 +110,11 @@ internal sealed class DesktopShell:IDisposable {
         var ids=items.Select(i=>itemIds[i.Key]).ToArray();var points=items.Select(i=>new Point(i.X+origin.X,i.Y+origin.Y)).ToArray();
         Check(view.SelectAndPositionItems((uint)ids.Length,ids,points,0x80));
     }
+    internal static void RequireManualLayout(){
+        using var s=new DesktopShell();
+        int auto=s.view.GetAutoArrange();Check(auto);
+        if(auto==0)throw new InvalidOperationException("Отключите автоматическое упорядочивание значков Explorer.");
+    }
     internal static string Apply(DesktopGrid source,string folder,string jobId){
         using var s=new DesktopShell();
         int auto=s.view.GetAutoArrange();Check(auto);if(auto==0)throw new InvalidOperationException("Отключите автоматическое упорядочивание значков Explorer; настройки не менялись.");

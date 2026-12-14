@@ -17,7 +17,7 @@ public static class LauncherWorkflow {
     public static Product? FromKind(string? kind)=>kind?.StartsWith("update-launcher-",StringComparison.Ordinal)==true?Find(kind[16..]):null;
     public const int UiAttempts=3;
     // A profile is local, administrator-provisioned approval, not a payload from Web or an account login.
-    public sealed record Profile(string Key,string ClientPath,string PackageSha256,string? TargetVersion,string? WindowTitle,string? UpdateButton,bool AllowCli,bool AllowUi,bool AllowReinstall,string? TargetClientVersion=null,string PackageType="exe");
+    public sealed record Profile(string Key,string ClientPath,string PackageSha256,string? TargetVersion,string? WindowTitle,string? UpdateButton,bool AllowCli,bool AllowUi,bool AllowReinstall,string? TargetClientVersion=null,string PackageType="exe",long? PackageBytes=null);
     public static bool CanonicalC(string? path){
         if(string.IsNullOrWhiteSpace(path)||!path.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase)||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||path.Any(char.IsControl))return false;
         return !path[3..].Split('\\').Any(x=>string.IsNullOrWhiteSpace(x)||x is "." or ".."||x.Contains(':')||x.EndsWith('.')||x.EndsWith(' '));
@@ -27,7 +27,7 @@ public static class LauncherWorkflow {
     public static bool Valid(Profile? p)=>p!=null&&Find(p.Key) is {} product&&CanonicalC(p.ClientPath)&&product.ClientFiles.Contains(p.ClientPath.Split('\\').Last(),StringComparer.OrdinalIgnoreCase)&&CentralAssets.HashValid(p.PackageSha256)&&
         (!p.AllowCli||(product.WingetId!=null&&GameManifestIdentity.Token(p.TargetVersion,64)))&&
         (!p.AllowUi||p.WindowTitle is {Length:>0 and <=120}&&p.WindowTitle==product.Name&&ClientButton(p.UpdateButton))&&
-        (p.AllowCli||p.AllowUi||p.AllowReinstall)&&p.PackageType is ("exe" or "msi")&&
+        (p.PackageBytes is null or >0 and <=CentralAssets.MaxPackage)&&(p.AllowCli||p.AllowUi||p.AllowReinstall)&&p.PackageType is ("exe" or "msi")&&
         (p.TargetClientVersion==null||p.TargetClientVersion.Length is >0 and <=128&&!p.TargetClientVersion.Any(char.IsControl));
     public enum Result { Unavailable, CleanNoChange, Updated, Current, Reinstalled, Uncertain }
     public static async Task<Result> Execute(Func<Task<Result>> cli,Func<int,Task<Result>> ui,Func<Task<Result>> reinstall,Action<string> progress){
@@ -91,6 +91,10 @@ public static class LauncherWorkflow {
         if(Products.Length!=8||Products.Select(x=>x.Key).Distinct().Count()!=8||FromKind("update-launcher-epic")?.Key!="epic"||
             FromKind("update-launcher-unknown")!=null||ClientButton("Update")||ClientButton("Sign in")||!ClientButton("Restart and Update")||
             !CanonicalC(@"C:\Program Files\Epic\launcher.exe")||CanonicalC(@"D:\launcher.exe")||CanonicalC(@"C:\a\..\launcher.exe"))throw new Exception("Launcher identity");
+        var request=new PackageRequest("",new string('A',64),1024);
+        if(!request.IsLauncherPackage("update-launcher-steam")||request.IsLauncherPackage("update-ghub")||
+            (request with {Size=0}).IsLauncherPackage("update-launcher-steam")||
+            (request with {Sha256="../bad"}).IsLauncherPackage("update-launcher-steam"))throw new Exception("Launcher NAS policy");
         var profile=new Profile("steam",@"C:\Steam\steam.exe",new string('A',64),null,null,null,false,false,true,"1760000001");
         if(CompareVersions("steam","1760000000","1760000001") is not >0||
            CompareVersions("steam","1760000001","1760000000") is not <0||

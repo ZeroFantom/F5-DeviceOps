@@ -27,13 +27,13 @@ function category(key:string):Category {
 export function commandDescription(key:string){
  if(key==='preparation-recheck')return 'Только чтение · SSH, BIOS и Wake-on-LAN одной станции';
  if(key.startsWith('rgb-'))return 'Выбрать цвет и применить к выбранным ПК';
- if(key==='restart-firmware')return 'Один ПК · нужен физический доступ для выхода из UEFI';
+ if(key==='restart-firmware')return 'Один ПК · проверьте доступ к клавиатуре или PiKVM';
  if(key==='restart-pc')return 'Перезагрузка свободных станций';
  if(key==='fix-network-stage-zapret')return 'Подготовить проверенный пакет без запуска профиля';
- if(key==='fix-apex-network')return 'Применить утверждённый сетевой профиль';
+ if(key==='fix-apex-network')return 'Автоподготовка и запуск профиля';
  if(key==='fix-apex-network-restart')return 'Перезапустить утверждённый сетевой профиль';
- if(key==='fix-apex-warp')return 'Применить утверждённый резервный профиль';
- if(key==='fix-browser-privacy')return 'Применить правила гостевой приватности';
+ if(key==='fix-apex-warp')return 'Сначала Zapret, затем проверка WARP';
+ if(key==='browser-overrides')return 'Индивидуальный режим браузеров';
  if(key.startsWith('update-launcher-'))return 'Один ПК · обслуживание клиента';
  if(key.includes('repair')||key.includes('restore'))return 'Один ПК · окно обслуживания Windows';
  if(key.startsWith('fix-windows-')&&key!=='fix-windows-diagnose')return 'Один ПК · проверка Windows';
@@ -51,12 +51,12 @@ export function commandDescription(key:string){
  return 'Проверка состояния выбранных станций';
 }
 function Glyph({path}:{path:string}){return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}
-export function CommandPicker({entries,value,onChange,disabled=false,showAll=false}:{showAll?:boolean;entries:readonly Entry[];value:string;onChange:(key:string)=>void;disabled?:boolean}){
+export function CommandPicker({entries,value,onChange,disabled=false,showAll=false,search={}}:{search?:Record<string,string>;showAll?:boolean;entries:readonly Entry[];value:string;onChange:(key:string)=>void;disabled?:boolean}){
  const [group,setGroup]=useState<Category>(()=>showAll?'all':category(value)),[query,setQuery]=useState('');
  useEffect(()=>{setGroup(old=>old==='all'||old===category(value)?old:category(value));},[value]);
  const q=query.trim().toLowerCase();
  const terms=q.split(/\s+/);
- const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||terms.every(t=>(label+' '+key+' '+commandDescription(key)).toLowerCase().includes(t))));
+ const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||terms.every(t=>(label+' '+key+' '+commandDescription(key)+' '+(search[key]||'')).toLowerCase().includes(t))));
  const counts=(id:Category)=>id==='all'?entries.length:entries.filter(x=>category(x[1])===id).length;
  return <div className="command-picker">
   <div className="command-picker-header"><div><h3>Каталог действий</h3><small>{entries.length} команд · выберите одну</small></div><input aria-label="Поиск команды" type="search" placeholder="Найти действие…" disabled={disabled} onKeyDown={e=>{

@@ -21,7 +21,7 @@ public static class MaintenanceCommandCatalog {
         Service("fix-apex-network-restart","network"),Service("fix-browser-privacy"),Service("fix-apex-diagnose"),Service("fix-game-network-diagnose"),
         Service("fix-browser-privacy-rollback","host-policy",1,2,"browser-privacy/rollback","guid"),
         Service("preparation-recheck",targets:1,route:"preparation-recheck"),
-        Service("browser-normal",legacy:true),Service("browser-private",legacy:true),Service("browser-no-private",legacy:true),
+        Service(BrowserModes.OverrideCommand),Service("browser-normal",legacy:true),Service("browser-private",legacy:true),Service("browser-no-private",legacy:true),
         Service("update-ghub"),Service("update-nvidia-app"),Service("update-nvidia-driver"),Service("update-nvidia-check"),Service("update-software-scan"),
         Service("update-steam","installation",1,legacy:true),
         ..LauncherWorkflow.Products.Select(x=>Service("update-launcher-"+x.Key,"installation",1)),

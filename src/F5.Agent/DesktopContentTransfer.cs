@@ -62,6 +62,36 @@ internal static class DesktopContentTransfer {
             return(content,skipped);
         }finally{Release(shell);}
     }
+    internal static int Rename(DesktopGrid grid,DesktopRename[] aliases){
+        if(!DesktopLayout.ValidRenames(grid,aliases))throw new InvalidDataException("Список переименований отклонён.");
+        var roots=new[]{Desktop(),Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)}.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if(roots.Any(root=>!DesktopShortcutRepair.Local(root)||!DesktopShortcutRepair.NoLinks(root)))throw new IOException("Недоступен рабочий стол.");
+        var files=roots.SelectMany(root=>Directory.EnumerateFileSystemEntries(root)).ToLookup(x=>Path.GetFileName(x),StringComparer.OrdinalIgnoreCase);
+        var plan=new List<(string From,string To)>();
+        foreach(var group in aliases.GroupBy(r=>r.To,StringComparer.OrdinalIgnoreCase)){
+            var matches=group.SelectMany(r=>files[r.From]).Concat(files[group.Key]).ToArray();
+            if(matches.Length>1)throw new IOException("Неоднозначное имя ярлыка.");
+            if(matches.Length==0)continue;
+            var old=matches[0];
+            if(!DesktopShortcutRepair.NoLinks(old)||(File.GetAttributes(old)&(FileAttributes.Hidden|FileAttributes.System|FileAttributes.Offline|FileAttributes.Directory))!=0)
+                throw new IOException("Нельзя переименовать этот объект.");
+            if(!Path.GetFileName(old).Equals(group.Key,StringComparison.OrdinalIgnoreCase))
+                plan.Add((old,Under(Path.GetDirectoryName(old)!,group.Key)));
+        }
+        var completed=new Stack<(string From,string To)>();
+        try{
+            foreach(var pair in plan){
+                ClearSession();
+                if(!DesktopShortcutRepair.NoLinks(pair.From))throw new IOException();
+                File.Move(pair.From,pair.To,false);
+                completed.Push(pair);
+            }
+            return completed.Count;
+        }catch{
+            foreach(var pair in completed)try{File.Move(pair.To,pair.From,false);}catch(IOException){}catch(UnauthorizedAccessException){}
+            throw;
+        }
+    }
     internal static string Apply(DesktopContent content,string folder,string jobId){
         if(!DesktopContentRules.Valid(content))throw new InvalidDataException("Недопустимое содержимое рабочего стола.");
         var root=Desktop();var common=Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);

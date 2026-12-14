@@ -2,8 +2,11 @@ namespace F5.Shared;
 
 public record DesktopIcon(string Key,int X,int Y);
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons);
-public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null);
-public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null);
+public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null);
+public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null);
+public record DesktopRename(string From,string To);
+public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null);
+public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons);
 public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null);
 public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false);
 public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null);
@@ -15,6 +18,42 @@ public record DesktopDashboard(DesktopLayoutProfile[] Profiles,DesktopTaskView[]
 public static class DesktopLayout {
     public static bool ValidKey(string? k)=>k is {Length:>0 and <=240}&&!k.Any(char.IsControl);
     public static bool Valid(DesktopGrid? g)=>g!=null&&g.Width is >=100 and <=32768&&g.Height is >=100 and <=32768&&g.StepX is >=16 and <=1024&&g.StepY is >=16 and <=1024&&g.Icons is {Length:<=500}&&g.Icons.All(i=>i!=null&&ValidKey(i.Key)&&i.X>=0&&i.Y>=0&&i.X<g.Width&&i.Y<g.Height)&&g.Icons.Select(i=>i.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count()==g.Icons.Length;
+    static readonly StringComparer Names=StringComparer.OrdinalIgnoreCase;
+    static bool Shortcut(string? key)=>DesktopContentRules.Segment(key)&&!string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(key))&&
+        (key!.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)||key.EndsWith(".url",StringComparison.OrdinalIgnoreCase));
+    public static bool ValidRenames(DesktopGrid grid,DesktopRename[]? renames){
+        if(renames==null)return true;
+        if(renames.Length>1000)return false;
+        var current=grid.Icons.Select(i=>i.Key).ToHashSet(Names);
+        var previous=new HashSet<string>(Names);
+        return renames.All(r=>r!=null&&Shortcut(r.From)&&Shortcut(r.To)&&Names.Equals(Path.GetExtension(r.From),Path.GetExtension(r.To))&&
+            previous.Add(r.From)&&current.Contains(r.To)&&!current.Contains(r.From));
+    }
+    public static DesktopLayoutProfile Edit(DesktopLayoutProfile p,DesktopEditIcon[] changes){
+        if(changes==null||changes.Length!=p.Grid.Icons.Length||changes.Any(x=>x==null||!ValidKey(x.Key))||
+            changes.Select(x=>x.Key).Distinct(Names).Count()!=changes.Length)throw new InvalidDataException("Проверьте список значков.");
+        var edits=changes.ToDictionary(x=>x.Key,Names);
+        var aliases=(p.Renames??[]).ToList();
+        var icons=p.Grid.Icons.Select(icon=>{
+            if(!edits.TryGetValue(icon.Key,out var change))throw new InvalidDataException("Неизвестный значок.");
+            var key=change.NewKey??icon.Key;
+            if(key!=icon.Key){
+                if(!Shortcut(icon.Key)||!Shortcut(key)||Names.Equals(key,icon.Key)||p.Grid.Icons.Any(i=>Names.Equals(i.Key,key)))
+                    throw new InvalidDataException("Новое имя ярлыка недопустимо или занято.");
+                aliases.RemoveAll(r=>Names.Equals(r.To,icon.Key)&&Names.Equals(r.From,key));
+                for(int n=0;n<aliases.Count;n++)if(Names.Equals(aliases[n].To,icon.Key))aliases[n]=aliases[n] with{To=key};
+                aliases.Add(new(icon.Key,key));
+            }
+            return new DesktopIcon(key,change.X,change.Y);
+        }).ToArray();
+        var grid=p.Grid with{Icons=icons};
+        if(!Valid(grid)||!ValidRenames(grid,aliases.ToArray())||icons.Select(i=>(i.X,i.Y)).Distinct().Count()!=icons.Length)
+            throw new InvalidDataException("Конфликт имён, формата ярлыков или координат.");
+        var content=p.Content==null?null:new DesktopContent(p.Content.Entries.Select(e=>
+            e.Kind=="shortcut"&&edits.TryGetValue(e.Path,out var edit)&&edit.NewKey!=null?e with{Path=edit.NewKey}:e).ToArray());
+        if(content!=null&&!DesktopContentRules.Valid(content))throw new InvalidDataException("Конфликт с сохранённым содержимым.");
+        return p with{CapturedAt=DateTimeOffset.UtcNow,Grid=grid,Content=content,Renames=aliases.ToArray()};
+    }
     // Keep proportional position in usable grid extents, use target's spacing and preserve other icons.
     public static DesktopIcon[] Plan(DesktopGrid source,DesktopGrid target){
         if(!Valid(source)||!Valid(target))throw new InvalidDataException("Invalid desktop grid");
@@ -56,6 +95,12 @@ public static class DesktopLayout {
         var p=Plan(s,t);if(p.Length!=3||p.Select(i=>(i.X,i.Y)).Distinct().Count()!=3||p.Any(i=>i.X<0||i.X>1100||i.Y<0||i.Y>500||i.X==0&&i.Y==0)||p.Single(i=>i.Key=="B").X<900)throw new Exception("Desktop smaller grid mapping failed");
         var large=new DesktopGrid(2560,1400,120,100,t.Icons);var q=Plan(s,large);if(q.Single(i=>i.Key=="B").X<=p.Single(i=>i.Key=="B").X)throw new Exception("Desktop larger grid mapping failed");
         var bad=s with{Icons=[new("same",0,0),new("Same",1,1)]};if(Valid(bad))throw new Exception("Duplicate shell key accepted");
+        var profile=new DesktopLayoutProfile("id","source",DateTimeOffset.UtcNow,s with{Icons=[new("Game.lnk",0,0)]},
+            new([new("Game.lnk","shortcut",Exe:"game.exe",Parent:"Game")]));
+        var renamed=Edit(profile,[new("Game.lnk",80,160,"Игры.lnk")]);
+        if(renamed.Content!.Entries.Single().Path!="Игры.lnk"||renamed.Renames!.Single().From!="Game.lnk"||
+           renamed.Content.Entries[0].Exe!="game.exe")throw new Exception("Shortcut content name mismatch");
+        if(Edit(renamed,[new("Игры.lnk",0,0,"Game.lnk")]).Renames!.Single().From!="Игры.lnk")throw new Exception("Shortcut reverse mapping");
         DesktopContentRules.SelfTest();
         if(new DesktopRepairRequest([],true).TaskKind()!="repair"||new DesktopRepairRequest([],true,false).TaskKind()!="repair-only")throw new Exception("Desktop repair mode contract failed");
         Console.WriteLine("PASS: desktop resolution/DPI grid adaptation, collision avoidance, missing icons and bounds");

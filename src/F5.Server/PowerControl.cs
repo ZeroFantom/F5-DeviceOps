@@ -13,7 +13,7 @@ internal sealed class PowerControl {
     internal record Target(string? Mac=null,string? Broadcast=null,string? PiKvmUrl=null,string? User=null,string? PasswordEnv=null);
     internal record Request(string RequestId,string Action,string Reason,bool Confirmed);
     internal record Operation(string Id,DateTimeOffset At,string Action,string Origin,string Actor,string Reason,string State);
-    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null,bool IpmiConfigured=false,string IpmiState="not-configured",string[]? IpmiActions=null);
+    internal record View(bool WolConfigured,bool WolReady,bool AtxConfigured,string AtxState,bool WindowsOnline,Operation[] History,bool AmtConfigured=false,string AmtState="not-configured",string[]? AmtActions=null,bool DashConfigured=false,string DashState="not-configured",string[]? DashActions=null,bool RedfishConfigured=false,string RedfishState="not-configured",string[]? RedfishActions=null,bool IpmiConfigured=false,string IpmiState="not-configured",string[]? IpmiActions=null,string? ConsoleUrl=null,bool FirmwareReady=false);
     readonly Database db;
     readonly AmtReadOnly amt;
     readonly AmtReadOnly dash;
@@ -134,7 +134,9 @@ internal sealed class PowerControl {
         targets.TryGetValue(a.Id,out var t);
         var atxTask=Probe(t,ct);var amtTask=amt.Read(a.Id,ct);var dashTask=dash.Read(a.Id,ct);var redfishTask=redfish.Read(a.Id,ct);var ipmiTask=ipmi.Read(a.Id,ct);
         var snapshot=await amtTask;var dashSnapshot=await dashTask;var redfishSnapshot=await redfishTask;var ipmiSnapshot=await ipmiTask;
-        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,await atxTask,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions,ipmi.Configured(a.Id),ipmiSnapshot.State,ipmiSnapshot.Actions);
+        var atxState=await atxTask;
+        return new(t?.Mac!=null,t?.Mac!=null&&Source(t.Broadcast)!=null,t?.PiKvmUrl!=null,atxState,a.Online||a.ServiceOnline,History(a.Id),amt.Configured(a.Id),snapshot.State,snapshot.Actions,dash.Configured(a.Id),dashSnapshot.State,dashSnapshot.Actions,redfish.Configured(a.Id),redfishSnapshot.State,redfishSnapshot.Actions,ipmi.Configured(a.Id),ipmiSnapshot.State,ipmiSnapshot.Actions,
+            atxState is "on" or "off"&&Root(t?.PiKvmUrl,out var root)?root.AbsoluteUri:null,a.ServiceOnline&&a.FirmwareRestartReady);
     }
     static bool Valid(Request r)=>r.Confirmed&&Guid.TryParseExact(r.RequestId,"N",out var id)&&r.RequestId==id.ToString("N")&&
         r.Action is ("wake" or "atx-on" or "atx-off-hard" or "atx-reset" or "amt-on" or "amt-off" or "amt-reset" or "dash-on" or "dash-off" or "dash-reset" or "redfish-on" or "redfish-off" or "redfish-reset" or "ipmi-on" or "ipmi-off" or "ipmi-reset")&&r.Reason is {Length:>=1 and <=200}&&!string.IsNullOrWhiteSpace(r.Reason)&&!r.Reason.Any(char.IsControl);

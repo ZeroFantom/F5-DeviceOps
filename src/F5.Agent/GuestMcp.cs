@@ -41,11 +41,11 @@ internal sealed partial class GuestMcp {
         [McpCommand("browser_wiki_section","Перейти по ссылке раздела Википедии (URL | точное название)",Argument="target",ArgumentKind=McpArgumentKind.Text)] WikiSection,
         [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] PcRgb,
         [McpCommand("rgb_mouse","Цвет мыши",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] MouseRgb,
-        [McpCommand("warp_connect","Включить WARP",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Warp,
+        [McpCommand("warp_connect","Запустить утверждённый Zapret и подключить WARP",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Warp,
         [McpCommand("fixnet_launch","Запустить Fixnet",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Fixnet,
         [McpCommand("zapret_start","Запустить утверждённый профиль Zapret для Discord и YouTube на текущем ПК",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Zapret,
         [McpCommand("apex_network_fix","Запустить утверждённый сетевой профиль Apex на текущем ПК",NetworkRequired=true,Risk=McpRisk.NetworkChange)] ApexNetwork,
-        [McpCommand("apex_warp","Подключить утверждённый резервный WARP для Apex",NetworkRequired=true,Risk=McpRisk.NetworkChange)] ApexWarp
+        [McpCommand("apex_warp","Запустить утверждённый Zapret и подключить WARP для Apex",NetworkRequired=true,Risk=McpRisk.NetworkChange)] ApexWarp
     }
     static readonly McpCommandCatalog.Descriptor[] Catalog=McpCommandCatalog.Read<GuestTool>();
     internal static bool IsCatalogTool(string name)=>Catalog.Any(x=>x.Name==name);

@@ -9,6 +9,14 @@ using F5.Shared;
 // Only fixed, allowlisted operations. No arbitrary commands, paths or URLs from server.
 static class Maintenance {
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps");
+    internal static async Task<string> Restore(string kind,string hex,Func<bool> permitted){
+        if(!MaintenanceJobs.Valid(kind,hex)||!permitted())throw new InvalidOperationException("Нет разрешения RGB.");
+        return kind switch{
+            "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.FromResult(Lighting.Msi(hex,permitted,true))),
+            "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(hex,permitted)),
+            _=>throw new InvalidOperationException("Неизвестный контроллер")
+        };
+    }
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
     public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null) {
@@ -90,7 +98,7 @@ static class Lighting {
         if(MouseDeviceType!=3||AllLightingCapabilities!=7||Percentage(0)!=0||Percentage(128)!=50||Percentage(255)!=100)
             throw new InvalidOperationException("Logitech RGB channel contract");
     }
-    public static string Msi(string hex,Func<bool>? permitted=null){
+    public static string Msi(string hex,Func<bool>? permitted=null,bool repairOnly=false){
         RequirePermission(permitted);var c=ParseColor(hex);var h=Load("MysticLight_SDK_x64.dll");bool initialized=false;
         try{Check(Export<MsiInit>(h,"MLAPI_Initialize")(),"инициализация");initialized=true;Check(Export<MsiDevices>(h,"MLAPI_GetDeviceInfo")(out var types,out var counts),"список устройств");
             if(types==null||counts==null||types.Length!=counts.Length)throw new InvalidOperationException("Некорректный ответ SDK");
@@ -98,7 +106,9 @@ static class Lighting {
             var allow=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"MB","Motherboard","DRAM","VGA","GPU","FAN","LEDSTRIP"};
             var config=Path.Combine(Sdk,"msi-targets.txt");if(File.Exists(config))allow=new HashSet<string>(File.ReadAllLines(config).Select(x=>x.Trim()).Where(x=>x.Length>0&&!x.StartsWith('#')),StringComparer.OrdinalIgnoreCase);
             var zoneCounts=counts.Select(ZoneCount).ToArray();
-            var set=Export<MsiSet>(h,"MLAPI_SetLedColor");var get=Export<MsiGet>(h,"MLAPI_GetLedColor");int ok=0;var errors=new List<string>();for(int i=0;i<types.Length;i++){if(!allow.Contains(types[i]))continue;for(uint k=0;k<zoneCounts[i];k++){RequirePermission(permitted);var rc=set(types[i],k,c.R,c.G,c.B);if(rc!=0){errors.Add($"{types[i]}:{k}: запись={rc}");continue;}bool verified=false;for(int retry=0;retry<3;retry++){RequirePermission(permitted);if(get(types[i],k,out var r,out var g,out var b)==0&&r==c.R&&g==c.G&&b==c.B){verified=true;break;}Thread.Sleep(100);}if(verified)ok++;else errors.Add($"{types[i]}:{k}: цвет не подтверждён чтением");}}
+            var set=Export<MsiSet>(h,"MLAPI_SetLedColor");var get=Export<MsiGet>(h,"MLAPI_GetLedColor");int ok=0;var errors=new List<string>();for(int i=0;i<types.Length;i++){if(!allow.Contains(types[i]))continue;for(uint k=0;k<zoneCounts[i];k++){RequirePermission(permitted);
+                if(repairOnly&&get(types[i],k,out var red,out var green,out var blue)==0&&red==c.R&&green==c.G&&blue==c.B){ok++;continue;}
+                RequirePermission(permitted);var rc=set(types[i],k,c.R,c.G,c.B);if(rc!=0){errors.Add($"{types[i]}:{k}: запись={rc}");continue;}bool verified=false;for(int retry=0;retry<3;retry++){RequirePermission(permitted);if(get(types[i],k,out var r,out var g,out var b)==0&&r==c.R&&g==c.G&&b==c.B){verified=true;break;}Thread.Sleep(100);}if(verified)ok++;else errors.Add($"{types[i]}:{k}: цвет не подтверждён чтением");}}
             if(ok==0||errors.Count>0)throw new InvalidOperationException($"Mystic Light: принято {ok}; типы: {string.Join(", ",types)}; ошибки: {string.Join(", ",errors.Take(20))}. Уточните совместимость и msi-targets.txt.");return $"Mystic Light SDK подтвердил чтением цвет {hex} для {ok} зон ПК. Проверьте визуально; текущий эффект может менять цвет.";
         }finally{try{if(initialized&&NativeLibrary.TryGetExport(h,"MLAPI_Release",out var release))Marshal.GetDelegateForFunctionPointer<MsiInit>(release)();}finally{NativeLibrary.Free(h);}}
     }

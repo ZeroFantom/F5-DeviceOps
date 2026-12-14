@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures = {
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
-                'admin/desktop/layouts':{'profiles':[],'tasks':[]},
+                'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
                 'admin/diagnostics/ai-settings':{'enabled':False,'configured':True,'revision':0,'provider':'local','canChange':True},
                 'admin/station-compatibility':[{'id':pcid,'name':station['name'],'serviceOnline':True,'protection':'unknown','guestSession':'unknown','observation':None}],
                 'admin/station-compatibility/'+pcid+'/policy':{'policy':{'revision':0,'mode':'unknown'},'maintenance':None,'sessionState':'unknown'},
@@ -201,12 +201,18 @@ with tempfile.TemporaryDirectory() as temp:
                     assert job['state']=='queued'
                     job.update(state='cancelled',result='Отменено администратором до доставки.',cancelledBy='fixture')
                     return route.fulfill(json=job)
+                if path == 'admin/desktop/edit' and method=='POST':
+                    payload=route.request.post_data_json
+                    assert payload['sourceId']==pcid and payload['icons'][0]=={'key':'Steam.lnk','x':160,'y':80,'newKey':'Игры.lnk'}
+                    return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','rgb-pc','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','rgb-pc','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
-                    if payload['kind'].startswith('browser-'):
+                    if payload['kind']=='browser-overrides':
+                        assert payload['browserChanges']==[{'key':'edge','state':'disabled'},{'key':'chrome','state':'forced'}]
+                    elif payload['kind'].startswith('browser-'):
                         _,target,mode=payload['kind'].split('-')
                         station['browserModes']=[{**b,'state':('forced' if mode=='force' else 'normal') if target in ('all',b['key']) else b['state']} for b in station['browserModes']]
                     commands.append(payload)
@@ -437,7 +443,7 @@ with tempfile.TemporaryDirectory() as temp:
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==37
+            assert picker.locator('.command-card').count()==25
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -446,10 +452,19 @@ with tempfile.TemporaryDirectory() as temp:
                 command_bounds()
             page.set_viewport_size({'width':1440,'height':850})
             picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
-            assert picker.locator('.command-card').count()==8
+            assert picker.locator('.command-card').count()==1
+            picker.get_by_role('button',name='Обновить лаунчер',exact=True).click()
+            page.get_by_role('combobox',name='Лаунчер',exact=True).click()
+            assert page.get_by_role('option').count()==8
+            page.get_by_role('option',name='Battle.net',exact=True).click()
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
-            assert picker.locator('.command-card').count()==3
+            assert picker.locator('.command-card').count()==1
+            picker.get_by_role('button',name='Zapret и WARP',exact=True).click()
+            page.get_by_role('combobox',name='Подключение',exact=True).click()
+            page.get_by_role('option',name='Zapret → WARP',exact=True).click()
+            assert not page.get_by_role('combobox',name='Добавить ПК').count()
             picker.get_by_role('button',name='Рабочий стол',exact=True).click()
+            picker.get_by_role('button',name='Открыть агент',exact=True).click()
             assert picker.get_by_role('button',name='Открыть агент',exact=True).get_attribute('aria-pressed')=='true'
             assert page.locator('.table-scroll').first.evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             assert page.locator('.compact-station-picker summary').evaluate("n=>getComputedStyle(n).listStyleType==='none'")
@@ -503,10 +518,33 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).click()
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).wait_for()
             assert [c['kind'] for c in commands[2:]]==['browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
+            station['browserModes']=[{**b,'clubState':b['state']} for b in station['browserModes']]
+            fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
+            picker.get_by_role('searchbox').fill('приватность')
+            picker.get_by_role('button',name='Гостевая приватность',exact=True).click()
+            assert page.get_by_role('button',name='Выполнить · 1 ПК').is_disabled()
+            for name,mode in [('Microsoft Edge','Без инкогнито'),('Google Chrome','Инкогнито')]:
+                page.get_by_role('combobox',name=name,exact=True).click()
+                page.get_by_role('option',name=mode,exact=True).click()
+            page.get_by_role('button',name='Выполнить · 1 ПК').click()
+            page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            assert commands[-1]['kind']=='browser-overrides'
             fleet_tabs.get_by_role('tab',name='Группы и зоны',exact=True).click()
             page.get_by_role('heading',name='Группы ПК',exact=True).wait_for()
             fleet_tabs.get_by_role('tab',name='Рабочий стол',exact=True).click()
             page.get_by_role('heading',name='Рабочий стол',exact=True).wait_for()
+            page.get_by_role('combobox',name='Эталон',exact=True).select_option(pcid)
+            page.get_by_role('button',name='Редактировать сетку').click()
+            icon=page.get_by_role('button',name='Steam.lnk',exact=True)
+            icon.scroll_into_view_if_needed()
+            box=icon.bounding_box()
+            page.mouse.move(box['x']+16,box['y']+16)
+            page.mouse.down()
+            page.mouse.move(box['x']+box['width']*2+16,box['y']+box['height']+16,steps=6)
+            page.mouse.up()
+            page.get_by_role('textbox',name='Имя ярлыка').fill('Игры')
+            page.get_by_role('button',name='Сохранить сетку').click()
+            page.get_by_text('Сетка сохранена.',exact=False).wait_for()
             fleet_tabs.get_by_role('tab',name='Станции',exact=True).click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()

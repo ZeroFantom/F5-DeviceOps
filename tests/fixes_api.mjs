@@ -93,6 +93,19 @@ try{
  await call(s+'/jobs/'+edge.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture partial browser policy'});
  await call(s+'/heartbeat','POST',pc.serviceToken,{fixesReady:true,browserModes});
  console.log('PASS: explicit browser scopes, service routing and reported policy');
+ const changes=[{key:'chrome',state:'forced'},{key:'edge',state:'disabled'}];
+ const override=(browserChanges,status=200)=>call('admin/jobs/batch','POST',key,batch('browser-overrides',{browserChanges}),status);
+ for(const invalid of [[],[changes[0],changes[0]],[{key:'fake',state:'normal'}],[{key:'chrome',state:'unknown'}]])await override(invalid,400);
+ assert.equal((await override(changes))[0].status,'not-ready');
+ const browserPolicy={fixesReady:true,browserModes:browserModes.map(b=>({...b,state:'normal',clubState:'normal'}))};
+ await call(s+'/heartbeat','POST',pc.serviceToken,browserPolicy);
+ assert.equal((await override(changes))[0].status,'queued');
+ const individual=(await call(s+'/heartbeat','POST',pc.serviceToken,browserPolicy)).job;
+ assert.deepEqual(individual.browserChanges,changes);
+ await call(s+'/jobs/'+individual.id+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+ await call(s+'/heartbeat','POST',pc.serviceToken,{...browserPolicy,browserModes:browserPolicy.browserModes.map(b=>b.key==='chrome'?{...b,override:'forced',state:'forced'}:b)});
+ assert.equal((await call('admin/agents')).find(p=>p.id===pc.id).browserModes.find(b=>b.key==='chrome').override,'forced');
+ console.log('PASS: station browser overrides, reported policy and invalid mode rejection');
  const recovery='admin/agents/'+pc.id+'/game-recovery/pubg';
  await call(recovery,'POST',pc.token,{confirm:true},401);
  await call(recovery,'POST',key,{confirm:false},400);
@@ -160,6 +173,18 @@ try{
  assert.equal(op.job.id,oj.id);assert.equal(op.job.kind,'rgb-openrgb-device');assert.equal(op.job.color,target+':#112233');
  await call(a+'/jobs/'+oj.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture OpenRGB only'});
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
+ const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.11',maintenanceAllowed:true},adminSession:pin,pinProtection:true};
+ await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
+ for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-pc','#FFFFFF','failed']]){
+  const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
+  assert.equal((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).job.id,entry.jobId);
+  await call(a+'/jobs/'+entry.jobId+'/result','POST',pc.token,{state,summary:'Fixture only'});
+ }
+ assert.deepEqual((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).desiredRgb,{pc:'#123456',mouse:'#654321'});
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null,pinProtection:true})).desiredRgb,null);
+ await call('admin/agents/'+pc.id+'/rgb-targets','DELETE',key,undefined,204);
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).desiredRgb,null);
+ console.log('PASS: RGB target retention, failed job isolation, PIN gate and removal');
  console.log('PASS: SignalRGB and selected OpenRGB command, unique target and PIN gate');
  await call('admin/jobs/batch','POST',key,batch('fix-apex-network'),400);
  const enqueue=async(kind,extra={})=>(await call('admin/jobs/batch','POST',key,batch(kind,extra)))[0];
@@ -187,9 +212,12 @@ try{
  await call('admin/jobs/batch','POST',key,batch('fix-apex-warp'),400);
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});
+ assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
+ const combined={version:'1.1.11',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
+ await call(s+'/heartbeat','POST',pc.serviceToken,combined);
  const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});assert.equal(warp.status,'queued');
  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
- const wp=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});assert.equal(wp.job.kind,'fix-apex-warp');
+ const wp=await call(s+'/heartbeat','POST',pc.serviceToken,combined);assert.equal(wp.job.kind,'fix-apex-warp');
  await call(s+'/jobs/'+warp.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
  assert.equal((await enqueue('fix-windows-diagnose')).status,'old-service');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});

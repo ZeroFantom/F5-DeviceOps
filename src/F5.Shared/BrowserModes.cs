@@ -3,7 +3,9 @@ using Microsoft.Win32;
 namespace F5.Shared;
 
 /// <summary>Observed machine registry policy, not proof of effective policy in a running browser.</summary>
-public record BrowserMode(string Key,string State);
+public record BrowserMode(string Key,string State,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? Override=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? ClubState=null);
+public record BrowserChange(string Key,string State);
 
 public static class BrowserModes {
     public record Spec(string Key,string Label,string Path,string Name);
@@ -13,6 +15,12 @@ public static class BrowserModes {
         new("firefox","Firefox",@"SOFTWARE\Policies\Mozilla\Firefox","PrivateBrowsingModeAvailability"),
         new("chrome","Google Chrome",@"SOFTWARE\Policies\Google\Chrome","IncognitoModeAvailability")
     ];
+    public const string OverrideCommand="browser-overrides";
+    public static bool ValidChanges(BrowserChange[]? changes)=>changes is {Length:>0 and <=4}&&
+        changes.All(x=>x!=null&&Browsers.Any(b=>b.Key==x.Key)&&x.State is "forced" or "normal" or "disabled" or "inherit")&&
+        changes.Select(x=>x.Key).Distinct().Count()==changes.Length;
+    public static bool CanOverride(BrowserMode[]? rows,BrowserChange[]? changes)=>Valid(rows)&&ValidChanges(changes)&&
+        changes!.All(c=>rows!.Any(b=>b.Key==c.Key&&b.State!="unknown"&&b.ClubState is "forced" or "normal" or "disabled"));
     public static bool Command(string? kind)=>TryCommand(kind,out _,out _);
     public static bool TryCommand(string? kind,out string scope,out int value){
         scope="";value=0;
@@ -32,7 +40,7 @@ public static class BrowserModes {
         if(legacy is int n&&n==1)return state=="forced"||state=="unknown"?"unknown":"disabled";
         return state;
     }
-    public static bool Valid(BrowserMode[]? rows)=>rows is {Length:4}&&rows.All(r=>r!=null&&Browsers.Any(b=>b.Key==r.Key)&&r.State is "normal" or "disabled" or "forced" or "unknown")&&rows.Select(r=>r.Key).Distinct().Count()==4;
+    public static bool Valid(BrowserMode[]? rows)=>rows is {Length:4}&&rows.All(r=>r!=null&&(r.Override is null or "forced" or "normal" or "disabled")&&(r.ClubState is null or "forced" or "normal" or "disabled" or "unknown")&&Browsers.Any(b=>b.Key==r.Key)&&r.State is "normal" or "disabled" or "forced" or "unknown")&&rows.Select(r=>r.Key).Distinct().Count()==4;
     /// <summary>Require known observed policy for the requested scope only.</summary>
     public static bool ReadyForCommand(string? kind,BrowserMode[]? rows)=>TryCommand(kind,out var scope,out _)&&Valid(rows)&&rows!.Where(r=>scope=="all"||r.Key==scope).All(r=>r.State!="unknown");
     public static BrowserMode[] Read(){

@@ -1,5 +1,5 @@
 import {SelectField} from './WorkspaceUi';
-import {StationSelect,stationAvailable} from './TelemetryUi';
+import {stationAvailable} from './TelemetryUi';
 import {useId,useRef,useState} from 'react';
 import * as Checkbox from '@radix-ui/react-checkbox';
 import {ApiError,messageOf} from './api';
@@ -22,9 +22,10 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
  stations:T[];selected:string[];onChange:(ids:string[])=>void;disabled?:boolean;max?:number;available?:(pc:T)=>boolean;
 }){
  const prefix=useId(),[page,setPage]=useState(0),size=12;
- const rows=[...stations].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
+ const [query,setQuery]=useState('');
+ const rows=stations.filter(s=>s.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
  const current=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)),visible=rows.slice(current*size,(current+1)*size);
- const allowed=new Set(rows.filter(available).map(s=>s.id));
+ const allowed=new Set(stations.filter(available).map(s=>s.id));
  const picked=new Set(selected);
  const remaining=selected.filter(id=>allowed.has(id));
  const addable=visible.filter(s=>allowed.has(s.id)&&!picked.has(s.id));
@@ -35,8 +36,7 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
  }
  return <div className="station-picker">
   <div className="toolbar">
-   <StationSelect label="Добавить ПК" stations={rows} value="" onChange={add} disabled={disabled||full}
-    available={s=>allowed.has(s.id)&&!picked.has(s.id)}/>
+   {(stations.length>size||query)&&<input type="search" aria-label="Фильтр по имени ПК" placeholder="Найти в списке ПК…" disabled={disabled} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>}
    <button type="button" className="secondary" disabled={disabled||full||!addable.length} onClick={()=>onChange([...selected,...addable.map(s=>s.id)].slice(0,max))}>Выбрать видимые</button>
    <button type="button" className="secondary" disabled={disabled||!selected.length} onClick={()=>onChange([])}>Снять выбор</button>
    <small>Выбрано {selected.length} / {max} · доступно {allowed.size}</small>
@@ -44,7 +44,7 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
   {remaining.length!==selected.length&&<div className="fleet-warning" role="status">Недоступно среди выбранных · {selected.length-remaining.length}
    <button type="button" className="secondary" disabled={disabled} onClick={()=>onChange(remaining)}>Оставить доступные</button>
   </div>}
-  <BlockReason reason={!rows.length?'Нет доступных ПК.':full?'Достигнут лимит выбора. Снимите отметку с одного ПК, чтобы выбрать другой.':null}/>
+  <BlockReason reason={!rows.length?(query?'По фильтру нет ПК.':'Нет доступных ПК.'):full?'Достигнут лимит выбора. Снимите отметку с одного ПК, чтобы выбрать другой.':null}/>
   <div className="station-options">{visible.map(s=>{
    const checked=picked.has(s.id),ok=allowed.has(s.id);
    return <div className="check-label station-option" data-available={ok} data-selected={checked} key={s.id}>

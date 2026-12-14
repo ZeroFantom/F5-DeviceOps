@@ -91,8 +91,16 @@ static class VendorUpdates {
             var sha=await central.Download(kind,jobId,url,file,progress);
             await central.FetchScenario(kind,jobId,sha,dir,progress);
             progress("Проверка Authenticode и запуск подписанного установщика");var result=await InteractiveInstall.Run(kind,jobId,sha,progress);
-            if(driver!=null){progress("Проверка установленной версии GPU");var after=await Detect();var version=Installed(after);if(after.PNPDeviceID!=driver.HardwareId||version<driver.Latest)throw new IOException($"Версия после установки {version}; ожидалась {driver.Latest}. Возможно требуется плановая перезагрузка. "+result);result=$"{driver.Model}: {driver.Current} → {version}. "+result;}
-            else {progress("Проверка версии приложения");var after=AppVersion(logi);if(after==null)throw new IOException("Установщик завершился, но версия приложения не найдена в реестре. "+result);if(before==after)throw new IOException($"Версия приложения не изменилась ({after}); обновление не подтверждено. "+result); if(before!=null&&Version.TryParse(before,out var oldVersion)&&Version.TryParse(after,out var newVersion)&&newVersion<oldVersion)throw new IOException("Версия приложения снизилась; требуется ручная проверка."); result=$"Версия приложения: {before??"не определена"} → {after}. "+result;}
+            if(driver!=null){progress("Проверка установленной версии GPU");var after=await Detect();
+                for(int retry=0;retry<5&&after.PNPDeviceID==driver.HardwareId&&Installed(after)<driver.Latest;retry++){
+                    await Task.Delay(TimeSpan.FromSeconds(3));after=await Detect();
+                }
+                var version=Installed(after);if(after.PNPDeviceID!=driver.HardwareId||version<driver.Latest)throw new IOException($"Версия после установки {version}; ожидалась {driver.Latest}. Возможно требуется плановая перезагрузка. "+result);result=$"{driver.Model}: {driver.Current} → {version}. "+result;}
+            else {progress("Проверка версии приложения");var after=AppVersion(logi);
+                for(int retry=0;retry<5&&(after==null||after==before);retry++){
+                    await Task.Delay(TimeSpan.FromSeconds(3));after=AppVersion(logi);
+                }
+                if(after==null)throw new IOException("Установщик завершился, но версия приложения не найдена в реестре. "+result);if(before==after)throw new IOException($"Версия приложения не изменилась ({after}); обновление не подтверждено. "+result); if(before!=null&&Version.TryParse(before,out var oldVersion)&&Version.TryParse(after,out var newVersion)&&newVersion<oldVersion)throw new IOException("Версия приложения снизилась; требуется ручная проверка."); result=$"Версия приложения: {before??"не определена"} → {after}. "+result;}
             return result+" SHA-256: "+sha;
         }finally{if(!InteractiveInstall.HasPending(jobId)){try{Directory.Delete(dir,true);}catch{}}}
     }

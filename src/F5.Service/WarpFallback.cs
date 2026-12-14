@@ -8,7 +8,7 @@ namespace F5.Network;
 // Existing locally approved Cloudflare client only; no mode/registration changes,
 // automatic acceptance of terms, elevated user command or arbitrary arguments.
 internal static class WarpFallback {
-    static string Exe=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Cloudflare","Cloudflare WARP","warp-cli.exe");
+    internal static string Exe=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Cloudflare","Cloudflare WARP","warp-cli.exe");
     const string Key=@"SOFTWARE\F5\DeviceOps\NetworkProfiles\Apex";
     static string Approval(){
         using var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
@@ -41,6 +41,7 @@ internal static class WarpFallback {
     internal static async Task<string> Run(CancellationToken ct){
         Verify();
         if(!WarpConnectionPolicy.TunnelMode(await Call("settings",ct)))throw new InvalidOperationException("WARP не находится в подтверждаемом туннельном режиме. Режим не изменён; обратитесь к администратору.");
+        _=await Task.Run(()=>ApexNetwork.Run(false,ct),ct);
         var state=WarpConnectionPolicy.State(await Call("status",ct));
         if(state=="connected")return "WARP уже подключён в туннельном режиме. Вход в Apex не проверен.";
         if(state!="disconnected")throw new InvalidOperationException("Состояние WARP не позволяет безопасно начать подключение. Повторите после проверки администратором.");

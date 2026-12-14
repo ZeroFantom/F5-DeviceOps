@@ -12,6 +12,7 @@ param(
     [ValidateSet('Restart and Update','Update client','Update launcher','Перезапустить и обновить','Обновить клиент','Обновить лаунчер')][string]$UpdateButton,
     [switch]$AllowCli,
     [switch]$AllowFlaUI,
+    [switch]$FetchFromNas,
     [switch]$AllowReinstall
 )
 $ErrorActionPreference='Stop'
@@ -69,7 +70,8 @@ if($PSCmdlet.ShouldProcess("$Launcher on this PC",'Stage verified local package 
     Assert-Ordinary $profiles
     Assert-Ordinary $packages
     $dest=Join-Path $packages ($sha+'.'+$type)
-    if(Test-Path -LiteralPath $dest){
+    if($FetchFromNas){ Write-Verbose "NAS package $sha must be published before use" }
+    elseif(Test-Path -LiteralPath $dest){
         Assert-Ordinary $dest
         if((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ine $sha){throw 'Existing package hash mismatch.'}
     }else{
@@ -81,7 +83,7 @@ if($PSCmdlet.ShouldProcess("$Launcher on this PC",'Stage verified local package 
         }finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force}}
     }
     $profile=[ordered]@{
-        Key=$Launcher; ClientPath=$ClientPath; PackageSha256=$sha
+        Key=$Launcher; ClientPath=$ClientPath; PackageSha256=$sha; PackageBytes=(Get-Item -LiteralPath $Package).Length
         TargetVersion=if($TargetPackageVersion){$TargetPackageVersion}else{$null}
         TargetClientVersion=if($TargetClientVersion){$TargetClientVersion}else{$null}
         WindowTitle=if($AllowFlaUI){$product.Name}else{$null}

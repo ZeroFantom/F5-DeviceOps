@@ -384,3 +384,10 @@ html,body,main,.shell,.page-content,.sidebar,.table-scroll,.station-options,.aud
 
 *{scrollbar-width:none;scrollbar-gutter:auto}
 @media(forced-colors:active){*{scrollbar-width:auto}}
+
+.browser-exceptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;padding:12px;border:1px solid var(--border,#343947);border-radius:14px}
+.browser-exceptions p{grid-column:1/-1;margin:0}
+.browser-exceptions>div{min-width:0}
+.browser-exceptions small{display:block;margin-top:5px}
+.policy-badge{display:inline-flex;max-width:100%;margin:3px 0;padding:3px 8px;align-items:center;background:#e8b14d1a;color:#f6cb82;border-radius:8px;font-size:11px;line-height:1.35;overflow-wrap:anywhere}
+.station-picker .toolbar input[type=search]{width:min(100%,260px)}

@@ -1,6 +1,9 @@
 using System.Text.RegularExpressions;
 namespace F5.Shared;
-public record PackageRequest(string Url);
+public record PackageRequest(string Url,string? Sha256=null,long? Size=null){
+    public bool IsLauncherPackage(string kind)=>LauncherWorkflow.FromKind(kind)!=null&&Url==""&&
+        CentralAssets.HashValid(Sha256)&&Size is >0 and <=CentralAssets.MaxPackage;
+}
 public record RecordedStep(string Window,string Name,string AutomationId);
 public record RecordedScenario(int Schema,string Kind,string Sha256,RecordedStep[] Steps);
 public static class CentralAssets {

@@ -69,6 +69,7 @@ internal sealed partial class LocalWindow {
         })));
         rgb.Children.Add(Btn("Отключить автовосстановление",()=>{rgbRecovery.Disable();rgbWatch=null;rgbRecoveryLabel.Text="Автовосстановление выключено";return Task.CompletedTask;}));
         rgb.Children.Add(rgbRecoveryLabel);
+        allowRgb.IsCheckedChanged+=(_,_)=>rgbAllowed=allowRgb.IsChecked==true;
         rgb.Children.Add(allowRgb);
     }
 

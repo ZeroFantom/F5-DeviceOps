@@ -85,6 +85,24 @@ try{
  await call('admin/desktop/apply','POST',key,layout,204);
  const partial=await work(b);assert.deepEqual(partial.grid.icons,[grid.icons[0]]);
  await result(b,{id:partial.id,success:true,summary:'Mock only'});
+ const edit={sourceId:a.id,capturedAt:source.capturedAt,icons:[{key:'Steam.lnk',x:80,y:160,newKey:'Игры.lnk'},grid.icons[1]]};
+ const editUrl='admin/desktop/edit';
+ await call(editUrl,'POST',a.token,edit,401);
+ for(const newKey of ['../bad.lnk','CON.lnk','Apex.lnk','bad.cmd','C:\\bad.lnk'])
+  await call(editUrl,'POST',key,{...edit,icons:[{...edit.icons[0],newKey},grid.icons[1]]},400);
+ const editedProfile=await call(editUrl,'POST',key,edit);
+ assert.equal(editedProfile.grid.icons[0].key,'Игры.lnk');assert.equal(editedProfile.grid.icons[0].x,80);
+ await call(editUrl,'POST',key,edit,409);
+ await call('admin/desktop/apply','POST',key,layout,409);
+ const secondEdit=await call(editUrl,'POST',key,{...edit,capturedAt:editedProfile.capturedAt,icons:[{...editedProfile.grid.icons[0],newKey:'Steam Club.lnk'},grid.icons[1]]});
+ await call('admin/desktop/apply','POST',key,{...layout,capturedAt:secondEdit.capturedAt,agentIds:[b.id,c.id]},204);
+ for(const target of [b,c]){
+  const edited=await work(target);assert.equal(edited.kind,'apply-edited');
+  assert.deepEqual(edited.renames,[{from:'Steam.lnk',to:'Steam Club.lnk'},{from:'Игры.lnk',to:'Steam Club.lnk'}]);
+  assert.deepEqual(edited.grid.icons,[{key:'Steam Club.lnk',x:80,y:160}]);
+  await result(target,{id:edited.id,success:true,summary:'Mock only'});
+ }
+ console.log('PASS: desktop edits, aliases, invalid paths, stale version, two targets and exclusions');
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
  const inspect={leaseId,studioDialog:'sound'};
  await call(studio,'POST',key,inspect);

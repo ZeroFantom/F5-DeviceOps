@@ -617,6 +617,7 @@ admin.MapPost("/agents/{id}/jobs/{jobId}/cancel",(HttpContext ctx,string id,stri
     return store.CancelQueuedJob(id,jobId,adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key") switch {
         null=>Results.NotFound(),{State:"cancelled"} j=>Results.Ok(j),_=>Results.Conflict(new{error="Задание уже передано, завершено или истекло. Отмена после доставки не гарантируется."})};
 });
+admin.MapDelete("/agents/{id}/rgb-targets",(string id)=>store.ClearColors(id)?Results.NoContent():Results.Conflict());
 admin.MapGet("/agents/{id}/rgb-profiles",(string id)=>{
     var club=store.ClubOf(id);return club==null?Results.NotFound():Results.Ok(rgbProfiles.Read(club));
 });
@@ -710,6 +711,7 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.Kind==MaintenanceJobs.BrowserRollback)return Results.BadRequest(new{error="Используйте отдельную операцию отката"});
     if(MaintenanceJobs.SignalRgb(req.Kind))return Results.BadRequest(new {error="Используйте отдельную подтверждаемую операцию SignalRGB."});
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
+    if(req.Kind==BrowserModes.OverrideCommand?!BrowserModes.ValidChanges(req.BrowserChanges):req.BrowserChanges!=null)return Results.BadRequest(new {error="Некорректные режимы браузеров"});
     var descriptor=MaintenanceCommandCatalog.Find(req.Kind)!;
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.Servicing(req.Kind)&&(!req.ConfirmServicing||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Выберите один ПК и подтвердите окно системного обслуживания."});
@@ -864,7 +866,7 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
         if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
         if(req.AudioStatus is {} audio&&AudioStatusPolicy.Valid(audio,DateTimeOffset.UtcNow)){try{audioStatus.Observe(id,audio,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException){app.Logger.LogWarning("Optional audio status unavailable");}}
     }))return Results.Unauthorized();
-    return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id)));
+    return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id),DesiredRgb:store.PinStatus(id,req.AdminSession).SessionValid?store.Colors(id):null));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req)=>{
@@ -942,8 +944,10 @@ service.MapPost("/release/report", (HttpContext ctx,string id,ReleaseReport repo
 service.MapPost("/jobs/{jobId}/package", async Task<IResult> (HttpContext ctx,string id,string jobId,PackageRequest req) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
     var kind=store.ActiveInstall(id,jobId);if(kind==null)return Results.NotFound();
-    if(req.Url is not {Length:>0 and <=1024}||!Uri.TryCreate(req.Url,UriKind.Absolute,out var uri)||!CentralAssets.AllowedUrl(kind,uri))return Results.BadRequest(new {error="Недопустимый URL пакета"});
-    try{var club=store.ClubOf(id);if(club==null)return Results.NotFound();var cached=await assets.Get(club,kind,uri,ctx.RequestAborted);if(!store.Auth(id,Bearer(ctx),true)||store.ActiveInstall(id,jobId)!=kind){await cached.Stream.DisposeAsync();return Results.NotFound();}ctx.Response.Headers["X-F5-SHA256"]=cached.Sha256;ctx.Response.Headers["X-F5-Cache"]=cached.Hit?"HIT":"MISS";return Results.File(cached.Stream,"application/octet-stream");}
+    var launcher=req.IsLauncherPackage(kind);
+    Uri? uri=null;
+    if(!launcher&&(req.Sha256!=null||req.Size!=null||req.Url is not {Length:>0 and <=1024}||!Uri.TryCreate(req.Url,UriKind.Absolute,out uri)||!CentralAssets.AllowedUrl(kind,uri)))return Results.BadRequest(new {error="Недопустимый URL пакета"});
+    try{var club=store.ClubOf(id);if(club==null)return Results.NotFound();var cached=launcher?await assets.LauncherPackage(club,kind,req,ctx.RequestAborted):await assets.Get(club,kind,uri!,ctx.RequestAborted);if(!store.Auth(id,Bearer(ctx),true)||store.ActiveInstall(id,jobId)!=kind){await cached.Stream.DisposeAsync();return Results.NotFound();}ctx.Response.Headers["X-F5-SHA256"]=cached.Sha256;ctx.Response.Headers["X-F5-Cache"]=cached.Hit?"HIT":"MISS";return Results.File(cached.Stream,"application/octet-stream");}
     catch(Exception e) when(e is IOException or HttpRequestException or OperationCanceledException or InvalidDataException){return Results.Problem("Кеш или источник производителя недоступен",statusCode:502);}
 });
 service.MapGet("/jobs/{jobId}/scenario/{sha}", (HttpContext ctx,string id,string jobId,string sha) => {
