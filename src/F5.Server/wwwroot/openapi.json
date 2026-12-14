@@ -4178,6 +4178,208 @@
         ]
       }
     },
+    "/api/v1/admin/operations/history": {
+      "get": {
+        "summary": "Поиск по истории операций сервера",
+        "description": "Поиск по ID, типу и этапу без учёта регистра. Счётчики учитывают тип и строку поиска для всех статусов. Total и строки учитывают также выбранный статус. Сначала возвращаются последние изменения. Повторный запуск отсутствует.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "completed",
+                "failed",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "remote-deployment",
+                "storage-init",
+                "storage-browse",
+                "storage-mkdir",
+                "storage-upload",
+                "storage-download"
+              ]
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница истории и счётчики",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rows",
+                    "total",
+                    "offset",
+                    "limit",
+                    "counts"
+                  ],
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "kind",
+                          "stage",
+                          "percent",
+                          "status",
+                          "updated"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "remote-deployment",
+                              "storage-init",
+                              "storage-browse",
+                              "storage-mkdir",
+                              "storage-upload",
+                              "storage-download"
+                            ]
+                          },
+                          "stage": {
+                            "type": "string"
+                          },
+                          "percent": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "completed",
+                              "failed",
+                              "unknown"
+                            ]
+                          },
+                          "updated": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      },
+                      "maxItems": 200
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "offset": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 200
+                    },
+                    "counts": {
+                      "type": "object",
+                      "required": [
+                        "running",
+                        "completed",
+                        "failed",
+                        "unknown"
+                      ],
+                      "properties": {
+                        "running": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "completed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый фильтр или границы страницы"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/guest-tickets": {
       "get": {
         "summary": "Список обращений гостей",

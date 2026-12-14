@@ -106,6 +106,10 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/guest-graph-library':{'keyId':None,'graphs':[]},
                 'admin/releases':{'versions':[],'targets':[]},
                 'admin/operations':[{'id':'op','kind':'fixture','status':'completed','stage':'Готово','updated':now,'percent':100}],
+                'admin/operations/history':{'total':53,'limit':50,'offset':0,'counts':{'running':1,'completed':50,'failed':1,'unknown':1},'rows':[
+                    {'id':'b'*32,'kind':'storage-upload','stage':'Передача файла','updated':now,'status':'running','percent':42},
+                    {'id':'c'*32,'kind':'remote-deployment','stage':'Сервер перезапущен. Проверьте результат вручную.','updated':now,'status':'unknown','percent':None},
+                    {'id':'d'*32,'kind':'storage-init','stage':'Завершено','updated':now,'status':'completed','percent':100}]},
                 'admin/guest-tickets':[],
                 'admin/guest-accounts':[{'id':'1'*32,'nick':'TestGuest','created':now,'lastLogin':now,'session':{'id':'2'*32,'stationId':pcid,'station':'LAB-01','started':now,'expires':now,'stationOnline':True}},{'id':'3'*32,'nick':'OfflineGuest','session':None}],
                 'admin/game-rooms/presets':[],
@@ -717,6 +721,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Полная панель',exact=True).click()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
+            page.evaluate("location.hash='operations'")
+            page.get_by_text('Передача файла',exact=True).wait_for()
+            page.get_by_text('После перезапуска сервера часть результатов неизвестна.',exact=False).wait_for()
+            with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'offset=50' in r.url):
+                page.get_by_role('group',name='Страницы операций').get_by_role('button',name='Следующая страница').click()
+            with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'offset=0' in r.url and 'status=unknown' in r.url):
+                page.get_by_role('button',name=re.compile('^Исход неизвестен')).click()
+            with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'query=NAS' in r.url):
+                page.get_by_role('searchbox',name='Поиск операций').fill('NAS')
+            page.get_by_role('button',name='Сбросить',exact=True).click()
+            page.set_viewport_size({'width':390,'height':845})
+            page.get_by_text('Передача файла',exact=True).wait_for()
+            assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+            page.set_viewport_size({'width':1440,'height':850})
             fixtures['admin/agents']=[station,offline]
             page.evaluate("location.hash='incidents'")
             expect(nav.locator('a[href="#operations"]')).to_have_attribute('aria-current','page')

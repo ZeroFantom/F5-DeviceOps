@@ -1,0 +1,35 @@
+.operation-history{min-width:0;container-type:inline-size}
+.operation-history .section-heading{align-items:center;margin-bottom:16px}
+.operation-filters{display:grid;grid-template-columns:1.55fr 1fr .45fr;gap:12px;align-items:end}
+.operation-filters>label{display:grid;gap:6px;color:var(--muted);font-size:13px;font-weight:600;min-width:0}
+.operation-filters label>span{display:flex;align-items:center;position:relative}
+.operation-filters label svg{position:absolute;left:12px;pointer-events:none}
+.operation-filters input[type=search]{min-height:41px;padding-left:37px;width:100%;min-width:0}
+.operation-counts,.operation-counts button,.operation-progress,.operation-warning{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.operation-counts{margin:16px 0}
+.operation-counts button.secondary{border-radius:20px;min-height:36px;font-size:13px;padding:6px 12px}
+.operation-counts button[aria-pressed=true]{color:var(--lit);background:#342950;border-color:var(--active-edge)}
+.operation-counts strong{font-variant-numeric:tabular-nums}
+.operation-counts [data-status=failed] svg,.operation-status[data-status=failed]{color:var(--danger)}
+.operation-counts [data-status=completed] svg,.operation-status[data-status=completed]{color:#70e1b5}
+.operation-counts [data-status=unknown] svg,.operation-status[data-status=unknown]{color:var(--f5-warn)}
+.operation-status[data-status=running]{color:var(--lit)}
+.operation-status{font-weight:600}
+.operation-warning{flex-wrap:nowrap;align-items:flex-start;color:var(--f5-warn);font-size:13px;padding:8px 12px;background:#ffb5600c;border-left:3px solid currentColor}
+.operation-warning svg{flex:none;margin-top:2px}
+.operation-progress{font-size:12px;margin-top:6px}
+.operation-progress progress{width:80px;accent-color:var(--lit)}
+.operation-history .record-table:not(.record-grid) table{min-width:0;width:100%}
+.operation-history .record-table td{overflow-wrap:anywhere;vertical-align:middle}
+.operation-history time{font-variant-numeric:tabular-nums}
+.operation-history code{display:block;color:var(--muted);font-size:12px;margin-top:4px;overflow-wrap:anywhere;white-space:normal;user-select:all}
+@container(max-width:740px){
+ .operation-filters{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
+ .operation-filters>label{grid-column:1/-1}
+ .operation-history .record-table:not(.record-grid) :is(table,tbody){display:block;width:100%}
+ .operation-history .record-table:not(.record-grid) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .operation-history .record-table:not(.record-grid) tr{display:flex;flex-wrap:wrap;gap:6px 12px;margin-bottom:8px;padding:12px 0;border-bottom:1px solid var(--line)}
+ .operation-history .record-table.table-scroll:not(.record-grid) tbody tr td:nth-child(n){border:0;background:transparent;padding:0;min-width:0;max-width:100%}
+ .operation-history .record-table:not(.record-grid) tr td:nth-child(2){order:-1;width:100%}
+ .operation-history .record-table:not(.record-grid) tr td:last-child{width:100%}
+}

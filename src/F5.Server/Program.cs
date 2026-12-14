@@ -11,6 +11,7 @@ using F5.SharedStartup;
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
 if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUseTests.Run();return;}
 if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
+if(args is ["--operation-history-self-test"]){OperationTracker.SelfTest();return;}
 if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}
 if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
@@ -451,6 +452,10 @@ RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
 workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
+admin.MapGet("/operations/history",(string? status,string? kind,string? query,int? limit,int? offset)=>{
+    try{return Results.Ok(operations.History(status,kind,query,limit??50,offset??0));}
+    catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
 admin.MapGet("/agents/{id}/events",(string id,int? limit)=>store.Exists(id)?Results.Ok(events.View(id,limit??200)):Results.NotFound());
