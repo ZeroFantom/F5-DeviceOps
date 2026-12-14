@@ -987,7 +987,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(nav.locator('a[href="#deployment"]')).to_have_attribute('aria-current','page')
             expect(page.get_by_role('tab',name='Обновления F5')).to_have_attribute('aria-selected','true')
             page.get_by_text('В хранилище сервера пока нет релизов.',exact=False).wait_for()
-            fixtures['admin/releases']['versions']=['1.1.11']
+            fixtures['admin/releases']['versions']=['1.1.12']
             page.get_by_role('button',name='Обновить',exact=True).click()
             page.get_by_role('button',name='Выбрать видимые',exact=True).click()
             expect(page.get_by_role('button',name='Назначить обновление',exact=True)).to_be_enabled()

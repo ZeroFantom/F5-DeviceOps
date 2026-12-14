@@ -69,7 +69,11 @@ scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox',
 assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))
 # preparation-recheck uses its own single-station read-only endpoint.
 assert 'preparation-recheck' in main_ids and '/hardware/preparation-recheck' in react
-assert set(legacy_ids)==(set(main_ids)-{'preparation-recheck'})|scopes, 'Batch catalog mismatch between primary and fallback UI'
+# Only the primary UI can send a per-browser override payload. The fallback retains the club-wide fix.
+assert 'browser-overrides' in main_ids and 'fix-browser-privacy' not in main_ids
+assert 'browserChanges:privacy?browserChanges:undefined' in react and 'privacy&&!browserChanges.length' in react
+expected_fallback=(set(main_ids)-{'preparation-recheck','browser-overrides'})|scopes|{'fix-browser-privacy'}
+assert set(legacy_ids)==expected_fallback, f'Batch catalog mismatch: {set(legacy_ids)^expected_fallback}'
 assert 'update-steam' not in legacy_ids and {'device-test','inventory'} <= set(legacy_ids)
 
 # The maintenance service must never wake the UWF provider, including read-only queries.
