@@ -31,10 +31,27 @@ internal static partial class Program {
     static int WorkerLoop(Func<bool> stop,Action<string> display){
         var ready=Path.Combine(Queue,"ready.json");var launcherReady=Path.Combine(Queue,"launcher-workflow-ready.json");
         ComponentEventSpool.Add(Root,"worker","worker-started");
+        var providerError=Path.Combine(Queue,"provider-error.json");
+        bool providerReady=false;
         try{while(!stop()){
-            if(!DesktopReady()){File.Delete(ready);File.Delete(launcherReady);display("Рабочий стол недоступен. Ожидание.");Thread.Sleep(1000);continue;}
+            if(!DesktopReady()){providerReady=false;File.Delete(ready);File.Delete(launcherReady);display("Рабочий стол недоступен. Ожидание.");Thread.Sleep(1000);continue;}
+            if(Directory.EnumerateFiles(Queue,"*.claimed.json").Any()){display("Незавершённая установка. Требуется ручная проверка.");ComponentEventSpool.Add(Root,"worker","worker-review");return 3;}
+            if(!providerReady){
+                display("Проверка FlaUI и доступа к UI Automation…");
+                try{
+                    CheckUiaProvider().GetAwaiter().GetResult();
+                    File.Delete(providerError);
+                    providerReady=true;
+                }catch(Exception e) when(e is not OutOfMemoryException){
+                    display("FlaUI не смог открыть UI Automation. Установщик не запущен. Проверьте установку Agent и локальный сеанс Windows.");
+                    InstallerProtocol.Write(providerError,DateTimeOffset.UtcNow);
+                    ComponentEventSpool.Add(Root,"worker","worker-review");
+                    return 3;
+                }
+                // The user may have locked the session or stopped the Worker while the child was starting.
+                continue;
+            }
             InstallerProtocol.Write(ready,DateTimeOffset.UtcNow);InstallerProtocol.Write(launcherReady,DateTimeOffset.UtcNow);display("Готов к заданиям сервера");
-            if(Directory.EnumerateFiles(Queue,"*.claimed.json").Any()){File.Delete(ready);File.Delete(launcherReady);display("Незавершённая установка. Требуется ручная проверка.");ComponentEventSpool.Add(Root,"worker","worker-review");return 3;}
             foreach(var request in Directory.EnumerateFiles(Queue,"*.request.json")){
                 if(stop())break;
                 var id=Path.GetFileName(request).Split('.')[0];if(!Guid.TryParseExact(id,"N",out _))continue;
@@ -54,7 +71,7 @@ internal static partial class Program {
                 InstallerProtocol.Write(Path.Combine(Queue,id+".reply.json"),result);
                 ComponentEventSpool.Add(Root,"worker",release?"worker-job-completed":"worker-review",id);
                 // On an uncertain failure leave the claim: prevent overlapping installers.
-                if(release)File.Delete(claim);else {display("Требуется ручная проверка. Установка не подтверждена.");return 3;}
+                if(release)File.Delete(claim);else {display(result.Detail);return 3;}
                 break;
             }
             Thread.Sleep(1000);
@@ -71,17 +88,29 @@ internal static partial class Program {
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(a);si.Environment["F5_PACKAGE"]=file;si.Environment["F5_SHA"]=r.Sha256;si.Environment["F5_VENDOR"]=r.Kind=="update-ghub"?"logitech":r.Kind=="update-steam"?"valve":"nvidia";
         using var p=Process.Start(si)??throw new IOException("Signature verifier failed");if(!p.WaitForExit(60000)){p.Kill();throw new TimeoutException("Signature verification timeout");}if(p.ExitCode!=0)throw new InvalidDataException("Signature or SHA-256 check failed");
     }
+    // Filter in UIA before reading window properties. An unrelated provider cannot supply an installer selector.
+    static AutomationElement[] InstallerWindows(UIA3Automation automation,HashSet<int> living,string kind){
+        if(living.Count==0)return [];
+        var desktop=automation.GetDesktop();
+        return living.Chunk(32).SelectMany(ids=>desktop.FindAllChildren(cf=>
+            cf.ByControlType(ControlType.Window).And(ids.Select(pid=>(FlaUI.Core.Conditions.ConditionBase)cf.ByProcessId(pid))
+                .Aggregate((left,right)=>left.Or(right)))))
+            .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&AllowedTitle(kind,w.Name)).ToArray();
+    }
     static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse){
         pulse();
+        using var automation=new UIA3Automation();
+        _=automation.GetDesktop();
+        if(!DesktopReady())throw new InvalidOperationException("Сеанс Windows заблокирован.");
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
-        var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};using var automation=new UIA3Automation();
+        var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};
         var done=new HashSet<string>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastReport=DateTime.MinValue;
         while(DateTime.UtcNow<until){
             pulse();
             if(!DesktopReady())throw new InvalidOperationException("Рабочий стол заблокирован во время установки; автоматизация остановлена");
             var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return root.HasExited&&(root.ExitCode is 0 or 3010)&&done.Contains(kind=="update-nvidia-driver"?"Далее":kind=="update-nvidia-app"?"Установка":"Обновление");
-            var windows=automation.GetDesktop().FindAllChildren(cf=>cf.ByControlType(ControlType.Window)).Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&AllowedTitle(kind,w.Name)).ToArray();
+            var windows=InstallerWindows(automation,living,kind);
             if(DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
                 progress("FlaUI: ожидание / "+string.Join("; ",windows.Select(w=>w.Name).Take(4))+"; этапы: "+string.Join(", ",done));lastReport=DateTime.UtcNow;
                 // Log only controls inside known installer windows, never text inputs or the desktop.

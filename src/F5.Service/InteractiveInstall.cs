@@ -3,20 +3,23 @@ static class InteractiveInstall {
     static string Queue=>Path.Combine(Operations.Root,"automation");
     internal static bool HasPending(string id)=>File.Exists(Path.Combine(Queue,id+".claimed.json"))||File.Exists(Path.Combine(Queue,id+".request.json"));
     // The worker replaces its JSON marker atomically. mtime alone can survive a restore or a clock change.
-    internal static bool FreshMarker(string path,DateTimeOffset now){
+    internal static bool FreshMarker(string path,DateTimeOffset now,int maxAgeSeconds=15){
         using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
         if(stream.Length is <2 or >128)return false;
         Span<byte> data=stackalloc byte[(int)stream.Length];
         stream.ReadExactly(data);
         var at=System.Text.Json.JsonSerializer.Deserialize<DateTimeOffset>(data);
-        return at>=now.AddSeconds(-15)&&at<=now.AddSeconds(5);
+        return at>=now.AddSeconds(-maxAgeSeconds)&&at<=now.AddSeconds(5);
     }
     static string Inspect(string queue,DateTimeOffset now){
         try{
             if(File.Exists(Path.Combine(queue,"studio.claim")))return "studio";
             if(Directory.EnumerateFiles(queue,"*.claimed.json").Any())return "claimed";
             if(Directory.EnumerateFiles(queue,"*.request.json").Any())return "pending";
-            return FreshMarker(Path.Combine(queue,"ready.json"),now)?"ready":"stale";
+            var ready=Path.Combine(queue,"ready.json");
+            var error=Path.Combine(queue,"provider-error.json");
+            if(!File.Exists(ready)&&File.Exists(error)&&FreshMarker(error,now,120))return "provider-failed";
+            return FreshMarker(ready,now)?"ready":"stale";
         }catch(Exception e) when(e is FileNotFoundException or DirectoryNotFoundException){return "missing";}
         catch(System.Text.Json.JsonException){return "stale";}
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){return "unavailable";}
@@ -30,6 +33,7 @@ static class InteractiveInstall {
             "claimed"=>"Установщик ещё работает или требует проверки. Проверьте незавершённую автоматизацию в Setup.",
             "pending"=>"FlaUI ещё не принял предыдущее задание. Проверьте окно Worker.",
             "stale"=>"FlaUI Worker не обновляет состояние. Проверьте время Windows и окно Worker.",
+            "provider-failed"=>"FlaUI Worker не смог открыть UI Automation. Проверьте Agent и локальный сеанс Windows.",
             "unavailable"=>"Служба не смогла прочитать состояние FlaUI. Проверьте установку через Setup.",
             _=>"На свободном ПК откройте Setup в разблокированном локальном сеансе администратора и подтвердите запуск FlaUI Worker."
         });
@@ -43,6 +47,9 @@ static class InteractiveInstall {
         Directory.CreateDirectory(dir);
         try{
             Check("missing");
+            var fault=Path.Combine(dir,"provider-error.json");
+            InstallerProtocol.Write(fault,now);Check("provider-failed");
+            InstallerProtocol.Write(fault,now.AddSeconds(-121));Check("missing");
             File.WriteAllText(marker,"null");Check("stale");
             File.WriteAllText(marker,new string('x',129));Check("stale");
             InstallerProtocol.Write(marker,now.AddSeconds(-16));Check("stale");

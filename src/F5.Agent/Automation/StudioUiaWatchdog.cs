@@ -123,10 +123,10 @@ internal static partial class Program
             try
             {
                 if(request.Operation=="test-unsupported")throw new System.Runtime.InteropServices.COMException("fixture",unchecked((int)0x80004001));
-                if(request.Operation=="test-provider")
+                if(request.Operation=="provider-check")
                 {
                     using(var provider=new UIA3Automation())
-                        if(provider.GetDesktop()==null)return 4;
+                        _=InstallerWindows(provider,[self.Id,parent.Id],"update-ghub");
                     Reply(new("provider-ready",[]));return 0;
                 }
                 using var identity=WindowsIdentity.GetCurrent();
@@ -172,7 +172,15 @@ internal static partial class Program
         catch{return 5;}
     }
 
-    /// <summary>Проверяет контракт Studio, отказ запрещённого селектора и таймаут реального дочернего процесса без UIA.</summary>
+    // Run the same read-only UIA query used by installers in a time-bounded child before publishing ready.json.
+    private static async Task CheckUiaProvider()
+    {
+        var request=new StudioRequest("provider-check",new StudioClaim("","",""),[]);
+        if((await StudioExchange(request,StudioCallBudget)).Outcome!="provider-ready")
+            throw new InvalidOperationException("FlaUI UIA3 desktop provider unavailable");
+    }
+
+    /// <summary>Проверяет контракт Studio, отказ запрещённого селектора, доступность UIA3 и таймаут дочернего процесса.</summary>
     internal static async Task StudioWatchdogSelfTest()
     {
         var claim=new StudioClaim(Guid.NewGuid().ToString("N"),"update-ghub",new string('A',64));
@@ -187,8 +195,7 @@ internal static partial class Program
             throw new InvalidOperationException("Studio IPC failed");
         try{await StudioExchange(synthetic with{Operation="test-unsupported"},TimeSpan.FromSeconds(8));throw new InvalidOperationException("Unsupported Studio operation accepted");}
         catch(UiaSupport.UnsupportedOperation){}
-        if((await StudioExchange(synthetic with{Operation="test-provider"},StudioCallBudget)).Outcome!="provider-ready")
-            throw new InvalidOperationException("FlaUI UIA3 desktop provider unavailable");
+        await CheckUiaProvider();
         var watch=Stopwatch.StartNew();
         try{await StudioExchange(synthetic with{Operation="test-hang"},TimeSpan.FromSeconds(2));throw new InvalidOperationException("Hanging Studio accepted");}
         catch(IOException){}

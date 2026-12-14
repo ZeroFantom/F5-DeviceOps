@@ -28295,6 +28295,7 @@
             ],
             "enum": [
               "ready",
+              "provider-failed",
               "missing",
               "stale",
               "studio",
@@ -29236,6 +29237,7 @@
             ],
             "enum": [
               "ready",
+              "provider-failed",
               "missing",
               "stale",
               "studio",

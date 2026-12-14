@@ -1,6 +1,6 @@
 // Isolated loopback API test: no actual desktop modification or network transfer to club PCs.
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275', key=process.env.F5_ADMIN_KEY;
 if(!key)throw Error('F5_ADMIN_KEY required');
 async function call(path,method='GET',token=key,body,expected=200){
@@ -26,7 +26,7 @@ try{
  const update=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind:'update-ghub',confirmInstallation:true}))[0];
  await serviceState({automationReady:true});
  assert.equal((await station(d)).automationReady,true);
- for(const status of ['missing','studio','pending','claimed','stale','unavailable','paused','unknown-value']){
+ for(const status of ['missing','provider-failed','studio','pending','claimed','stale','unavailable','paused','unknown-value']){
    await serviceState({automationStatus:status,automationReady:true});
    const current=await station(d);
    assert.equal(current.automationReady,false);
@@ -39,6 +39,31 @@ try{
  const declined=(await station(d)).jobs.find(j=>j.id===queued.jobId);
  assert.equal(declined.state,'declined');assert.match(declined.result,/FlaUI/);
  assert.equal((await serviceState({automationStatus:'ready',automationReady:true})).job,null);
+ // Test the three vendor commands end-to-end through both approval paths without running an installer.
+ for(const kind of ['update-ghub','update-nvidia-app','update-nvidia-driver']){
+   await serviceState({automationStatus:'missing',automationReady:false});
+   const local=async()=>{
+     const grant={kind,requestId:randomBytes(16).toString('hex')};
+     await call('agent/'+d.id+'/admin-pin/local-operation','POST',d.token,{...grant,session:d.session},204);
+     const [answer]=await call('service/'+d.id+'/local-job','POST',d.serviceToken,grant);
+     await call('service/'+d.id+'/local-job','POST',d.serviceToken,grant,403);
+     return answer;
+   };
+   const web=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind,confirmInstallation:true}))[0];
+   for(const issue of [local,web])assert.equal((await issue()).status,'automation-not-ready');
+   const ready={automationStatus:'ready',automationReady:true};
+   await serviceState(ready);
+   for(const issue of [local,web]){
+     const result=await issue();assert.equal(result.status,'queued');
+     const {job}=await serviceState(ready);assert.equal(job.id,result.jobId);assert.equal(job.kind,kind);
+     const summary='FlaUI · тестовый отказ · '+kind;
+     await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'failed',summary});
+     const saved=(await station(d)).jobs.find(x=>x.id===job.id);
+     assert.equal(saved.state,'failed');assert.equal(saved.result,summary);
+     assert.equal((await serviceState(ready)).job,null);
+   }
+ }
+ console.log('PASS: G HUB, NVIDIA App and driver require Worker, preserve failures and never requeue from local or web');
  const palette=p=>'admin/agents/'+p.id+'/rgb-profiles';const initial=await call(palette(a));assert.deepEqual(initial.profiles,[]);
  await call(palette(a),'GET',a.token,undefined,401);await call(palette(a),'POST',key,{confirm:false,revision:0,profiles:[]},400);
  await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'Invalid',color:'red'}]},400);

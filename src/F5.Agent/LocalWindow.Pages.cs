@@ -106,6 +106,16 @@ internal sealed partial class LocalWindow {
         view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Обслуживание",Message="Для системных изменений требуется свободный ПК и подтверждение Windows.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
         var confirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
         view.Children.Add(confirm);
+        view.Children.Add(Label("Для установки G HUB, NVIDIA App и драйвера нужен FlaUI Worker. Для проверки версий запускать его не требуется.",13,Muted));
+        view.Children.Add(Btn("Запустить FlaUI Worker",()=>{
+            RequirePin();
+            if(confirm.IsChecked!=true||guest.HasGuestSession||guest.ActionRunning||GuestResources.GameRunning()||active!=null||serviceJob!=null||localBusy)
+                throw new InvalidOperationException("Нужен свободный ПК без игр, активных заданий и гостевой сессии. Подтвердите, что ПК свободен.");
+            confirm.IsChecked=false;
+            StartMode("--worker",true);
+            detail.Text="Подтвердите запуск в окне Worker. Дождитесь готовности и отдельно выберите обновление. Установка ещё не запущена.";
+            return Task.CompletedTask;
+        }));
         var browserConfirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};resetMaintenanceConsent=()=>{confirm.IsChecked=false;browserConfirm.IsChecked=false;};
         async Task Run(string kind){
             var confirmation=BrowserModes.Command(kind)?browserConfirm:confirm;
@@ -118,7 +128,7 @@ internal sealed partial class LocalWindow {
                 if(!approval.IsSuccessStatusCode||epoch!=lockEpoch||!Unlocked)throw new InvalidOperationException("Не удалось подтвердить команду. Проверьте PIN и связь с сервером.");
                 using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--local-operation "+kind+" "+requestId){UseShellExecute=true,Verb="runas"})??throw new IOException("Не запущено подтверждение Windows");
                 await child.WaitForExitAsync();
-                detail.Text=child.ExitCode==0?"Задание принято сервером. Результат появится после выполнения.":"Задание не принято. Проверьте службу, сервер и разрешения.";
+                if(epoch==lockEpoch&&Unlocked)detail.Text=LocalAdmin.Describe(child.ExitCode);
             });
             await Tick();
         }

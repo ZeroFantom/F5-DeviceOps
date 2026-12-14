@@ -539,7 +539,7 @@ sealed class Store {
         var automationReady=heartbeat is {AutomationReady:true,AutomationStatus:null or "ready"};
         var automationStatus=heartbeat?.AutomationStatus switch{
             null=>null, "ready" when automationReady=>"ready",
-            "missing" or "claimed" or "studio" or "pending" or "stale" or "paused" or "unavailable"=>heartbeat.AutomationStatus,
+            "missing" or "provider-failed" or "claimed" or "studio" or "pending" or "stale" or "paused" or "unavailable"=>heartbeat.AutomationStatus,
             _=>"unavailable"
         };
         var interactiveReady=!service&&(remoteCommands||sessionValid);
