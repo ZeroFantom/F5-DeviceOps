@@ -1,6 +1,10 @@
 using System.Text.Json;
 namespace F5.Shared;
 public record InstallerRequest(string Id,string Kind,string Sha256,DateTimeOffset Expires,string? ProfileSha256=null,string? BeforeVersion=null);
+public record WorkerDemand(string Id,string Kind,DateTimeOffset Expires){
+    public bool Matches(string jobId,DateTimeOffset now)=>Guid.TryParseExact(jobId,"N",out _)&&Id==jobId&&
+        Kind!=null&&MaintenanceJobs.NeedsAutomation(Kind)&&Expires>now&&Expires<=now.AddMinutes(50);
+}
 public record InstallerReply(bool Finished,string Detail);
 public static class InstallerProtocol {
     /// <summary>Проверяет идентификатор, разрешённый тип и точный SHA-256 пакета.</summary>

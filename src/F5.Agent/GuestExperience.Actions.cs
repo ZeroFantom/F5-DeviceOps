@@ -80,7 +80,9 @@ internal sealed partial class GuestExperience {
                 if(proposed.Kind=="button")return new(true,result.Message);
             }
             return new(false,"Достигнут лимит цепочки. Подтверждённых шагов: "+completed.Count+". Итог задачи требует проверки.");
-        }catch(OperationCanceledException){throw;}catch{return new(false,"Не удалось подтвердить исследование или действие. Автоматического повтора не было.");}
+        }catch(OperationCanceledException){throw;}
+        catch(GuestUiaIsolation.UncertainException ex){return new(false,ex.Message);}
+        catch{return new(false,"Не удалось подтвердить исследование или действие. Автоматического повтора не было.");}
         finally{explorationConsent=null;uiTargetPid=0;explorationRunning=false;window.Topmost=oldTop;UpdateButtons();}
     }
     async Task<GuestActionResult> RunPeripheral(GuestAction action,CancellationToken ct){

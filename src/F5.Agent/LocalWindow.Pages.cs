@@ -32,7 +32,21 @@ namespace F5.AgentInternal;
 /// <summary>Построение административных разделов. Команды сохраняют общий PIN-guard и жизненный цикл LocalWindow.</summary>
 internal sealed partial class LocalWindow {
     void BuildLighting(){
-        var rgb=New("Подсветка");var sdkStatus=new FluentAvalonia.UI.Controls.InfoBar{Title="RGB SDK",Message=Lighting.Status(),IsOpen=true,IsClosable=false,Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational};rgb.Children.Add(sdkStatus);rgb.Children.Add(Btn("Проверить наличие SDK",()=>{sdkStatus.Message=Lighting.Status();return Task.CompletedTask;}));rgb.Children.Add(Label("При первом применении отсутствующий SDK загружается с сайта производителя с проверкой SHA-256. Ручной импорт через настройки остаётся резервным вариантом. Проверьте разрешение управления подсветкой в G HUB и выбранный эффект Mystic Light.",12,Muted));var color=new TextBox{Text="#F54927",MaxLength=7};var colors=new WrapPanel{Orientation=Orientation.Horizontal};foreach(var hex in new[]{"#F54927","#B3A0FF","#65DDAE","#20C8FF","#FFFFFF","#FF368C","#000000"}){var sw=Btn(hex,()=>{color.Text=hex;return Task.CompletedTask;});sw.Background=Brush.Parse(hex);sw.Foreground=hex is "#000000"?Ink:Canvas;colors.Children.Add(sw);}rgb.Children.Add(colors);var picker=new Avalonia.Controls.ColorPicker{Color=Color.Parse("#F54927"),IsAlphaEnabled=false};picker.ColorChanged+=(_,_)=>{var c=picker.Color;var hex=$"#{c.R:X2}{c.G:X2}{c.B:X2}";if(color.Text!=hex)color.Text=hex;};color.TextChanged+=(_,_)=>{if(MaintenanceJobs.Valid("rgb-pc",color.Text)){var c=Color.Parse(color.Text!);if(c!=picker.Color)picker.Color=c;}};var colorRow=new Grid{ColumnDefinitions=new ColumnDefinitions("Auto,*"),ColumnSpacing=12};colorRow.Children.Add(picker);Grid.SetColumn(color,1);colorRow.Children.Add(color);rgb.Children.Add(colorRow);foreach(var (kind,name) in new[]{("rgb-pc","Применить к ПК · Mystic Light SDK"),("rgb-mouse","Применить к мыши · G HUB SDK")})rgb.Children.Add(Btn(name,()=>Local("Применяем подсветку",async()=>{if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");var selected=color.Text;var epoch=lockEpoch;var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null));detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":"local-rgb-failed");}),true));rgb.Children.Add(rgbWatchLabel);rgb.Children.Add(Label("SignalRGB · весь управляемый им парк устройств этого ПК. Использует установленную программу; не изменяет цвет отдельных зон.",13,Muted));var brightness=new TextBox{Text="50",MaxLength=3,Watermark="0–100"};rgb.Children.Add(brightness);
+        var rgb=New("Подсветка");var sdkStatus=new FluentAvalonia.UI.Controls.InfoBar{Title="RGB SDK",Message=Lighting.Status(),IsOpen=true,IsClosable=false,Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational};rgb.Children.Add(sdkStatus);rgb.Children.Add(Btn("Проверить наличие SDK",()=>{sdkStatus.Message=Lighting.Status();return Task.CompletedTask;}));
+        rgb.Children.Add(Label("Agent проверяет архив и DLL по SHA-256. Загрузка использует версию, утверждённую в этой сборке F5. Для замены ручного импорта откройте Setup.",12,Muted));
+        foreach(var (key,title) in new[]{("ghub","Logitech LED"),("msi","Mystic Light")}){
+            rgb.Children.Add(Btn("Проверить и загрузить SDK · "+title,()=>Local("Проверка SDK",async()=>{
+                RequirePin();var epoch=lockEpoch;var ct=adminActions.Token;
+                bool Allowed()=>!ct.IsCancellationRequested&&Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null;
+                try{
+                    var note=await RgbSdkProvisioning.Refresh(key,Allowed,ct);
+                    if(Allowed())detail.Text=note;
+                }catch(OperationCanceledException){if(Allowed())detail.Text="Время загрузки SDK истекло. Кэш сохранён.";}
+                catch(HttpRequestException){if(Allowed())detail.Text="Сайт производителя недоступен. Проверьте подключение и повторите.";}
+                finally{if(Allowed()){rgbWatch=null;sdkStatus.Message=Lighting.Status();}}
+            }),true));
+        }
+        var color=new TextBox{Text="#F54927",MaxLength=7};var colors=new WrapPanel{Orientation=Orientation.Horizontal};foreach(var hex in new[]{"#F54927","#B3A0FF","#65DDAE","#20C8FF","#FFFFFF","#FF368C","#000000"}){var sw=Btn(hex,()=>{color.Text=hex;return Task.CompletedTask;});sw.Background=Brush.Parse(hex);sw.Foreground=hex is "#000000"?Ink:Canvas;colors.Children.Add(sw);}rgb.Children.Add(colors);var picker=new Avalonia.Controls.ColorPicker{Color=Color.Parse("#F54927"),IsAlphaEnabled=false};picker.ColorChanged+=(_,_)=>{var c=picker.Color;var hex=$"#{c.R:X2}{c.G:X2}{c.B:X2}";if(color.Text!=hex)color.Text=hex;};color.TextChanged+=(_,_)=>{if(MaintenanceJobs.Valid("rgb-pc",color.Text)){var c=Color.Parse(color.Text!);if(c!=picker.Color)picker.Color=c;}};var colorRow=new Grid{ColumnDefinitions=new ColumnDefinitions("Auto,*"),ColumnSpacing=12};colorRow.Children.Add(picker);Grid.SetColumn(color,1);colorRow.Children.Add(color);rgb.Children.Add(colorRow);foreach(var (kind,name) in new[]{("rgb-pc","Применить к ПК · Mystic Light SDK"),("rgb-mouse","Применить к мыши · G HUB SDK")})rgb.Children.Add(Btn(name,()=>Local("Применяем подсветку",async()=>{if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");var selected=color.Text;var epoch=lockEpoch;var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null));sdkStatus.Message=Lighting.Status();rgbWatch=null;detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":"local-rgb-failed");}),true));rgb.Children.Add(rgbWatchLabel);rgb.Children.Add(Label("SignalRGB · весь управляемый им парк устройств этого ПК. Использует установленную программу; не изменяет цвет отдельных зон.",13,Muted));var brightness=new TextBox{Text="50",MaxLength=3,Watermark="0–100"};rgb.Children.Add(brightness);
         async Task ApplySignal(string mode,int value){
             RequirePin();var epoch=lockEpoch;var ct=adminActions.Token;
             bool Allowed()=>!ct.IsCancellationRequested&&Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null;
@@ -86,17 +100,13 @@ internal sealed partial class LocalWindow {
         var processes=New("Процессы");processes.Children.Add(Btn("Обновить процессы",()=>Local("Читаем процессы",ReadProcesses),true));processes.Children.Add(processesList.View);processesList.SelectionChanged+=()=>{confirmClose.IsChecked=false;};processes.Children.Add(confirmClose);processes.Children.Add(Btn("Закрыть окно",()=>Local("Закрываем окно",async()=>{var r=processesList.Selected;if(confirmClose.IsChecked!=true||r==null||!r.CanClose)throw new InvalidOperationException("Выберите доступное окно и подтвердите закрытие.");var epoch=lockEpoch;var ct=adminActions.Token;confirmClose.IsChecked=false;var result=await Task.Run(()=>LiveInspection.Read(new ProcessLease("local",new ProcessClose(Guid.NewGuid().ToString("N"),r.Pid,r.StartedUtcTicks)),true,ct));if(!Unlocked||epoch!=lockEpoch)return;detail.Text=result.Result;RenderProcesses(result.Processes);journal.Add("process-close-request");})));
     }
 
-    Action? refreshBrowserModes,resetMaintenanceConsent;
+    Action? refreshBrowserModes;
     void BuildMaintenance(){
         var view=New("Обслуживание");
-        view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Обслуживание",Message="Для системных изменений требуется свободный ПК и подтверждение Windows.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
-        var confirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};
-        view.Children.Add(confirm);
-        var browserConfirm=new ToggleSwitch{Content="ПК свободен",OnContent="Подтверждено",OffContent="Не подтверждено"};resetMaintenanceConsent=()=>{confirm.IsChecked=false;browserConfirm.IsChecked=false;};
+        view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Автоматизация",Message="При обновлении G HUB, NVIDIA и выполнении сценариев FlaUI запускается автоматически. Windows может запросить права администратора.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
         async Task Run(string kind){
-            var confirmation=BrowserModes.Command(kind)?browserConfirm:confirm;
-            if(confirmation.IsChecked!=true)throw new InvalidOperationException("Подтвердите, что ПК свободен.");
-            confirmation.IsChecked=false;
+            if(MaintenanceJobs.NeedsAutomation(kind)&&(!CanUseAutomation()||serviceJob!=null))
+                throw new InvalidOperationException("Станция занята. Завершите игру, гостевой сеанс или текущее задание.");
             await Local("Отправляем запрос службе",async()=>{
                 RequirePin();
                 var requestId=Guid.NewGuid().ToString("N");var epoch=lockEpoch;
@@ -104,11 +114,11 @@ internal sealed partial class LocalWindow {
                 if(!approval.IsSuccessStatusCode||epoch!=lockEpoch||!Unlocked)throw new InvalidOperationException("Не удалось подтвердить команду. Проверьте PIN и связь с сервером.");
                 using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--local-operation "+kind+" "+requestId){UseShellExecute=true,Verb="runas"})??throw new IOException("Не запущено подтверждение Windows");
                 await child.WaitForExitAsync();
-                detail.Text=child.ExitCode==0?"Задание принято сервером. Результат появится после выполнения.":"Задание не принято. Проверьте службу, сервер и разрешения.";
+                if(epoch==lockEpoch&&Unlocked)detail.Text=LocalAdmin.Describe(child.ExitCode);
             });
             await Tick();
         }
-        var browserView=New("Браузеры");browserView.Children.Add(browserConfirm);
+        var browserView=New("Браузеры");
         var browserPanel=new StackPanel{Spacing=8};
         browserPanel.Children.Add(Label("Принудительный приватный режим",19,Ink));
         browserPanel.Children.Add(Label("Выключение возвращает обычный режим с доступным инкогнито. Показана машинная политика Windows, не состояние открытых окон. После штатного перезапуска проверьте применение в самом браузере.",12,Muted));

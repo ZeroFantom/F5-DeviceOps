@@ -1,0 +1,61 @@
+import {AppWindow, Box, CircleCheck, CircleAlert, Download, Layers3} from 'lucide-react';
+import type {Station} from './TelemetryUi';
+
+const workerStates:Record<string,[string,string]>={
+ 'on-demand':['Автозапуск','FlaUI откроется при запуске обновления или сценария. Windows может запросить права администратора.'],
+ starting:['Запускается','Ожидаем доступ к UI Automation в сеансе Windows.'],
+ recording:['Идёт запись','Завершите запись действий перед обновлением.'],
+ occupied:['Станция занята','Завершите игру или гостевой сеанс и разблокируйте рабочий стол.'],
+ offline:['Служба вне сети','Проверьте подключение службы F5 на компьютере.'],
+ missing:['Нет сигнала Worker','Проверьте, что установленный Agent работает в локальном сеансе Windows. Для автозапуска обновите Agent и службу.'],
+ 'provider-failed':['Ошибка запуска UI Automation','Worker не смог открыть UI Automation. Проверьте установку Agent и локальный сеанс Windows. Установщик не запущен.'],
+ stale:['Сигнал устарел','Проверьте время Windows и окно Worker. Дождитесь нового сигнала готовности.'],
+ studio:['Запись сценария','Завершите запись в Scenario Studio. Если редактор закрыт, проверьте незавершённую автоматизацию в Setup.'],
+ claimed:['Установка не завершена','Проверьте установщик. Если он уже закрыт, откройте в Setup пункт «Проверить незавершённую автоматизацию».'],
+ pending:['Задание ожидает Worker','В очереди уже есть запрос. Проверьте окно Worker и дождитесь результата.'],
+ paused:['Миграция компонентов','Дождитесь окончания обновления F5 на компьютере.'],
+ unavailable:['Нет подтверждения','Проверьте установку службы и состояние Worker в Setup.'],
+ legacy:['Worker не готов','Проверьте окно Worker в локальном сеансе администратора. Обновите службу F5, чтобы видеть причину.']
+};
+function state(pc:Station){
+ if(!pc.serviceOnline)return workerStates.offline;
+ if(pc.automationReady)return ['Готов','Подтверждён локальный сеанс администратора. Запускайте установку только на свободном ПК.'];
+ return workerStates[pc.automationStatus||'legacy']||workerStates.unavailable;
+}
+export function workerReason(pc:Station){
+ return pc.serviceOnline&&(pc.automationReady||pc.automationStatus==='on-demand')?null:'FlaUI · '+state(pc)[0];
+}
+export function WorkerStatus({pc}:{pc:Station}){
+ const [label,detail]=state(pc),ready=workerReason(pc)===null;
+ return <div className="worker-status" data-ready={!!ready}>
+  <AppWindow size={19} aria-hidden="true"/>
+  <div><strong>FlaUI Worker</strong><span>{label}</span><p>{detail}</p></div>
+ </div>;
+}
+
+export type SdkReport={key:string;version:string;state:string};
+const sdkStates:Record<string,[string,string]>={
+ installed:['В Program Files','SHA-256 совпадает'],
+ manual:['Локальная DLL','SHA-256 отличается. Замена через Setup'],
+ cached:['В кэше Agent','SHA-256 совпадает'],
+ missing:['Ожидает загрузки','Скачается при первой команде'],
+ damaged:['Повреждён кэш','Повторите загрузку в Agent'],
+ 'setup-required':['Нужен Setup','Импортируйте x64 DLL или откройте Agent без повышения прав'],
+ unavailable:['DLL недоступна','Проверьте файл и разрядность в Setup']
+};
+export function SdkStatus({sdks,live}:{sdks?:SdkReport[]|null;live:boolean}){
+ return <div className="sdk-status">
+  <h4><Layers3 size={17} aria-hidden="true"/> Библиотеки подсветки</h4>
+  {!live||!sdks?.length?<p>{live?'Этот Agent не сообщает о версиях SDK. Обновите Agent для проверки библиотек.':'Нет свежих данных от Agent. Состояние библиотек пока неизвестно.'}</p>:
+  <><div className="sdk-grid">{sdks.map(item=>{
+   const [label,detail]=sdkStates[item.state]||sdkStates.unavailable;
+   const good=['installed','cached'].includes(item.state);
+   const Mark=good?CircleCheck:item.state==='missing'?Download:item.state==='manual'?Box:CircleAlert;
+   return <div key={item.key} data-state={good?'good':item.state}>
+    <div><strong>{item.key==='ghub'?'Logitech LED':'MSI Mystic Light'}</strong><small>Профиль {item.version}</small></div>
+    <div><Mark size={16} aria-hidden="true"/><b>{label}</b></div><small>{detail}</small>
+   </div>;
+  })}</div>
+  <small>Проверить или загрузить SDK без смены цвета можно на ПК в Agent → Подсветка. Установка G HUB выполняется отдельно.</small></>}
+ </div>;
+}

@@ -57,7 +57,9 @@ internal static class GuestUiAutomation {
                 if(GetForegroundWindow()==h&&selection.IsSelected.Value)return new(true,action==GuestPlanner.Recording?"Открыта вкладка записи. Здесь можно проверить микрофон. Настройки не изменены.":"Открыта вкладка воспроизведения. Здесь можно проверить устройство вывода. Настройки не изменены.");
                 break;
             }
-        }catch(OperationCanceledException){throw;}catch{/* Unknown Windows control tree is not a reason to click elsewhere. */}
+        }catch(OperationCanceledException){throw;}
+        catch(Exception e) when(Automation.UiaSupport.Unsupported(e)){return new(false,Automation.UiaSupport.Detail);}
+        catch{/* Unknown Windows control tree is not a reason to click elsewhere. */}
         return new(false,"Не удалось подтвердить нужную вкладку. Проверьте окно звука вручную или обратитесь к администратору.");
     }
 }

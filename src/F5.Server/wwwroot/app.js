@@ -723,9 +723,10 @@ async function refreshSetupWizard(){
  try{
    const n=await api('/network-setup');if(session!==key||request!==setupRequest)return;
    $('setupInterface').replaceChildren(...(n.interfaces||[]).map(x=>new Option(x.name+' · '+x.address,x.address)));
-   if(!$('setupInterface').options.length)$('setupInterface').append(new Option('Нет активных IPv4-интерфейсов',''));
+   if(!$('setupInterface').options.length)$('setupInterface').append(new Option(n.interfacesComplete===false?'Список IPv4 недоступен':'Нет активных IPv4-интерфейсов',''));
    $('setupListener').textContent='Адреса прослушивания: '+((n.listeners||[]).join(', ')||'Не определены');
    $('setupNetworkStatus').textContent=n.requestHttps&&!n.loopback?'Панель открыта по сетевому HTTPS.':'Текущая панель не подтверждает сетевой HTTPS. Для другого ПК нужен действующий сетевой адрес.';
+   if(n.interfacesComplete===false)$('setupNetworkStatus').textContent+=' Список сетевых интерфейсов может быть неполным. Проверьте адаптеры на сервере.';
    $('setupAddress').textContent=(n.advertisedOrigin?'На игровом ПК откройте '+n.advertisedOrigin+'/api/health и проверьте ответ status: ok. ':n.requestHttps&&!n.loopback?'На игровом ПК откройте '+location.origin+'/api/health и проверьте ответ status: ok. ':'Сетевой адрес автоматического подключения не задан. Используйте существующую конфигурацию HTTPS по документации. ')+'Сертификаты и брандмауэр не изменяются.';
  }catch(e){if(session===key&&request===setupRequest)$('setupNetworkStatus').textContent='Проверка недоступна: '+e.message;}
 }

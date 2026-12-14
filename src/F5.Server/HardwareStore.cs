@@ -117,12 +117,39 @@ sealed class HardwareStore(Database database) {
     MaintenanceReport ReadMaintenance(AgentView a,HardwareReading? latest,DateTimeOffset now){using var c=database.Open();return MaintenanceTrends.Read(c,a,latest,now);}
     EquipmentUsage? ReadUsage(string id){using var c=database.Open();return EquipmentHistory.Read<EquipmentRuntime.State>(c,null,EquipmentRuntime.Key(id))?.Usage;}
     internal sealed record FleetRestartRow(string StationId,string StationName,RestartEvidenceView Detail);
-    internal sealed record FleetRestartReport(FleetRestartRow[] Rows,int Total,int Limit,int Offset,DateTimeOffset From);
+    internal sealed record RestartCoverage(int Stations,int Missing,int Stale,int Limited);
+    internal sealed record FleetRestartReport(FleetRestartRow[] Rows,int Total,int Limit,int Offset,DateTimeOffset From,
+        RestartCoverage? Coverage=null,int AffectedStations=0,int WmiRequests=0,int LinkedJobs=0);
+    // Coverage uses the hardware probe's own time, not the heartbeat or the newest event.
+    // An empty array from a current probe differs from a missing report.
+    static RestartCoverage ReadCoverage(Microsoft.Data.Sqlite.SqliteConnection c,Microsoft.Data.Sqlite.SqliteTransaction t,
+        AgentView[] agents,DateTimeOffset from,DateTimeOffset now){
+        int missing=agents.Length,stale=0,limited=0;
+        foreach(var chunk in agents.Chunk(100)){
+            var args=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
+            using var cmd=Database.Command(c,t,
+                "SELECT json_extract(payload,'$.Sample.EventHealth.At'),json_extract(payload,'$.Sample.EventHealth.Oldest'),"+
+                "json_extract(payload,'$.Sample.EventHealth.RestartEventsCapped') FROM hardware_latest WHERE id IN ("+
+                string.Join(",",args.Select(x=>x.Name))+")",args);
+            using var reader=cmd.ExecuteReader();
+            while(reader.Read()){
+                if(reader.IsDBNull(0)||reader.IsDBNull(2))continue;
+                missing--;
+                var at=reader.GetDateTimeOffset(0);
+                if(at<now.AddMinutes(-20)||at>now.AddMinutes(2))stale++;
+                else if(reader.GetBoolean(2)||reader.IsDBNull(1)||reader.GetDateTimeOffset(1)>from)limited++;
+            }
+        }
+        return new(agents.Length,missing,stale,limited);
+    }
     /// <summary>Сводка зарегистрированных станций без загрузки истории аппаратной телеметрии.</summary>
-    internal FleetRestartReport ReadFleetRestarts(AgentView[] agents,int days,int limit,int offset,int? eventId,string? origin,DateTimeOffset now){
+    internal FleetRestartReport ReadFleetRestarts(AgentView[] agents,int days,int limit,int offset,int? eventId,string? origin,DateTimeOffset now,
+        string? process=null,uint? reasonCode=null,bool includeCoverage=false){
         var from=now.AddDays(-Math.Clamp(days,1,7));
         limit=Math.Clamp(limit,1,200);offset=Math.Max(0,offset);
         var rows=new List<FleetRestartRow>();
+        var affected=new HashSet<string>(StringComparer.Ordinal);
+        int wmi=0,linked=0;
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
         foreach(var chunk in agents.Chunk(100)){
             var byKey=chunk.ToDictionary(a=>RestartEvidencePolicy.Key(a.Id),StringComparer.Ordinal);
@@ -133,15 +160,20 @@ sealed class HardwareStore(Database database) {
                 var a=byKey[r.GetString(0)];
                 foreach(var e in Database.Decode<RestartEvidence[]>(r.GetString(1))){
                     if(e.At<from||e.At>now.AddMinutes(2)||eventId!=null&&e.EventId!=eventId)continue;
+                    if(process!=null&&e.Process!=process||reasonCode!=null&&e.ReasonCode!=reasonCode)continue;
                     var detail=RestartEvidencePolicy.Project(e,a.Jobs);
                     if(origin!=null&&(origin=="unknown"?detail.Origin!=null:detail.Origin!=origin))continue;
+                    affected.Add(a.Id);
+                    if(e.Process=="wmiprvse.exe")wmi++;
+                    if(detail.JobState!=null)linked++;
                     rows.Add(new(a.Id,a.Name,detail));
                 }
             }
         }
         var page=rows.OrderByDescending(x=>x.Detail.Evidence.At).ThenBy(x=>x.StationId,StringComparer.Ordinal).ThenByDescending(x=>x.Detail.Evidence.RecordId).Skip(offset).Take(limit).ToArray();
+        var coverage=includeCoverage?ReadCoverage(c,t,agents,from,now):null;
         t.Commit();
-        return new(page,rows.Count,limit,offset,from);
+        return new(page,rows.Count,limit,offset,from,coverage,affected.Count,wmi,linked);
     }
     /// <summary>Сохраняет отдельный пакет событий вне цикла телеметрии; одинаковые записи не дублируются.</summary>
     internal bool AppendRestartEvidence(string id,RestartEvidenceBatch batch){
@@ -150,7 +182,7 @@ sealed class HardwareStore(Database database) {
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return false;
         var key=RestartEvidencePolicy.Key(id);
         var prior=EquipmentHistory.Read<RestartEvidence[]>(c,t,key)??[];
-        var merged=RestartEvidencePolicy.Merge(prior,batch.Events,now);
+        var merged=RestartEvidenceRules.Merge(prior,batch.Events,now);
         if(!prior.SequenceEqual(merged))Database.Put(c,t,"settings",key,Database.Json(merged));
         t.Commit();return true;
     }
@@ -274,7 +306,7 @@ sealed class HardwareStore(Database database) {
         if(s.EventHealth?.RestartEvents is {} restartRows){
             var key=RestartEvidencePolicy.Key(id);
             var prior=EquipmentHistory.Read<RestartEvidence[]>(c,t,key)??[];
-            var merged=RestartEvidencePolicy.Merge(prior,restartRows,now);
+            var merged=RestartEvidenceRules.Merge(prior,restartRows,now);
             Database.Put(c,t,"settings",key,Database.Json(merged));
         }
         if(sshSource!=null)StationSshTrust.Observe(c,t,id,sshSource,s.PreparationRecheck??s.Preparation,sshPolicy,now,initial:s.PreparationRecheck==null);

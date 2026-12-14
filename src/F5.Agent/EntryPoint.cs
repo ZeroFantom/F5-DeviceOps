@@ -11,7 +11,7 @@ internal static class EntryPoint {
     internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=factory;return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
         if(args is ["--studio-uia-worker",var studioParent,var studioStarted])return Automation.Program.StudioUiaWorker(studioParent,studioStarted);
-        if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return 0;}
+        if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return Automation.Program.RecordingSelfTest();}
         if(args is ["--installer-uia-worker",var installerParent,var installerStarted,var job,var channel])return Automation.Program.InstallerWorker(installerParent,installerStarted,job,channel);
         if(args is ["--installer-uia-self-test"]){Automation.Program.InstallerWatchdogSelfTest().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-uia-worker",var parent,var started,var budget])return GuestUiaIsolation.Worker(parent,started,budget);
@@ -25,6 +25,8 @@ internal static class EntryPoint {
             var stage="shared desktop layout";
             try{
                 F5.Shared.DesktopLayout.SelfTest();
+                DesktopRead.SelfTest();
+                DesktopContentTransfer.CaptureSelfTest();
                 stage="window placement";Ui.LayoutSelfTest();
                 // Geometry.Parse uses the platform render interface. Initialise Avalonia
                 // without the desktop lifetime, so no Agent window or tray is created.
@@ -48,8 +50,9 @@ internal static class EntryPoint {
         }
         if(args is ["--migration-self-test"]){LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.UpdaterTransitionKit.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--rgb-sdk-self-test"]){Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
-        if(args is ["--scenario-self-test"]){Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
+        if(args is ["--scenario-self-test"]){Automation.Program.AppSelfTest();Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(()=>new GuestScenarioRecorder()):3;
+        if(args is ["--worker-job" or "--record-window",var demand]&&Guid.TryParseExact(demand,"N",out _))return Automation.Program.RunMode(args);
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);
         if(args is ["--local-operation",var kind,var requestId])return LocalAdmin.Run(kind,requestId).GetAwaiter().GetResult();

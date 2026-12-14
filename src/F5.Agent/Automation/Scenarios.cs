@@ -27,6 +27,14 @@ internal static partial class Program {
     }
     static RecordedScenario ReadExternal(string path){if(new FileInfo(path).Length>65536)throw new InvalidDataException("Scenario too large");var s=InstallerProtocol.Read<RecordedScenario>(path);ValidateScenario(s);return s;}
     static int ScenarioSelfTest(){
+        LocalAdmin.SelfTest();
+        foreach(var kind in new[]{"update-ghub","update-nvidia-app","update-nvidia-driver"}){
+            var steps=Steps(kind);
+            if(!MaintenanceJobs.NeedsAutomation(kind)||steps.Length<2||steps.Any(step=>step.Names.Length==0||
+                step.Titles.Any(title=>!AllowedTitle(kind,title))||step.Requires!=null&&!steps.TakeWhile(x=>x!=step).Any(x=>x.Id==step.Requires)))
+                throw new InvalidOperationException("Vendor installer step mismatch");
+        }
+        if(MaintenanceJobs.NeedsAutomation("update-nvidia-check"))throw new InvalidOperationException("Driver scan must remain read-only");
         var valid=new RecordedScenario(1,"update-ghub",new string('A',64),[new("G HUB Installer","Install","install")]);
         ValidateScenario(valid);
         void Reject(RecordedScenario s){try{ValidateScenario(s);}catch(InvalidDataException){return;}throw new Exception("Invalid scenario accepted");}
@@ -40,10 +48,10 @@ internal static partial class Program {
     }
     static List<(RecordedStep Selector,AutomationElement Button)> Buttons(UIA3Automation automation,HashSet<int> living,string kind){
         var result=new List<(RecordedStep,AutomationElement)>();
-        foreach(var w in automation.GetDesktop().FindAllChildren(cf=>cf.ByControlType(ControlType.Window)).Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&AllowedTitle(kind,w.Name))){
+        foreach(var w in InstallerWindows(automation,living,kind)){
             foreach(var b in w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))){
                 if(!living.Contains(b.Properties.ProcessId.ValueOrDefault)||!b.IsEnabled||b.IsOffscreen||!b.Patterns.Invoke.IsSupported)continue;
-                var selector=new RecordedStep(w.Name,b.Name??"",b.AutomationId??"");if(!SafeText(selector.Name,160)||!SafeText(selector.AutomationId,256,true)||Forbidden(selector.Name)||Forbidden(selector.AutomationId))continue;
+                var selector=new RecordedStep(w.Name,b.Name??"",UiaSupport.OptionalId(b));if(!SafeText(selector.Name,160)||!SafeText(selector.AutomationId,256,true)||Forbidden(selector.Name)||Forbidden(selector.AutomationId))continue;
                 result.Add((selector,b));
             }
         }return result;
@@ -90,8 +98,11 @@ internal static partial class Program {
     }
     static bool Replay(string file,RecordedScenario scenario,Action<string> progress,Action pulse){
         pulse();
+        using var automation=new UIA3Automation();
+        _=automation.GetDesktop();
+        if(!DesktopReady())throw new InvalidOperationException("Сеанс Windows заблокирован.");
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
-        using var automation=new UIA3Automation();var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastStep=DateTime.UtcNow;int i=0;
+        var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastStep=DateTime.UtcNow;int i=0;
         while(DateTime.UtcNow<until){pulse();if(!DesktopReady())throw new InvalidOperationException("Desktop locked");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return i==scenario.Steps.Length&&root.HasExited&&(root.ExitCode is 0 or 3010);
             if(i<scenario.Steps.Length){if(DateTime.UtcNow-lastStep>TimeSpan.FromMinutes(8))throw new TimeoutException("Recorded step did not appear: "+(i+1));var match=Match(Buttons(automation,living,scenario.Kind),scenario.Steps[i]);if(match.Length==1&&DesktopReady()){var pattern=match[0].Button.Patterns.Invoke.Pattern;if(!DesktopReady()||!ProcessTree.Update(tracked).Contains(match[0].Button.Properties.ProcessId.ValueOrDefault))throw new InvalidOperationException("Installer control changed");pulse();pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI scenario: {i}/{scenario.Steps.Length}");Thread.Sleep(2000);}}

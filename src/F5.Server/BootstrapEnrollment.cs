@@ -37,7 +37,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     void Prune(){foreach(var k in pending.Where(x=>x.Value.View.ExpiresAt<=DateTimeOffset.UtcNow).Select(x=>x.Key).ToArray())pending.Remove(k);}
     IResult Hello(HttpContext c,BootstrapHello req){
         var ip=Remote(c);if(ip==null)return Results.StatusCode(403);
-        if(!BootstrapPairing.IdValid(req.Id)||!Regex.IsMatch(req.Machine??"",@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z")||req.Version!=ReleaseVersion.Current)return Results.BadRequest();
+        if(!BootstrapPairing.IdValid(req.Id)||req.Machine==null||!Regex.IsMatch(req.Machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z")||req.Version!=ReleaseVersion.Current)return Results.BadRequest();
         lock(gate){if(!Ready)return Results.Conflict();Prune();if(pending.TryGetValue(req.Id,out var old))return old.View.Ip==ip&&old.View.Machine==req.Machine?Results.Ok(new BootstrapReply(old.View.State,old.Envelope)):Results.Conflict();
             if(pending.Count>=100||pending.Values.Count(e=>e.View.Ip==ip)>=3)return Results.StatusCode(429);
             pending.Add(req.Id,new(new(req.Id,req.Machine,ip,req.Version,DateTimeOffset.UtcNow.AddMinutes(15),"pending")));return Results.Ok(new BootstrapReply("pending"));}
@@ -63,7 +63,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
-        admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(pending.TryGetValue(r.Id??"",out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
+        admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(r.Id!=null&&pending.TryGetValue(r.Id,out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
         // Bind as a typed route handler: RequestDelegate would discard Task<IResult>.
         admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)bundles.Download);
         admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));

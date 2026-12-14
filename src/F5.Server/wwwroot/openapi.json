@@ -524,7 +524,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Обновления NVIDIA/G HUB выполняются существующим FlaUI Worker. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
+        "description": "update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
       }
     },
     "/api/v1/service/{id}/heartbeat": {
@@ -1875,7 +1875,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Для разового чтения активного поддерживаемого окна передайте studioDialog (sound или mouse) и новый leaseId. Откройте сеанс администратора на станции. Полученные элементы находятся в window.controls."
+        "description": "Для разового чтения задайте studioDialog (sound, mouse или application) и новый leaseId. Успешный ответ содержит window.controls. Промежуточные коды result — studio-focus и studio-busy. Конечные коды — uia-unsupported, studio-interrupted, studio-incomplete и studio-empty. Для новой попытки завершите просмотр и создайте другой leaseId."
       }
     },
     "/api/v1/admin/agents/{id}/process-view/stop": {
@@ -3715,7 +3715,7 @@
         "summary": "Диагностика текущего сетевого режима (без изменения настроек)",
         "responses": {
           "200": {
-            "description": "Локальные интерфейсы, адреса прослушивания и режим HTTPS"
+            "description": "Локальные интерфейсы, адреса прослушивания и режим HTTPS. interfacesComplete=false при недоступном или неполном списке адаптеров."
           },
           "401": {
             "description": "Требуется авторизация"
@@ -4163,6 +4163,208 @@
           },
           "400": {
             "description": "Неизвестный статус"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/operations/history": {
+      "get": {
+        "summary": "Поиск по истории операций сервера",
+        "description": "Поиск по ID, типу и этапу без учёта регистра. Счётчики учитывают тип и строку поиска для всех статусов. Total и строки учитывают также выбранный статус. Сначала возвращаются последние изменения. Повторный запуск отсутствует.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "completed",
+                "failed",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "remote-deployment",
+                "storage-init",
+                "storage-browse",
+                "storage-mkdir",
+                "storage-upload",
+                "storage-download"
+              ]
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница истории и счётчики",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "rows",
+                    "total",
+                    "offset",
+                    "limit",
+                    "counts"
+                  ],
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "kind",
+                          "stage",
+                          "percent",
+                          "status",
+                          "updated"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "remote-deployment",
+                              "storage-init",
+                              "storage-browse",
+                              "storage-mkdir",
+                              "storage-upload",
+                              "storage-download"
+                            ]
+                          },
+                          "stage": {
+                            "type": "string"
+                          },
+                          "percent": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "completed",
+                              "failed",
+                              "unknown"
+                            ]
+                          },
+                          "updated": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      },
+                      "maxItems": 200
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "offset": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 200
+                    },
+                    "counts": {
+                      "type": "object",
+                      "required": [
+                        "running",
+                        "completed",
+                        "failed",
+                        "unknown"
+                      ],
+                      "properties": {
+                        "running": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "completed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "unknown": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый фильтр или границы страницы"
           },
           "401": {
             "description": "Требуется авторизация"
@@ -16167,7 +16369,7 @@
     "/api/v1/admin/incidents": {
       "get": {
         "summary": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
-        "description": "Свидетельства перезагрузок зарегистрированных станций, не уникальные инциденты",
+        "description": "История Windows за 1–7 дней. Фильтры и счётчики применяются ко всей выборке до разбивки на страницы. Охват учитывает ПК и период независимо от фильтров событий.",
         "parameters": [
           {
             "name": "id",
@@ -16235,6 +16437,27 @@
                 "admin-api",
                 "local-service"
               ]
+            }
+          },
+          {
+            "name": "process",
+            "description": "Точное имя процесса User32 без пути, регистр не учитывается.",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,128}\\.[Ee][Xx][Ee]$"
+            }
+          },
+          {
+            "name": "reasonCode",
+            "description": "Числовой код причины User32 1074 в десятичной записи.",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
             }
           }
         ],
@@ -24067,6 +24290,122 @@
           }
         ]
       }
+    },
+    "/api/v1/admin/agents/{id}/recording": {
+      "post": {
+        "summary": "Управление записью действий на одной станции",
+        "description": "Запрос start с новым leaseId и target. Продление через read в течение 25 секунд. Доступны pause, resume и stop. Максимум 15 минут. Для приложения доступна ручная инструкция, для установщиков предусмотрено отдельное утверждение по SHA-256.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingControl"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Текущее состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый формат или набор шагов"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись недоступна"
+          },
+          "409": {
+            "description": "Станция занята, завершён сеанс или команда неприменима"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/recording": {
+      "post": {
+        "summary": "Передать состояние видимого редактора записи",
+        "description": "Служба передаёт текущий список событий UI Automation для выданного станции идентификатора. Удаление и подмена шагов отклоняются. Ответ задаёт режим записи.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingFrame"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Текущее состояние",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingOrder"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый формат или набор шагов"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись недоступна"
+          },
+          "409": {
+            "description": "Станция занята, завершён сеанс или команда неприменима"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -27843,6 +28182,17 @@
           },
           "remoteCommands": {
             "type": "boolean"
+          },
+          "recordingDeclined": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": []
@@ -28064,6 +28414,32 @@
           },
           "extendedWebsiteRules": {
             "type": "boolean"
+          },
+          "desktopAppsReady": {
+            "type": "boolean"
+          },
+          "automationStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ready",
+              "on-demand",
+              "starting",
+              "occupied",
+              "recording",
+              "provider-failed",
+              "missing",
+              "stale",
+              "studio",
+              "claimed",
+              "pending",
+              "paused",
+              "unavailable",
+              null
+            ],
+            "description": "on-demand разрешает запуск Worker на одно задание. Только ready подтверждает пройденную проверку UI Automation. Старые службы передают automationReady."
           }
         },
         "required": []
@@ -28338,6 +28714,16 @@
                 "type": "null"
               }
             ]
+          },
+          "recording": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordingOrder"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -28459,6 +28845,17 @@
                 "type": "null"
               }
             ]
+          },
+          "sdks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/RgbSdkReport"
+            }
           }
         },
         "required": [
@@ -28976,6 +29373,32 @@
           },
           "remoteCommands": {
             "type": "boolean"
+          },
+          "desktopAppsReady": {
+            "type": "boolean"
+          },
+          "automationStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "ready",
+              "on-demand",
+              "starting",
+              "occupied",
+              "recording",
+              "provider-failed",
+              "missing",
+              "stale",
+              "studio",
+              "claimed",
+              "pending",
+              "paused",
+              "unavailable",
+              null
+            ],
+            "description": "on-demand разрешает запуск Worker на одно задание. Только ready подтверждает пройденную проверку UI Automation. Старые службы передают automationReady."
           }
         },
         "required": [
@@ -32071,6 +32494,31 @@
             "minimum": 0,
             "maximum": 4294967295,
             "description": "Kernel-Power 41 BugcheckCode; 0 не доказывает отсутствие BSOD."
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Код причины User32 1074. Может отсутствовать."
+          },
+          "bootAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время предыдущей записи Kernel-General 12 для этой станции в журнале System. Не подтверждает причину выключения."
           }
         },
         "required": [
@@ -32179,6 +32627,49 @@
           "from": {
             "type": "string",
             "format": "date-time"
+          },
+          "coverage": {
+            "type": "object",
+            "description": "Количество выбранных станций и взаимоисключающие причины неполноты фоновой проверки журнала.",
+            "properties": {
+              "stations": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "missing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "stale": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limited": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "stations",
+              "missing",
+              "stale",
+              "limited"
+            ]
+          },
+          "affectedStations": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Станции с событиями по фильтру"
+          },
+          "wmiRequests": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Запросы User32 от wmiprvse.exe"
+          },
+          "linkedJobs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "События с сопоставленным заданием F5"
           }
         },
         "required": [
@@ -34300,6 +34791,251 @@
             "maxItems": 2
           }
         }
+      },
+      "RgbSdkReport": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "ghub",
+              "msi"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 24,
+            "description": "Версия проверенного профиля Agent. Версия импортированной DLL может отличаться."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "installed",
+              "manual",
+              "cached",
+              "missing",
+              "damaged",
+              "setup-required",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "version",
+          "state"
+        ]
+      },
+      "RecordingOrder": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "start",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "command"
+        ]
+      },
+      "RecordingControl": {
+        "type": "object",
+        "properties": {
+          "leaseId": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "start",
+              "read",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          }
+        },
+        "required": [
+          "leaseId",
+          "command"
+        ]
+      },
+      "RecordingStep": {
+        "type": "object",
+        "properties": {
+          "atMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 900000
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "button",
+              "tab"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "window": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "automationId": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "atMs",
+          "kind",
+          "name"
+        ]
+      },
+      "RecordingFrame": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "waiting",
+              "recording",
+              "paused",
+              "stopped",
+              "failed"
+            ]
+          },
+          "application": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "focus",
+                  "listening",
+                  "missed",
+                  "closed",
+                  "local-pause"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cancelled",
+                  "busy",
+                  "unavailable",
+                  "unsupported",
+                  "package",
+                  "expired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "$ref": "#/components/schemas/RecordingStep"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "phase",
+          "steps"
+        ]
+      },
+      "RecordingView": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "command": {
+            "type": "string",
+            "enum": [
+              "start",
+              "pause",
+              "resume",
+              "stop"
+            ]
+          },
+          "frame": {
+            "$ref": "#/components/schemas/RecordingFrame"
+          }
+        },
+        "required": [
+          "target",
+          "command",
+          "frame"
+        ]
       }
     }
   }

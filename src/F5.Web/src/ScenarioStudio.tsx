@@ -1,3 +1,4 @@
+import {RecordingPanel} from './RecordingPanel';
 import {ArrowUpRight} from 'lucide-react';
 import {WorkspaceTabs} from './WorkspaceUi';
 import {useState,useRef,useEffect} from 'react';
@@ -29,12 +30,30 @@ function ElementPicker({dialog,value,onChange,disabled}:{dialog?:Dialog;value:St
  const options=elements(dialog),index=options.findIndex(x=>x.kind===value?.kind&&x.name===value?.name);
  return <select value={index<0?'':String(index)} disabled={disabled} onChange={e=>{const step=options[Number(e.target.value)];if(e.target.value&&step)onChange(step);}}><option value="">Разрешённый элемент окна</option>{options.map((s,i)=><option value={i} key={s.kind+s.name}>{s.kind==='tab'?'Вкладка':'Кнопка'} · {s.name}</option>)}</select>;
 }
+const starterScenarios=[
+ {label:'Свойства микрофона',dialog:'sound',tab:'Запись',button:'Свойства'},
+ {label:'Свойства динамиков',dialog:'sound',tab:'Воспроизведение',button:'Свойства'},
+ {label:'Параметры указателя',dialog:'mouse',tab:'Параметры указателя'},
+ {label:'Колесо мыши',dialog:'mouse',tab:'Колесико'}
+];
 function LinearEditor(props:PageProps&{catalog:Catalog;active:boolean}){
  const saved=useResource<SavedLinear[]>('/guest-scenario-drafts',props),m=useMutation(props),[draft,setDraft]=useState<LinearDraft>(()=>initial(props.catalog.dialogs[0]?.id||'sound'));
+ useEffect(()=>{if(props.active)saved.refresh();},[props.active]);
  const dialog=props.catalog.dialogs.find(x=>x.id===draft.dialog);
  function load(d:SavedLinear){if(!window.confirm('Открыть сохранённый черновик? Несохранённые правки будут заменены.'))return;setDraft({key:d.key,revision:d.revision,scenarioId:d.scenarioId,name:d.autoName?null:d.name,description:d.autoDescription?null:d.description,dialog:d.dialog,days:d.days,steps:d.steps});}
  async function save(copy=false){await m.run(async()=>{const req={...draft,key:copy?guid():draft.key,revision:copy?0:draft.revision,scenarioId:copy?null:draft.scenarioId,name:draft.name?.trim()||null,description:draft.description?.trim()||null};const r=await writeAdmin<SavedLinear>('/guest-scenario-drafts',props.session,req);setDraft({key:r.key,revision:r.revision,scenarioId:r.scenarioId,name:r.autoName?null:r.name,description:r.autoDescription?null:r.description,dialog:r.dialog,days:r.days,steps:r.steps});saved.refresh();m.setNotice('Черновик сохранён.');});}
- return <div className="settings-stack"><section className="settings-card settings-form"><h3>Линейный сценарий FlaUI</h3>{props.active&&<StudioConnect {...props} key={draft.dialog} dialog={dialog} disabled={m.busy||draft.steps.length>=props.catalog.maxSteps} add={step=>setDraft({...draft,steps:[...draft.steps,step]})}/>}<div className="toolbar"><button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Создать новый черновик?'))setDraft(initial(draft.dialog));}}>Новый</button><button className="secondary" disabled={m.busy} onClick={()=>void save(true)}>Сохранить копию</button></div><label>Черновики<select value="" disabled={m.busy} onChange={e=>{const d=saved.data?.find(x=>x.key===e.target.value);if(d)load(d);}}><option value="">Открыть сохранённый</option>{saved.data?.map(x=><option key={x.key} value={x.key}>{x.name} · r{x.revision}</option>)}</select></label>
+ return <div className="settings-stack"><section className="settings-card settings-form"><h3>Линейный сценарий FlaUI</h3>
+ <div className="studio-presets"><small>Быстрый старт · Windows на русском</small><div className="toolbar">
+ {starterScenarios.map(p=>{
+  const d=props.catalog.dialogs.find(x=>x.id===p.dialog);
+  if(!d?.tabs.includes(p.tab)||p.button&&!d.buttons.includes(p.button))return null;
+  const steps:Step[]=[{kind:'tab',name:p.tab}];
+  if(p.button)steps.push({kind:'button',name:p.button});
+  return <button type="button" className="secondary" disabled={m.busy} key={p.label} onClick={()=>{
+   if((draft.steps.length||draft.name||draft.description)&&!window.confirm('Заменить текущий черновик шаблоном?'))return;
+   setDraft({...initial(p.dialog),name:p.label,steps});
+  }}>{p.label}</button>;
+ })}</div><small>Проверьте названия вкладок на ПК. В окне звука откроются свойства выбранного устройства.</small></div>{props.active&&<StudioConnect {...props} key={draft.dialog} dialog={dialog} disabled={m.busy||draft.steps.length>=props.catalog.maxSteps} add={step=>setDraft({...draft,steps:[...draft.steps,step]})}/>}<div className="toolbar"><button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Создать новый черновик?'))setDraft(initial(draft.dialog));}}>Новый</button><button className="secondary" disabled={m.busy} onClick={()=>void save(true)}>Сохранить копию</button></div><label>Черновики<select value="" disabled={m.busy} onChange={e=>{const d=saved.data?.find(x=>x.key===e.target.value);if(d)load(d);}}><option value="">Открыть сохранённый</option>{saved.data?.map(x=><option key={x.key} value={x.key}>{x.name} · r{x.revision}</option>)}</select></label>
  <label>Название<input value={draft.name||''} maxLength={80} disabled={m.busy} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><label>Описание<textarea rows={2} maxLength={500} value={draft.description||''} disabled={m.busy} onChange={e=>setDraft({...draft,description:e.target.value})}/></label><div className="form-grid"><label>Окно<select value={draft.dialog} disabled={m.busy} onChange={e=>{if(!draft.steps.length||window.confirm('Смена окна очистит шаги.'))setDraft({...draft,dialog:e.target.value,steps:[]});}}>{props.catalog.dialogs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label><label>Срок, дней<input type="number" min={1} max={90} value={Number.isFinite(draft.days)?draft.days:''} disabled={m.busy} onChange={e=>setDraft({...draft,days:e.target.valueAsNumber})}/></label></div>
  {draft.steps.map((s,i)=><div className="toolbar" key={i}><span>{i+1}.</span><ElementPicker dialog={dialog} value={s} disabled={m.busy} onChange={step=>setDraft({...draft,steps:draft.steps.map((x,j)=>j===i?step:x)})}/><button className="secondary" disabled={m.busy||i===0} onClick={()=>{const steps=[...draft.steps];[steps[i-1],steps[i]]=[steps[i],steps[i-1]];setDraft({...draft,steps});}}>↑</button><button className="secondary" disabled={m.busy} onClick={()=>setDraft({...draft,steps:draft.steps.filter((_,j)=>i!==j)})}>Удалить</button></div>)}
  <div className="toolbar"><button className="secondary" disabled={m.busy||draft.steps.length>=props.catalog.maxSteps||!dialog?.tabs.length} onClick={()=>setDraft({...draft,steps:[...draft.steps,{kind:'tab',name:dialog!.tabs[0]}]})}>Добавить шаг</button><button disabled={m.busy||!Number.isInteger(draft.days)||draft.days<1||draft.days>90} onClick={()=>void save()}>Сохранить · r{draft.revision}</button><button className="secondary" disabled={m.busy||!draft.steps.length||!draft.scenarioId||!draft.revision} onClick={()=>void m.run(async()=>{const result=await writeAdmin<unknown>('/guest-scenario-draft',props.session,{id:draft.scenarioId,name:draft.name?.trim()||saved.data?.find(x=>x.key===draft.key)?.name||'Сценарий',dialog:draft.dialog,days:draft.days,steps:draft.steps});download(draft.scenarioId+'.unsigned.json',result);m.setNotice('Черновик выгружен для отдельного подписания.');})}>Выгрузить на подпись</button></div><Feedback error={saved.error||m.error} notice={m.notice}/></section></div>;
@@ -178,15 +197,24 @@ function SignedLibrary(props:PageProps){
  {assignment&&<div className="settings-card"><h3>Назначение · {assignment.row.name}</h3><StationPicker stations={fleet.data||[]} available={s=>s.online} selected={assignment.ids} onChange={ids=>setAssignment({...assignment,ids})} disabled={m.busy}/><div className="toolbar"><button disabled={m.busy||!!fleet.error||assignment.ids.length>100||assignment.ids.some(id=>!assignment.row.agentIds.includes(id)&&!fleet.data?.some(s=>s.online&&s.id===id))} onClick={()=>{if(window.confirm('Сохранить назначение на '+assignment.ids.length+' ПК?'))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(assignment.row.id)+'/assign',props.session,{confirmed:true,agentIds:assignment.ids,expected:assignment.row.agentIds});setAssignment(null);refresh();m.setNotice('Назначение сохранено.');});}}>Сохранить</button><button className="secondary" disabled={m.busy} onClick={()=>setAssignment(null)}>Отмена</button></div></div>}<Feedback error={linear.error||graphs.error||fleet.error||m.error} notice={m.notice}/></section>;
 }
 export function ScenarioStudio(props:PageProps){
- const catalog=useResource<Catalog>('/guest-scenario-catalog',props),[tab,setTab]=useState<'linear'|'graph'|'library'|'app'>('graph');
- return <section className="panel settings-form studio-page"><WorkspaceTabs id="studio" label="Редакторы сценариев" tabs={([['linear','Линейный редактор'],['graph','Граф'],['app','Из приложения'],['library','Библиотека']] as const)} value={tab} onChange={setTab}/><Feedback error={catalog.error}/>{catalog.data?<><div role="tabpanel" id="studio-panel-linear" aria-labelledby="studio-tab-linear" hidden={tab!=='linear'}><LinearEditor {...props} active={tab==='linear'} catalog={catalog.data}/></div><div role="tabpanel" id="studio-panel-graph" aria-labelledby="studio-tab-graph" hidden={tab!=='graph'}><GraphEditor {...props} active={tab==='graph'} catalog={catalog.data}/></div></>:tab!=='library'&&<p>Загрузка каталога…</p>}<div role="tabpanel" id="studio-panel-app" aria-labelledby="studio-tab-app" hidden={tab!=='app'}><ApplicationDraft {...props} active={tab==='app'}/></div>{tab==='library'&&<div role="tabpanel" id="studio-panel-library" aria-labelledby="studio-tab-library"><SignedLibrary {...props}/></div>}</section>;
+ const catalog=useResource<Catalog>('/guest-scenario-catalog',props),[tab,setTab]=useState<'linear'|'graph'|'library'|'app'|'recording'>('graph');
+ return <section className="panel settings-form studio-page"><WorkspaceTabs id="studio" label="Редакторы сценариев" tabs={([['linear','Линейный редактор'],['graph','Граф'],['recording','Запись с ПК'],['app','Из приложения'],['library','Библиотека']] as const)} value={tab} onChange={setTab}/><Feedback error={catalog.error}/>{catalog.data?<><div role="tabpanel" id="studio-panel-linear" aria-labelledby="studio-tab-linear" hidden={tab!=='linear'}><LinearEditor {...props} active={tab==='linear'} catalog={catalog.data}/></div><div role="tabpanel" id="studio-panel-graph" aria-labelledby="studio-tab-graph" hidden={tab!=='graph'}><GraphEditor {...props} active={tab==='graph'} catalog={catalog.data}/></div></>:tab!=='library'&&<p>Загрузка каталога…</p>}<div role="tabpanel" id="studio-panel-recording" aria-labelledby="studio-tab-recording" hidden={tab!=='recording'}><RecordingPanel {...props} active={tab==='recording'}/></div><div role="tabpanel" id="studio-panel-app" aria-labelledby="studio-tab-app" hidden={tab!=='app'}><ApplicationDraft {...props} active={tab==='app'}/></div>{tab==='library'&&<div role="tabpanel" id="studio-panel-library" aria-labelledby="studio-tab-library"><SignedLibrary {...props}/></div>}</section>;
 }
 
+const scanHints:Record<string,string>={
+ 'studio-busy':'Agent занят. Нужен свободный ПК без игры и гостевой сессии.',
+ 'studio-focus':'Оставьте нужное окно на переднем плане и проверьте тип окна в редакторе.',
+ 'uia-unsupported':'FlaUI запущен, но окно не поддерживает запрошенное свойство UI Automation. Проверьте, доступны ли элементы окна для чтения.',
+ 'studio-interrupted':'Исполнитель FlaUI не подтвердил чтение. Проверьте сеанс Windows и журнал Agent.',
+ 'studio-incomplete':'Agent не успел прочитать всё окно в пределах лимитов. Откройте нужный диалог отдельно.',
+ 'studio-empty':'FlaUI прочитал окно, но не нашёл доступных кнопок или вкладок с уникальными названиями.'
+};
 interface ConnectedWindow {dialog:string;pid:number;controls:Step[];application?:string}
 function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;disabled:boolean;add:(step:Step,snapshot:ConnectedWindow)=>void}){
  const application=dialog?.id==='application';
  const [open,setOpen]=useState(application),[pc,setPc]=useState(''),[lease,setLease]=useState('');
  const [windowData,setWindowData]=useState<ConnectedWindow>(),[error,setError]=useState('');
+ const [scanHint,setScanHint]=useState('');
  const fleet=useResource<Station[]>(open?'/agents':null,props);
  const {session,onExpire}=props;
  useEffect(()=>{
@@ -197,12 +225,16 @@ function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;
   function stop(){setLease('');}
   async function inspect(){
    try{
-    const report=await writeAdmin<{window?:ConnectedWindow}>(path,session,{leaseId:lease,studioDialog:dialog!.id});
+    const report=await writeAdmin<{window?:ConnectedWindow;result?:string|null}>(path,session,{leaseId:lease,studioDialog:dialog!.id});
     if(!active)return;
     if(report.window?.dialog===dialog!.id){
      setWindowData(report.window);stop();return;
     }
-    if(Date.now()>deadline){setError('Окно не найдено. Проверьте активное окно, отсутствие гостевой сессии и версию Agent.');stop();return;}
+    const reason=report.result||'';
+    const hint=Object.hasOwn(scanHints,reason)?scanHints[reason]:'';
+    if(hint&&reason!=='studio-busy'&&reason!=='studio-focus'){setError(hint);stop();return;}
+    setScanHint(hint);
+    if(Date.now()>deadline){setError(hint||'Окно не найдено. Проверьте активное окно, отсутствие гостевой сессии и версию Agent.');stop();return;}
     timer=window.setTimeout(inspect,1500);
    }catch(e){if(active){if(e instanceof ApiError&&e.status===401)onExpire();setError(messageOf(e));stop();}}
   }
@@ -219,8 +251,9 @@ function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;
   <p>На свободной станции без гостевой сессии оставьте нужное окно на переднем плане. Нажмите «Получить элементы окна», чтобы прочитать названия кнопок и вкладок.</p>
   <div className="toolbar"><label>ПК для подключения<select value={pc} disabled={!!lease} onChange={e=>{setPc(e.target.value);setWindowData(undefined);setError('');}}>
    <option value="">Выберите станцию</option>{fleet.data?.filter(p=>p.online).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-   <button type="button" disabled={!lease&&(!pc||!dialog||!!fleet.error||!fleet.data?.some(p=>p.id===pc&&p.online))} onClick={()=>{setWindowData(undefined);setError('');setLease(lease?'':guid());}}>{lease?'Остановить поиск':'Получить элементы окна'}</button>
+   <button type="button" disabled={!lease&&(!pc||!dialog||!!fleet.error||!fleet.data?.some(p=>p.id===pc&&p.online))} onClick={()=>{setWindowData(undefined);setError('');setScanHint('');setLease(lease?'':guid());}}>{lease?'Остановить поиск':'Получить элементы окна'}</button>
   </div>
+  {lease&&<p role="status">{scanHint||'FlaUI · ожидаем ответ Agent…'}</p>}
   {(error||fleet.error)&&<p role="alert">{error||fleet.error}</p>}
   {windowData&&<><h4>{windowData.application||dialog?.name} · PID {windowData.pid}</h4><div className="toolbar">{windowData.controls.map((step,i)=><button type="button" className="secondary" disabled={disabled} key={i} onClick={()=>add(step,windowData)}>＋ {step.kind==='tab'?'Вкладка':'Кнопка'} · {step.name}</button>)}</div></>}
  </details>;

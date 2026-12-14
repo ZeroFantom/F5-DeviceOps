@@ -2,15 +2,70 @@ using F5.Shared;
 static class InteractiveInstall {
     static string Queue=>Path.Combine(Operations.Root,"automation");
     internal static bool HasPending(string id)=>File.Exists(Path.Combine(Queue,id+".claimed.json"))||File.Exists(Path.Combine(Queue,id+".request.json"));
-    internal static void RequireReady(){
-        Directory.CreateDirectory(Queue);
-        if(File.Exists(Path.Combine(Queue,"studio.claim"))||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||Directory.EnumerateFiles(Queue,"*.request.json").Any())throw new InvalidOperationException("Предыдущая интерактивная установка не подтверждена. Проверьте Worker и журнал вручную.");
-        var ready=Path.Combine(Queue,"ready.json");
-        if(!File.Exists(ready)||DateTime.UtcNow-File.GetLastWriteTimeUtc(ready)>TimeSpan.FromSeconds(15))throw new InvalidOperationException("FlaUI Worker не готов. Запустите FlaUI Worker из Setup Center в интерактивном сеансе администратора.");
+    // The worker replaces its JSON marker atomically. mtime alone can survive a restore or a clock change.
+    internal static bool FreshMarker(string path,DateTimeOffset now,int maxAgeSeconds=15){
+        using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if(stream.Length is <2 or >128)return false;
+        Span<byte> data=stackalloc byte[(int)stream.Length];
+        stream.ReadExactly(data);
+        var at=System.Text.Json.JsonSerializer.Deserialize<DateTimeOffset>(data);
+        return at>=now.AddSeconds(-maxAgeSeconds)&&at<=now.AddSeconds(5);
     }
-    internal static bool IsReady(){try{RequireReady();return true;}catch{return false;}}
+    static string Inspect(string queue,DateTimeOffset now){
+        try{
+            if(File.Exists(Path.Combine(queue,"studio.claim")))return "studio";
+            if(Directory.EnumerateFiles(queue,"*.claimed.json").Any())return "claimed";
+            if(Directory.EnumerateFiles(queue,"*.request.json").Any())return "pending";
+            var ready=Path.Combine(queue,"ready.json");
+            var error=Path.Combine(queue,"provider-error.json");
+            if(!File.Exists(ready)&&File.Exists(error)&&FreshMarker(error,now,120))return "provider-failed";
+            return FreshMarker(ready,now)?"ready":"stale";
+        }catch(Exception e) when(e is FileNotFoundException or DirectoryNotFoundException){return "missing";}
+        catch(System.Text.Json.JsonException){return "stale";}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){return "unavailable";}
+    }
+    internal static string State()=>Inspect(Queue,DateTimeOffset.UtcNow);
+    internal static void RequireReady(){
+        var status=State();
+        if(status=="ready")return;
+        throw new InvalidOperationException(status switch{
+            "studio"=>"FlaUI занят записью сценария. Завершите запись или проверьте её в Setup.",
+            "claimed"=>"Установщик ещё работает или требует проверки. Проверьте незавершённую автоматизацию в Setup.",
+            "pending"=>"FlaUI ещё не принял предыдущее задание. Проверьте окно Worker.",
+            "stale"=>"FlaUI Worker не обновляет состояние. Проверьте время Windows и окно Worker.",
+            "provider-failed"=>"FlaUI Worker не смог открыть UI Automation. Проверьте Agent и локальный сеанс Windows.",
+            "unavailable"=>"Служба не смогла прочитать состояние FlaUI. Проверьте установку через Setup.",
+            _=>"Проверьте доступ к локальному сеансу Windows, установленный Agent и службу F5."
+        });
+    }
+    internal static void SelfTest(){
+        var dir=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var now=DateTimeOffset.UtcNow;
+        var marker=Path.Combine(dir,"ready.json");
+        void Check(string state){if(Inspect(dir,now)!=state)throw new Exception("FlaUI readiness: "+state);}
+        Check("missing");
+        Directory.CreateDirectory(dir);
+        try{
+            Check("missing");
+            WorkerLaunch.SelfTest(dir).GetAwaiter().GetResult();
+            var fault=Path.Combine(dir,"provider-error.json");
+            InstallerProtocol.Write(fault,now);Check("provider-failed");
+            InstallerProtocol.Write(fault,now.AddSeconds(-121));Check("missing");
+            File.WriteAllText(marker,"null");Check("stale");
+            File.WriteAllText(marker,new string('x',129));Check("stale");
+            InstallerProtocol.Write(marker,now.AddSeconds(-16));Check("stale");
+            InstallerProtocol.Write(marker,now.AddSeconds(6));Check("stale");
+            InstallerProtocol.Write(marker,now);Check("ready");
+            foreach(var (name,state) in new[]{("studio.claim","studio"),("a.claimed.json","claimed"),("a.request.json","pending")}){
+                var path=Path.Combine(dir,name);File.WriteAllText(path,"");Check(state);File.Delete(path);Check("ready");
+            }
+        }finally{Directory.Delete(dir,true);}
+        Console.WriteLine("PASS: FlaUI worker marker, freshness and queue ownership");
+    }
     internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null){
         RequireReady();
+        if(File.Exists(Path.Combine(Queue,id+".demand.json"))&&!WorkerLaunch.Available)
+            throw new InvalidOperationException("Agent больше не подтверждает доступ к рабочему столу. Установщик не запущен.");
         var request=Path.Combine(Queue,id+".request.json");var claim=Path.Combine(Queue,id+".claimed.json");var reply=Path.Combine(Queue,id+".reply.json");var status=Path.Combine(Queue,id+".progress.json");
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
         InstallerProtocol.Write(request,new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion));

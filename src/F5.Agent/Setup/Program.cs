@@ -54,7 +54,8 @@ sealed partial class SetupForm : F5Dialog {
         Add("Обновить или восстановить компоненты из комплекта",UpgradeInstalledStation);
         Add("Восстановить прерванную миграцию",RecoverMigration);
         Add("Автозапуск и восстановление службы",EnableServiceStartup);
-        Add("Запустить FlaUI Worker",async()=>{RequireAdmin();if(await Confirm("Запустить Worker в свободном административном сеансе?"))Start(Path.Combine(Agent,"F5.Agent.exe"),"--worker");});
+        Add("Запустить FlaUI Worker",()=>{RequireAdmin();Start(Path.Combine(Agent,"F5.Agent.exe"),"--worker");return Task.CompletedTask;});
+        Add("Сценарии установщиков FlaUI с сервера",ManageInstallerTrust);
         Add("Проверить незавершённую автоматизацию",ReviewAutomation);
         Add("Настроить автозапуск Worker",()=>WorkerStartup(true));
         Add("Отключить автозапуск Worker",()=>WorkerStartup(false));
@@ -219,9 +220,32 @@ sealed partial class SetupForm : F5Dialog {
         if(!VerifiedUpdaterTask())throw new IOException("Задача Updater отключена.");
     }
     static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
+    async Task ManageInstallerTrust(){
+        RequireAdmin();CheckNoMigration();
+        NoLink(Root);
+        var marker=Path.Combine(Root,"allow-central-scenarios");
+        bool enabled=File.Exists(marker);
+        if(enabled){
+            NoLink(marker);
+            if(!await Confirm("Отключить получение сценариев установщиков с сервера? Локальные сценарии сохранятся."))return;
+        }else{
+            var settings=Path.Combine(Root,"settings.json");
+            NoLink(settings);
+            var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(settings,65536),Json);
+            if(station==null||!Uri.TryCreate(station.Server,UriKind.Absolute,out var server)||server.Scheme!=Uri.UriSchemeHttps)
+                throw new IOException("Для центральных сценариев зарегистрируйте службу на сервере HTTPS.");
+            var origin=server.GetLeftPart(UriPartial.Authority);
+            if(!await Confirm("Разрешить сценарии G HUB и NVIDIA с "+origin+"? Проверенные установщики запускаются с правами администратора. Шаги применяются только при совпадении SHA-256. Локальный сценарий имеет приоритет."))return;
+        }
+        using var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+        CheckNoMigration();
+        if(enabled)File.Delete(marker);
+        else{using var file=new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None);file.Flush(true);}
+        Say(enabled?"Центральные сценарии установщиков отключены.":"Центральные сценарии установщиков разрешены.");
+    }
     async Task ReviewAutomation(){RequireAdmin();var q=Path.Combine(Root,"automation");if(!Directory.Exists(q))throw new IOException("Worker не установлен");CheckTree(q);var claims=Directory.EnumerateFiles(q,"*.claimed.json").Concat(File.Exists(Path.Combine(q,"studio.claim"))?new[]{Path.Combine(q,"studio.claim")}:Array.Empty<string>()).ToArray();if(claims.Length==0){Say("Незавершённых записей нет.");return;}
         if(Process.GetProcessesByName("F5.Agent").Any(p=>p.Id!=Environment.ProcessId))throw new IOException("Сначала завершите Worker и Studio.");
-        if(!await Confirm("Проверьте, что все установщики полностью завершены, версии ПО проверены, ПК свободен. Перенести незавершённые отметки в архив? Это не подтверждает успешную установку и не повторяет команду."))return;
+        if(!await Confirm("Проверьте, что все установщики полностью завершены, версии ПО проверены. Перенести незавершённые отметки в архив? Это не подтверждает успешную установку и не повторяет команду."))return;
         using var worker=new FileStream(Path.Combine(q,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);using var gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         if(Directory.EnumerateFiles(q,"*.request.json").Any())throw new IOException("Есть ожидающее задание. Дождитесь его завершения.");var archive=Path.Combine(q,"reviewed",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(archive);foreach(var path in claims)if(File.Exists(path))File.Move(path,Path.Combine(archive,Path.GetFileName(path)));File.Delete(Path.Combine(q,"ready.json"));Say("Отметки перенесены в архив. Запустите Worker вручную для нового задания.");return;
     }

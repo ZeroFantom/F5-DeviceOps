@@ -15,12 +15,14 @@ internal sealed class LocalWake {
 internal static class LocalAgentBridge {
     [System.Runtime.InteropServices.DllImport("kernel32.dll",SetLastError=true)]
     static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint id);
-    static bool InstalledAgent(NamedPipeServerStream pipe){
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint WTSGetActiveConsoleSessionId();
+    static bool InstalledAgent(NamedPipeServerStream pipe,bool console=false){
         if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var pid)||pid>int.MaxValue)return false;
         try{
             using var client=System.Diagnostics.Process.GetProcessById((int)pid);
             var expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
-            return string.Equals(client.MainModule?.FileName,expected,StringComparison.OrdinalIgnoreCase);
+            return (!console||client.SessionId>0&&client.SessionId==WTSGetActiveConsoleSessionId())&&string.Equals(client.MainModule?.FileName,expected,StringComparison.OrdinalIgnoreCase);
         }catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException){return false;}
     }
     internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop,ILogger log,Action<string> record){
@@ -34,12 +36,30 @@ internal static class LocalAgentBridge {
             await using var pipe=NamedPipeServerStreamAcl.Create(LocalTransport.PipeName,PipeDirection.InOut,4,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,65536,65536,acl);
             await pipe.WaitForConnectionAsync(stop);using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(TimeSpan.FromSeconds(15));var ct=timeout.Token;
             var request=await LocalTransport.Read<LocalAgentRequest>(pipe,ct);
+            // The installed recorder can only exchange bounded UIA steps for its own station.
+            if(request.Method=="RECORD"){
+                bool admin=false;
+                pipe.RunAsClient(()=>{using var client=WindowsIdentity.GetCurrent(true);admin=client!=null&&new WindowsPrincipal(client).IsInRole(WindowsBuiltInRole.Administrator);});
+                if(!admin||!InstalledAgent(pipe,true)||!WorkerLaunch.Available||request.Id!=""||request.Token!=""||
+                   request.Path!="recording"||request.GuestToken!=null||request.Body is not {Length:>0 and <=196608}||
+                   File.Exists(Path.Combine(Operations.Root,"migration.json"))){
+                    await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
+                }
+                using var capture=new HttpRequestMessage(HttpMethod.Post,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/recording");
+                capture.Headers.Authorization=new("Bearer",serviceToken);
+                capture.Content=new StringContent(request.Body,Encoding.UTF8,"application/json");
+                using var report=await http.SendAsync(capture,ct);
+                await LocalTransport.Write(pipe,new LocalAgentReply((int)report.StatusCode,await report.Content.ReadAsStringAsync(ct)),ct);
+                continue;
+            }
             // Privileged local actions are limited to the current station and require an elevated Windows identity.
             if(request.Method=="LOCAL"){
                 if(File.Exists(Path.Combine(Operations.Root,"migration.json"))){await LocalTransport.Write(pipe,new LocalAgentReply(409,null),ct);continue;}
                 bool elevated=false;try{pipe.RunAsClient(()=>{using var identity=WindowsIdentity.GetCurrent(true);elevated=identity!=null&&new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);});}catch{}
                 if(!elevated||request.Path==null||request.Id!=""||request.Token!=""||!Guid.TryParseExact(request.Body,"N",out _)||request.GuestToken!=null||request.Path=="restart-firmware"||!MaintenanceJobs.Privileged(request.Path)||!MaintenanceJobs.Valid(request.Path,null)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
-                using var operation=new HttpRequestMessage(HttpMethod.Post,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/local-job");operation.Headers.Authorization=new("Bearer",serviceToken);operation.Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{kind=request.Path,requestId=request.Body}),Encoding.UTF8,"application/json");using var result=await http.SendAsync(operation,ct);await LocalTransport.Write(pipe,new LocalAgentReply((int)result.StatusCode,await result.Content.ReadAsStringAsync(ct)),ct);continue;
+                using var operation=new HttpRequestMessage(HttpMethod.Post,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/local-job");operation.Headers.Authorization=new("Bearer",serviceToken);operation.Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{kind=request.Path,requestId=request.Body}),Encoding.UTF8,"application/json");using var result=await http.SendAsync(operation,ct);var resultBody=await result.Content.ReadAsStringAsync(ct);
+                var localStart=result.IsSuccessStatusCode&&InstalledAgent(pipe,true)?WorkerLaunch.LocalStart(request.Path,resultBody):null;
+                await LocalTransport.Write(pipe,new LocalAgentReply((int)result.StatusCode,resultBody,WorkerJob:localStart),ct);continue;
             }
             if(request.Id!=id||!LocalTransport.Valid(request)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
             if(request.Method=="WAIT"){var version=await wake.Wait(long.Parse(request.Body!),ct);await LocalTransport.Write(pipe,new LocalAgentReply(200,version.ToString(System.Globalization.CultureInfo.InvariantCulture)),ct);continue;}
@@ -51,7 +71,10 @@ internal static class LocalAgentBridge {
             using var response=await http.SendAsync(msg,ct);var body=await response.Content.ReadAsStringAsync(ct);
             // Only a successful authenticated agent heartbeat advertises this session's address.
             var confirmed=request.Method=="POST"&&request.Path=="heartbeat"&&response.IsSuccessStatusCode?server.AbsoluteUri:null;
-            await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed),ct);
+            bool trusted=confirmed!=null&&request.WorkerAvailable!=null&&InstalledAgent(pipe,true);
+            var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined):null;
+            var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult):null;
+            await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed,launch,app),ct);
         }catch(OperationCanceledException) when(stop.IsCancellationRequested){break;}catch(Exception e){Warn(e switch{OperationCanceledException=>"IPC_TIMEOUT",InvalidDataException=>"IPC_INVALID_FRAME",EndOfStreamException=>"IPC_TRUNCATED_FRAME",HttpRequestException=>"IPC_UPSTREAM_FAILED",IOException=>"IPC_IO_FAILED",_=>"IPC_UNEXPECTED_FAILURE"});try{await Task.Delay(500,stop);}catch(OperationCanceledException){break;}}}}
         await Task.WhenAll(Listen(),Listen(),Listen(),Listen());
     }

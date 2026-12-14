@@ -103,6 +103,12 @@ try{
     assert.deepEqual(await call('admin/operations'),[]);
     await call('admin/operations','GET',a.token,undefined,401);
     await call('admin/operations?status=invalid','GET',key,undefined,400);
+    const history=await call('admin/operations/history?kind=storage-init&query=NAS&limit=1&offset=2');
+    checkResponse('get','/api/v1/admin/operations/history',history);
+    assert.deepEqual(history,{rows:[],total:0,limit:1,offset:2,counts:{running:0,completed:0,unknown:0,failed:0}});
+    await call('admin/operations/history','GET',a.token,undefined,401);
+    for(const filter of ['status=invalid','kind=invalid','limit=201','limit=0','offset=-1','query=%0A','query='+'a'.repeat(101)])
+        await call('admin/operations/history?'+filter,'GET',key,undefined,400);
     await call('admin/operations/'+uuid(),'GET',key,undefined,404);
     await agent(a,{});
     const powerPath='admin/agents/'+a.id+'/power-control';

@@ -41,23 +41,36 @@ internal sealed partial class LocalWindow {
         bool application=dialog=="application";
         bool Allowed()=>RemoteReady&&!localBusy&&!GuestResources.GameRunning()&&
             !remoteJobPending&&!guest.HasGuestSession&&!guest.ActionRunning&&active==null&&serviceJob==null&&!exiting&&!ct.IsCancellationRequested;
-        if(!Allowed()||!application&&GuestScenarioCatalog.Find(dialog)==null)return new(lease,[]);
+        ProcessReport Status(string code)=>new(lease,[],Result:code);
+        if(!Allowed()||!application&&GuestScenarioCatalog.Find(dialog)==null)return Status("studio-busy");
         try{
-            using var target=System.Diagnostics.Process.GetProcessById(GuestUiAutomation.ForegroundPid());
+            var pid=GuestUiAutomation.ForegroundPid();
+            if(pid<=0)return Status("studio-focus");
+            using var target=System.Diagnostics.Process.GetProcessById(pid);
             if(target.Id==Environment.ProcessId||target.SessionId!=Process.GetCurrentProcess().SessionId||target.ProcessName.StartsWith("F5.",StringComparison.OrdinalIgnoreCase)||
-               !application&&!target.ProcessName.Equals("rundll32",StringComparison.OrdinalIgnoreCase))return new(lease,[]);
+               !application&&!target.ProcessName.Equals("rundll32",StringComparison.OrdinalIgnoreCase))return Status("studio-focus");
             var snapshot=GuestWindowExplorer.RecorderDesktop()
                 ?await GuestUiaIsolation.InspectRecorder(target,dialog,Allowed,ct)
                 :await GuestUiaIsolation.Inspect(target,dialog,Allowed,ct,TimeSpan.FromSeconds(4));
-            if(!Allowed()||snapshot is not {Complete:true})return new(lease,[]);
+            if(!Allowed())return Status("studio-busy");
+            if(snapshot==null)return Status("studio-focus");
+            if(!snapshot.Complete)return Status("studio-incomplete");
             var controls=snapshot.Items.GroupBy(x=>(x.Kind,x.Name)).Where(g=>g.Count()==1)
                 .Select(g=>new StudioControl(g.Key.Kind,g.Key.Name)).ToArray();
             var window=new StudioWindow(dialog,target.Id,controls,application?target.ProcessName:null);
             if(window.Valid()&&Allowed()){
                 return new(lease,[],Window:window);
             }
-        }catch(Exception e) when(e is not OutOfMemoryException){WriteLog("Studio inspection: "+e.GetType().Name);}
-        return new(lease,[]);
+            return Status(Allowed()?"studio-empty":"studio-busy");
+        }catch(GuestUiaIsolation.UncertainException e){
+            var reason=e.Unsupported?Automation.UiaSupport.Code:"studio-interrupted";
+            WriteLog("Studio inspection: "+reason);
+            return Status(reason);
+        }catch(ArgumentException){return Status("studio-focus");}
+        catch(Exception e) when(e is not OutOfMemoryException){
+            WriteLog("Studio inspection: "+e.GetType().Name);
+            return Status("studio-interrupted");
+        }
     }
     async Task Tick(){if(exiting||TryPauseForUpdate())return;if(cfg==null&&!busy&&!localBusy)TryLoadRegistration();if(exiting)return;if(busy){wake=true;return;}if(cfg==null||localBusy){RefreshOverview();return;}if(!connectionRetry.Due(Environment.TickCount64)){RefreshOverview();return;}busy=true;bool heartbeatPending=false;try{
         if(hintLoop==null||hintLoop.IsCompleted){if(hintLoop?.IsFaulted==true)_=hintLoop.Exception;hintLoop=ListenHints();}
@@ -71,7 +84,7 @@ internal sealed partial class LocalWindow {
         if(rgbProbe==null&&(rgbWatch==null||DateTimeOffset.UtcNow-rgbWatch.At>=TimeSpan.FromSeconds(30))&&DateTimeOffset.UtcNow>=nextRgbProbe){nextRgbProbe=DateTimeOffset.UtcNow.AddSeconds(15);rgbProbe=Task.Run(RgbLocal.ObserveWithSdk);}
         if(aiProbe is {IsCompleted:true}){if(aiProbe.IsCompletedSuccessfully)aiRuntime=aiProbe.Result;else _=aiProbe.Exception;aiProbe=null;}
         if(aiProbe==null&&DateTimeOffset.UtcNow>=nextAiProbe){nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(30);aiProbe=guest.ObserveRuntime(lifetime.Token);}
-        UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;bool full=snapshot!=null&&(!delta||!ReferenceEquals(snapshot,sent)||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));heartbeatPending=true;using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?snapshot! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=false,GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;SetDeviceUse(data?.DeviceUseEnabled==true);
+        UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;bool full=snapshot!=null&&(!delta||!ReferenceEquals(snapshot,sent)||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));heartbeatPending=true;using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?snapshot! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=false,GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;SetDeviceUse(data?.DeviceUseEnabled==true);
         if(downloadLoop==null||downloadLoop.IsCompleted){
             var stop=lifetime.Token;
             downloadLoop=Task.Run(()=>new DownloadMonitor().Run(async item=>{
@@ -89,6 +102,8 @@ internal sealed partial class LocalWindow {
         if((data?.Job is {} requested&&requested.Kind!="inventory"||serviceJob!=null)&&guest.ActionRunning)guest.PauseGuestActions();transferPending=data?.TransferPending==true;if(tray!=null)tray.ToolTipText=(transferPending?"F5 DeviceOps · запрос передачи файла":"F5 DeviceOps")+(audioStatusEnabled?" · статус Mute и громкости передаётся":"");pinConfigured=data?.AdminPin?.Configured==true;if(heartbeatSession!=null&&adminSession==heartbeatSession&&data?.AdminPin?.SessionValid!=true)LockAdmin();if(adminSession==null&&!checkingPin)pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора.":"Введите PIN администратора."):"Единый PIN клуба не настроен.";delta=data?.SnapshotStored==true;if(full){sent=snapshot;rgbSent=heartbeatRgb?.At??default;aiSent=aiRuntime?.At??default;sentAt=DateTimeOffset.UtcNow;}connectionRetry.Reset();lastHeartbeatSuccess=DateTimeOffset.UtcNow;status.Text="● В сети · "+DateTime.Now.ToString("HH:mm:ss");status.Foreground=Green;pinConnection.Text="● Сервер на связи";pinConnection.Foreground=Green;if(!connected){journal.Add("connected");connected=true;}timer.Interval=data?.Inspection!=null?TimeSpan.FromSeconds(2):TimeSpan.FromSeconds(10);
         try{await guest.Apply(data?.Guest);}catch(Exception e){WriteLog("Guest policy: "+e.GetType().Name);}
         if(exiting)return;
+        LaunchRequestedAutomation(data);
+        LaunchRequestedApplication(data);
         try{await DesktopWork();}catch(Exception e){WriteLog("Desktop work: "+e.GetType().Name);}
         if(exiting)return;
         if(data?.Job==null&&active==null&&serviceJob==null&&!guest.ActionRunning&&!localBusy&&!testing&&work==null&&(Unlocked||rgbRecovery.Persistent)&&rgbRecovery.Armed){

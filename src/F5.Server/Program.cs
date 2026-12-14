@@ -11,6 +11,7 @@ using F5.SharedStartup;
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
 if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUseTests.Run();return;}
 if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
+if(args is ["--operation-history-self-test"]){OperationTracker.SelfTest();return;}
 if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}
 if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
@@ -39,6 +40,16 @@ if(args is ["--verify-encrypted-backup",var verifyArchive]){
     finally{if(backupKey!=null)CryptographicOperations.ZeroMemory(backupKey);}
     return;
 }
+if(args is ["--stage-encrypted-backup",var encryptedSource,var encryptedDestination]){
+    byte[]? backupKey=null;
+    try{
+        backupKey=ServerDataSafety.ReadBackupKey();
+        ServerDataSafety.StageEncryptedBackup(encryptedSource,encryptedDestination,backupKey);
+        Console.WriteLine("Архив расшифрован и проверен в отдельном каталоге. Сервер не запущен. Перед восстановлением сверьте клуб и актуальность регистраций.");
+    }catch(Exception e){Console.Error.WriteLine("Подготовка зашифрованного снимка отклонена. "+e.GetType().Name);Environment.ExitCode=1;}
+    finally{if(backupKey!=null)CryptographicOperations.ZeroMemory(backupKey);}
+    return;
+}
 if(args is ["--stage-backup",var stageSource, var stageDestination]){
     try{ServerDataSafety.StageBackup(stageSource,stageDestination);Console.WriteLine("Проверенный снимок подготовлен в отдельном каталоге. Сервер не запущен, действующая база не изменена.");}
     catch(Exception e){Console.Error.WriteLine("Подготовка снимка отклонена: "+e.GetType().Name);Environment.ExitCode=1;}
@@ -53,6 +64,11 @@ if(args is ["--backup-if-due",var hoursText]){
     }catch(Exception e){Console.Error.WriteLine("Плановое копирование не выполнено: "+e.Message);Environment.ExitCode=1;}
     return;
 }
+// Never fall through to a live server when an offline command has missing or extra arguments.
+if(args.Length>0&&args[0] is "--stage-backup" or "--stage-encrypted-backup" or "--export-encrypted-backup" or "--verify-encrypted-backup" or "--verify-backup" or "--backup-data" or "--backup-if-due"){
+    Console.Error.WriteLine("Неверные аргументы команды резервного копирования. Сервер не запущен.");
+    Environment.ExitCode=1;return;
+}
 var startupStage="launch-options";
 try{
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -62,8 +78,7 @@ var serviceMode=args.Contains("--configured-https",StringComparer.Ordinal)||(arg
 ManagedServerSettings? hosted=null;
 if(serviceMode){
     if(!OperatingSystem.IsWindows()||args.Length>1)throw new InvalidOperationException("Некорректный запуск сервера с настроенным HTTPS.");
-    hosted=JsonSerializer.Deserialize<ManagedServerSettings>(File.ReadAllText(ManagedServerSettings.SettingsPath))??throw new InvalidDataException("Нет конфигурации сервера.");
-    if(!hosted.Valid())throw new InvalidDataException("Некорректная конфигурация HTTPS.");
+    hosted=StartupDiagnostics.ReadHttpsSettings(ManagedServerSettings.SettingsPath);
 }
 startupStage="host-builder";
 var builder = serviceMode?WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory}):WebApplication.CreateBuilder(new WebApplicationOptions{Args=args,ContentRootPath=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"wwwroot"))?AppContext.BaseDirectory:null});
@@ -144,6 +159,8 @@ store.GameMaintenanceWindow=GameWindow;
 var traffic=new NetworkTrafficStore(analytics);
 var trafficLimits=new RouterTrafficLimits();
 var live = new LiveProcesses(dataDir);
+var recordings = new RecordingSessions();
+store.RecordingActive=recordings.Busy;
 var software = new SoftwareStore(database);
 store.TargetGameUpdateAllowed=(id,kind)=>{
     try{
@@ -244,10 +261,10 @@ app.Use(async (ctx,next)=>{
     await next();
     if(ctx.Response.StatusCode is >=200 and <300 && ctx.Request.Method!="GET"){
         var path=ctx.Request.Path.Value??"";
-        if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
+        if(path.StartsWith("/api/v1/admin/",StringComparison.Ordinal) && !path.Contains("/process-view",StringComparison.Ordinal) && !path.EndsWith("/recording",StringComparison.Ordinal)){signals.Fleet();signals.Events();}
         else if((path.StartsWith("/api/v1/service/",StringComparison.Ordinal)||path.StartsWith("/api/v1/agent/",StringComparison.Ordinal)) && (path.EndsWith("/events",StringComparison.Ordinal)||path.Contains("/component-events/",StringComparison.Ordinal)))signals.Events();
     }
-    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e,diagnosticStore);}}
+    if(ctx.Request.Path.StartsWithSegments("/api/v1/admin") && ctx.Request.Method!="GET" && ctx.Response.StatusCode!=401 && !ctx.Items.ContainsKey("recording-poll")){try{var route=(ctx.GetEndpoint() as Microsoft.AspNetCore.Routing.RouteEndpoint)?.RoutePattern.RawText??"admin";events.Audit(ctx.Request.Method+" "+route+" : "+ctx.Response.StatusCode+" actor="+(auditActor??"server-key"));}catch(Exception e){ApiDiagnostics.AuditFailure(ctx,app.Logger,e,diagnosticStore);}}
 });
 // The root and historical entry URL always serve React; never expose the retired admin scripts.
 app.Use(async (ctx,next)=>{
@@ -437,6 +454,10 @@ RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
 workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
+admin.MapGet("/operations/history",(string? status,string? kind,string? query,int? limit,int? offset)=>{
+    try{return Results.Ok(operations.History(status,kind,query,limit??50,offset??0));}
+    catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+});
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
 admin.MapGet("/agents/{id}/events",(string id,int? limit)=>store.Exists(id)?Results.Ok(events.View(id,limit??200)):Results.NotFound());
@@ -520,6 +541,12 @@ new DeploymentPreflight(discovery,bootstrap,dataDir,deploymentGate).Map(admin);
 new DeploymentAcceptance(store,releases).Map(admin);
 admin.MapPost("/lan/approvals", (ApproveHost req) => {try{return Results.Ok(discovery.Approve(req with{Club=store.RequireClub(req.Club)}));}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/lan/approvals/{id}", (string id)=>discovery.Revoke(id)?Results.NoContent():Results.NotFound());
+admin.MapPost("/agents/{id}/recording",(HttpContext ctx,string id,RecordingControl req)=>{
+    if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(req.Command=="read")ctx.Items["recording-poll"]=true;
+    bool eligible=req.Command=="start"&&releases.Target(id)?.State!="applying"&&store.CanRecord(id);
+    return recordings.Control(id,Secrets.Hash(Bearer(ctx)),req,eligible);
+});
 admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
@@ -745,13 +772,19 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.Servicing(req.Kind)&&(!req.ConfirmServicing||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Выберите один ПК и подтвердите окно системного обслуживания."});
     if(MaintenanceJobs.Servicing(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На ПК применяется релиз F5."});
+    if(DesktopApps.Valid(req.Kind)){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(DesktopApps.Network(req.Kind)&&!req.ConfirmNetwork||DesktopApps.Upgrade(req.Kind)&&!req.ConfirmInstallation)
+            return Results.BadRequest(new {error="Подтвердите сетевое действие или обновление приложения."});
+        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new {error="На ПК применяется выпуск F5."});
+    }
     if(MaintenanceJobs.NetworkFix(req.Kind)&&!req.ConfirmNetwork)return Results.BadRequest(new {error="Требуется явное подтверждение сетевого фикса."});
     if(MaintenanceJobs.NetworkFix(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На выбранном ПК применяется релиз F5."});
     if(MaintenanceJobs.PackageStage(req.Kind)&&!req.ConfirmInstallation)return Results.BadRequest(new {error="Требуется подтверждение подготовки пакета Zapret."});
     if(req.Kind=="update-steam")req=req with{Kind="update-launcher-steam"};
     if(LauncherWorkflow.FromKind(req.Kind)!=null){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-        if(!req.ConfirmInstallation||req.AgentIds.Length!=1)return Results.BadRequest(new{error="Пилот Launcher Manager: выберите один свободный ПК и явно подтвердите обслуживание клиента."});
+        if(!req.ConfirmInstallation||req.AgentIds.Length!=1)return Results.BadRequest(new{error="Пилот Launcher Manager: выберите один ПК и явно подтвердите обслуживание клиента."});
     }
     if(req.UrgentRestart&&req.SilentRestart)return Results.BadRequest();
     if((req.UrgentRestart||req.SilentRestart)&&(!MaintenanceJobs.Restart(req.Kind)||req.AgentIds.Length!=1||string.IsNullOrWhiteSpace(req.RestartReason)||req.RestartReason.Length>200||req.RestartReason.Any(char.IsControl)))return Results.BadRequest(new {error="Срочная перезагрузка: выберите один ПК и укажите причину (1–200 символов)."});
@@ -903,11 +936,11 @@ agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     var pause=releases.Target(id)?.State=="applying";Job? job=null;
     if(!store.AgentWrite(id,Bearer(ctx),()=>{
         if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.Analytics,e);/* Optional analytics must not block heartbeat. */}}
-        job=store.Poll(id,req.Snapshot,false,pause:pause,adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools,remoteCommands:req.RemoteCommands);
+        job=store.Poll(id,req.Snapshot,false,pause:pause||recordings.Busy(id),adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools,remoteCommands:req.RemoteCommands);
         if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
         if(req.AudioStatus is {} audio&&AudioStatusPolicy.Valid(audio,DateTimeOffset.UtcNow)){try{audioStatus.Observe(id,audio,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException){app.Logger.LogWarning("Optional audio status unavailable");}}
     }))return Results.Unauthorized();
-    return Results.Ok(new PollResponse(job,releases.Target(id)?.State=="applying"?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id),DesiredRgb:req.RemoteCommands||store.PinStatus(id,req.AdminSession).SessionValid?store.Colors(id):null));
+    return Results.Ok(new PollResponse(job,pause||recordings.Busy(id)?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id),DesiredRgb:req.RemoteCommands||store.PinStatus(id,req.AdminSession).SessionValid?store.Colors(id):null,Recording:pause?null:recordings.Offer(id,req.RecordingDeclined)));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req)=>{
@@ -1031,9 +1064,12 @@ service.MapPost("/hardware", (HttpContext ctx,string id,HardwareSample sample) =
 });
 service.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():events.Append(id,"service",batch)?Results.NoContent():Results.BadRequest());
 service.MapPost("/component-events/{source}",(HttpContext ctx,string id,string source,EventBatch batch)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():!ComponentEventSpool.SourceValid(source)?Results.BadRequest():events.Append(id,source,batch)?Results.NoContent():Results.BadRequest());
+service.MapPost("/recording",(HttpContext ctx,string id,RecordingFrame frame)=>
+    store.ServiceWrite(id,Bearer(ctx),()=>releases.Target(id)?.State=="applying"?Results.Conflict():recordings.Exchange(id,frame)));
 service.MapPost("/heartbeat", (HttpContext ctx, string id, ServiceHeartbeat req) => {
     if (!store.Auth(id, Bearer(ctx), true)) return Results.Unauthorized();
     if(req.Version?.Length>20||req.Progress?.Length>500||req.JobId?.Length>32)return Results.BadRequest();
+    if(recordings.Busy(id))req=req with{AutomationReady=false,AutomationStatus="recording",MaintenancePaused=true};
     req=networkPackages.Capabilities(req);
     websitePolicies.Report(id,req.WebsitePolicyReport);
     compatibilityMonitor.Observe(id,req.Compatibility,DateTimeOffset.UtcNow);

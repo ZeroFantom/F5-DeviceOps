@@ -42,18 +42,18 @@ sealed partial class Updater {
         CheckTree(SelfRoot);
         dynamic scheduler=HandoffScheduler();dynamic folder=scheduler.GetFolder("\\");
         dynamic? existing=ExistingHandoff(folder);
-        if(!File.Exists(SelfResult))return existing!=null||File.Exists(Path.Combine(SelfPending,"attempt.json"));
+        if(!File.Exists(SelfResult))return existing is not null||File.Exists(Path.Combine(SelfPending,"attempt.json"));
         var result=Package.Read<HandoffResult>(SelfResult);
         if(!TerminalValid(result,ReleaseVersion.Current))throw new InvalidDataException("Self-update result not confirmed");
         var receipt=Package.Read<SelfStage>(Path.Combine(SelfPending,"verified.json"));
         if(receipt.Schema!=1||receipt.Version!=result.Version)throw new InvalidDataException("Self-update result mismatch");
-        if(existing!=null){
+        if(existing is not null){
             // Do not stop a running recovery process. Disable future triggers
             // and wait for the next ordinary poll before deleting its files.
             existing.Enabled=false;
             existing=ExistingHandoff(folder);
-            if(existing!=null&&((int)existing.GetInstances(0).Count!=0||(int)existing.State is 2 or 4))return true;
-            if(existing!=null)folder.DeleteTask(HandoffTaskName,0);
+            if(existing is not null&&((int)existing.GetInstances(0).Count!=0||(int)existing.State is 2 or 4))return true;
+            if(existing is not null)folder.DeleteTask(HandoffTaskName,0);
             if(ExistingHandoff(folder)!=null)throw new IOException("Handoff task cleanup not confirmed");
         }
         Save(SelfLastResult,result);DeleteTree(SelfPending);
@@ -92,7 +92,7 @@ sealed partial class Updater {
         dynamic action=def.Actions.Create(0);action.Path=HandoffAgent;action.Arguments="--managed-updater-handoff";action.WorkingDirectory=Path.GetDirectoryName(HandoffAgent);
         folder.RegisterTaskDefinition(HandoffTaskName,def,2,"S-1-5-18",null,5,null);
         dynamic? registered=ExistingHandoff(folder);
-        if(registered==null||!(bool)registered.Enabled)throw new IOException("Handoff task registration not confirmed");
+        if(registered is null||!(bool)registered.Enabled)throw new IOException("Handoff task registration not confirmed");
         ComponentEventSpool.Add(Root,"updater","updater-self-handoff-armed");
     }
 }

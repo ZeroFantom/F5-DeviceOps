@@ -71,7 +71,7 @@ internal static class GuestWindowExplorer {
             var key=type==ControlType.TabItem?"tab":type==ControlType.Button?"button":null;
             if(key!=null&&Canonical(kind,key,e.Name) is {} caption&&e.IsEnabled&&(key=="tab"?e.Patterns.SelectionItem.IsSupported:e.Patterns.Invoke.IsSupported)){
                 if(entries.Count>=GuestScenarioCatalog.MaxCandidates){complete=false;break;}
-                var id=e.AutomationId??"";if(id.Length>256){complete=false;break;}
+                var id=Automation.UiaSupport.OptionalId(e);if(id.Length>256){complete=false;break;}
                 int n=entries.Count+1;entries.Add(new(n,caption,key,node.Path,id,key=="tab"&&e.Patterns.SelectionItem.Pattern.IsSelected.Value));elements.Add(n,e);
             }
             // Never descend into editable fields, document/web content, lists of user data or trees.

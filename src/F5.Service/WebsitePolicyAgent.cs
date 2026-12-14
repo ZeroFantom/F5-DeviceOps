@@ -29,6 +29,13 @@ static class WebsitePolicyAgent {
             Write(root,path,["example.org"],[]);if(Read(root,path).Length!=0)throw new InvalidOperationException("Website policy removal");
         }finally{root.DeleteSubKeyTree(path,false);}
     }
+    internal static bool AllowsMedia(string kind){
+        var domains=kind==DesktopApps.Discord?new[]{"discord.com","discord.gg","discordapp.com","discordapp.net","discord.media","discordcdn.com"}:
+            new[]{"youtube.com","youtu.be","googlevideo.com","ytimg.com","youtube-nocookie.com","youtubei.googleapis.com"};
+        using var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+        return !Paths.SelectMany(path=>Read(root,path)).Any(rule=>domains.Any(domain=>domain.Equals(rule,StringComparison.OrdinalIgnoreCase)||
+            domain.EndsWith("."+rule,StringComparison.OrdinalIgnoreCase)||rule.EndsWith("."+domain,StringComparison.OrdinalIgnoreCase)));
+    }
     internal static WebsitePolicyReport Apply(WebsitePolicy policy){
         WebsitePolicyReport Result(string state,string? reason=null,string? browser=null)=>new(policy.Revision,state,reason,browser,DateTimeOffset.UtcNow);
         string? Browser(string path)=>path==Paths[0]?"chrome":path==Paths[1]?"edge":null;

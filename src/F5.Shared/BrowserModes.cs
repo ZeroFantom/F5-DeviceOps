@@ -47,15 +47,17 @@ public static class BrowserModes {
         if(!OperatingSystem.IsWindows())return Browsers.Select(b=>new BrowserMode(b.Key,"unknown")).ToArray();
         try{
             using var root=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
-            return Browsers.Select(b=>{
+            var rows=new List<BrowserMode>(Browsers.Length);
+            foreach(var b in Browsers){
                 try{
                     using var key=root.OpenSubKey(b.Path);
                     var raw=key?.GetValue(b.Name,null,RegistryValueOptions.DoNotExpandEnvironmentNames);
                     var legacy=b.Key=="firefox"?key?.GetValue("DisablePrivateBrowsing",null,RegistryValueOptions.DoNotExpandEnvironmentNames):null;
-                    return new BrowserMode(b.Key,ObservedState(raw,raw==null||key!.GetValueKind(b.Name)==RegistryValueKind.DWord,
-                        legacy,legacy==null||key!.GetValueKind("DisablePrivateBrowsing")==RegistryValueKind.DWord));
-                }catch{return new BrowserMode(b.Key,"unknown");}
-            }).ToArray();
+                    rows.Add(new BrowserMode(b.Key,ObservedState(raw,raw==null||key!.GetValueKind(b.Name)==RegistryValueKind.DWord,
+                        legacy,legacy==null||key!.GetValueKind("DisablePrivateBrowsing")==RegistryValueKind.DWord)));
+                }catch{rows.Add(new BrowserMode(b.Key,"unknown"));}
+            }
+            return rows.ToArray();
         }catch{return Browsers.Select(b=>new BrowserMode(b.Key,"unknown")).ToArray();}
     }
     public static void SelfTest(){

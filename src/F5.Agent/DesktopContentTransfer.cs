@@ -5,7 +5,7 @@ namespace F5.AgentInternal;
 internal static class DesktopContentTransfer {
     static string Desktop(){
         var root=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        if(!DesktopShortcutRepair.Local(root)||!DesktopShortcutRepair.NoLinks(root))throw new IOException("Недоступен локальный рабочий стол.");
+        if(!DesktopShortcutRepair.Local(root)||!DesktopShortcutRepair.NoLinks(root))throw new DesktopReadError("Для копирования нужен локальный рабочий стол без перенаправлений. Можно снять только сетку.");
         return root;
     }
     static string Under(string root,string relative){
@@ -14,7 +14,30 @@ internal static class DesktopContentTransfer {
         if(!path.StartsWith(Path.TrimEndingDirectorySeparator(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Выход за рабочий стол.");
         return path;
     }
-    static void ClearSession(){if(!DesktopShell.Idle())throw new IOException("ПК больше не свободен.");}
+    static void ClearSession(){if(!DesktopShell.Idle())throw new DesktopReadError("ПК стал занят. Повторите после двух минут бездействия.");}
+    static byte[] ReadStable(Func<Stream> open,long total,Action retry){
+        for(int attempt=0;;attempt++){
+            try{
+                using var stream=open();
+                var length=stream.Length;
+                if(length>DesktopContentRules.MaxFile||total+length>DesktopContentRules.MaxBytes)
+                    throw new DesktopReadError("Лимит полного эталона составляет 2 МиБ на файл и 4 МиБ суммарно. Уберите крупные файлы или выберите «Только сетка».");
+                var bytes=new byte[(int)length];stream.ReadExactly(bytes);
+                if(stream.ReadByte()!=-1)throw new DesktopReadError("Во время чтения файл изменился. Дождитесь окончания записи и повторите.");
+                return bytes;
+            }catch(IOException ex) when(attempt<2&&ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021)){
+                retry();
+            }
+        }
+    }
+    internal static void CaptureSelfTest(){
+        int calls=0,retries=0;
+        Stream Open()=>++calls<3?throw new IOException("PRIVATE",unchecked((int)0x80070020)):new MemoryStream([1,2,3]);
+        if(!ReadStable(Open,0,()=>retries++).SequenceEqual(new byte[]{1,2,3})||retries!=2)throw new Exception("Desktop retry");
+        try{ReadStable(Open,DesktopContentRules.MaxBytes,()=>retries++);throw new Exception("Unbounded read");}catch(DesktopReadError){}
+        try{ReadStable(()=>throw new IOException("PRIVATE",unchecked((int)0x80070021)),0,()=>retries++);throw new Exception("Locked file accepted");}
+        catch(IOException ex) when(retries==4&&!DesktopRead.Describe(ex,true).Contains("PRIVATE")){}
+    }
     static void Release(object? value){if(value!=null&&Marshal.IsComObject(value))Marshal.ReleaseComObject(value);}
     internal static (DesktopContent Content,int Skipped) Capture(){
         var root=Desktop();var entries=new List<DesktopContentEntry>();long total=0;int skipped=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var visited=0;var deadline=DateTime.UtcNow.AddSeconds(40);
@@ -23,7 +46,7 @@ internal static class DesktopContentTransfer {
             void Walk(string dir,string prefix){
                 foreach(var path in Directory.EnumerateFileSystemEntries(dir)){
                     ClearSession();
-                    if(++visited>2000||DateTime.UtcNow>deadline)throw new IOException("Лимит обхода рабочего стола.");
+                    if(++visited>2000||DateTime.UtcNow>deadline)throw new DesktopReadError("Превышен лимит обхода папок. Уменьшите число файлов или снимите только сетку.");
                     var name=Path.GetFileName(path);var rel=prefix+name;
                     if(!DesktopContentRules.Relative(rel)||!DesktopShortcutRepair.NoLinks(path)){skipped++;continue;}
                     var attrs=File.GetAttributes(path);
@@ -33,7 +56,7 @@ internal static class DesktopContentTransfer {
                         else skipped++;
                         continue;
                     }
-                    if(entries.Count>=DesktopContentRules.MaxEntries)throw new IOException("Слишком много объектов рабочего стола.");
+                    if(entries.Count>=DesktopContentRules.MaxEntries)throw new DesktopReadError("В полном эталоне может быть до 500 объектов. Выберите «Только сетка» или уберите лишние файлы.");
                     if(Directory.Exists(path)){entries.Add(new(rel,"directory"));Walk(path,rel+"/");continue;}
                     if(name.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)){
                         object? item=null;
@@ -48,9 +71,11 @@ internal static class DesktopContentTransfer {
                         continue;
                     }
                     if(!DesktopContentRules.Ordinary(name)){skipped++;continue;}
-                    using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-                    if(stream.Length>DesktopContentRules.MaxFile||total+stream.Length>DesktopContentRules.MaxBytes)throw new IOException("Лимит содержимого: 2 МиБ на файл, 4 МиБ на эталон.");
-                    var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);total+=bytes.Length;entries.Add(new(rel,"file",bytes));
+                    var bytes=ReadStable(()=>{
+                        if(!DesktopShortcutRepair.NoLinks(path))throw new DesktopReadError("Путь к файлу изменился или недоступен. Проверьте содержимое рабочего стола.");
+                        return new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                    },total,()=>{Thread.Sleep(160);ClearSession();});
+                    total+=bytes.Length;entries.Add(new(rel,"file",bytes));
                 }
             }
             Walk(root,"");
@@ -58,7 +83,7 @@ internal static class DesktopContentTransfer {
             if(DesktopShortcutRepair.Local(common)&&DesktopShortcutRepair.NoLinks(common)&&Directory.Exists(common))
                 Walk(common,"");
             var content=new DesktopContent(entries.ToArray());
-            if(!DesktopContentRules.Valid(content))throw new IOException("Содержимое рабочего стола не соответствует ограничениям.");
+            if(!DesktopContentRules.Valid(content))throw new DesktopReadError("Содержимое рабочего стола не соответствует ограничениям эталона.");
             return(content,skipped);
         }finally{Release(shell);}
     }

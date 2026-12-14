@@ -30,7 +30,8 @@ internal sealed class StaffInvitations(ServerInitialization initialization,Admin
         lock(gate){
             Prune();
             if(!IsOwner(actor)||pending.Count>=20||expectedId!=null&&accounts.TelegramInUse(expectedId.Value))return null;
-            var login=req.Login?.ToLowerInvariant();
+            if(string.IsNullOrWhiteSpace(req.Login)||string.IsNullOrEmpty(req.Password))return null;
+            var login=req.Login.ToLowerInvariant();
             if(pending.Values.Any(p=>p.Draft.Login==login||string.Equals(p.Target,target,StringComparison.OrdinalIgnoreCase)))return null;
             var draft=accounts.PrepareInvitation(new(req.Login,req.Password,req.Name));if(draft==null)return null;
             var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(16));var now=Now;var key=Guid.NewGuid().ToString("N");

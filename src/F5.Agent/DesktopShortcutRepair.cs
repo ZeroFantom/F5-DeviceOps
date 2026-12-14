@@ -45,7 +45,7 @@ internal static class DesktopShortcutRepair {
         if(registry.Count>1)return null;
         var found=search??Find(name);if(!found.complete)return null;
         confirmedAbsent=registryComplete&&found.matches.Length==0;
-        var preferred=found.matches.Where(p=>Path.GetFileName(Path.GetDirectoryName(p)).Equals(parent,StringComparison.OrdinalIgnoreCase)).ToArray();
+        var preferred=found.matches.Where(p=>string.Equals(Path.GetFileName(Path.GetDirectoryName(p)),parent,StringComparison.OrdinalIgnoreCase)).ToArray();
         return preferred.Length==1?preferred[0]:preferred.Length==0&&found.matches.Length==1?found.matches[0]:null;
     }
     internal static string Run(string folder,string jobId,bool quarantine=false){

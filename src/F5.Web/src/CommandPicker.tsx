@@ -1,3 +1,4 @@
+import {appHelp,mediaCommand} from './DesktopApps';
 import {useEffect,useState} from 'react';
 type Entry=readonly [string,string];
 const categories=[
@@ -14,6 +15,8 @@ const categories=[
 ] as const;
 type Category=typeof categories[number][0];
 function category(key:string):Category {
+ if(mediaCommand(key))return 'network';
+ if(key.startsWith('app-'))return 'launchers';
  if(key.startsWith('rgb-'))return 'rgb';
  if(key.startsWith('restart-'))return 'power';
  if(key.startsWith('update-launcher-')||key==='update-steam')return 'launchers';
@@ -25,6 +28,7 @@ function category(key:string):Category {
  return 'basic';
 }
 export function commandDescription(key:string){
+ if(key.startsWith('app-'))return appHelp(key);
  if(key==='preparation-recheck')return 'Только чтение · SSH, BIOS и Wake-on-LAN одной станции';
  if(key.startsWith('rgb-'))return 'Выбрать цвет и применить к выбранным ПК';
  if(key==='restart-firmware')return 'Один ПК · проверьте доступ к клавиатуре или PiKVM';

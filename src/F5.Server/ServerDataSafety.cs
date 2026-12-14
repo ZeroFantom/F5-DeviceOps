@@ -60,6 +60,33 @@ internal static partial class ServerDataSafety {
     // SHA-256 inventory is corruption detection, not a signature or authorization to trust a NAS.
     internal static void StageBackup(string source,string destination){
         source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+        if(!Directory.Exists(source))throw new DirectoryNotFoundException();
+        StageVerified(source,destination,stage=>{
+            using var locked=Lock(source);
+            var manifest=VerifyLocked(source);
+            foreach(var entry in manifest.files){
+                // Entries have already matched the independently enumerated inventory.
+                var from=Path.Combine(source,entry.Path.Replace('/',Path.DirectorySeparatorChar));
+                if(!Within(from,source))throw new InvalidDataException("Недопустимый путь снимка.");
+                CheckAncestors(from);
+                using var input=new FileStream(from,FileMode.Open,FileAccess.Read,FileShare.Read);
+                using var output=CreateStagedFile(stage,entry.Path);
+                input.CopyTo(output);output.Flush(true);
+            }
+            File.Copy(Path.Combine(source,Marker),Path.Combine(stage,Marker),false);
+            return manifest;
+        });
+    }
+    static FileStream CreateStagedFile(string stage,string relative){
+        var target=Path.GetFullPath(Path.Combine(stage,relative.Replace('/',Path.DirectorySeparatorChar)));
+        if(!Within(target,stage)||target==stage)throw new InvalidDataException("Недопустимый путь снимка.");
+        var folder=Path.GetDirectoryName(target)!;
+        Directory.CreateDirectory(folder);
+        CheckAncestors(folder);
+        return new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+    }
+    // Both formats share a single publication boundary. Nothing in the active directory is replaced.
+    static void StageVerified(string source,string destination,Func<string,SnapshotManifest> populate){
         destination=Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
         var active=Path.TrimEndingDirectorySeparator(DataDirectory());
         if(Within(destination,source)||Within(source,destination)||Within(destination,active)||Within(active,destination))
@@ -70,8 +97,6 @@ internal static partial class ServerDataSafety {
         if(OperatingSystem.IsWindows()&&new DriveInfo(Path.GetPathRoot(destination)!).DriveType!=DriveType.Fixed)
             throw new InvalidDataException("Восстановление допускается только в локальный фиксированный диск.");
         CheckAncestors(source);CheckAncestors(parent);
-        using var locked=Lock(source);
-        var manifest=VerifyLocked(source);
         var stage=Path.Combine(parent,".f5-restore-"+Guid.NewGuid().ToString("N"));
         if(OperatingSystem.IsWindows()){
             using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
@@ -85,18 +110,7 @@ internal static partial class ServerDataSafety {
             new DirectoryInfo(stage).Create(acl);
         }else Directory.CreateDirectory(stage,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
         try{
-            foreach(var entry in manifest.files){
-                // Entries have already matched the independently enumerated inventory.
-                var from=Path.Combine(source,entry.Path.Replace('/',Path.DirectorySeparatorChar));
-                var to=Path.Combine(stage,entry.Path.Replace('/',Path.DirectorySeparatorChar));
-                if(!Within(from,source)||!Within(to,stage))throw new InvalidDataException("Недопустимый путь снимка.");
-                CheckAncestors(from);
-                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                using var input=new FileStream(from,FileMode.Open,FileAccess.Read,FileShare.Read);
-                using var output=new FileStream(to,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                input.CopyTo(output);output.Flush(true);
-            }
-            File.Copy(Path.Combine(source,Marker),Path.Combine(stage,Marker),false);
+            var manifest=populate(stage);
             using(var stageLock=Lock(stage)){
                 var copied=VerifyLocked(stage);
                 if(copied.utc!=manifest.utc||copied.version!=manifest.version||!copied.files.SequenceEqual(manifest.files))

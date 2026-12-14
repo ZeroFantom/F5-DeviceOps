@@ -1,13 +1,73 @@
+import {useEffect,useState} from 'react';
+import {AlertCircle,CheckCircle2,Clock3,HelpCircle,RefreshCw,Search} from 'lucide-react';
+import {Pagination} from './AdminUi';
 import {SelectField} from './WorkspaceUi';
-import {useState} from 'react';
-import {useResource,Metrics,date} from './TelemetryUi';
-import type {PageProps} from './TelemetryUi';
+import {useResource,date,type PageProps} from './TelemetryUi';
+import {DataTable} from './DataTable';
+import './operations.css';
+
 interface Operation {id:string;kind:string;stage:string;percent:number|null;status:string;updated:string}
-const statuses:Record<string,string>={running:'Выполняется',completed:'Завершено',failed:'Ошибка',unknown:'Исход неизвестен'};
+interface History {rows:Operation[];total:number;offset:number;limit:number;counts:Record<string,number>}
+const statuses:Record<string,string>={running:'В работе',completed:'Завершено',failed:'Ошибка',unknown:'Исход неизвестен'};
+const icons:Record<string,typeof Clock3>={running:Clock3,completed:CheckCircle2,failed:AlertCircle,unknown:HelpCircle};
 const kinds:Record<string,string>={'remote-deployment':'Удалённое развёртывание','storage-init':'Настройка NAS','storage-browse':'Чтение каталога','storage-mkdir':'Создание папки','storage-upload':'Загрузка файла','storage-download':'Скачивание файла'};
+const options=[{value:'',label:'Все типы'},...Object.entries(kinds).map(([value,label])=>({value,label}))];
+
 export function OperationsPanel(props:PageProps){
- const [status,setStatus]=useState(''),[query,setQuery]=useState(''),[limit,setLimit]=useState(100);
- const data=useResource<Operation[]>('/operations?'+new URLSearchParams({limit:String(limit),...(status?{status}:{})}),props,5000);
- const rows=data.data||[],visible=rows.filter(x=>[x.kind,kinds[x.kind]||'',x.stage,x.id].some(v=>v.toLowerCase().includes(query.toLowerCase())));
- return <div className="settings-stack"><Metrics items={Object.entries(statuses).map(([k,label])=>({label,value:data.data?String(rows.filter(x=>x.status===k).length):'—',detail:'В текущей выборке'}))}/><section className="panel"><div className="section-heading"><div><h2>Операции сервера</h2><p>Журнал операций. Не является очередью повторного запуска.</p></div><button className="secondary" onClick={data.refresh}>Обновить</button></div><div className="toolbar"><input aria-label="Поиск операций" placeholder="Тип, этап или ID" value={query} onChange={e=>setQuery(e.target.value)}/><SelectField label="Статус" value={status} onChange={setStatus} options={[{value:'',label:'Все статусы'},...Object.entries(statuses).map(([value,label])=>({value,label}))]}/><SelectField label="Лимит" value={String(limit)} onChange={v=>setLimit(Number(v))} options={[50,100,200].map(n=>({value:String(n),label:String(n)}))}/></div>{data.error&&<p role="alert">{data.error}</p>}{data.loading?<p role="status">Загрузка…</p>:visible.length?visible.map(x=><article className="diagnostic-row" key={x.id}><div className="section-heading"><strong>{kinds[x.kind]||x.kind}</strong><span>{statuses[x.status]||x.status}</span></div><p>{x.stage} · {date(x.updated)}</p>{x.status==='running'&&<progress aria-label="Прогресс операции" max={100} value={x.percent??undefined}/>}<small className="cell-detail">{x.id}</small></article>):<p>Нет операций по фильтру.</p>}</section></div>;
+ const [status,setStatus]=useState(''),[kind,setKind]=useState('');
+ const [input,setInput]=useState(''),[query,setQuery]=useState('');
+ const [limit,setLimit]=useState(50),[page,setPage]=useState(0);
+ useEffect(()=>{
+  if(input.trim()===query)return;
+  const timer=window.setTimeout(()=>{setQuery(input.trim());setPage(0);},350);
+  return ()=>window.clearTimeout(timer);
+ },[input,query]);
+ const params=new URLSearchParams({limit:String(limit),offset:String(page*limit)});
+ if(status)params.set('status',status);
+ if(kind)params.set('kind',kind);
+ if(query)params.set('query',query);
+ const result=useResource<History>('/operations/history?'+params,props,5000),report=result.data;
+ useEffect(()=>{
+  if(report&&page>0&&report.total<=page*limit)setPage(Math.max(0,Math.ceil(report.total/limit)-1));
+ },[report,page,limit]);
+ const total=report&&Object.values(report.counts).reduce((sum,n)=>sum+n,0);
+ const reset=()=>{setStatus('');setKind('');setInput('');setQuery('');setPage(0);};
+ return <section className="panel operation-history" aria-busy={result.loading}>
+  <div className="section-heading">
+   <div><h2>Операции сервера</h2><p>История развёртывания и работы с хранилищем. Сервер не повторяет прерванные операции автоматически.</p></div>
+   <button className="secondary" disabled={result.loading} onClick={result.refresh}><RefreshCw size={15}/>Обновить</button>
+  </div>
+  <div className="operation-filters">
+   <label>Поиск по истории
+    <span><Search size={16}/><input aria-label="Поиск операций" type="search" maxLength={100} placeholder="Тип, этап или ID" value={input} onChange={e=>setInput(e.target.value)}/></span>
+   </label>
+   <SelectField label="Тип операции" value={kind} onChange={v=>{setKind(v);setPage(0);}} options={options}/>
+   <SelectField label="На странице" value={String(limit)} onChange={v=>{setLimit(Number(v));setPage(0);}} options={[10,25,50,100,200].map(n=>({value:String(n),label:String(n)}))}/>
+  </div>
+  <div className="operation-counts" role="group" aria-label="Статус операции">
+   {Object.entries({'':'Все',...statuses}).map(([key,title])=>{
+    const Icon=icons[key];
+    return <button key={key} type="button" className="secondary" aria-pressed={status===key} data-status={key}
+     onClick={()=>{setStatus(key);setPage(0);}}>
+     {Icon&&<Icon size={15}/>} {title} <strong>{(key?report?.counts[key]:total)??'—'}</strong>
+    </button>;
+   })}
+   {(status||input||kind)&&<button className="secondary" onClick={reset}>Сбросить</button>}
+  </div>
+  {result.error&&<p role="alert">{result.error}{report&&' Показана последняя полученная страница.'}</p>}
+  {report&&report.counts.unknown>0&&(!status||status==='unknown')&&
+   <p className="operation-warning"><HelpCircle size={16}/>После перезапуска сервера часть результатов неизвестна. Проверьте состояние ПК или хранилища перед повторной попыткой.</p>}
+  {result.loading&&!report?<p role="status">Загрузка операций…</p>:report&&<>
+   {report.rows.length?<DataTable columns={['Обновление','Операция','Статус','Этап']}>
+    {report.rows.map(x=><tr key={x.id}>
+     <td><time dateTime={x.updated}>{date(x.updated)}</time></td>
+     <td><strong>{kinds[x.kind]||x.kind}</strong><code>{x.id}</code></td>
+     <td><span className="operation-status" data-status={x.status}>{statuses[x.status]||x.status}</span>
+      {x.status==='running'&&<div className="operation-progress"><progress aria-label="Прогресс операции" max={100} value={x.percent??undefined}/>{x.percent!=null&&x.percent+'%'}</div>}</td>
+     <td>{x.stage}</td>
+    </tr>)}
+   </DataTable>:<p role="status">{status||query||kind?'Нет операций по фильтру.':'В журнале пока нет операций.'}</p>}
+   <Pagination label="Страницы операций" page={page} size={limit} total={report.total} onPage={setPage}/>
+  </>}
+ </section>;
 }

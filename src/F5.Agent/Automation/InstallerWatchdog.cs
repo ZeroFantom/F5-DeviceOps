@@ -20,7 +20,7 @@ internal static partial class Program
     private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
         TimeSpan startup, TimeSpan silence)
     {
-        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail"))
+        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported"))
             throw new InvalidDataException("Invalid worker job");
         var channel = "F5.Install." + Guid.NewGuid().ToString("N");
         await using var pipe = new NamedPipeServerStream(channel, PipeDirection.In, 1, PipeTransmissionMode.Byte,
@@ -55,6 +55,8 @@ internal static partial class Program
                 }
                 if (message.Kind != "result") throw new InvalidDataException("Invalid installer worker reply");
                 await child.WaitForExitAsync(read.Token).ConfigureAwait(false);
+                if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
+                    throw new UiaSupport.UnsupportedOperation();
                 return child.ExitCode == 0 && message.Finished;
             }
         }
@@ -92,32 +94,41 @@ internal static partial class Program
             if(id=="test-hang"){Pulse();Thread.Sleep(Timeout.Infinite);return 9;}
             if(id=="test-result"){Send(new("result",Finished:true));return 0;}
             if(id=="test-fail"){Send(new("result",Finished:false));return 0;}
-            using var identity=WindowsIdentity.GetCurrent();
-            if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!DesktopReady()||
-                !Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||
-                !Guid.TryParseExact(id,"N",out _))return 4;
-            var claim=Path.Combine(Queue,id+".claimed.json");
-            var r=InstallerProtocol.Read<InstallerRequest>(claim);
-            if(!InstallerProtocol.Valid(r)||r.Id!=id||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))return 4;
-            // Do not allow a second child for the same claimed ID, even after the first child exits.
-            using(var mark=new FileStream(Path.Combine(Queue,id+".execution.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            {JsonSerializer.Serialize(mark,new{Id=id,Started=DateTimeOffset.UtcNow});mark.Flush(true);}
-            if(LauncherWorkflow.FromKind(r.Kind)!=null){
-                Pulse();var done=RunLauncherClient(r,Progress,Pulse);
-                Send(new("result",Finished:done));return 0;
+            try
+            {
+                if(id=="test-unsupported")throw new InvalidOperationException("wrapper",new NotImplementedException());
+                using var identity=WindowsIdentity.GetCurrent();
+                if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!DesktopReady()||
+                    !Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||
+                    !Guid.TryParseExact(id,"N",out _))return 4;
+                var claim=Path.Combine(Queue,id+".claimed.json");
+                var r=InstallerProtocol.Read<InstallerRequest>(claim);
+                if(!InstallerProtocol.Valid(r)||r.Id!=id||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))return 4;
+                // Do not allow a second child for the same claimed ID, even after the first child exits.
+                using(var mark=new FileStream(Path.Combine(Queue,id+".execution.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {JsonSerializer.Serialize(mark,new{Id=id,Started=DateTimeOffset.UtcNow});mark.Flush(true);}
+                if(LauncherWorkflow.FromKind(r.Kind)!=null){
+                    Pulse();var done=RunLauncherClient(r,Progress,Pulse);
+                    Send(new("result",Finished:done));return 0;
+                }
+                var file=Path.Combine(Root,"packages",id,"installer.exe");
+                Verify(file,r);
+                if(r.Expires<DateTimeOffset.UtcNow||!DesktopReady())return 4;
+                Pulse();
+                ComponentEventSpool.Add(Root,"worker","worker-verified",id);
+                var scenario=LoadScenario(r.Kind,r.Sha256,id,out var fromCentral);
+                if(r.Kind=="update-steam"&&scenario==null)return 4;
+                Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
+                // Pulse is issued from the actual executor loop, not an independent heartbeat thread.
+                var outcome=scenario==null?RunInstaller(file,r.Kind,Progress,Pulse):Replay(file,scenario,Progress,Pulse);
+                Send(new("result",Finished:outcome));
+                return 0;
             }
-            var file=Path.Combine(Root,"packages",id,"installer.exe");
-            Verify(file,r);
-            if(r.Expires<DateTimeOffset.UtcNow||!DesktopReady())return 4;
-            Pulse();
-            ComponentEventSpool.Add(Root,"worker","worker-verified",id);
-            var scenario=LoadScenario(r.Kind,r.Sha256,id,out var fromCentral);
-            if(r.Kind=="update-steam"&&scenario==null)return 4;
-            Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
-            // Pulse is issued from the actual executor loop, not an independent heartbeat thread.
-            var outcome=scenario==null?RunInstaller(file,r.Kind,Progress,Pulse):Replay(file,scenario,Progress,Pulse);
-            Send(new("result",Finished:outcome));
-            return 0;
+            catch(Exception e) when(UiaSupport.Unsupported(e))
+            {
+                Send(new("result",UiaSupport.Code));
+                return 0;
+            }
         }
         catch{return 5;}
     }
@@ -130,6 +141,8 @@ internal static partial class Program
         if(!await RunInstallerChild("test-result",_=>{},budget,initial,silence)||
             await RunInstallerChild("test-fail",_=>{},budget,initial,silence))
             throw new InvalidOperationException("Installer child result contract failed");
+        try{await RunInstallerChild("test-unsupported",_=>{},budget,initial,silence);throw new InvalidOperationException("Unsupported installer accepted");}
+        catch(UiaSupport.UnsupportedOperation){}
         var watch=Stopwatch.StartNew();
         try{await RunInstallerChild("test-hang",_=>{},budget,initial,silence);throw new InvalidOperationException("Hanging installer worker accepted");}
         catch(IOException){}

@@ -9,9 +9,9 @@ public static class LauncherWorkflow {
         new("riot","Riot Client",null,["Riot Games, Inc.","Riot Games Inc."],["RiotClientServices.exe"],["Riot Client","Riot Client Setup"]),
         new("battlenet","Battle.net","Blizzard.BattleNet",["Blizzard Entertainment, Inc.","Blizzard Entertainment"],["Battle.net.exe"],["Battle.net Setup","Battle.net"]),
         new("tlauncher","TLauncher",null,["TLauncher Inc.","TLauncher Inc"],["TLauncher.exe"],["TLauncher Setup","TLauncher"]),
-        new("ea-app","EA app","ElectronicArts.EADesktop",["Electronic Arts Inc.","Electronic Arts Inc"],["EADesktop.exe"],["EA app","EA app Installer"]),
-        new("ubisoft","Ubisoft Connect","Ubisoft.Connect",["Ubisoft Entertainment","Ubisoft Entertainment S.A."],["UbisoftConnect.exe"],["Ubisoft Connect Installer","Ubisoft Connect Setup"]),
-        new("gog","GOG GALAXY","GOG.Galaxy",["GOG sp. z o.o.","GOG Sp. z o.o."],["GalaxyClient.exe"],["GOG GALAXY Setup","GOG GALAXY Installer"])
+        new("ea-app","EA app","ElectronicArts.EADesktop",["Electronic Arts Inc.","Electronic Arts Inc","Electronic Arts, Inc."],["EADesktop.exe"],["EA app","EA app Installer"]),
+        new("ubisoft","Ubisoft Connect","Ubisoft.Connect",["Ubisoft Entertainment","Ubisoft Entertainment S.A.","UBISOFT ENTERTAINMENT INC."],["UbisoftConnect.exe"],["Ubisoft Connect Installer","Ubisoft Connect Setup"]),
+        new("gog","GOG GALAXY","GOG.Galaxy",["GOG sp. z o.o.","GOG Sp. z o.o.","GOG  sp. z o.o","GOG sp. z o.o"],["GalaxyClient.exe"],["GOG GALAXY Setup","GOG GALAXY Installer"])
     ];
     public static Product? Find(string? key)=>Products.SingleOrDefault(x=>x.Key==key);
     public static Product? FromKind(string? kind)=>kind?.StartsWith("update-launcher-",StringComparison.Ordinal)==true?Find(kind[16..]):null;

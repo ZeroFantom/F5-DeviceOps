@@ -1,0 +1,25 @@
+.recorder{display:grid;grid-template-columns:minmax(265px,.85fr) minmax(0,1.4fr);gap:16px;align-items:start}
+.recorder :is(h3,p){margin:0}
+.recorder h3,.rec-tools,.recorder button{display:flex;align-items:center;gap:8px}
+.recorder h3 svg{color:var(--lit)}
+.recorder button{justify-content:center}
+.recorder .settings-card{min-width:0;display:grid;gap:15px;align-content:start}
+.recorder :is(.worker-status,p){margin:0}
+.recorder :is(p,small,.rec-empty span){color:var(--muted);line-height:1.55}
+.recorder p[role=alert]{color:#ffb1ba}
+.recorder .rec-stop{color:#ffd4da;background:#492331;border-color:#a44d64}
+.rec-phase{display:inline-flex;align-items:center;gap:7px;background:var(--inset);padding:6px 12px;border-radius:20px;font-size:13px;font-weight:600}
+.rec-phase::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.rec-phase[data-phase=recording]::before{background:#ff617d;box-shadow:0 0 0 4px #ff617d24}
+.rec-phase[data-phase=paused]::before{background:#ffbf62}
+.rec-phase[data-phase=stopped]::before{background:var(--good)}
+.rec-empty{background:var(--inset);border:1px dashed var(--line);border-radius:14px;min-height:180px;padding:22px;display:grid;place-items:center;align-content:center;gap:9px;text-align:center}
+.rec-empty svg{color:var(--lit)}
+.rec-timeline ol{margin:0;list-style:none;padding:0;display:grid;gap:8px;max-height:52vh;overflow:auto}
+.rec-timeline li{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;padding:13px;background:var(--inset);border:1px solid var(--surface-edge);border-radius:13px}
+.rec-timeline :is(b,small){overflow-wrap:anywhere;display:block}
+.rec-hash{font-family:ui-monospace,monospace}
+.rec-number{width:30px;height:30px;background:#392c5d;color:#ddcfff;border-radius:10px;font-weight:600;display:grid;place-items:center}
+.rec-tools button.secondary{padding:7px;min-width:34px;min-height:34px;border-radius:10px}
+@media(max-width:980px){.recorder{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.rec-tools{grid-column:2/-1}.rec-timeline li{grid-template-columns:auto minmax(0,1fr)}.rec-tools button.secondary{width:42px;min-height:42px}.recorder .toolbar>button{flex:auto}}

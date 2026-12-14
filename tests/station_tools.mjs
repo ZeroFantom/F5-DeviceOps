@@ -1,6 +1,6 @@
 // Isolated loopback API test: no actual desktop modification or network transfer to club PCs.
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275', key=process.env.F5_ADMIN_KEY;
 if(!key)throw Error('F5_ADMIN_KEY required');
 async function call(path,method='GET',token=key,body,expected=200){
@@ -20,6 +20,130 @@ const result=(p,body,code=204)=>call('agent/'+p.id+'/desktop/result','POST',p.to
 const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfer/'+op,'POST',p.token,{session,...body},code);
 try{
  const a=await create('Layout-A','LAB'),b=await create('Layout-B','LAB'),c=await create('Layout-C','LAB'),d=await create('Layout-D','LAB');
+ // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.14',...body});
+ const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
+ const update=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind:'update-ghub',confirmInstallation:true}))[0];
+ await serviceState({automationReady:true});
+ assert.equal((await station(d)).automationReady,true);
+ for(const status of ['missing','occupied','starting','recording','provider-failed','studio','pending','claimed','stale','unavailable','paused','unknown-value']){
+   await serviceState({automationStatus:status,automationReady:true});
+   const current=await station(d);
+   assert.equal(current.automationReady,false);
+   assert.equal(current.automationStatus,status==='unknown-value'?'unavailable':status);
+ }
+ assert.equal((await update()).status,'automation-not-ready');
+ await serviceState({automationStatus:'ready',automationReady:true});
+ const queued=await update();assert.equal(queued.status,'queued');
+ assert.equal((await serviceState({automationStatus:'stale',automationReady:false})).job,null);
+ const declined=(await station(d)).jobs.find(j=>j.id===queued.jobId);
+ assert.equal(declined.state,'declined');assert.match(declined.result,/FlaUI/);
+ assert.equal((await serviceState({automationStatus:'ready',automationReady:true})).job,null);
+ // Test the three vendor commands end-to-end through both approval paths without running an installer.
+ for(const kind of ['update-ghub','update-nvidia-app','update-nvidia-driver']){
+   await serviceState({automationStatus:'missing',automationReady:false});
+   const local=async()=>{
+     const grant={kind,requestId:randomBytes(16).toString('hex')};
+     await call('agent/'+d.id+'/admin-pin/local-operation','POST',d.token,{...grant,session:d.session},204);
+     const [answer]=await call('service/'+d.id+'/local-job','POST',d.serviceToken,grant);
+     await call('service/'+d.id+'/local-job','POST',d.serviceToken,grant,403);
+     return answer;
+   };
+   const web=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind,confirmInstallation:true}))[0];
+   for(const issue of [local,web])assert.equal((await issue()).status,'automation-not-ready');
+   for(const ready of [{automationStatus:'ready',automationReady:true},{automationStatus:'on-demand',automationReady:false}]){
+   await serviceState(ready);
+   assert.equal((await station(d)).automationReady,ready.automationReady);
+   for(const issue of [local,web]){
+     const result=await issue();assert.equal(result.status,'queued');
+     const {job}=await serviceState(ready);assert.equal(job.id,result.jobId);assert.equal(job.kind,kind);
+     const summary='FlaUI · тестовый отказ · '+kind;
+     await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'failed',summary});
+     const saved=(await station(d)).jobs.find(x=>x.id===job.id);
+     assert.equal(saved.state,'failed');assert.equal(saved.result,summary);
+     assert.equal((await serviceState(ready)).job,null);
+   }
+ }
+ }
+ console.log('PASS: G HUB, NVIDIA App and driver use ready or on-demand Worker, preserve failures and never requeue');
+ {
+ const ready={automationStatus:'on-demand',desktopAppsReady:true};
+ const start=(kind,more={},code=200)=>call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind,...more},code);
+ for(const kind of ['app-youtube','app-discord','app-stop-media','app-refresh-steam','app-open-unknown','app-open-../x'])await start(kind,{},400);
+ await start('app-open-steam',{agentIds:[a.id,d.id]},400);
+ await start('app-open-steam',{color:'https://example.org'},400);
+ assert.equal((await start('app-open-steam'))[0].status,'not-ready');
+ await serviceState(ready);
+ assert.equal((await station(d)).desktopAppsReady,true);
+ const [revoked]=await start('app-open-steam');assert.equal(revoked.status,'queued');
+ assert.equal((await serviceState({})).job,null);
+ assert.equal((await station(d)).jobs.find(j=>j.id===revoked.jobId).state,'declined');
+ await serviceState(ready);
+ const apps=(await call('admin/jobs/catalog')).filter(x=>x.kind.startsWith('app-'));
+ assert.equal(apps.length,27);
+ for(const {kind,maxTargets,executor} of apps){
+   assert.equal(maxTargets,1);assert.equal(executor,'service');
+   const [result]=await start(kind,{confirmInstallation:true,confirmNetwork:true});
+   assert.equal(result.status,'queued',kind);
+   const {job}=await serviceState(ready);
+   assert.equal(job.id,result.jobId);assert.equal(job.origin,'admin-api');assert.equal(job.kind,kind);
+   const dispatch=await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,stationTools:true,remoteCommands:true});
+   assert.equal(dispatch.serviceJob.id,job.id);assert.equal(dispatch.job,null);
+   await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
+ }
+ console.log('PASS: 27 approved app commands, single target, no custom arguments, revocation and matching desktop delivery');
+ }
+ {
+ const rec='admin/agents/'+d.id+'/recording',rx='service/'+d.id+'/recording';
+ const leaseId=randomBytes(16).toString('hex');
+ const control=(command,expected=200,extra={})=>call(rec,'POST',key,{leaseId,command,...extra},expected);
+ const agentPoll=()=>call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,remoteCommands:true,stationTools:true});
+ await call(rec,'POST',d.token,{leaseId,command:'start',target:'application'},401);
+ await control('start',400,{target:'unknown'});
+ await control('start',200,{target:'update-ghub'});
+ await control('start',409,{target:'update-ghub',leaseId:randomBytes(16).toString('hex')});
+ await control('read',404,{leaseId:randomBytes(16).toString('hex')});
+ const order=(await agentPoll()).recording;
+ assert.equal(order.command,'start');assert.equal(order.target,'update-ghub');assert.notEqual(order.id,leaseId);
+ assert.equal((await call('agent/'+a.id+'/heartbeat','POST',a.token,{snapshot:null})).recording,null);
+ assert.notEqual((await update()).status,'queued');
+ const id=order.id,exchange=(phase,steps=[],extra={},expected=200)=>call(rx,'POST',d.serviceToken,{id,phase,steps,...extra},expected);
+ await call(rx,'POST',d.token,{id,phase:'waiting',steps:[]},401);
+ await call('service/'+a.id+'/recording','POST',a.serviceToken,{id,phase:'waiting',steps:[]},409);
+ await exchange('waiting');assert.equal((await agentPoll()).recording,null);
+ const hash={sha256:'A'.repeat(64),application:'Logitech G HUB'};
+ const button={kind:'button',window:'Logitech G HUB',name:'Install',automationId:'install',atMs:420};
+ for(const unsafe of [{kind:'setText'},{name:'Restart'},{window:'Other'},{kind:'tab'},{atMs:-5}])
+   await exchange('recording',[{...button,...unsafe}],hash,400);
+ await exchange('recording',[button],{},400);
+ await exchange('recording',[button],hash);
+ await exchange('recording',[],hash,400);
+ await exchange('recording',[button],{...hash,sha256:'B'.repeat(64)},400);
+ assert.equal((await control('read')).frame.steps[0].name,'Install');
+ await control('pause');assert.equal((await exchange('recording',[button],hash)).command,'pause');
+ await exchange('paused',[button],hash);await control('resume');
+ assert.equal((await exchange('paused',[button],hash)).command,'resume');
+ const recorded=[button,{...button,name:'Close',automationId:'close',atMs:1500}];
+ await exchange('recording',recorded,hash);await control('stop');
+ assert.equal((await exchange('recording',recorded,hash)).command,'stop');
+ await exchange('stopped',recorded,hash);await exchange('stopped',recorded,hash,409);
+ assert.deepEqual((await control('read')).frame.steps,recorded);
+ await serviceState({automationStatus:'on-demand'});
+ const next=await control('start',200,{target:'mouse'});
+ assert.notEqual(next.frame.id,id);
+ await exchange('waiting',[],{},409);
+ await exchange('waiting',[],{id:next.frame.id});
+ const tab={atMs:80,kind:'tab',name:'Кнопки мыши'};
+ await exchange('recording',[{...tab,name:'Other'}],{id:next.frame.id},400);
+ await exchange('stopped',[tab],{id:next.frame.id});
+ await serviceState({automationStatus:'on-demand'});
+ const general=await control('start',200,{target:'application'});
+ await exchange('waiting',[],{id:general.frame.id});
+ await exchange('recording',[{...tab,kind:'edit'}],{id:general.frame.id},400);
+ await exchange('recording',[tab],{id:general.frame.id,application:'C:/Private.exe'},400);
+ await exchange('stopped',[tab],{id:general.frame.id,application:'Test'});
+ console.log('PASS: visible recording contract, exclusive lease, pause, resume, immutable steps, trusted targets and station isolation');
+ }
  const palette=p=>'admin/agents/'+p.id+'/rgb-profiles';const initial=await call(palette(a));assert.deepEqual(initial.profiles,[]);
  await call(palette(a),'GET',a.token,undefined,401);await call(palette(a),'POST',key,{confirm:false,revision:0,profiles:[]},400);
  await call(palette(a),'POST',key,{confirm:true,revision:initial.revision,profiles:[{name:'Invalid',color:'red'}]},400);
@@ -43,6 +167,12 @@ try{
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:[{...sdkDevices[0],leds:4097}]}},adminSession:a.session,pinProtection:true,stationTools:true},400);
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:Array.from({length:32},()=>({...sdkDevices[0],zones:Array(64).fill('X'.repeat(160))}))}},adminSession:a.session,pinProtection:true,stationTools:true},400);
  await call(hb,'POST',a.token,{snapshot:rgbSnapshot,adminSession:a.session,pinProtection:true,stationTools:true});
+ const sdks=[{key:'ghub',version:'9.00',state:'cached'},{key:'msi',version:'1.0.0.08',state:'manual'}];
+ const reportSdk=(rows,code=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,sdks:rows}},adminSession:a.session,pinProtection:true,stationTools:true},code);
+ await reportSdk([sdks[0],sdks[0]],400);
+ await reportSdk([sdks[0],{...sdks[1],state:'unknown'}],400);
+ await reportSdk([sdks[0],{...sdks[1],version:'incorrect'}],400);
+ await reportSdk(sdks);assert.deepEqual((await station(a)).snapshot.rgb.sdks,sdks);
  const recovery={persistent:false,controller:'openrgb',state:'armed',attempts:0,at:rgbAt};await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery:{...recovery,attempts:3}}},adminSession:a.session,pinProtection:true,stationTools:true},400);await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery}},adminSession:a.session,pinProtection:true,stationTools:true});
  const sdkView=(await call(view)).rgbRecommendations;assert.equal(Date.parse(sdkView.recovery.at),Date.parse(recovery.at));assert.deepEqual({...sdkView.recovery,at:recovery.at},recovery);assert.deepEqual(sdkView.openRgb,sdkDevices.map(d=>({...d,target:null})));assert(sdkView.controllers.find(x=>x.key==='openrgb').recommendation.includes('SDK'));
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,at:new Date(Date.now()-120000).toISOString()}},adminSession:a.session,pinProtection:true,stationTools:true});
@@ -119,6 +249,20 @@ try{
  await call('agent/'+a.id+'/process-view','POST',a.token,report,204);
  assert.deepEqual((await call(studio,'POST',key,inspect)).window.controls,window.controls);
  await call(studio+'/stop','POST',key,{leaseId},204);
+ // Studio transmits fixed failure codes only. No raw device error or subsequent scan after a terminal result.
+ const failedLease={leaseId:'9'.repeat(32),studioDialog:'application'};
+ await call(studio,'POST',key,failedLease);
+ const failScan=(result,code=204,extra={})=>call('agent/'+a.id+'/process-view','POST',a.token,{leaseId:failedLease.leaseId,processes:[],result,...extra},code);
+ await failScan('C:/Users/private',409);
+ await failScan('uia-unsupported',409,{requestId:'1'.repeat(32)});
+ await failScan('studio-busy');
+ assert.equal((await call(studio,'POST',key,failedLease)).result,'studio-busy');
+ assert.equal((await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection.studioDialog,'application');
+ await failScan('uia-unsupported');
+ assert.equal((await call(studio,'POST',key,failedLease)).result,'uia-unsupported');
+ assert.ok(!(await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection);
+ await failScan('studio-busy',409);
+ await call(studio+'/stop','POST',key,{leaseId:failedLease.leaseId},204);
  const appLease={leaseId:'e'.repeat(32),studioDialog:'application'};
  const appWindow={dialog:'application',application:'Example',pid:415,controls:[{name:'Открыть',kind:'button'}]};
  await call(studio,'POST',key,appLease);
