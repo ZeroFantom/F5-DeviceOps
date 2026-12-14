@@ -20,7 +20,7 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
   function schedule(){if(controller.signal.aborted||document.hidden)return;if(pending){dirty=true;return;}if(delayed!==undefined)return;
    delayed=window.setTimeout(()=>{delayed=undefined;void load();},Math.max(0,2000-(Date.now()-last)));
   }
-  const route=path.split('?')[0];const events=route==='/download-alerts'||route==='/events'||route.endsWith('/events')||route==='/incidents';
+  const route=path.split('?')[0];const events=route==='/download-alerts'||route==='/events'||route.endsWith('/events')||route==='/incidents'||route==='/peripheral-incidents'||route==='/diagnostics/stations';
   const fleet=route==='/lan'||route==='/agents'||route.startsWith('/agents/')||route==='/guest-tickets'||route==='/releases'||route==='/operations'||route==='/peripheral-assets'||route==='/peripheral-faults';
   const unsubscribe=subscribe(hint=>{if(events&&hint==='EventsChanged'||fleet&&hint==='FleetChanged')schedule();});
   const visible=()=>{if(!document.hidden)schedule();};document.addEventListener('visibilitychange',visible);
@@ -31,11 +31,11 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
 }
 const stationOrder=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
 export function stationAvailable(s:Station){return s.online||s.serviceOnline;}
-export function StationSelect<T extends Station>({stations,value,onChange,all=false,disabled=false,label='Рабочая станция',empty,available=stationAvailable}:{
- stations:readonly T[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean;label?:string;empty?:string;available?:(pc:T)=>boolean;
+export function StationSelect<T extends Station>({stations,value,onChange,all=false,disabled=false,history=false,label='Рабочая станция',empty,available=stationAvailable}:{
+ stations:readonly T[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean;history?:boolean;label?:string;empty?:string;available?:(pc:T)=>boolean;
 }){
  const options=[...stations].sort((a,b)=>stationOrder.compare(a.name,b.name)).map(s=>({
-  value:s.id,label:s.name,disabled:!available(s),
+  value:s.id,label:s.name,disabled:!history&&!available(s),
   detail:!stationAvailable(s)?'Нет связи':!available(s)?'Недоступно для этого действия':s.online&&s.serviceOnline?'Agent и Service на связи':s.online?'Только Agent':'Только Service'
  }));
  if(value&&!options.some(o=>o.value===value))options.unshift({value,label:'ПК недоступен',detail:'Выберите другую станцию',disabled:true});

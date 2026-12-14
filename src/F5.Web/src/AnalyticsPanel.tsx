@@ -94,7 +94,7 @@ export function AnalyticsPanel(props:PageProps){
  const showSubject=['По дням','По часам','FPS','Сессии','Активность'].includes(section);
  return <GroupedCharts.Provider value={true}><div className="settings-stack analytics">
  <div className="analytics-controls">
-  <StationSelect stations={fleet.data||[]} all value={id} onChange={v=>{setId(v);setSessionPage(0);}}/>
+  <StationSelect history stations={fleet.data||[]} all value={id} onChange={v=>{setId(v);setSessionPage(0);}}/>
   {section==='Активность'?<SelectField label="Период" value={String(heatDays)} onChange={v=>setHeatDays(Number(v))} options={choices([['1','24 часовых интервала'],['7','7 дней'],['30','30 дней']])}/>:section==='По часам'||section==='FPS'?<SelectField label="Интервал" value={String(interval)} onChange={v=>setIntervalHours(Number(v))} options={choices([['24','24 часа'],['72','72 часа'],['168','7 дней']])}/>:<SelectField label="Период" value={String(days)} onChange={v=>{setDays(Number(v));setSessionPage(0);}} options={choices([['1','Сегодня (UTC)'],['7','7 дней'],['30','30 дней'],['90','90 дней']])}/>}
   {section==='Активность'?<SelectField label="Объект" value={heatScope==='all'?'':subject}
    onChange={v=>{setHeatScope(v?'subject':'all');if(v){setDetail(v);setSessionPage(0);}}}

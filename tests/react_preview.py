@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/agents':[station],
                 'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
                 'admin/diagnostics/ai-settings':{'enabled':False,'configured':True,'revision':0,'provider':'local','canChange':True},
-                'admin/station-compatibility':[{'id':pcid,'name':station['name'],'serviceOnline':True,'protection':'unknown','guestSession':'unknown','observation':None}],
+                'admin/station-compatibility':[{'id':pcid,'name':station['name'],'serviceOnline':True,'protection':'unknown','guestSession':'unknown','stationState':'same-marker','observation':{'observedAt':now,'serviceScanComplete':True,'products':[{'product':'langame','running':True}],'uwfCurrent':None,'uwfNext':None}}],
                 'admin/station-compatibility/'+pcid+'/policy':{'policy':{'revision':0,'mode':'unknown'},'maintenance':None,'sessionState':'unknown'},
                 'admin/guest-accounts/stations/'+pcid+'/session':{'profile':None,'clubSession':'unknown'},
                 'admin/club-map':{'revision':1,'seats':[{'stationId':pcid,'x':1,'y':1}],'zones':[{'name':'Основной зал','x':0,'y':0,'width':6,'height':4}]},
@@ -111,7 +111,12 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/game-rooms/presets':[],
                 'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
                 'admin/peripheral-incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'pnp-repeated-error','device':'Fixture mouse','errorCode':10,'jobId':None}},{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'operator-issue','device':None,'errorCode':None,'jobId':'c'*32,'findings':[{'key':'audio-right','state':'attention'}]}}],'total':2,'limit':50,'offset':0,'from':now},
-                'admin/incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':1,'at':now,'provider':'User32','eventId':1074,'process':'shutdown.exe','jobId':'b'*32},'origin':'telegram','actor':'fixture','jobState':'completed'}},{'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':2,'at':now,'provider':'Microsoft-Windows-Kernel-Power','eventId':41,'bugCheckCode':278}}}],'total':2,'limit':50,'offset':0,'from':now},
+                'admin/incidents':{'rows':[
+                    {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':3,'at':now,'provider':'User32','eventId':1074,'process':'wmiprvse.exe','reasonCode':0x50001,'bootAt':(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()}}},
+                    {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':1,'at':now,'provider':'User32','eventId':1074,'process':'shutdown.exe','jobId':'b'*32},'origin':'telegram','actor':'fixture','jobState':'completed'}},
+                    {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':2,'at':now,'provider':'Microsoft-Windows-Kernel-Power','eventId':41,'bugCheckCode':278}}}],
+                    'coverage':{'stations':1,'missing':0,'stale':0,'limited':1},'affectedStations':1,'linkedJobs':1,'wmiRequests':1,
+                    'total':3,'limit':50,'offset':0,'from':(datetime.now(timezone.utc)-timedelta(days=7)).isoformat()},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
                 'admin/telegram':[],
                 'admin/accounts':[],
@@ -403,6 +408,10 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('button',name=re.compile('^100.*Мбит')).is_enabled()
             page.get_by_role('tab',name='Питание',exact=True).click()
             page.get_by_role('heading',name='Аппаратное управление питанием').wait_for()
+            page.get_by_text('LANGAME · работает',exact=True).wait_for()
+            page.get_by_text('F5 Service не опрашивает UWF.',exact=False).wait_for()
+            expect(page.get_by_role('link',name='Инциденты ПК')).to_have_attribute('href','#incidents?pc='+pcid)
+            expect(page.get_by_role('button',name='Объявить окно')).to_be_disabled()
             page.get_by_text('WoL: Не настроен · ATX: Не настроен · Windows: На связи',exact=True).wait_for()
             assert page.get_by_role('button',name='ATX · аппаратный Reset',exact=True).is_disabled()
             page.get_by_role('button',name='Закрыть',exact=True).click()
@@ -708,6 +717,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Полная панель',exact=True).click()
             page.reload()
             page.get_by_role('button',name='Выйти').wait_for()
+            fixtures['admin/agents']=[station,offline]
             page.evaluate("location.hash='incidents'")
             expect(nav.locator('a[href="#operations"]')).to_have_attribute('aria-current','page')
             expect(page.get_by_role('tab',name='Инциденты',exact=True)).to_have_attribute('aria-selected','true')
@@ -716,6 +726,37 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Код PnP: 10',exact=True).wait_for()
             page.get_by_text('Правый аудиоканал · Требуется проверка',exact=True).wait_for()
             page.get_by_text('fixture',exact=True).wait_for()
+            page.get_by_text('Код причины 0x50001',exact=True).wait_for()
+            page.get_by_text('Неполные данные по 1 из 1 ПК',exact=False).wait_for()
+            with page.expect_download() as downloaded:
+                page.get_by_role('button',name='Сводка страницы').click()
+            raw=downloaded.value.path().read_text(encoding='utf-8')
+            report=json.loads(raw)
+            assert report['rows'][0]['reason']=='0x50001' and report['rows'][1]['linkedToJob']
+            assert all(value not in raw for value in ('LAB-01',pcid,'fixture','b'*32,'jobId','actor'))
+            with page.expect_request(lambda r:'/admin/incidents?' in r.url and 'process=wmiprvse.exe' in r.url):
+                page.get_by_role('button',name='Запросы WMI',exact=True).click()
+            page.get_by_role('button',name='Процесс и код').click()
+            reason=page.get_by_label('Код причины User32')
+            reason.fill('4294967296')
+            reason.press('Enter')
+            page.get_by_text('Введите код от 0',exact=False).wait_for()
+            reason.fill('0x50001')
+            with page.expect_request(lambda r:'/admin/incidents?' in r.url and 'reasonCode=327681' in r.url):
+                reason.press('Enter')
+            page.get_by_role('button',name='Сбросить фильтры событий').click()
+            page.get_by_role('combobox',name='Рабочая станция').click()
+            with page.expect_request(lambda r:'/admin/incidents?' in r.url and 'id='+offline['id'] in r.url):
+                page.get_by_role('option',name=re.compile('^LAB-03')).click()
+            expect(page).to_have_url(re.compile('#incidents\\?pc='+offline['id']+'$'))
+            page.reload()
+            expect(page.get_by_role('combobox',name='Рабочая станция')).to_contain_text('LAB-03')
+            for width in (390,320):
+                page.set_viewport_size({'width':width,'height':845})
+                page.get_by_text('Код причины 0x50001',exact=True).wait_for()
+                assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+            page.set_viewport_size({'width':1440,'height':850})
+            fixtures['admin/agents']=[station]
             expect(nav.get_by_role('link',name='Клубные системы')).to_have_count(0)
             page.get_by_role('link',name='Мониторинг',exact=True).click()
             page.get_by_role('button',name='Периферия',exact=True).click()
