@@ -9,14 +9,17 @@ internal sealed class LocalUsageChart : Control {
     readonly Queue<(DateTimeOffset At,double? Cpu,double? Gpu)> samples=new();
     static readonly Pen GridPen=new(Brush.Parse("#303A58"),1),CpuPen=new(NeonUi.Violet,2),GpuPen=new(NeonUi.Cyan,2);
     string? run;long sequence;
+    internal LocalUsageChart(){IsVisible=false;}
     internal void Record(UsageSample? usage){
-        if(usage==null){samples.Clear();run=null;sequence=0;InvalidateVisual();return;}
+        if(usage==null){samples.Clear();run=null;sequence=0;IsVisible=false;InvalidateVisual();return;}
         if(run!=usage.RunId||sequence+1!=usage.Sequence)samples.Clear();
         run=usage.RunId;sequence=usage.Sequence;
         var resources=usage.Resources??[];
         double? cpu=resources.Length>0&&resources.All(r=>r.CpuPercent.HasValue)?Math.Clamp(resources.Sum(r=>r.CpuPercent!.Value),0,100):null;
         double? gpu=resources.Length>0&&resources.All(r=>r.GpuPercent.HasValue)?Math.Clamp(resources.Max(r=>r.GpuPercent!.Value),0,100):null;
-        samples.Enqueue((DateTimeOffset.UtcNow,cpu,gpu));while(samples.Count>90)samples.Dequeue();InvalidateVisual();
+        samples.Enqueue((DateTimeOffset.UtcNow,cpu,gpu));while(samples.Count>90)samples.Dequeue();
+        IsVisible=samples.Any(s=>s.Cpu!=null||s.Gpu!=null);
+        InvalidateVisual();
     }
     public override void Render(DrawingContext context){
         base.Render(context);var w=Bounds.Width;var h=Bounds.Height;if(w<2||h<2)return;

@@ -10,6 +10,7 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using F5.Shared;
+using Portal = F5.AgentInternal.GuestPortalUi;
 using Button = Avalonia.Controls.Button;
 using TextBox = Avalonia.Controls.TextBox;
 using ComboBox = Avalonia.Controls.ComboBox;
@@ -125,36 +126,54 @@ internal sealed partial class LocalWindow {
         }catch{return false;}
     }
     async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide,AgentJobControl control){
-        if(!RemoteJob(job)||guest.HasGuestSession||DateTimeOffset.UtcNow-job.Created>TimeSpan.FromMinutes(10))return new("declined","Сеанс или запрос истёк.");
+        var remainingTime=job.Created.AddMinutes(10)-DateTimeOffset.UtcNow;
+        if(!RemoteJob(job)||guest.HasGuestSession||remainingTime<=TimeSpan.Zero||remainingTime>TimeSpan.FromMinutes(10)+TimeSpan.FromSeconds(5))
+            return new("declined","Сеанс или запрос истёк.");
+        if(InteractionOpen||checkingPin||localBusy||transfers?.Working==true)return new("declined","На станции выполняется другая операция.");
+        // The technician must be able to visit the official guide without leaving an
+        // administrative session open or invalidating the recovery when focus changes.
+        if(adminSession!=null)LockAdmin();
         var update=GameRecovery.UpdateGame(job.Kind);
-        using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);recoveryAutomation=autoCancel;
-        var dialog=new Window{Title="F5 · "+guide.Name,Width=540,Height=440,Background=Canvas,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        recoveryDialog=dialog;
-        dialog.Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(ReferenceEquals(recoveryDialog,dialog)&&!dialog.IsActive&&!IsActive&&Unlocked)LockAdmin();});
-        var body=new StackPanel{Spacing=12,Margin=new Thickness(20)};
-        body.Children.Add(Label((update!=null?"Обновление · ":"Восстановление · ")+guide.Name,22,Ink));
-        body.Children.Add(Label("Действия выполняет техник вручную. Не отключайте защиту и не вводите данные клиентов.",14,Muted));
-        body.Children.Add(Label(guide.Steps,15,Ink));
+        using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(control.Token);
+        autoCancel.CancelAfter(remainingTime);
+        var title=(update!=null?"Обновление · ":"Восстановление · ")+guide.Name;
+        var body=new StackPanel{Spacing=12};
+        body.Children.Add(Portal.Text(guide.Steps,15));
+        body.Children.Add(Portal.Text("Не отключайте защиту и не вводите данные клиентов.",13,Portal.Muted));
         bool began=false;Task<GuestActionResult>? verification=null;
-        var open=new Button{Content="Открыть официальную инструкцию"};
-        var ok=new Button{Content="Проверено техником: запуск успешен",IsEnabled=false};
-        var fail=new Button{Content="Проверено техником: проблема осталась",IsEnabled=false};
-        open.Click+=(_,_)=>{if(!RemoteJob(job))return;try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;}catch{body.Children.Add(Label("Не удалось открыть источник.",13,Accent));}};
-        ok.Click+=(_,_)=>{if(RemoteJob(job)&&began)dialog.Close(new JobResult("completed",guide.Name+": на станции отмечен успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));};
-        fail.Click+=(_,_)=>{if(RemoteJob(job)&&began)dialog.Close(new JobResult("failed",guide.Name+": на станции отмечено, что проблема осталась."));};
-        var cancel=new Button{Content="Отменить / не проверено"};cancel.Click+=(_,_)=>dialog.Close(new JobResult("declined","Техник не подтвердил результат."));
-        body.Children.Add(open);
+        JobResult? result=null;
+        bool Available()=>!autoCancel.IsCancellationRequested&&IsActive&&IsVisible&&interactionLayer.Current(body)&&
+            RemoteJob(job)&&!guest.HasGuestSession&&DateTimeOffset.UtcNow<job.Created.AddMinutes(10);
+        var open=Portal.Button("Официальная инструкция");
+        var ok=Portal.Button("Игра запускается",primary:true);
+        var fail=Portal.Button("Проблема осталась");
+        ok.IsEnabled=fail.IsEnabled=false;
+        var sourceError=Portal.Text("Не удалось открыть источник.",13,Accent);sourceError.IsVisible=false;
+        open.Click+=(_,_)=>{
+            if(!Available())return;
+            try{Open(guide.Url);began=true;ok.IsEnabled=fail.IsEnabled=true;sourceError.IsVisible=false;}
+            catch{sourceError.IsVisible=true;}
+        };
+        void Report(JobResult outcome){
+            if(!Available()||!began||verification is { IsCompleted:false })return;
+            result=outcome;FinishInteraction(body);
+        }
+        ok.Click+=(_,_)=>Report(new("completed",guide.Name+": на станции отмечен успешный запуск. Завершение проверки файлов автоматически не подтверждалось."));
+        fail.Click+=(_,_)=>Report(new("failed",guide.Name+": на станции отмечено, что проблема осталась."));
+        var cancel=Portal.Button("Отменить",quiet:true);
+        cancel.Click+=(_,_)=>FinishInteraction(body,false);
+        body.Children.Add(open);body.Children.Add(sourceError);
         if(update!=null||SteamGameVerification.Supports(job.Kind)||LauncherGameVerification.Supports(job.Kind)){
             bool steam=SteamGameVerification.Supports(job.Kind);
-            body.Children.Add(Label(update!=null?"FlaUI: заранее откройте отдельное окно выбранной игры с кнопкой обновления.":steam?"FlaUI: заранее откройте в Steam свойства нужной игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Muted));
-            body.Children.Add(Label("Окно лаунчера должно быть подготовлено до отправки задания. Один вызов только при однозначном распознавании игры и элемента. Не переключайтесь в другое приложение до вызова. Завершение проверки подтверждает техник.",13,Muted));
-            var automationStatus=Label("Ожидает локального подтверждения.",13,Muted);
-            var verify=new Button{Content=update!=null?"FlaUI · запросить обновление игры":"FlaUI · запустить проверку файлов"};
+            body.Children.Add(Portal.Text(update!=null?"Откройте отдельное окно игры с кнопкой обновления.":steam?"В Steam откройте свойства игры → Установленные файлы.":LauncherGameVerification.Instructions(job.Kind),13,Portal.Muted));
+            body.Children.Add(Portal.Text("Во время запуска оставайтесь в Agent. Доступна одна попытка.",13,Portal.Muted));
+            var automationStatus=Portal.Text("",13,Portal.Muted);automationStatus.IsVisible=false;
+            var verify=Portal.Button(update!=null?"Запросить обновление игры":"Запустить проверку файлов");
             bool attempted=false;
             verify.Click+=async(_,_)=>
             {
-                if(attempted||!RemoteJob(job))return;
-                attempted=true;verify.IsEnabled=false;automationStatus.Text="Поиск разрешённого элемента в лаунчере…";
+                if(attempted||!Available())return;
+                attempted=true;verify.IsEnabled=open.IsEnabled=ok.IsEnabled=fail.IsEnabled=false;automationStatus.IsVisible=true;automationStatus.Text="Поиск разрешённого элемента в лаунчере…";
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(autoCancel.Token);
                 var remaining=job.Created.AddMinutes(10)-DateTimeOffset.UtcNow;
                 if(remaining<=TimeSpan.Zero){automationStatus.Text="Срок задания истёк.";return;}
@@ -162,7 +181,7 @@ internal sealed partial class LocalWindow {
                 var token=deadline.Token;
                 try{
                     int guards=0;
-                    bool Ready()=>!token.IsCancellationRequested&&RemoteJob(job)&&ReferenceEquals(recoveryDialog,dialog)&&dialog.IsVisible&&!exiting&&active?.Id==job.Id&&!guest.HasGuestSession&&serviceJob==null;
+                    bool Ready()=>!token.IsCancellationRequested&&Available();
                     bool Allowed(){
                         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                         var count=Interlocked.Increment(ref guards);
@@ -180,28 +199,36 @@ internal sealed partial class LocalWindow {
                     verification=Task.Run(()=>update!=null?GuestUiaIsolation.UpdatePilot(Allowed,token,update):GuestUiaIsolation.VerifyGame(job.Kind,Allowed,token),token);
                     var outcome=await verification;
                     automationStatus.Text=outcome.Message;
-                    if(outcome.Ok&&RemoteJob(job)){began=true;ok.IsEnabled=fail.IsEnabled=true;}
+                    if(outcome.Ok&&RemoteJob(job))began=true;
                 }catch(OperationCanceledException){automationStatus.Text="Время истекло или сеанс закрыт. Проверьте лаунчер вручную: нажатие могло уже произойти. Повтор не выполняется.";}
                 catch(Exception){automationStatus.Text="FlaUI: результат не подтверждён. Продолжите вручную.";}
-                finally{deadline.Cancel();}
+                finally{deadline.Cancel();open.IsEnabled=true;ok.IsEnabled=fail.IsEnabled=began;}
             };
             body.Children.Add(verify);body.Children.Add(automationStatus);
         }
-        body.Children.Add(ok);body.Children.Add(fail);body.Children.Add(cancel);dialog.Content=new ScrollViewer{Content=body};
-        Reveal();
-        try{return await dialog.ShowDialog<JobResult?>(this).WaitAsync(TimeSpan.FromMinutes(10),control.Token)??new("declined","Окно закрыто без результата.");}
-        catch(TimeoutException){dialog.Close();return new("declined","Время ручной проверки истекло; результат не подтверждён.");}
-        catch(OperationCanceledException) when(control.Requested){
-            dialog.Close();
-            if(!began&&verification==null)return AgentJobControl.Cancelled("Запрос восстановления отменён до действий в лаунчере.");
-            // A vendor UI action can already have been delivered. Do not terminate the client
-            // or report rollback. Keep the next job blocked until this invocation settles.
-            if(verification!=null){
-                try{await verification;}catch(Exception e){WriteLog("Recovery cancellation: "+e.GetType().Name);}
+        body.Children.Add(Portal.Text("Результат ручной проверки",14,strong:true));
+        Grid.SetColumn(fail,1);
+        body.Children.Add(new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=10,Children={ok,fail}});
+        body.Children.Add(cancel);
+        recoveryAutomation=autoCancel;
+        try{
+            Reveal();
+            // The official guide opens in a browser. Returning to the sheet is allowed,
+            // but no UI automation can be authorized while Agent is in the background.
+            bool confirmed=await ShowInteractionAsync(title,body,open,autoCancel.Token,dismissOnDeactivate:false);
+            if(confirmed&&result!=null)return result;
+            if(control.Requested){
+                if(!began&&verification==null)return AgentJobControl.Cancelled("Запрос восстановления отменён до действий в лаунчере.");
+                return new("declined","Подтверждение остановлено. Действие в лаунчере могло начаться, проверьте состояние игры.");
             }
-            return new("declined","Подтверждение остановлено. Действие в лаунчере могло начаться, проверьте состояние игры.");
+            if(DateTimeOffset.UtcNow>=job.Created.AddMinutes(10))return new("declined","Время ручной проверки истекло. Результат не подтверждён.");
+            return new("declined","Техник не подтвердил результат.");
+        }finally{
+            autoCancel.Cancel();
+            // An action may already have reached the launcher. Keep the queue blocked
+            // until the worker settles without trying to roll back the vendor operation.
+            if(verification!=null){try{await verification;}catch(Exception e){WriteLog("Recovery worker: "+e.GetType().Name);}}
+            recoveryAutomation=null;
         }
-        catch(OperationCanceledException){dialog.Close();return new("declined","Проверка отменена.");}
-        finally{autoCancel.Cancel();if(verification!=null){try{await verification;}catch(Exception e){WriteLog("Recovery worker: "+e.GetType().Name);}}recoveryAutomation=null;recoveryDialog=null;}
     }
 }

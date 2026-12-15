@@ -18,7 +18,20 @@ assert 'NamedPipeClientStream' not in (agent/'LocalWindow.cs').read_text(encodin
 assert 'Ui.ActionButton(label,primary,wrap:true)' in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
 assert 'Ui.LayoutSelfTest()' in (agent/'EntryPoint.cs').read_text(encoding='utf-8-sig')
 assert 'NeonUi.SelfTest()' in (agent/'EntryPoint.cs').read_text(encoding='utf-8-sig')
-assert 'NeonUi.IconLabel(name' in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
+dashboard=(agent/'LocalWindow.Dashboard.cs').read_text(encoding='utf-8-sig')
+assert 'NeonUi.IconLabel(name' in dashboard and 'StationArt.Illustration' in dashboard
+# Both roles share one header. A busy station must expire stale network data, too.
+shell=(agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
+network=(agent/'LocalWindow.Network.cs').read_text(encoding='utf-8-sig')
+poll=(agent/'LocalWindow.Polling.cs').read_text(encoding='utf-8-sig')
+assert 'head.Children.Add(networkStrip)' in shell and 'head.Children.Add(chrome)' in shell
+assert 'UpdateNetworkBadges(data.NetworkBadges)' in poll and 'ExpireNetworkBadges();' in poll
+assert all(x in network for x in ('PublicIp','CountryCode','Region','Zapret','Warp','Vpn'))
+# Local confirmations and file selection belong to the same Agent shell.
+for part in ('LocalWindow.Applications','LocalWindow.Playback','LocalWindow.Maintenance','TransferPanel.Picker'):
+ code=(agent/(part+'.cs')).read_text(encoding='utf-8-sig')
+ assert 'ShowInteractionAsync(' in code and 'new Window' not in code and '.ShowDialog' not in code,part
+assert 'guest.TimerBadge' in shell and 'DismissAllInteractions()' in shell
 assert 'New("Браузеры")' in (agent/'LocalWindow.Pages.cs').read_text(encoding='utf-8-sig')
 launcher=(agent/'GuestLanWindow.cs').read_text(encoding='utf-8-sig')
 assert 'GuestLanWindow : UserControl' in launcher and 'Content=BuildShell(' in launcher
@@ -78,6 +91,11 @@ assert 'preparation-recheck' in main_ids and '/hardware/preparation-recheck' in 
 # Only the primary UI can send a per-browser override payload. The fallback retains the club-wide fix.
 assert 'browser-overrides' in main_ids and 'fix-browser-privacy' not in main_ids
 assert 'browserChanges:privacy?browserChanges:undefined' in react and 'privacy&&!browserChanges.length' in react
+# Guest notifications use a separate endpoint, even if a station already has an active job.
+notice=(p/'src/F5.Web/src/StationNotices.tsx').read_text(encoding='utf-8-sig')
+assert '<StationNotices' in react and 'busyState={notice?undefined:commandState}' in react
+assert '/guest-support/notice' in notice and 'durationSeconds:seconds' in notice and '/jobs/batch' not in notice
+assert not {'toast','center'}.intersection(main_ids)
 # Process close always uses a dedicated station-bound, live process list and confirmation.
 assert 'process-close' in main_ids and '<ProcessesPanel' in react and 'process-close' not in legacy_ids
 assert {'network-stop-zapret','network-stop-warp','network-stop-both'} <= set(main_ids)

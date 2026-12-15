@@ -15,7 +15,35 @@ sealed class NetworkMonitor {
     string traceState="starting";
     bool traceReady;long traceStarted;
     string? publicIp;
-    DateTimeOffset nextPublic=DateTimeOffset.MinValue;
+    readonly AddressCheck addressCheck=new();
+
+    // Track active interface IDs only in memory. Invalidate the previous exit
+    // immediately, even when waiting for the rate limit after a VPN switch.
+    sealed class AddressCheck {
+        HashSet<string>? previous;
+        DateTimeOffset due=DateTimeOffset.MinValue,earliest=DateTimeOffset.MinValue;
+        internal bool ShouldQuery(HashSet<string> current,DateTimeOffset now,out bool changed){
+            changed=previous!=null&&!previous.SetEquals(current);
+            previous=current;
+            if(changed)due=earliest;
+            if(now<due)return false;
+            earliest=now.AddMinutes(1);
+            due=now.AddMinutes(15);
+            return true;
+        }
+    }
+    internal static void AddressCheckSelfTest(){
+        var check=new AddressCheck();var t=DateTimeOffset.UnixEpoch;
+        if(!check.ShouldQuery(["lan"],t,out _)||
+            check.ShouldQuery(["lan","tunnel"],t.AddSeconds(10),out var changed)||!changed||
+            check.ShouldQuery(["lan"],t.AddSeconds(20),out _)||
+            !check.ShouldQuery(["lan"],t.AddMinutes(1),out _)||
+            check.ShouldQuery(["lan"],t.AddMinutes(14),out _)||
+            !check.ShouldQuery(["lan"],t.AddMinutes(16),out _)||
+            !check.ShouldQuery(["tunnel","lan"],t.AddMinutes(18),out _)||
+            check.ShouldQuery(["lan","tunnel"],t.AddMinutes(20),out _))
+            throw new Exception("Public IP refresh timing");
+    }
     static NetworkTools? RunningTools(){
         if(!OperatingSystem.IsWindows())return null;
         try{
@@ -99,7 +127,8 @@ sealed class NetworkMonitor {
     public async Task<NetworkSample> Collect(HttpClient publicHttp,CancellationToken ct){
         var now=Stopwatch.GetTimestamp();var seconds=Stopwatch.GetElapsedTime(last,now).TotalSeconds;last=now;
         var next=new Dictionary<string,(long Rx,long Tx)>();var ips=new HashSet<string>();long rx=0,tx=0;int matched=0;
-        foreach(var n in NetworkInterface.GetAllNetworkInterfaces().Where(Physical)){
+        var interfaces=NetworkInterface.GetAllNetworkInterfaces();
+        foreach(var n in interfaces.Where(Physical)){
             try{
                 foreach(var a in n.GetIPProperties().UnicastAddresses){if(a.Address.AddressFamily==AddressFamily.InterNetwork&&!IPAddress.IsLoopback(a.Address))ips.Add(a.Address.ToString());}
                 var s=n.GetIPStatistics();next[n.Id]=(s.BytesReceived,s.BytesSent);
@@ -110,12 +139,19 @@ sealed class NetworkMonitor {
         Dictionary<int,(long Rx,long Tx)> counts;double elapsed;bool applicationMeasured;
         lock(gate){var sampled=Stopwatch.GetTimestamp();counts=appBytes;appBytes=new();elapsed=Stopwatch.GetElapsedTime(appLast,sampled).TotalSeconds;applicationMeasured=traceReady&&appLast>=traceStarted&&elapsed>=1&&elapsed<=120;appLast=sampled;}
         var apps=applicationMeasured?counts.GroupBy(x=>AppName(x.Key),StringComparer.OrdinalIgnoreCase).Select(g=>new NetworkApplication(g.Key,Rate(g.Sum(x=>x.Value.Rx),elapsed),Rate(g.Sum(x=>x.Value.Tx),elapsed),Routing(g.Key))).OrderByDescending(a=>a.DownloadMbps+a.UploadMbps).Take(30).ToArray():[];
-        if(DateTimeOffset.UtcNow>=nextPublic){
-            nextPublic=DateTimeOffset.UtcNow.AddMinutes(15);
-            publicIp=null;
-            if(!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_PUBLIC_IP"),"false",StringComparison.OrdinalIgnoreCase)){
-                try{using var response=await publicHttp.GetAsync("https://api64.ipify.org?format=json",ct);if(response.IsSuccessStatusCode){var value=await response.Content.ReadFromJsonAsync<PublicResult>(cancellationToken:ct);if(IPAddress.TryParse(value?.ip,out var ip)&&!IPAddress.IsLoopback(ip))publicIp=ip.ToString();}}catch(Exception) when(!ct.IsCancellationRequested){}
-            }
+        var connected=interfaces.Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback)
+            .Select(n=>n.Id).ToHashSet(StringComparer.Ordinal);
+        bool query=addressCheck.ShouldQuery(connected,DateTimeOffset.UtcNow,out var changed);
+        bool enabled=!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_PUBLIC_IP"),"false",StringComparison.OrdinalIgnoreCase);
+        if(changed||query||!enabled)publicIp=null;
+        if(query&&enabled){
+            try{
+                using var response=await publicHttp.GetAsync("https://api64.ipify.org?format=json",ct);
+                if(response.IsSuccessStatusCode){
+                    var value=await response.Content.ReadFromJsonAsync<PublicResult>(cancellationToken:ct);
+                    if(IPAddress.TryParse(value?.ip,out var ip)&&!IPAddress.IsLoopback(ip))publicIp=ip.ToString();
+                }
+            }catch(Exception) when(!ct.IsCancellationRequested){}
         }
         return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState,Tools:RunningTools());
     }

@@ -1,6 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
+using Avalonia.Automation;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -36,8 +36,14 @@ internal sealed class GuestTimer {
     }
     readonly DispatcherTimer tick=new(){Interval=TimeSpan.FromMilliseconds(250)};
     readonly DispatcherTimer finished=new(){Interval=TimeSpan.FromSeconds(5)};
-    PixelPoint? anchor; bool obscured;
-    Window? window; TextBlock? value,caption; Button? close; long end; bool complete;
+    Border? badge;
+    TextBlock? value;
+    Button? close;
+    Action<bool>? notify;
+    bool obscured,complete;
+    long end;
+    int displayed=-1;
+    bool Running=>end!=0;
     internal GuestTimer(){tick.Tick+=(_,_)=>Refresh();finished.Tick+=(_,_)=>Stop();}
     internal static int Remaining(long end,long now,long frequency)=>end<=now?0:(int)Math.Min(86400,Math.Ceiling((end-now)/(double)frequency));
     internal static string Format(int seconds)=>seconds>=3600
@@ -47,56 +53,78 @@ internal sealed class GuestTimer {
     internal string Handle(Command cmd){
         switch(cmd.Kind){
             case "start" when cmd.Seconds is >=1 and <=86400:
-                Start(cmd.Seconds);return "Таймер установлен: "+Format(cmd.Seconds)+". Виджет можно перетащить за заголовок; × останавливает таймер.";
+                Start(cmd.Seconds);return "Таймер на "+Format(cmd.Seconds)+" запущен. Отсчёт виден вверху окна F5. Кнопка × останавливает таймер.";
             case "cancel":
-                if(window==null)return "Активного таймера нет.";
+                if(!Running)return "Активного таймера нет.";
                 Stop();return "Таймер остановлен.";
             case "status":
-                return window==null?"Активного таймера нет.":complete?"Время вышло.":"Осталось: "+Format(Seconds)+".";
+                return !Running?"Активного таймера нет.":Seconds==0?"Время вышло.":"Осталось "+Format(Seconds)+".";
             default:
                 return "Укажите время от 1 секунды до 24 часов, например «Поставь таймер на 15 минут» или «Таймер на 1 час 30 минут».";
         }
     }
-    void Start(int seconds){
-        var previous=window?.Position??anchor;
-        Stop();
-        end=Stopwatch.GetTimestamp()+(long)seconds*Stopwatch.Frequency;complete=false;
-        var w=new Window{Width=244,Height=116,CanResize=false,ShowInTaskbar=false,ShowActivated=false,Topmost=true,SystemDecorations=SystemDecorations.None,Background=Brushes.Transparent,TransparencyLevelHint=[WindowTransparencyLevel.Transparent]};
-        var title=new TextBlock{Text="F5 · Таймер",Foreground=Brush.Parse("#B3A0FF"),FontSize=14,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center};
-        var drag=new Border{Child=title,Background=Brushes.Transparent,Padding=new Thickness(0,3)};
-        GuestFloating.Drag(w,drag,p=>anchor=p,dismiss:()=>Stop());
-        close=new Button{Content="×",FontSize=17,Padding=new Thickness(8,2),CornerRadius=new CornerRadius(8),HorizontalAlignment=HorizontalAlignment.Right};
+    // One control for all pages. The countdown is independent of the window and chat lifetime.
+    internal Control Header(Action<bool> alert){
+        if(badge!=null)return badge;
+        notify=alert;
+        var clock=new Avalonia.Controls.Shapes.Path{
+            Width=16,Height=16,Stretch=Stretch.Uniform,Stroke=GuestPortalUi.Accent,StrokeThickness=1.8,
+            Data=Geometry.Parse("M12 5 A8 8 0 1 1 12 21 A8 8 0 1 1 12 5 M9 2 H15 M12 9 V13 L15 15"),
+            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false
+        };
+        value=GuestPortalUi.Text("",13,strong:true);
+        value.VerticalAlignment=VerticalAlignment.Center;
+        value.TextWrapping=TextWrapping.NoWrap;
+        close=Ui.CaptionButton("×","Остановить таймер");
+        close.Background=Brushes.Transparent;close.BorderThickness=new(0);close.Width=27;close.Height=28;
         close.Click+=(_,_)=>Stop();
-        var header=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto")};header.Children.Add(drag);Grid.SetColumn(close,1);header.Children.Add(close);
-        value=new TextBlock{Text=Format(seconds),Foreground=Brush.Parse("#F4F1FF"),FontSize=32,FontWeight=FontWeight.SemiBold,HorizontalAlignment=HorizontalAlignment.Center};
-        caption=new TextBlock{Text="Осталось",Foreground=Brush.Parse("#B3A0FF"),FontSize=11,HorizontalAlignment=HorizontalAlignment.Center};
-        w.Content=new Border{CornerRadius=new CornerRadius(16),BorderBrush=Brush.Parse("#514566"),BorderThickness=new Thickness(1),Background=Brush.Parse("#F2171622"),Padding=new Thickness(12,7),Child=new StackPanel{Spacing=1,Children={header,value,caption}}};
-        window=w;
-        w.Closed+=(_,_)=>{if(ReferenceEquals(window,w)){tick.Stop();finished.Stop();window=null;value=null;caption=null;close=null;end=0;complete=false;}};
-        w.Show();GuestFloating.NoActivate(w);
-        var screen=previous is {} saved?GuestFloating.ScreenAt(w,saved):w.Screens.Primary;
-        if(screen!=null){var area=screen.WorkingArea;var scale=screen.Scaling;int width=(int)Math.Ceiling(w.Width*scale),height=(int)Math.Ceiling(w.Height*scale);
-            // Restore the last position on the primary working area only when it remains reachable.
-            if(previous is {} p)w.Position=GuestFloating.Fit(w,p);
-            else w.Position=new PixelPoint(area.Right-width-16,area.Y+132);
-        }
-        if(obscured)w.Hide();tick.Start();Refresh();
+        badge=new Border{
+            IsVisible=false,CornerRadius=new(10),Background=GuestPortalUi.Field,Padding=new(9,2,2,2),
+            Child=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Children={clock,value,close}}
+        };
+        if(Running)Render(Seconds);
+        return badge;
+    }
+    void Start(int seconds){
+        Stop();
+        end=Stopwatch.GetTimestamp()+(long)seconds*Stopwatch.Frequency;
+        Refresh();
+        if(!complete)tick.Start();
+    }
+    void Render(int seconds){
+        if(badge==null||value==null||close==null)return;
+        displayed=seconds;
+        value.Text=seconds>0?Format(seconds):"Время вышло";
+        value.Foreground=seconds>0?GuestPortalUi.Ink:Brush.Parse("#FF9A82");
+        AutomationProperties.SetName(value,"Таймер · "+value.Text);
+        var label=seconds>0?"Остановить таймер":"Закрыть таймер";
+        ToolTip.SetTip(close,label);AutomationProperties.SetName(close,label);
+        badge.IsVisible=true;
     }
     void Refresh(){
-        if(window==null||complete)return;
-        int seconds=Seconds;if(value!=null)value.Text=Format(seconds);
+        if(!Running||complete)return;
+        var seconds=Seconds;
+        if(seconds!=displayed)Render(seconds);
         if(seconds>0)return;
-        complete=true;tick.Stop();if(value!=null){value.Text="00:00";value.Foreground=Brush.Parse("#FF9A82");}if(caption!=null)caption.Text="Время вышло";
-        // Expired timers never accumulate; the final card lasts five seconds.
-        finished.Start();
+        complete=true;tick.Stop();ShowCompletion();
+    }
+    void ShowCompletion(){
+        // Administrator notices take priority. Resume the five-second alert when they close.
+        finished.Stop();
+        if(!obscured)finished.Start();
+        notify?.Invoke(!obscured);
     }
     internal void Obscure(bool hide){
-        obscured=hide;if(window is not {} w)return;
-        if(hide){anchor=w.Position;w.Hide();}
-        else if(!w.IsVisible){w.Show();GuestFloating.NoActivate(w);if(anchor is {} p)w.Position=GuestFloating.Fit(w,p);}
+        if(obscured==hide)return;
+        obscured=hide;
+        if(complete)ShowCompletion();
     }
     internal void Stop(){
-        tick.Stop();finished.Stop();if(window is {} w){anchor=GuestFloating.Fit(w,w.Position);window=null;w.Close();}value=null;caption=null;close=null;end=0;complete=false;
+        tick.Stop();finished.Stop();
+        if(badge!=null)badge.IsVisible=false;
+        var wasComplete=complete;
+        end=0;displayed=-1;complete=false;
+        if(wasComplete)notify?.Invoke(false);
     }
     internal static void SelfTest(){
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest timer contract failed");}

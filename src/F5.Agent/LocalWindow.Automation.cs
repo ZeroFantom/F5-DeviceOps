@@ -1,12 +1,162 @@
-using F5.Shared;
+using Avalonia.Controls;
 using Avalonia.Threading;
+using F5.Shared;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
     string? workerRequested,workerDeclined,lastWorker,lastRecorder,recordingDeclined;
+    bool automationOpen;
+    Process? protectedAutomation;
+    string? automationProgressId;
+    bool automationProgressTray;
+    int automationProgressEpoch;
+    bool CanReturnToTray(int epoch)=>!InteractionOpen&&!Unlocked&&!checkingPin&&!exiting&&IsVisible&&
+        epoch==lockEpoch&&!guest.HasGuestSession&&string.IsNullOrEmpty(pinBox.Text);
+    TextBlock? automationProgress;
+
     bool CanUseAutomation()=>desktopAvailable&&!exiting&&active==null&&!localBusy&&!guest.HasGuestSession&&
         !guest.ActionRunning&&!GuestResources.GameRunning();
+
+    [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")]static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+
+    bool TryActivateProtectedAutomation(){
+        // Only a handoff to an interactive protected task owns the visible UI.
+        // Never intercept tray activation for a background installer or worker.
+        if(protectedAutomation is not {} child)return false;
+        try{
+            child.Refresh();
+            var hwnd=child.MainWindowHandle;
+            if(hwnd==IntPtr.Zero||GetWindowThreadProcessId(hwnd,out var pid)==0||pid!=child.Id)return false;
+            if(IsIconic(hwnd))ShowWindowAsync(hwnd,9);
+            return SetForegroundWindow(hwnd);
+        }catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException){return false;}
+    }
+
+    async Task OpenAutomation(string mode){
+        RequirePin();
+        if(mode is not ("--worker" or "--studio" or "--guest-scenario-recorder" or "--setup"))
+            throw new InvalidOperationException("Неизвестный режим обслуживания.");
+        if(automationOpen||InteractionOpen||serviceJob!=null||!CanUseAutomation()||!Automation.Program.DesktopReady())
+            throw new InvalidOperationException("Завершите текущее задание и откройте свободный сеанс Windows.");
+        await InteractiveAutomation(mode,null);
+    }
+
+    async Task InteractiveAutomation(string mode,string? recording){
+        var restore=IsVisible&&WindowState!=WindowState.Minimized;
+        var until=recording==null?adminExpires:DateTimeOffset.UtcNow.AddMinutes(RecordingProtocol.Minutes);
+        string? failure=null;
+        automationOpen=true;
+        // A file picker or installer can take focus. Leave no general administration
+        // access in the underlying window while this single operation is open.
+        LockAdmin();
+        var entered=lockEpoch;
+        try{
+            if(mode!="--setup"&&Automation.Program.CanEmbed()){
+                var remaining=until-DateTimeOffset.UtcNow;
+                if(remaining<=TimeSpan.Zero)throw new OperationCanceledException();
+                using var scope=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token,adminActions.Token);
+                scope.CancelAfter(remaining);
+                Reveal();
+                if(!IsVisible||!desktopAvailable)return;
+                bool Allowed()=>!scope.IsCancellationRequested&&IsVisible&&WindowState!=WindowState.Minimized&&
+                    RemoteReady&&!guest.HasGuestSession&&Automation.Program.DesktopReady();
+                if(mode=="--guest-scenario-recorder"){
+                    using var panel=new GuestScenarioRecorder(Allowed);
+                    await ShowInteractionAsync("Гостевой сценарий",panel,cancel:scope.Token,wide:true,dismissOnDeactivate:false);
+                }else await Automation.Program.Present(this,mode,recording,scope.Token);
+                return;
+            }
+
+            // Keep UAC and the privileged UI together. No commands, button IDs,
+            // credentials or installer paths cross from the guest process.
+            var exe=Environment.ProcessPath??throw new InvalidOperationException("Не найден установленный Agent.");
+            if(mode=="--setup"){
+                var kit=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5 DeviceOps",ReleaseVersion.Current,"agent","F5.Agent.exe");
+                if(File.Exists(kit))exe=kit;
+            }
+            if(IsVisible)Hide();
+            // Hide intentionally revokes the underlying general PIN. Any further
+            // LockAdmin, session change or shutdown must invalidate the child UI.
+            entered=lockEpoch;
+            if(recording==null){
+                using var scope=CancellationTokenSource.CreateLinkedTokenSource(adminActions.Token,lifetime.Token);
+                var remaining=until-DateTimeOffset.UtcNow;
+                if(remaining<=TimeSpan.Zero)throw new OperationCanceledException();
+                scope.CancelAfter(remaining);
+                await ProtectedAutomation.RunChild(exe,mode,until,scope.Token,lifetime.Token,child=>protectedAutomation=child);
+            }else{
+                using var child=await Task.Run(()=>Automation.Program.StartHelper(recording,true,true));
+                protectedAutomation=child;
+                await child.WaitForExitAsync(lifetime.Token);
+                if(child.ExitCode!=0)throw new IOException("Операция в защищённом режиме не подтверждена.");
+            }
+        }catch(Exception error) when(error is not OutOfMemoryException){
+            if(recording!=null)recordingDeclined=recording;
+            if(exiting)return;
+            var text=error switch{
+                System.ComponentModel.Win32Exception {NativeErrorCode:1223}=>"Запрос Windows отменён.",
+                OperationCanceledException=>"Время сеанса истекло.",
+                InvalidOperationException=>error.Message,
+                _=>"Не удалось завершить защищённую операцию. Проверьте права и журнал Agent."
+            };
+            WriteLog("Automation · "+error.GetType().Name);
+            failure=text;detail.Text=text;
+        }finally{
+            protectedAutomation=null;
+            automationOpen=false;
+            if(!exiting){
+                if(!restore&&CanReturnToTray(entered))MinimizeToTray();
+                else if(!Unlocked&&!checkingPin&&entered==lockEpoch)LockAdmin();
+                if(restore&&desktopAvailable&&!IsVisible)Reveal();
+                if(failure!=null&&IsVisible&&desktopAvailable&&WindowState!=WindowState.Minimized)
+                    _=Ui.Notice(this,failure);
+                if(recording!=null)_=Tick();
+            }
+        }
+    }
+
+    void ShowAutomationProgress(Job? job){
+        var visible=job is {State:"delivered"}&&MaintenanceJobs.NeedsAutomation(job.Kind);
+        if(automationProgress!=null&&(!visible||job?.Id!=automationProgressId)){
+            if(automationProgress.Parent is StackPanel previous){
+                bool ours=interactionLayer.Current(previous);
+                FinishInteraction(previous);
+                if(ours&&automationProgressTray&&CanReturnToTray(automationProgressEpoch))MinimizeToTray();
+            }
+            automationProgress=null;automationProgressId=null;automationProgressTray=false;
+        }
+        if(!visible||job==null||automationOpen)return;
+        if(automationProgress==null){
+            if(InteractionOpen||!CanUseAutomation()||!Automation.Program.DesktopReady())return;
+            automationProgressId=job.Id;
+            automationProgress=Ui.Text("");
+            var dismiss=Ui.Button("Скрыть ход выполнения");
+            var panel=new StackPanel{Spacing=12,Children={automationProgress,new ProgressBar{Height=5,IsIndeterminate=true},dismiss}};
+            dismiss.Click+=(_,_)=>FinishInteraction(panel);
+            automationProgressTray=!IsVisible||WindowState==WindowState.Minimized;
+            if(automationProgressTray)Reveal();
+            automationProgressEpoch=lockEpoch;
+            _=ShowInteractionAsync("Автоматизация FlaUI",panel,dismiss,lifetime.Token,dismissOnDeactivate:false);
+        }
+        // Window captions, paths and raw worker details stay behind the local PIN.
+        var product=job.Kind switch{
+            "update-nvidia-driver"=>"Драйвер NVIDIA","update-nvidia-app"=>"NVIDIA App",
+            "update-ghub"=>"Logitech G HUB","update-steam"=>"Steam",
+            _=>LauncherWorkflow.FromKind(job.Kind)?.Name??"Приложение"
+        };
+        var summary=job.CancelRequested?"Ожидаем подтверждения остановки от службы.":
+            string.IsNullOrWhiteSpace(job.Progress)?"Подготовка установщика. Проверьте запрос Windows.":
+            Unlocked?job.Progress:
+            job.Progress.Contains("лицензи",StringComparison.OrdinalIgnoreCase)?"Требуется решение по лицензии в окне установщика.":
+            job.Progress.Contains("UAC",StringComparison.OrdinalIgnoreCase)||job.Progress.Contains("разрешение Windows",StringComparison.OrdinalIgnoreCase)?"Ожидаем разрешения Windows.":
+            "Выполняется обновление. Состояние доступно в разделе обслуживания.";
+        automationProgress.Text=product+" · "+summary;
+    }
 
     void LaunchRequestedAutomation(PollResponse? data){
         if(data==null)return;
@@ -20,22 +170,23 @@ internal sealed partial class LocalWindow {
            capture.Command is "start" or "play"&&data.ServiceJob==null&&data.Job==null){
             lastRecorder=capture.Id;
             if(capture.Command=="play"){
-                if(!CanReplay())recordingDeclined=capture.Id;
+                if(automationOpen||InteractionOpen||!CanReplay())recordingDeclined=capture.Id;
                 else replay=Replay(capture);
             }else StartAutomatic(capture.Id,true);
         }
     }
     void StartAutomatic(string id,bool record){
-        if(!CanUseAutomation()||!Automation.Program.DesktopReady()){
+        if(automationOpen||record&&InteractionOpen||!CanUseAutomation()||!Automation.Program.DesktopReady()){
             if(record)recordingDeclined=id;else workerDeclined=id;
             return;
         }
+        if(record){_=InteractiveAutomation("--record-window",id);return;}
         // ShellExecute can wait for UAC. Keep heartbeat, cancellation and status responsive.
         _=Task.Run(()=>{
-            try{Automation.Program.Launch(id,true,record);}
+            try{Automation.Program.Launch(id,true);}
             catch(Exception e){
                 Dispatcher.UIThread.Post(()=>{
-                    if(record)recordingDeclined=id;else workerDeclined=id;
+                    workerDeclined=id;
                     detail.Text=e switch{
                         System.ComponentModel.Win32Exception {NativeErrorCode:1223}=>"Запрос Windows на запуск FlaUI отменён.",
                         IOException=>"FlaUI не подтвердил запуск. Проверьте локальный сеанс и другие задания.",

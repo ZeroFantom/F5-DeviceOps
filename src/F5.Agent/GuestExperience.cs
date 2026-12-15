@@ -34,13 +34,11 @@ internal sealed partial class GuestExperience {
     internal bool LanAvailable=>GuestEntryAvailable&&GuestSignedIn;
     internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled,working||preparing||unloading,ct);
     readonly DispatcherTimer desktopTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
-    readonly DispatcherTimer toastWatcher=new(){Interval=TimeSpan.FromMilliseconds(200)};
     readonly GuestTimer guestTimer=new(); bool noticeCentral;
-    readonly HashSet<string> shown=new();
     readonly string cache;
     GuestKnowledge knowledge=new([]);
     Window? widget,notice,activityNotice;
-    PixelPoint? chatAnchor,toastAnchor; bool chatAnimating; int animationEpoch;
+    PixelPoint? chatAnchor; bool chatAnimating; int animationEpoch;
     TextBlock? activityText; string activityStage="Выполняем запрос"; bool maintenanceActive;
     Button? pause,ask;
     TextBlock? status;
@@ -59,7 +57,6 @@ internal sealed partial class GuestExperience {
         this.receiveModelPart=receiveModelPart;
         this.canAct=canAct;
         this.send=(method,path,body)=>send(method,path,body,LocalTransport.RequiresGuestSession(path)?guestAccount?.Token:null);cache=Path.Combine(folder,"guest-knowledge.json");desktopTimer.Tick+=(_,_)=>DesktopTick();
-        toastWatcher.Tick+=(_,_)=>{if(notice==null||noticeCentral){toastWatcher.Stop();return;}if(!DesktopForeground())notice.Close();};
         try{if(File.Exists(cache))knowledge=JsonSerializer.Deserialize<GuestKnowledge>(File.ReadAllText(cache),new JsonSerializerOptions(JsonSerializerDefaults.Web))??new([]);}catch{}
     }
     static IBrush Bg=>NeonUi.Surface;
@@ -79,6 +76,7 @@ internal sealed partial class GuestExperience {
     static bool DesktopForeground(){if(!OperatingSystem.IsWindows())return false;var h=GetForegroundWindow();if(h==IntPtr.Zero)return false;var b=new StringBuilder(128);GetClassName(h,b,b.Capacity);return b.ToString() is "Progman" or "WorkerW";}
     public async Task Apply(GuestState? state){
         if(stopping||state==null)return;
+        ReceiveNotices(state.Notices??[]);
         desktopWidget=state.DesktopWidget;
         if(!desktopWidget)HideDesktopChat();
         var nextPolicy=AiResourceProfiles.Valid(state.AiProfile)?state.AiProfile:null;
@@ -94,17 +92,7 @@ internal sealed partial class GuestExperience {
         if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         GuestPolicyApplied?.Invoke();
         await PollBrowserRequest();
-        foreach(var n in (state.Notices??[]).OrderByDescending(n=>n.Kind=="center")){if(n.Expires<=DateTimeOffset.UtcNow)continue;if(!shown.Contains(n.Id)){
-            if(n.Kind is not ("center" or "toast"))continue;
-            if(n.Kind=="center"&&notice!=null&&!noticeCentral)notice.Close();
-            if(!NoticeAllowed(n.Kind,DesktopForeground()))continue;
-            if(notice!=null&&n.Kind=="toast"&&!noticeCentral)notice.Close();
-            if(notice!=null)continue;
-            ShowNotice(n);shown.Add(n.Id);if(shown.Count>500)shown.Clear();}
-            try{using var r=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(n.Id));}catch{}
-        }
     }
-    internal static bool NoticeAllowed(string kind,bool desktop)=>kind=="center"||kind=="toast"&&desktop;
     void DesktopTick(){
         if(!enabled||stopping||!desktopSessionAvailable)return;
         if(DateTimeOffset.UtcNow-policyAt>=TimeSpan.FromSeconds(30)){
@@ -122,7 +110,7 @@ internal sealed partial class GuestExperience {
         if(uiTargetPid!=0){if(!UiHandoffAllowed(uiTargetPid))active?.Cancel();return;}
         if(pendingAction!=null&&DateTimeOffset.UtcNow>=pendingUntil)ClearAction();
         var desktop=DesktopForeground();
-        bool showWidget=desktopWidget&&!embeddedAssistant&&GuestEntryAvailable&&(desktop||widget?.IsActive==true||desktopApproval?.IsActive==true);
+        bool showWidget=desktopWidget&&!embeddedAssistant&&GuestEntryAvailable&&(desktop||widget?.IsActive==true);
         if(!showWidget)HideDesktopChat();
         var onDesktop=desktop||showWidget||embeddedAssistant&&IsAssistantVisible;
         if(!onDesktop){extraCancel?.Cancel();ClearAction();preparation?.Cancel();if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}return;}
@@ -193,7 +181,7 @@ internal sealed partial class GuestExperience {
         if(widget==null)return;
         if(!open){if(expanded&&!embeddedAssistant)StowChat();ClearAction();}
         expanded=open;widget.Width=open?380:64;widget.Height=open?510:64;
-        widget.Content=open?Card(CreateChat(null)):ChatBubble();
+        widget.Content=open?WithChatOverlay(Card(CreateChat(null))):ChatBubble();
         PlaceChat();
     }
     static void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}}
@@ -213,5 +201,5 @@ internal sealed partial class GuestExperience {
         };
     }
     void UpdateButtons(){SyncActivityNotice();if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=LanAvailable&&expanded&&(GuestTimer.Parse(question?.Text)!=null||!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);if(progress!=null)progress.IsVisible=working||preparing||unloading;}
-    public async Task Stop(){stopping=true;hostLoop?.Cancel();_=LeaveGuestAccount();CloseLanSurfaces();animationEpoch++;chatAnimating=false;SyncActivityNotice();desktopTimer.Stop();toastWatcher.Stop();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();notice?.Close();await Suspend();}
+    public async Task Stop(){stopping=true;hostLoop?.Cancel();_=LeaveGuestAccount();CloseLanSurfaces();animationEpoch++;chatAnimating=false;SyncActivityNotice();desktopTimer.Stop();noticeInbox.Clear();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();displayNotice?.Close();await Suspend();}
 }

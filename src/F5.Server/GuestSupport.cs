@@ -21,7 +21,7 @@ sealed class GuestSupport {
     static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(20)};
     record Config(string[] AgentIds,bool Enabled,bool Confirmed);
     record WidgetConfig(string[] AgentIds,bool? Enabled,bool Confirmed);
-    record NoticeRequest(string[] AgentIds,string Kind,string Text,bool Confirmed);
+    record NoticeRequest(string[] AgentIds,string Kind,string Text,bool Confirmed,int? DurationSeconds=null);
     public GuestSupport(string root){
         configPath=Path.Combine(root,"guest-support.json");knowledgePath=Path.Combine(root,"guest-knowledge.json");networkPath=Path.Combine(root,"guest-network-tools.json");networkTools=new HashSet<string>(Read<string[]>(networkPath)??[],StringComparer.Ordinal);
         enabled=new HashSet<string>(Read<string[]>(configPath)??[],StringComparer.Ordinal);
@@ -43,7 +43,7 @@ sealed class GuestSupport {
             Prune();
             var active=enabled.Contains(id);
             var automation=active&&uiAutomation.Contains(id);
-            return new(active,queues.TryGetValue(id,out var q)?q.ToArray():[],active&&networkTools.Contains(id),
+            return new(active,queues.TryGetValue(id,out var q)?q.OrderByDescending(n=>n.Kind=="center").ToArray():[],active&&networkTools.Contains(id),
                 UiAutomation:automation,DisplayChanges:automation&&displayChanges.Contains(id),
                 PeripheralChanges:automation&&peripheralChanges.Contains(id),WindowExploration:automation&&windowExploration.Contains(id),
                 DesktopWidget:active&&!hiddenWidgets.Contains(id));
@@ -128,18 +128,39 @@ sealed class GuestSupport {
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });
-        admin.MapPost("/guest-support/notice",(NoticeRequest req)=>{
-            try{var ids=Targets(req.AgentIds,store);var text=req.Text?.Trim();if(!req.Confirmed||req.Kind is not ("center" or "toast")||string.IsNullOrWhiteSpace(text)||text.Length>1000||text.Any(c=>char.IsControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))return Results.BadRequest(new{error="Подтвердите сообщение длиной 1–1000 символов и выберите тип."});
-                var result=new List<object>();var online=store.Views().Where(a=>a.Online).Select(a=>a.Id).ToHashSet();
-                lock(gate){Prune();var now=DateTimeOffset.UtcNow;foreach(var id in ids){
-                    if(!online.Contains(id)){result.Add(new{id,status="offline"});continue;}
-                    if(req.Kind=="center"&&centerSent.TryGetValue(id,out var last)&&now-last<TimeSpan.FromMinutes(1)){result.Add(new{id,status="cooldown"});continue;}
-                    if(!queues.TryGetValue(id,out var q))queues[id]=q=[];
-                    // A normal toast replaces the pending toast; serious notices retain their independent cooldown.
-                    if(req.Kind=="toast")q.RemoveAll(x=>x.Kind=="toast");
-                    if(q.Count>=3){result.Add(new{id,status="busy"});continue;}
-                    q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,req.Kind=="toast"?now.AddSeconds(20):now.AddMinutes(2)));if(req.Kind=="center")centerSent[id]=now;result.Add(new{id,status="queued"});signals.Wake(id,false);
-                }}return Results.Ok(result);
+        admin.MapPost("/guest-support/notice",(HttpContext ctx,NoticeRequest req)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            try{
+                var ids=Targets(req.AgentIds,store);
+                var text=req.Text?.Trim();
+                if(!req.Confirmed||req.Kind is not ("center" or "toast")||string.IsNullOrWhiteSpace(text)||text.Length>1000||text.Any(c=>char.IsControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))
+                    return Results.BadRequest(new{error="Подтвердите сообщение длиной 1–1000 символов и выберите тип."});
+                var center=req.Kind=="center";
+                var maxSeconds=center?30:300;
+                if(req.DurationSeconds is {} duration&&(duration<1||duration>maxSeconds))
+                    return Results.BadRequest(new{error=$"Выберите длительность от 1 до {maxSeconds} секунд."});
+                var result=new List<object>();
+                var online=store.Views().Where(a=>a.Online).ToDictionary(a=>a.Id,a=>a.Snapshot?.AgentVersion);
+                lock(gate){
+                    Prune();
+                    var now=DateTimeOffset.UtcNow;
+                    // This is the delivery deadline. The display timer starts on the Agent.
+                    var expires=center?now.AddMinutes(2):now.AddSeconds(20);
+                    foreach(var id in ids){
+                        if(!online.TryGetValue(id,out var version)){result.Add(new{id,status="offline"});continue;}
+                        var timed=Version.TryParse(version,out var agentVersion)&&agentVersion>=new Version(1,1,18);
+                        if(!timed&&req.DurationSeconds is not (null or 5)){result.Add(new{id,status="skipped"});continue;}
+                        if(center&&centerSent.TryGetValue(id,out var last)&&now-last<TimeSpan.FromMinutes(1)){result.Add(new{id,status="cooldown"});continue;}
+                        if(!queues.TryGetValue(id,out var q))queues[id]=q=[];
+                        if(!center)q.RemoveAll(x=>x.Kind=="toast");
+                        if(q.Count>=3){result.Add(new{id,status="busy"});continue;}
+                        q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,expires,timed?req.DurationSeconds:null));
+                        if(center)centerSent[id]=now;
+                        result.Add(new{id,status="queued"});
+                        signals.Wake(id,false);
+                    }
+                }
+                return Results.Ok(result);
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });
         admin.MapPost("/guest-support/knowledge/refresh",async (HttpContext ctx)=>{await Refresh(ctx.RequestAborted);return Results.Ok(Sources());});

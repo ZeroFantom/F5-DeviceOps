@@ -55,13 +55,13 @@ sealed partial class SetupForm : F5Dialog {
         Add("Обновить или восстановить компоненты из комплекта",UpgradeInstalledStation);
         Add("Восстановить прерванную миграцию",RecoverMigration);
         Add("Автозапуск и восстановление службы",EnableServiceStartup);
-        Add("Запустить FlaUI Worker",()=>{RequireAdmin();Start(Path.Combine(Agent,"F5.Agent.exe"),"--worker");return Task.CompletedTask;});
+        if(!ProtectedAutomation.Bound)Add("Запустить FlaUI Worker",()=>{RequireAdmin();Start(Path.Combine(Agent,"F5.Agent.exe"),"--worker");return Task.CompletedTask;});
         Add("Сценарии установщиков FlaUI с сервера",ManageInstallerTrust);
         Add("Проверить незавершённую автоматизацию",ReviewAutomation);
         Add("Настроить автозапуск Worker",()=>WorkerStartup(true));
         Add("Отключить автозапуск Worker",()=>WorkerStartup(false));
         Add("Настроить доверие FlaUI к гостевым сценариям",ConfigureGuestScenarioTrust);
-        Add("Scenario Studio",async()=>{RequireAdmin();if(await Confirm("Остановите Worker и убедитесь, что нет активных задач. Открыть редактор?"))Start(Path.Combine(Agent,"F5.Agent.exe"),"--studio");});
+        if(!ProtectedAutomation.Bound)Add("Scenario Studio",async()=>{RequireAdmin();if(await Confirm("Остановите Worker и убедитесь, что нет активных задач. Открыть редактор?"))Start(Path.Combine(Agent,"F5.Agent.exe"),"--studio");});
         Add("Создать ключ выпуска",CreateReleaseKey);
         Add("Опубликовать подписанный релиз",()=>PublishRelease(false));
         Add("Включить подписанные обновления",EnableUpdater);
@@ -71,14 +71,14 @@ sealed partial class SetupForm : F5Dialog {
         
         Add("Удалить компоненты F5 с ПК",Remove);
         Add("Очистить настройки агента текущего пользователя",RemoveUser);
-        Add("Открыть с правами администратора",()=>{if(!Admin)Process.Start(new ProcessStartInfo(Self,"--setup"){UseShellExecute=true,Verb="runas"});return Task.CompletedTask;});
+        if(!ProtectedAutomation.Bound)Add("Открыть с правами администратора",()=>{if(!Admin)Process.Start(new ProcessStartInfo(Self,"--setup"){UseShellExecute=true,Verb="runas"});return Task.CompletedTask;});
         Say("Первичное подключение выполняется через доверенный Updater клуба или удалённое развёртывание в веб-панели F5. Это окно предназначено для обслуживания и диагностики установленных компонентов.");
     }
     void Add(string name,Func<Task> run){var b=Ui.Button(name);b.Click+=async(_,_)=>await Perform(run);Group(Category(name)).Children.Add(b);}
-    async Task Perform(Func<Task> run){if(busy)return;busy=true;commands.IsEnabled=false;progress.IsIndeterminate=true;progress.IsVisible=true;try{await run();}catch(Exception e){Say("Ошибка: "+e.Message);}finally{commands.IsEnabled=true;busy=false;progress.IsVisible=false;}}
+    async Task Perform(Func<Task> run){if(busy||!ProtectedAutomation.Allowed)return;busy=true;commands.IsEnabled=false;progress.IsIndeterminate=true;progress.IsVisible=true;try{await run();}catch(Exception e){Say("Ошибка: "+e.Message);}finally{commands.IsEnabled=true;busy=false;progress.IsVisible=false;}}
     void Say(string s){output.Text+=s+Environment.NewLine+Environment.NewLine;output.CaretIndex=output.Text.Length;}
-    Task<bool> Confirm(string s)=>Ui.Confirm(this,s);
-    static void RequireAdmin(){if(!Admin)throw new InvalidOperationException("Откройте обслуживание F5 Agent с правами администратора отдельной кнопкой.");}
+    async Task<bool> Confirm(string s)=>ProtectedAutomation.Allowed&&await Ui.Confirm(this,s)&&ProtectedAutomation.Allowed;
+    static void RequireAdmin(){if(!ProtectedAutomation.Allowed||!Admin)throw new InvalidOperationException("Откройте обслуживание F5 Agent с правами администратора отдельной кнопкой.");}
     static void NormalOnly(){if(Admin)throw new InvalidOperationException("Откройте обычное (не повышенное) окно обслуживания F5 Agent.");}
     static void Start(string target,string? arg=null){var p=new ProcessStartInfo(target){UseShellExecute=true};if(File.Exists(target))p.WorkingDirectory=Path.GetDirectoryName(target)!;if(arg!=null)p.ArgumentList.Add(arg);Process.Start(p);}
     static async Task<string> Run(string exe,params string[] args){var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,exe)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)p.ArgumentList.Add(a);using var proc=Process.Start(p)??throw new IOException("Не запущена системная утилита");var o=proc.StandardOutput.ReadToEndAsync();var e=proc.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));try{await proc.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){proc.Kill();throw new TimeoutException("Системная операция не завершилась");}var result=(await o)+(await e);if(proc.ExitCode!=0)throw new IOException(exe+": код "+proc.ExitCode+". "+result);return result;}
@@ -110,7 +110,11 @@ sealed partial class SetupForm : F5Dialog {
             Say("SDK импортирован. Перезапустите Agent в свободном сеансе. SHA-256: "+hash);
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    Task<string?> Pick(string filter)=>Ui.Pick(this,filter);
+    async Task<string?> Pick(string filter){
+        if(!ProtectedAutomation.Allowed)return null;
+        var path=await Ui.Pick(this,filter);
+        return ProtectedAutomation.Allowed?path:null;
+    }
     sealed record Enrollment(int Schema,string Role,string Machine,string Server,string Id,string Token,bool AllowInsecureLab,string? AgentUser=null,string? AgentToken=null,string? ReleasePublicKey=null,SshProfile? Ssh=null,string? TlsPin=null);
     static string? EnrollmentError(Enrollment c,string machine){
         if(c.Schema!=1)return "Файл регистрации: неподдерживаемый формат.";

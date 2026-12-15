@@ -7,10 +7,10 @@ namespace F5.AgentInternal;
 
 /// <summary>Общие визуальные компоненты утверждённого оформления F5. Не содержат команд или разрешений.</summary>
 internal static class NeonUi {
-    internal const string CanvasHex="#101426",SurfaceHex="#181E34",RaisedHex="#222A46",LineHex="#303A58",InkHex="#F1F4FF",MutedHex="#A5AEC9",VioletHex="#C09AFF",CyanHex="#42DCEB",GreenHex="#67E5B1";
+    internal const string CanvasHex="#101115",SurfaceHex="#191B22",RaisedHex="#252730",LineHex="#31333F",InkHex="#F4F4F7",MutedHex="#A5A9B6",VioletHex="#BDAAFF",CyanHex="#74D4FF",GreenHex="#67E5B1";
     internal static readonly IBrush Canvas=Brush.Parse(CanvasHex),Surface=Brush.Parse(SurfaceHex),Raised=Brush.Parse(RaisedHex),Line=Brush.Parse(LineHex),Ink=Brush.Parse(InkHex),Muted=Brush.Parse(MutedHex),Violet=Brush.Parse(VioletHex),Cyan=Brush.Parse(CyanHex),Green=Brush.Parse(GreenHex);
     internal static IBrush Gradient(string from,string to)=>new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),GradientStops=new GradientStops{new GradientStop(Color.Parse(from),0),new GradientStop(Color.Parse(to),1)}};
-    internal static IBrush Selected()=>Gradient("#6233A0","#263D70");
+    internal static IBrush Selected()=>Gradient("#413655","#323042");
     internal static TextBlock Text(string text,double size=13,IBrush? color=null)=>new(){Text=text,FontSize=size,Foreground=color??Ink,TextWrapping=TextWrapping.Wrap};
     internal static Border Panel(Control child,IBrush? background=null,double padding=13)=>new(){Child=child,Background=background??Surface,BorderBrush=Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),Padding=new Thickness(padding)};
     internal static Border Section(string title,Control child,string? icon=null){

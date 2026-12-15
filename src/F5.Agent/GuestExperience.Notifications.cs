@@ -1,54 +1,83 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
-using System.Diagnostics;
-using System.Net.Http.Json;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.Json;
 using F5.Shared;
 
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
-    // Уведомления администратора и карточка активности.
-    // A non-activating activity card, distinct from admin notifications. Never keep it alive at idle.
+    readonly GuestNoticeInbox noticeInbox=new();
+    readonly HashSet<string> acknowledging=new(StringComparer.Ordinal);
+    GuestNoticeDisplay? displayNotice;
+
     internal static bool ActivityVisible(bool stopping,bool guestEnabled,bool guestWorking,bool guestPreparing,bool guestUnloading,bool maintenance)=>!stopping&&(maintenance||guestEnabled&&(guestWorking||guestPreparing||guestUnloading));
     internal void MaintenanceActivity(bool running){if(maintenanceActive==running)return;maintenanceActive=running;SyncActivityNotice();}
     void SyncActivityNotice(){
-        bool visible=ActivityVisible(stopping,enabled,working,preparing,unloading,maintenanceActive)&&!(noticeCentral&&notice?.WindowState==WindowState.Maximized);
+        bool visible=ActivityVisible(stopping,enabled,working,preparing,unloading,maintenanceActive)&&notice==null&&desktopSessionAvailable;
         if(!visible){if(activityNotice is {} old){activityNotice=null;activityText=null;old.Close();}return;}
         string message=maintenanceActive?"Выполняется обслуживание ПК":explorationConsent!=null||displayConsent!=null?"Ожидаем подтверждения":unloading?"Освобождаем ресурсы":preparing?"Подготавливаем помощника":activityStage;
         if(activityNotice==null){
             var w=WindowBase(264,64,true);w.ShowActivated=false;w.Focusable=false;
             activityText=Text(message,12);activityText.MaxLines=2;activityText.TextTrimming=TextTrimming.CharacterEllipsis;
             var panel=new StackPanel{Spacing=5,Children={activityText,new ProgressBar{Height=3,IsIndeterminate=true}}};
-            w.Content=new Border{Background=Bg,BorderBrush=Brush.Parse("#514566"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(10,8),Child=panel};
+            w.Content=new Border{Background=Brush.Parse("#191B22"),BorderBrush=Brush.Parse("#34363F"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12),Padding=new Thickness(10,8),Child=panel};
             activityNotice=w;w.Closed+=(_,_)=>{if(ReferenceEquals(activityNotice,w)){activityNotice=null;activityText=null;}};
             w.Show();GuestFloating.NoActivate(w);Place(w,top:true);
-            if(notice?.IsVisible==true&&!noticeCentral){var p=w.Position;var scale=w.Screens.Primary?.Scaling??1;w.Position=GuestFloating.Fit(w,new PixelPoint(p.X,p.Y+(int)Math.Ceiling(196*scale)));}
         }
         if(activityText!=null)activityText.Text=message;
-        // Position once on creation; never reset a user-moved notification on a heartbeat.
     }
-    void ShowNotice(GuestNotice n){
-        var central=n.Kind=="center";var w=WindowBase(central?540:360,central?300:180,true);notice=w;noticeCentral=central;w.ShowActivated=central;
-        var sender=Text("Администратор",19);sender.Foreground=Violet;var grip=new Border{Child=sender,Background=Brushes.Transparent,Padding=new Thickness(0,4)};
-        if(!central)GuestFloating.Drag(w,grip,p=>toastAnchor=p,dismiss:()=>w.Close());
-        var hint=Text(central?"Сообщение · 5 секунд":"Перетащите или смахните за край",12);var message=Text(n.Text,17);
-        var close=Btn("Закрыть",()=>w.Close());close.IsEnabled=!central;var panel=new StackPanel{Spacing=12,Children={grip,hint,new ScrollViewer{MaxHeight=180,Content=message},close}};var card=Card(panel);
-        var overlay=new Grid{Background=Brush.Parse("#A010101A")};card.Width=central?520:double.NaN;card.HorizontalAlignment=central?HorizontalAlignment.Center:HorizontalAlignment.Stretch;card.VerticalAlignment=central?VerticalAlignment.Center:VerticalAlignment.Stretch;overlay.Children.Add(card);w.Content=central?overlay:card;
-        bool released=!central;var deadline=new DispatcherTimer{Interval=TimeSpan.FromSeconds(central?30:5)};deadline.Tick+=(_,_)=>{deadline.Stop();released=true;w.Close();};
-        w.Closing+=(_,e)=>{if(!released&&!stopping)e.Cancel=true;};
-        w.Closed+=(_,_)=>{deadline.Stop();toastWatcher.Stop();if(ReferenceEquals(notice,w)){notice=null;noticeCentral=false;guestTimer.Obscure(false);}SyncActivityNotice();};w.KeyDown+=(_,e)=>{if(!released){e.Handled=true;return;}if(e.Key==Key.Escape)w.Close();};w.Deactivated+=(_,_)=>{if(central&&released)w.Close();};
-        if(central)guestTimer.Obscure(true);
-        w.Show();if(central){w.WindowState=WindowState.Maximized;w.Activate();_ = Release();}else{
-            GuestFloating.NoActivate(w);if(toastAnchor is {} p)w.Position=GuestFloating.Fit(w,p);else Place(w,top:true);toastWatcher.Start();
+
+    // Station notices are delivered even with the assistant disabled, no guest
+    // account, or a game in front. Never wait for an ACK on the heartbeat path.
+    void ReceiveNotices(GuestNotice[] batch){
+        foreach(var id in noticeInbox.Receive(batch,DateTimeOffset.UtcNow))_ = AckNotice(id);
+        PresentNextNotice();
+    }
+    async Task AckNotice(string id){
+        if(stopping||!acknowledging.Add(id))return;
+        try{using var response=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(id));}
+        catch(Exception e) when(e is not OutOfMemoryException){/* Retry on redelivery from the server. */}
+        finally{acknowledging.Remove(id);}
+    }
+    void ChangeNoticeSession(bool available){
+        displayNotice?.SetSession(available);
+        if(available)PresentNextNotice();
+        SyncActivityNotice();
+    }
+    void PresentNextNotice(){
+        if(stopping||noticeInbox.Next(DateTimeOffset.UtcNow,desktopSessionAvailable,noticeCentral) is not {} n)return;
+        // A central announcement pre-empts a toast. A newer toast replaces its
+        // predecessor. A displayed ID is never queued for a second showing.
+        displayNotice?.Close();
+        var central=n.Kind=="center";
+        var w=WindowBase(400,180,!central);
+        var display=new GuestNoticeDisplay(w,n);
+        notice=w;noticeCentral=central;displayNotice=display;
+        w.Closed+=(_,_)=>{
+            if(!ReferenceEquals(notice,w))return;
+            notice=null;noticeCentral=false;displayNotice=null;
+            // Do not re-enter Show from Closed or flash activity cards between announcements.
+            Dispatcher.UIThread.Post(()=>{
+                if(stopping)return;
+                PresentNextNotice();
+                if(notice==null){guestTimer.Obscure(false);SyncActivityNotice();}
+            });
+        };
+        try{
+            SyncActivityNotice();
+            lanInvitationNotice?.Close();
+            guestTimer.Obscure(true);
+            display.Show();
+            if(!w.IsVisible)return;
+            noticeInbox.Displayed(n);
+            _=AckNotice(n.Id);
+        }catch{
+            // A failed native Show must not leave the notification UI wedged or
+            // acknowledge delivery. Retry only from a new heartbeat.
+            notice=null;noticeCentral=false;displayNotice=null;
+            display.Close();
+            guestTimer.Obscure(false);SyncActivityNotice();
         }
-        deadline.Start();SyncActivityNotice();
-        async Task Release(){await Task.Delay(5000);if(!ReferenceEquals(notice,w))return;released=true;close.IsEnabled=true;hint.Text="Щёлкните вне окна, чтобы закрыть";w.Content=null;overlay.Children.Clear();w.Content=card;w.WindowState=WindowState.Normal;w.Width=540;w.Height=300;Place(w,center:true);guestTimer.Obscure(false);SyncActivityNotice();}
     }
 }

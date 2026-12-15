@@ -12,7 +12,7 @@ namespace F5.AgentInternal.Automation;
 internal static partial class Program {
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
     static string Queue=>Path.Combine(Root,"automation");
-    internal static void Launch(string id,bool elevate,bool recording=false){
+    internal static Process StartHelper(string id,bool elevate,bool recording){
         var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
         if(!Guid.TryParseExact(id,"N",out _)||!string.Equals(Environment.ProcessPath,exe,StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Для автоматизации нужен установленный Agent.");
@@ -20,7 +20,10 @@ internal static partial class Program {
         if(elevate)start.Verb="runas";
         start.ArgumentList.Add(recording?"--record-window":"--worker-job");
         start.ArgumentList.Add(id);
-        using var child=Process.Start(start)??throw new IOException("Windows не запустила FlaUI.");
+        return Process.Start(start)??throw new IOException("Windows не запустила FlaUI.");
+    }
+    internal static void Launch(string id,bool elevate){
+        using var child=StartHelper(id,elevate,false);
         // ShellExecute can succeed even when the child immediately rejects the desktop or lock.
         // The local helper has its own short deadline, so only observe the remote startup path.
         if(elevate){
@@ -38,10 +41,27 @@ internal static partial class Program {
             return demand.Matches(id,DateTimeOffset.UtcNow)?demand:null;
         }catch(Exception e) when(e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException){return null;}
     }
+    internal static bool CanEmbed(){
+        using var identity=WindowsIdentity.GetCurrent();
+        using var self=Process.GetCurrentProcess();
+        var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)&&self.SessionId>0&&
+               string.Equals(Environment.ProcessPath,exe,StringComparison.OrdinalIgnoreCase)&&DesktopReady();
+    }
+    static FileStream OpenWorkerLease(){
+        Directory.CreateDirectory(Queue);
+        var lease=new FileStream(Path.Combine(Queue,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        try{
+            File.Delete(Path.Combine(Queue,"ghub-client-ready.json"));File.Delete(Path.Combine(Queue,"ready.json"));File.Delete(Path.Combine(Queue,"launcher-workflow-ready.json"));
+            if(File.Exists(Path.Combine(Queue,"studio.claim")))throw new InvalidOperationException("Есть незавершённая запись. Требуется ручная проверка.");
+            return lease;
+        }catch{lease.Dispose();throw;}
+    }
     [STAThread] internal static int RunMode(string[] args){
         if(args.Length==1&&args[0]=="--self-test")return ScenarioSelfTest();
         using var identity=WindowsIdentity.GetCurrent();
-        int Error(string message,int code){EntryPoint.RunWindow(()=>Ui.ErrorWindow(message));return code;}
+        bool automatic=args is ["--worker-job",_];
+        int Error(string message,int code){if(!automatic)EntryPoint.RunWindow(()=>Ui.ErrorWindow(message));return code;}
         if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||Process.GetCurrentProcess().SessionId==0||!DesktopReady())return Error("Нужен разблокированный локальный сеанс администратора.",2);
         if(!Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))return Error("Запускайте автоматизацию только из установленного F5 Agent.",2);
         Directory.CreateDirectory(Queue);
@@ -58,15 +78,22 @@ internal static partial class Program {
             }while(Environment.TickCount64<deadline);
             if(demand==null)return 3;
         }
-        FileStream singleton;try{singleton=new FileStream(Path.Combine(Queue,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){if(demand!=null)return 3;return Error("Автоматизация или редактор уже работает.",3);}
+        FileStream singleton;
+        try{singleton=OpenWorkerLease();}
+        catch(InvalidOperationException e){return Error(e.Message,3);}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){return Error("Автоматизация или редактор уже работает либо недоступен.",3);}
         using var lifetime=singleton;
-        File.Delete(Path.Combine(Queue,"ghub-client-ready.json"));File.Delete(Path.Combine(Queue,"ready.json"));File.Delete(Path.Combine(Queue,"launcher-workflow-ready.json"));
-        if(File.Exists(Path.Combine(Queue,"studio.claim")))return Error("Есть незавершённая запись. Требуется ручная проверка.",3);
+        // The isolated, elevated one-job worker has no separate UI. The service
+        // forwards its progress and cancellation state to the installed Agent.
+        if(demand!=null){
+            try{return WorkerLoop(()=>false,_=>{},demand);}
+            catch(Exception e) when(e is not OutOfMemoryException){ComponentEventSpool.Add(Root,"worker","worker-review");return 3;}
+        }
         if(args.Length==1&&args[0]=="--studio")return EntryPoint.RunWindow(()=>new StudioWindow());
         if(args is ["--record-window",var session]&&Guid.TryParseExact(session,"N",out _))
             return EntryPoint.RunWindow(()=>new RecordingWindow(session));
-        if(args.Length!=0&&demand==null)return 2;
-        WorkerWindow? window=null;EntryPoint.RunWindow(()=>window=new WorkerWindow(demand));return window?.Result??1;
+        if(args.Length!=0)return 2;
+        WorkerWindow? window=null;EntryPoint.RunWindow(()=>window=new WorkerWindow());return window?.Result??1;
     }
 
     static int WorkerLoop(Func<bool> stop,Action<string> display,WorkerDemand? demand){

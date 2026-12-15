@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using F5.Shared;
+using Portal = F5.AgentInternal.GuestPortalUi;
 
 namespace F5.AgentInternal;
 
@@ -133,37 +134,52 @@ internal sealed partial class GuestExperience {
     async Task<bool> BrowserDecision(string id,string state){try{using var response=await send(HttpMethod.Post,"guest-browser-request/decision",new GuestBrowserDecision(id,state));return response.IsSuccessStatusCode;}catch{return false;}}
     void ClearAction(bool report=true){if(report&&pendingAction?.RemoteId is {} remote)_=BrowserDecision(remote,"declined");pendingAction=null;pendingUntil=default;displayConsent?.TrySetResult(false);explorationConsent?.TrySetResult(false);UpdateButtons();}
     // A guest can ask for a maintenance operation, but cannot authorize it in chat.
-    Window? desktopApproval;
+    InteractionLayer? chatOverlay;
+    Control WithChatOverlay(Control control){
+        var layer=new InteractionLayer();
+        chatOverlay=layer;
+        layer.DetachedFromVisualTree+=(_,_)=>{if(chatOverlay==layer)chatOverlay=null;};
+        return new Grid{Children={control,layer}};
+    }
     async Task<bool> ApproveLocalMaintenance(GuestAction action,DateTimeOffset expires,CancellationToken cancel){
-        if(AssistantOwner==null||!CanExecute(action))return false;
-        var owner=AssistantOwner!;var epoch=accountEpoch;
-        var input=new TextBox{PasswordChar='●',MaxLength=10,Watermark="PIN администратора"};
-        var approve=new Button{Content="Подтвердить действие"};
-        var dismiss=new Button{Content="Отмена"};
-        var prompt=new Window{
-            Title="F5 · Подтверждение на станции",Width=390,SizeToContent=SizeToContent.Height,CanResize=false,
-            WindowStartupLocation=WindowStartupLocation.CenterOwner,
-            Content=new StackPanel{Spacing=12,Margin=new Thickness(20),Children={
-                new TextBlock{Text=action.Label,TextWrapping=TextWrapping.Wrap},input,approve,dismiss}}
-        };
-        approve.Click+=(_,_)=>prompt.Close(true);
-        dismiss.Click+=(_,_)=>prompt.Close(false);
+        if(AssistantOwner is not {} owner||!CanExecute(action))return false;
+        var layer=owner is LocalWindow local?local.interactionLayer:owner==widget?chatOverlay:null;
         var remaining=expires-DateTimeOffset.UtcNow;
-        if(remaining<=TimeSpan.Zero)return false;
+        if(layer==null||layer.IsVisible||remaining<=TimeSpan.Zero)return false;
+        var epoch=accountEpoch;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(remaining);
-        using var stop=limit.Token.Register(()=>Dispatcher.UIThread.Post(()=>{if(prompt.IsVisible)prompt.Close(false);}));
+        var input=new TextBox{PasswordChar='●',MaxLength=10,Watermark="От 6 до 10 цифр"};
+        var approve=Portal.Button("Подтвердить",primary:true);
+        var dismiss=Portal.Button("Отмена");
+        var body=new StackPanel{Spacing=14,Children={
+            Portal.Text(action.Label,15),Portal.Input("PIN администратора",input),approve,dismiss}};
+        bool Valid()=>input.Text is {Length:>=6 and <=10} text&&text.All(char.IsAsciiDigit);
+        bool SameSession()=>!limit.IsCancellationRequested&&DateTimeOffset.UtcNow<expires&&
+            epoch==accountEpoch&&owner==AssistantOwner&&owner.IsVisible&&owner.IsActive;
+        // The modal keeps the underlying assistant disabled. Restore it before evaluating
+        // CanExecute and require all permissions again before sending even the PIN attempt.
+        bool Allowed()=>SameSession()&&!layer.IsVisible&&CanExecute(action);
+        void Submit(){if(layer.Current(body)&&Valid()&&SameSession())layer.Finish(body,true);}
+        approve.IsEnabled=false;
+        input.TextChanged+=(_,_)=>approve.IsEnabled=Valid();
+        input.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;Submit();}};
+        approve.Click+=(_,_)=>Submit();
+        dismiss.Click+=(_,_)=>layer.Finish(body,false);
+        // Keep watching the same visible session until the one-shot PIN grant is revoked.
+        void Invalidate(object? sender,EventArgs e)=>limit.Cancel();
+        owner.Deactivated+=Invalidate;
         try{
-            if(owner==widget)desktopApproval=prompt;
-            if(!await prompt.ShowDialog<bool>(owner)||limit.IsCancellationRequested||input.Text is not {Length:>=6 and <=10} code||!code.All(char.IsAsciiDigit))return false;
+            if(!await layer.ShowAsync("Действие на станции",body,input,limit.Token)||!Allowed()||!Valid())return false;
+            var code=input.Text!;
             input.Text="";
             using var response=await send(HttpMethod.Post,"admin-pin/verify",new AdminPinAttempt(code));
             if(!response.IsSuccessStatusCode)return false;
             var grant=await response.Content.ReadFromJsonAsync<AdminPinGrant>();
-            if(grant==null||grant.ExpiresAt<=DateTimeOffset.UtcNow)return false;
+            if(grant==null||grant.Session is not {Length:64}||grant.ExpiresAt<=DateTimeOffset.UtcNow)return false;
             using var logout=await send(HttpMethod.Post,"admin-pin/logout",new AdminPinSession(grant.Session));
-            return logout.IsSuccessStatusCode&&epoch==accountEpoch&&!limit.IsCancellationRequested&&CanExecute(action);
-        }finally{if(desktopApproval==prompt)desktopApproval=null;input.Text="";}
+            return logout.IsSuccessStatusCode&&Allowed()&&grant.ExpiresAt>DateTimeOffset.UtcNow;
+        }finally{owner.Deactivated-=Invalidate;input.Text="";}
     }
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction(false);if(DateTimeOffset.UtcNow>=expires)return;

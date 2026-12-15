@@ -54,7 +54,7 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
             Console.WriteLine($"AI budget {p.Name}: context={p.Context}, output={p.Output}, estimated-input-bytes={p.InputBudget(p.Output)}, system-bytes={Encoding.UTF8.GetByteCount(GuestPrompt.System)}, selected-fixture-fragments={fragments.Length}");
         }
         GuestGameLibrary.SelfTest();MinecraftProbe.SelfTest().GetAwaiter().GetResult();GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestAiAudit.SelfTest();GuestPlanner.SelfTest();GuestAudio.SelfTest();GuestDisplay.SelfTest();GuestDisplayPreview.SelfTest();GuestPeripheral.SelfTest();GuestGameHubCatalog.SelfTest();GuestMouseTuning.SelfTest();PeripheralTestCounters.SelfTest();MicrophoneSignalCheck.SelfTest();PeripheralDescriptorProbe.SelfTest();PeripheralGuidedChecks.SelfTest();GuestWindowExplorer.SelfTest();GuestTimer.SelfTest();GuestFloating.SelfTest();
-        if(!GuestExperience.NoticeAllowed("center",false)||GuestExperience.NoticeAllowed("toast",false)||!GuestExperience.NoticeAllowed("toast",true)||GuestExperience.NoticeAllowed("unknown",true))throw new InvalidOperationException("Guest notification display policy failed");
+        GuestNoticeTests.Run();
         GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");
         Console.WriteLine("PASS: guest profile switching, RAM/VRAM thresholds, output and context budget");return 0;

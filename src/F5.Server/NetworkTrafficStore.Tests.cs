@@ -23,18 +23,48 @@ sealed partial class NetworkTrafficStore {
                 store.Batch(new BatchJob([id],kind,ConfirmNetwork:true),origin).Single()).GetProperty("status").GetString();
             Poll();
             if(store.Views().Single().ZapretAllowed||store.ZapretAllowed("missing"))throw new Exception("Missing network report allowed");
+            if(store.Views().Single().NetworkBadges!=null)throw new Exception("Network badges without a report");
             traffic.latest[id]=report;
             if(store.ZapretAllowed(id))throw new Exception("Missing location allowed");
-            foreach(var bad in new[]{Geo(null),Geo("DE"),Geo("ru"),Geo("RU "),Geo(ip:other),Geo(error:true),
+            if(traffic.Badges(id) is not {PublicIp:address,CountryCode:null,Warp:null,Vpn:null})throw new Exception("Missing evidence reported as known");
+            var otherCountry=Geo("DE") with{Country="Germany",Region="Berlin"};
+            traffic.geo[address]=otherCountry;
+            if(store.ZapretAllowed(id)||store.Views().Single() is not {ZapretAllowed:false,NetworkBadges:{PublicIp:address,CountryCode:"DE",Country:"Germany",Region:"Berlin",Vpn:null}})
+                throw new Exception("Foreign country is not VPN evidence");
+            StationAdapter Adapter(string name,string driver,bool connected=true)=>new(Guid.NewGuid(),name,driver,true,connected);
+            var local=Adapter("Ethernet","Intel Ethernet Controller");
+            var vpn=Adapter("Club","WireGuard Tunnel");
+            StationNetwork Inventory(params StationAdapter[] adapters)=>new(adapters,null,null);
+            if(VpnStatus(Inventory(local,Adapter("VPN","Hyper-V Virtual Ethernet Adapter"),Adapter("CloudflareWARP","WireGuard Tunnel"),
+                Adapter("fixnet-tun","WireGuard Tunnel"),Adapter("VPN","Wintun Userspace Tunnel"),Adapter("Ethernet","TAP-Windows Adapter V9")))!=null||
+                VpnStatus(Inventory(vpn with{Connected=false}))!=false||
+                VpnStatus(Inventory(vpn with{Enabled=false}))==true||
+                VpnStatus(Inventory(local,vpn with{Connected=false},Adapter("OpenVPN","TAP-Windows Adapter V9")))!=true)
+                throw new Exception("VPN adapter identification");
+            traffic.latest[id]=new(now,report.ObservedIp,report.Sample with{StationNetwork=Inventory(local,vpn),Tools=new(true,false,true)});
+            var station=store.Views().Single();
+            if(station.NetworkBadges is not {Zapret:true,Warp:false,Fixnet:true,Vpn:true}||
+                traffic.Read(station,false) is not {CountryCode:"DE",Region:"Berlin",Vpn:true}||
+                traffic.Read(station,true) is not {CountryCode:"DE",Region:"Berlin",Vpn:true})
+                throw new Exception("Inconsistent network badges");
+            traffic.latest[id]=report;
+            foreach(var bad in new[]{Geo(null),Geo("ru"),Geo("RU "),Geo(ip:other),Geo(error:true),
                 Geo() with{At=now.AddHours(-13)},Geo() with{At=now.AddMinutes(2)}}){
                 traffic.geo[address]=bad;
+                if(traffic.Badges(id) is not {PublicIp:address,CountryCode:null,Country:null,Region:null}||
+                    traffic.Read(station,false) is not {CountryCode:null,Country:null,Region:null})
+                    throw new Exception("Untrusted or stale location displayed");
                 if(store.ZapretAllowed(id))throw new Exception("Unconfirmed RU location allowed");
             }
             traffic.geo[address]=Geo();
+            if(traffic.Badges(id)?.CountryCode!="RU")throw new Exception("Confirmed RU badge missing");
             foreach(var bad in new[]{report with{At=now.AddSeconds(-46)},report with{At=now.AddMinutes(2)},
                 report with{Sample=report.Sample with{PublicIp=null}},report with{Sample=report.Sample with{PublicIp=other}}}){
                 traffic.latest[id]=bad;
                 if(store.ZapretAllowed(id))throw new Exception("Stale or changed address allowed");
+                if(traffic.Badges(id)?.CountryCode!=null)throw new Exception("Stale or changed location displayed");
+                if(bad.At!=now&&(traffic.Badges(id)!=null||traffic.Read(station,true) is not {Fresh:false,Vpn:null,CountryCode:null}))
+                    throw new Exception("Stale network badges");
             }
             string[] starts=["fix-apex-network","fix-apex-network-restart","fix-apex-warp",DesktopApps.Discord,DesktopApps.Youtube];
             foreach(var kind in starts){

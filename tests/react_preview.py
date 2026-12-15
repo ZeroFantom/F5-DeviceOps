@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.17','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.18','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.17','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.18','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -55,6 +55,12 @@ with tempfile.TemporaryDirectory() as temp:
             traffic2['latest']['sample']['localIps']=['192.168.10.14']
             for adapter in traffic2['latest']['sample']['stationNetwork']['adapters']:
                 adapter['id']='f'+adapter['id'][1:]
+            traffic.update(country='Germany',countryCode='DE',region='Berlin',vpn=True)
+            traffic['latest']['sample']['publicIp']='203.0.113.72'
+            traffic2.update(country='Russia',countryCode='RU',region='Moscow',vpn=None)
+            notices=[]
+            notice_text='Турнир начнётся через 10 минут.\nПодойдите к стойке администратора.'
+            notice_old,notice_live='e'*32,'f'*32
             network_calls=[]
             policy_requests, policy_wallpapers = [], []
             process_pc2='9'*32
@@ -251,6 +257,16 @@ with tempfile.TemporaryDirectory() as temp:
                     assert route.request.post_data_json=={'enabled':True}
                     fixtures['admin/device-care'][0]['enabled']=True
                     return route.fulfill(status=204)
+                if path == 'admin/guest-support/notice' and method=='POST':
+                    body=route.request.post_data_json
+                    assert not fixtures['admin/guest-support/'+pcid]['enabled']
+                    mode,seconds=('toast',9) if not notices else ('center',5)
+                    expected={pcid:'queued',notice_live:'busy'}
+                    if mode=='center': expected.update({notice_old:'cooldown',notice_live:'offline'})
+                    assert body=={'confirmed':True,'kind':mode,'durationSeconds':seconds,'text':notice_text,'agentIds':body['agentIds']}
+                    assert sorted(body['agentIds'])==sorted(expected)
+                    notices.append(body)
+                    return route.fulfill(json=[dict(id=k,status=v) for k,v in reversed(list(expected.items()))])
                 if path == 'admin/guest-support/ai-stations' and method == 'GET':
                     active=fixtures['admin/guest-support/'+pcid]['enabled']
                     ai_row={'id':pcid,'name':'LAB-01','online':True,'enabled':active,**fixtures['admin/guest-support/'+pcid+'/ai-profile']['state']}
@@ -568,6 +584,32 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Закрыть',exact=True).click()
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
+            # Network flags distinguish observed processes, VPN adapters and a verified country.
+            abroad=dict(publicIp='203.0.113.72',countryCode='DE',country='Germany',region='Berlin',vpn=True,
+                        zapret=False,warp=True,fixnet=False)
+            domestic=dict(publicIp='203.0.113.74',countryCode='RU',country='Russia',region='Moscow',vpn=None,
+                          zapret=True,warp=False,fixnet=True)
+            fixtures['admin/agents']=[{**station,'networkBadges':abroad},
+                {**station,'id':'d'*32,'name':'LAB-04','networkBadges':domestic},
+                {**station,'id':'c'*32,'name':'LAB-Unknown','networkBadges':None}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            network_filters=page.get_by_role('group',name='Сетевые фильтры')
+            marked_pc=page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True)
+            expect(marked_pc).to_have_attribute('title',re.compile('203.0.113.72.*Berlin',re.S),timeout=8000)
+            for view in ('Карточки','Список'):
+                page.get_by_role('group',name='Вид парка').get_by_role('button',name=view,exact=True).click()
+                expect(marked_pc.locator('.network-tag')).to_have_text(['DE','VPN','WARP'])
+                expect(marked_pc.locator('[data-network=warp]')).to_have_attribute('title',re.compile('Процесс WARP'))
+                expect(page.locator('.network-tag[data-network=foreign]')).to_have_count(1)
+            for tag in ('Вне России','VPN','WARP'):
+                network_filters.get_by_role('button',name=tag,exact=True).click()
+                expect(page.locator('.fleet-tile')).to_have_count(1)
+                expect(marked_pc).to_be_visible()
+            network_filters.get_by_role('button',name='Сбросить сетевые фильтры').click()
+            network_filters.get_by_role('button',name='Zapret',exact=True).click()
+            expect(page.locator('.fleet-tile .network-tag')).to_have_text(['Zapret','Fixnet'])
+            network_filters.get_by_role('button',name='Zapret',exact=True).click()
+            expect(page.locator('.fleet-tile')).to_have_count(3)
             offline={**station,'id':'c'*32,'name':'LAB-03','online':False,'serviceOnline':False}
             fixtures['admin/agents']=[station,offline]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -636,6 +678,77 @@ with tempfile.TemporaryDirectory() as temp:
                 page.set_viewport_size({'width':width,'height':850})
                 command_bounds()
             page.set_viewport_size({'width':1440,'height':850})
+            # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
+            live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.18'}}
+            fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
+                {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
+                {**live_pc,'id':notice_live,'name':'LAB-Live'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            notice_ui=page.locator('.station-notices')
+            toast=notice_ui.get_by_role('button',name='Обычное уведомление',exact=True)
+            center=notice_ui.get_by_role('button',name='Важное уведомление',exact=True)
+            toast.click()
+            page.locator('.compact-station-picker summary').click()
+            expect(page.get_by_role('checkbox',name=re.compile('LAB-Service'))).to_be_disabled(timeout=8000)
+            for name in ('LAB-Legacy','LAB-Live'):
+                page.get_by_role('checkbox',name=re.compile(name)).check()
+            page.locator('.compact-station-picker summary').click()
+            duration=notice_ui.get_by_role('spinbutton',name='Длительность в секундах')
+            composer=notice_ui.get_by_role('textbox',name='Сообщение гостю')
+            send_notice=notice_ui.get_by_role('button',name=re.compile('^Отправить ·'))
+            preview=notice_ui.get_by_role('region',name='Предпросмотр уведомления')
+            countdown=preview.get_by_role('progressbar',name='Оставшееся время показа')
+            notice_confirm=page.get_by_role('dialog',name='Подтверждение уведомления')
+            expect(duration).to_have_value('5')
+            expect(composer).to_have_attribute('maxlength','1000')
+            composer.fill('   ')
+            expect(send_notice).to_be_disabled()
+            composer.fill(notice_text)
+            duration.fill('301')
+            expect(send_notice).to_be_disabled()
+            duration.fill('1')
+            expect(countdown).to_be_visible()
+            expect(preview).to_contain_text('Показ завершён')
+            preview.get_by_role('button',name='Повторить просмотр').click()
+            expect(countdown).to_be_visible()
+            assert not notices and not commands
+            duration.fill('9')
+            expect(send_notice).to_have_text('Отправить · 2 ПК')
+            expect(notice_ui).to_contain_text('Пропущены · для смены времени нужен агент 1.1.18 · LAB-Legacy')
+            send_notice.click()
+            notice_confirm.get_by_role('button',name='Подтвердить отправку').click()
+            report=notice_ui.get_by_role('region',name='Результат уведомления')
+            expect(report).to_contain_text('В очереди · 1 из 3')
+            expect(report.get_by_role('row').filter(has_text='LAB-Live')).to_contain_text('Очередь уведомлений заполнена')
+            center.click()
+            expect(duration).to_have_value('5')
+            expect(composer).to_have_value(notice_text)
+            for value in ('0','1.5','31'):
+                duration.fill(value)
+                expect(send_notice).to_be_disabled()
+            notice_ui.get_by_role('button',name='15 с',exact=True).click()
+            expect(countdown).to_have_attribute('max','15000')
+            notice_ui.get_by_role('button',name='5 с',exact=True).click()
+            expect(notice_ui).to_contain_text('снимается блокировка')
+            send_notice.click()
+            expect(notice_confirm).to_contain_text('перекроет основной экран на 5 с')
+            notice_confirm.get_by_role('button',name='Назад').click()
+            assert len(notices)==1
+            for width in (320,390,768,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                assert notice_ui.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            send_notice.click()
+            notice_confirm.get_by_role('button',name='Показать с блокировкой').click()
+            expect(report.get_by_role('row').filter(has_text='LAB-Legacy')).to_contain_text('за последнюю минуту')
+            expect(report.get_by_role('row').filter(has_text='LAB-Live')).to_contain_text('Агент не в сети')
+            assert len(notices)==2 and not commands
+            page.locator('.compact-station-picker summary').click()
+            for name in ('LAB-Legacy','LAB-Live'):
+                page.get_by_role('checkbox',name=re.compile(name)).uncheck()
+            page.locator('.compact-station-picker summary').click()
+            notice_ui.get_by_role('button',name='К каталогу').click()
             # Window close is a scoped live request, never a queue command or a bulk action.
             state.update(process_test=True,fresh_process=True)
             fixtures['admin/agents']=[station,{**station,'id':process_pc2,'name':'LAB-02'}]
@@ -1111,6 +1224,11 @@ with tempfile.TemporaryDirectory() as temp:
                 assert page.evaluate('document.fullscreenElement===null')
             page.set_viewport_size({'width':1440,'height':850})
             page.get_by_role('tab',name='Команды',exact=True).click()
+            expect(toast).to_be_visible()
+            center.click()
+            expect(duration).to_have_value('5')
+            expect(send_notice).to_be_disabled()
+            notice_ui.get_by_role('button',name='К каталогу').click()
             grid=page.locator('.simple-shell .command-grid')
             assert grid.evaluate("e=>getComputedStyle(e).overflowY==='auto'&&e.scrollHeight>e.clientHeight")
             for width in (1440,390,320):
@@ -1432,6 +1550,14 @@ with tempfile.TemporaryDirectory() as temp:
                     lan.get_by_role('button',name='Список',exact=True).click()
                     page.get_by_role('tab',name='Трафик',exact=True).click()
                     expect(page.locator('.tool-state')).to_have_text(['Запущен','Выключен','Нет данных']*2)
+                    traffic_pc=page.get_by_role('button',name='Открыть трафик LAB-01')
+                    expect(traffic_pc.locator('.network-tag')).to_have_text(['DE','VPN'])
+                    expect(traffic_pc).to_have_attribute('title',re.compile('203.0.113.72'))
+                    network_filters.get_by_role('button',name='VPN',exact=True).click()
+                    expect(page.get_by_role('button',name='Открыть трафик LAB-04')).to_have_count(0)
+                    network_filters.get_by_role('button',name='Вне России',exact=True).click()
+                    expect(traffic_pc).to_be_visible()
+                    network_filters.get_by_role('button',name='Сбросить сетевые фильтры').click()
                     page.get_by_role('checkbox',name='Выбрать LAB-01').check()
                     page.get_by_role('checkbox',name='Выбрать LAB-04').check()
                     page.get_by_role('combobox',name='Общий адаптер').click()

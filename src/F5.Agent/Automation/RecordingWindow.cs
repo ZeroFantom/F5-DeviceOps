@@ -17,6 +17,41 @@ internal static partial class Program {
     // Recording is initiated from Studio but the operator selects the source on the station.
     // The local service owns authentication; neither an admin secret nor a service key is sent to this process.
     sealed class RecordingWindow : F5Dialog {
+        internal RecordingWindow(string session):base("Запись действий",550,445){
+            var panel=new RecordingPanel(this,session);
+            Topmost=true;Body=panel;
+            Opened+=async(_,_)=>{await panel.Run();Close();};
+            Closing+=(_,e)=>{if(!panel.Finished){e.Cancel=true;panel.End();}};
+            PropertyChanged+=(_,e)=>{
+                if(e.Property==WindowStateProperty&&WindowState==WindowState.Minimized||
+                   e.Property==IsVisibleProperty&&!IsVisible)panel.End();
+            };
+        }
+    }
+
+    static async Task PresentRecorder(LocalWindow owner,string session,CancellationToken cancel){
+        var panel=new RecordingPanel(owner,session);
+        var visible=owner.ShowInteractionAsync("Запись действий",panel,cancel:cancel,wide:true,dismissOnDeactivate:false);
+        if(visible.IsCompleted)throw new OperationCanceledException();
+        var top=owner.Topmost;var prior=owner.WindowState;var position=owner.Position;
+        double width=owner.Width,height=owner.Height,minWidth=owner.MinWidth,minHeight=owner.MinHeight;
+        try{
+            owner.Topmost=true;
+            await panel.Run();
+        }finally{
+            panel.End();owner.Topmost=top;
+            owner.MinWidth=minWidth;owner.MinHeight=minHeight;
+            owner.Width=width;owner.Height=height;owner.Position=position;
+            if(owner.IsVisible&&owner.WindowState!=WindowState.Minimized){
+                owner.WindowState=prior;Ui.FitWindow(owner);
+            }
+            owner.FinishInteraction(panel);
+        }
+        await visible;
+    }
+
+    sealed class RecordingPanel : UserControl {
+        readonly Window owner;
         readonly string id;
         string? target,application,sha,problem,verifiedInstaller;
         readonly TextBlock status=Ui.Text("Подключаемся к Studio…",17),info=Ui.Text(""),last=Ui.Text("");
@@ -27,30 +62,32 @@ internal static partial class Program {
         Process? source;
         bool stopping,finished,localPause,remotePause,preparing,loading,claimed;
         long lastContact;
-        public RecordingWindow(string session):base("Запись действий",550,445){
-            id=session;Topmost=true;
+        internal RecordingPanel(Window owner,string session){
+            this.owner=owner;id=session;
             begin.IsVisible=refresh.IsVisible=pause.IsVisible=false;
             last.IsVisible=notice.IsVisible=false;
             var actions=new WrapPanel{Orientation=Orientation.Horizontal,Children={begin,refresh,pause,stop}};
             var layout=new Grid{Margin=new Thickness(18,12),RowDefinitions=new RowDefinitions("*,Auto"),RowSpacing=10};
             layout.Children.Add(new ScrollViewer{Content=new StackPanel{Spacing=10,Children={status,info,notice,windows,last}}});
-            Grid.SetRow(actions,1);layout.Children.Add(actions);Body=layout;
+            Grid.SetRow(actions,1);layout.Children.Add(actions);Content=layout;
             begin.Click+=async(_,_)=>await Begin();
             refresh.Click+=async(_,_)=>await RefreshWindows();
             windows.SelectionChanged+=(_,_)=>UpdateActions();
             pause.Click+=(_,_)=>{localPause=!localPause;capture?.Pause(localPause||remotePause);pause.Content=localPause?"Продолжить":"Пауза";};
-            stop.Click+=(_,_)=>Stop(capture==null?"cancelled":null);
-            Closing+=(_,e)=>{if(!finished){e.Cancel=true;Stop(capture==null?"cancelled":null);}};
-            PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty&&WindowState==WindowState.Minimized)Stop(capture==null?"cancelled":null);};
-            Opened+=async(_,_)=>await Run();
+            stop.Click+=(_,_)=>End();
+            DetachedFromVisualTree+=(_,_)=>End();
         }
+        internal bool Finished=>finished;
+        internal void End()=>Stop(capture==null?"cancelled":null);
+        bool Presented()=>owner.IsVisible&&owner.WindowState!=WindowState.Minimized&&IsEffectivelyVisible&&
+            TopLevel.GetTopLevel(this)==owner&&(owner is not LocalWindow local||local.interactionLayer.Current(this));
         void Stop(string? error=null){
             if(stopping)return;
             stopping=true;problem=error;capture?.Stop();
             begin.IsEnabled=pause.IsEnabled=refresh.IsEnabled=stop.IsEnabled=windows.IsEnabled=false;
             status.Text="Завершаем сеанс…";
         }
-        bool CanStart()=>!stopping&&!finished&&Environment.TickCount64-lastContact<5_000&&DesktopReady()&&!GuestResources.GameRunning();
+        bool CanStart()=>!stopping&&!finished&&Presented()&&Environment.TickCount64-lastContact<5_000&&DesktopReady()&&!GuestResources.GameRunning();
         static string TitleFor(string kind)=>kind switch{
             "free"=>RecordingProtocol.MultiWindow,"application"=>"Одно окно",
             "update-ghub"=>"Logitech G HUB","update-nvidia-app"=>"NVIDIA App","update-nvidia-driver"=>"Драйвер NVIDIA",
@@ -68,11 +105,11 @@ internal static partial class Program {
             if(RecordingProtocol.Installer(kind)){
                 notice.Text="Выберите официальный установщик. Запуск и запись потребуют вашего подтверждения.";
                 begin.Content="Выбрать установщик";
-                Height=270;
+                if(owner is RecordingWindow)owner.Height=270;
             }else if(kind=="free"){
                 notice.Text="После вашего согласия запись будет следовать за активным окном. В Studio передаются имена программ, названия нажатых кнопок, вкладок и выбранных ярлыков. Нажатия клавиш и содержимое полей не записываются. Запись можно приостановить или завершить здесь.";
                 begin.Content="Разрешить запись в нескольких окнах";
-                Height=310;
+                if(owner is RecordingWindow)owner.Height=310;
             }else{
                 notice.Text="Выберите окно. В Studio передаются имя программы и названия кнопок, вкладок и выбранных ярлыков. Ввод с клавиатуры не записывается.";
                 begin.Content="Записывать выбранное окно";
@@ -80,8 +117,8 @@ internal static partial class Program {
                 _=RefreshWindows();
             }
             UpdateActions();
-            Ui.FitWindow(this);
-            Activate();
+            Ui.FitWindow(owner);
+            owner.Activate();
         }
 
         // Captions are only shown to the person choosing the window. Never send them to Studio.
@@ -145,7 +182,7 @@ internal static partial class Program {
                     kind=="application"?"Откройте нужное приложение и обновите список.":"Откройте «"+TitleFor(kind)+"» и обновите список.";
             }catch(Exception e) when(e is not OutOfMemoryException){info.Text="Не удалось получить список окон. Обновите список.";}
             finally{loading=false;UpdateActions();}
-            if(IsActive&&windows.IsEnabled&&windows.ItemCount>0)windows.Focus();
+            if(owner.IsActive&&windows.IsEnabled&&windows.ItemCount>0)windows.Focus();
         }
         async Task<FileStream?> TakeRecordingLock(){
             // The service briefly owns this file during each heartbeat. Never wait
@@ -159,9 +196,9 @@ internal static partial class Program {
         async Task ChooseInstaller(string kind,string file){
             string? path;
             // Keep the native file chooser above its owner. All consent stays in this window.
-            Topmost=false;
-            try{path=await Ui.Pick(this,"Официальный установщик (*.exe)|*.exe");}
-            finally{if(!stopping&&!finished){Topmost=true;Activate();}}
+            owner.Topmost=false;
+            try{path=await Ui.Pick(owner,"Официальный установщик (*.exe)|*.exe");}
+            finally{if(!stopping&&!finished&&Presented()){owner.Topmost=true;owner.Activate();}}
             if(path==null||!CanStart())return;
             info.Text="Проверяем подпись, издателя и SHA-256…";
             var digest=await Task.Run(()=>{
@@ -198,13 +235,16 @@ internal static partial class Program {
             stop.Content="Завершить";
             status.Text="Подключаемся к приложению…";info.Text=application;
             // Keep the pause/stop controls visible without covering the centre of the chosen window.
-            WindowState=WindowState.Normal;
-            Width=440;Height=260;
-            if(Screens.ScreenFromWindow(this) is {} screen){
+            owner.WindowState=WindowState.Normal;
+            if(owner is LocalWindow){
+                owner.MinWidth=440;owner.MinHeight=320;
+                owner.Width=510;owner.Height=390;
+            }else{owner.Width=440;owner.Height=260;}
+            if(owner.Screens.ScreenFromWindow(owner) is {} screen){
                 var area=screen.WorkingArea;
-                Position=new PixelPoint(area.Right-(int)Math.Ceiling(Width*screen.Scaling)-12,area.Y+12);
+                owner.Position=new PixelPoint(area.Right-(int)Math.Ceiling(owner.Width*screen.Scaling)-12,area.Y+12);
             }
-            Ui.FitWindow(this);
+            Ui.FitWindow(owner);
         }
         async Task Begin(){
             if(!CanStart()||target==null||loading||preparing||capture!=null)return;
@@ -259,11 +299,16 @@ internal static partial class Program {
             lastContact=Environment.TickCount64;
             return order;
         }
-        async Task Run(){
+        internal async Task Run(){
+            // The IPC exchange can take several seconds. Never keep listening
+            // under a different sheet, after a lock or without visible controls.
+            var guard=new Avalonia.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(150)};
+            guard.Tick+=(_,_)=>{if(!Presented()||!DesktopReady())End();};
+            guard.Start();
             var until=Environment.TickCount64+RecordingProtocol.Minutes*60_000;
             try{
                 while(true){
-                    if(!DesktopReady()||GuestResources.GameRunning())Stop("busy");
+                    if(!Presented()||!DesktopReady()||GuestResources.GameRunning())Stop("busy");
                     if(Environment.TickCount64>=until)Stop("expired");
                     if(capture?.Problem is {} error)Stop(error);
                     if(capture?.Stalled==true)Stop("unavailable");
@@ -296,7 +341,7 @@ internal static partial class Program {
                 }
             }catch(Exception e) when(e is not OutOfMemoryException){Stop("unavailable");}
             finally{
-                capture?.Stop();
+                guard.Stop();capture?.Stop();
                 if(claimed&&source!=null&&capture?.State=="closed"&&problem==null){
                     try{
                         if(source.HasExited&&source.ExitCode is 0 or 3010&&InstallerProtocol.Read<StudioClaim>(Path.Combine(Queue,"studio.claim")).Id==id)
@@ -304,7 +349,7 @@ internal static partial class Program {
                     }catch(Exception e) when(e is not OutOfMemoryException){/* Leave for explicit review. */}
                 }
                 source?.Dispose();
-                finished=true;Close();
+                finished=true;
             }
         }
     }

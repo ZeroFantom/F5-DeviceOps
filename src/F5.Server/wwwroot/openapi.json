@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.17",
-    "description": "REST API 1.1.17: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.18",
+    "description": "REST API 1.1.18: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -9727,8 +9727,8 @@
     },
     "/api/v1/admin/guest-support/notice": {
       "post": {
-        "summary": "Сообщение гостям",
-        "description": "Отправляет подтверждённое сообщение выбранным станциям; тип center/toast, 1–1000 символов.",
+        "summary": "Уведомление на выбранных ПК",
+        "description": "Доставка через Agent без гостевой сессии и независимо от настроек AI. Всплывающее сообщение toast справа сверху заменяет предыдущее. Блокирующее сообщение center по центру имеет приоритет и отправляется не чаще раза в минуту на ПК.",
         "security": [
           {
             "bearerAuth": []
@@ -9747,7 +9747,8 @@
                       "type": "string",
                       "pattern": "^[a-fA-F0-9]{32}$"
                     },
-                    "maxItems": 100
+                    "maxItems": 100,
+                    "minItems": 1
                   },
                   "kind": {
                     "type": "string",
@@ -9764,6 +9765,20 @@
                   "confirmed": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "durationSeconds": {
+                    "description": "Длительность показа в секундах с момента появления на экране. Для center от 1 до 30, для toast от 1 до 300. По умолчанию 5 секунд.",
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 300
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": 5
                   }
                 },
                 "required": [
@@ -9771,14 +9786,61 @@
                   "kind",
                   "text",
                   "confirmed"
-                ]
+                ],
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "center"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "durationSeconds": {
+                      "maximum": 30
+                    }
+                  }
+                }
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Успешный ответ; структура зависит от указанного контракта."
+            "description": "Один результат на каждый уникальный ПК. queued означает постановку в очередь, offline — отсутствие связи с Agent, cooldown — повторную отправку center раньше минуты, busy — полную очередь. При длительности, отличной от 5 секунд, Agent до 1.1.18 или с неизвестной версией получает статус skipped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "queued",
+                          "offline",
+                          "busy",
+                          "cooldown",
+                          "skipped"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Некорректный запрос или отсутствует требуемое подтверждение."
@@ -9862,7 +9924,7 @@
     "/api/v1/agent/{id}/guest-notice/ack": {
       "post": {
         "summary": "Подтвердить получение сообщения",
-        "description": "Подтверждение идентификатора сообщения своей станции.",
+        "description": "Agent подтверждает получение по идентификатору без входа гостя. Повторный запрос безопасен. Очереди других станций не меняются.",
         "security": [
           {
             "bearerAuth": []
@@ -27497,26 +27559,34 @@
             ]
           },
           "stationNetwork": {
-            "nullable": true,
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/StationNetwork"
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "traceState": {
-            "type": "string",
-            "enum": [
-              "starting",
-              "active",
-              "denied",
-              "failed",
-              "busy"
-            ],
-            "nullable": true
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "starting",
+                  "active",
+                  "denied",
+                  "failed",
+                  "busy"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tools": {
-            "description": "Запущенные сетевые приложения по данным службы. Отсутствие сведений означает неизвестное состояние.",
+            "description": "Запущенные сетевые приложения по данным службы. Процесс WARP может работать при отключённом туннеле. Отсутствие сведений означает неизвестное состояние.",
             "anyOf": [
               {
                 "type": "object",
@@ -27608,6 +27678,113 @@
           "sample"
         ]
       },
+      "NetworkBadges": {
+        "type": "object",
+        "description": "Данные сетевого отчёта станции не старше 45 секунд. Отсутствие значения означает, что состояние неизвестно.",
+        "properties": {
+          "publicIp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Внешний IP из последнего сетевого отчёта. Служба обновляет адрес отдельно от измерений скорости."
+          },
+          "countryCode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Код страны принадлежит текущему внешнему IP. Данные о стране действуют 12 часов."
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Страна по внешнему IP с подтверждённым кодом страны."
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Регион по внешнему IP с подтверждённым кодом страны."
+          },
+          "zapret": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Обнаружен процесс Zapret."
+          },
+          "warp": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Обнаружен процесс WARP. Туннель может быть отключён."
+          },
+          "fixnet": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Обнаружен процесс Fixnet."
+          },
+          "vpn": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Состояние распознанных VPN-адаптеров. true при активном подключении, false при отключённых адаптерах, null при отсутствии сведений. Страна, WARP и виртуальные коммутаторы Hyper-V не считаются признаком VPN."
+          }
+        },
+        "required": [
+          "publicIp",
+          "countryCode",
+          "country",
+          "region",
+          "zapret",
+          "warp",
+          "fixnet",
+          "vpn"
+        ]
+      },
       "NetworkStation": {
         "type": "object",
         "properties": {
@@ -27656,6 +27833,29 @@
                 "type": "null"
               }
             ]
+          },
+          "countryCode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Код страны принадлежит текущему внешнему IP. Данные о стране действуют 12 часов."
+          },
+          "vpn": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Состояние распознанных VPN-адаптеров. true при активном подключении, false при отключённых адаптерах, null при отсутствии сведений. Страна, WARP и виртуальные коммутаторы Hyper-V не считаются признаком VPN."
           }
         },
         "required": [
@@ -29811,17 +30011,39 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "center",
+              "toast"
+            ]
           },
           "text": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
           },
           "expires": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Срок доставки из очереди. Время показа отсчитывается отдельно."
+          },
+          "durationSeconds": {
+            "description": "Длительность показа в секундах с момента появления на экране. Для center от 1 до 30, для toast от 1 до 300. По умолчанию 5 секунд.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 5
           }
         },
         "required": [
@@ -29829,7 +30051,21 @@
           "kind",
           "text",
           "expires"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "center"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "durationSeconds": {
+              "maximum": 30
+            }
+          }
+        }
       },
       "HeartbeatAiProfile": {
         "type": "object",
@@ -30100,6 +30336,17 @@
             ],
             "pattern": "^[a-fA-F0-9]{32}$",
             "description": "Идентификатор выданного задания текущего исполнителя, для которого запрошена остановка. Может присутствовать и при job=null."
+          },
+          "networkBadges": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetworkBadges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Только для Agent своей станции при наличии свежего сетевого отчёта. Службе поле не передаётся."
           },
           "zapretAllowed": {
             "type": "boolean",
@@ -30829,6 +31076,17 @@
           "policyRgbReady": {
             "type": "boolean",
             "description": "Совместимый агент и разрешение на назначение цвета по последнему отчёту."
+          },
+          "networkBadges": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetworkBadges"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Состояние сети данной станции. Если свежий отчёт отсутствует, значение равно null."
           },
           "zapretAllowed": {
             "type": "boolean",
@@ -36031,29 +36289,41 @@
             "type": "boolean"
           },
           "linkMbps": {
-            "type": "integer",
-            "enum": [
-              0,
-              10,
-              100,
-              1000
-            ],
-            "nullable": true
+            "anyOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  0,
+                  10,
+                  100,
+                  1000
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "linkOptions": {
-            "type": "array",
-            "nullable": true,
-            "items": {
-              "type": "integer",
-              "enum": [
-                0,
-                10,
-                100,
-                1000
-              ]
-            },
-            "uniqueItems": true,
-            "maxItems": 4
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "enum": [
+                    0,
+                    10,
+                    100,
+                    1000
+                  ]
+                },
+                "uniqueItems": true,
+                "maxItems": 4
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -36075,31 +36345,43 @@
             "maxItems": 128
           },
           "uploadLimitMbps": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 10000,
-            "nullable": true
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "result": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "format": "uuid"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "success",
+                  "message"
+                ]
               },
-              "success": {
-                "type": "boolean"
-              },
-              "message": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "id",
-              "success",
-              "message"
-            ],
-            "nullable": true
+            ]
           }
         },
         "required": [

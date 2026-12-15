@@ -64,6 +64,7 @@ internal sealed partial class GuestExperience {
     bool desktopSessionAvailable=true;
     internal void SetDesktopSessionAvailable(bool available){
         desktopSessionAvailable=available;
+        ChangeNoticeSession(available);
         // Both disconnect and reconnect are boundaries, not authorization. Never restore an old grant.
         RevokeGuestAccess();
     }

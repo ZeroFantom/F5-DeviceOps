@@ -8,6 +8,7 @@ using Avalonia.Platform.Storage;
 namespace F5.AgentInternal;
 internal class F5Dialog : Window {
     readonly Border shell;
+    internal readonly InteractionLayer Interactions=new();
     readonly ContentControl body=new();
     public object? Body {get=>body.Content;set=>body.Content=value;}
     public F5Dialog(string title,double width=700,double height=440){
@@ -15,7 +16,7 @@ internal class F5Dialog : Window {
         SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         var root=new Grid{RowDefinitions=new RowDefinitions("52,*")};var bar=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Margin=new Thickness(18,0,9,0)};
         var brand=Ui.Text("F5  /  "+title,17);brand.Foreground=Brush.Parse("#B3A0FF");brand.VerticalAlignment=VerticalAlignment.Center;brand.TextWrapping=TextWrapping.NoWrap;brand.TextTrimming=TextTrimming.CharacterEllipsis;brand.PointerPressed+=(_,e)=>{if(e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)BeginMoveDrag(e);};bar.Children.Add(brand);
-        var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Spacing=4};var min=Ui.CaptionButton("−","Свернуть");min.Click+=(_,_)=>WindowState=WindowState.Minimized;var max=Ui.CaptionButton("□","Развернуть или восстановить");max.Click+=(_,_)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;var close=Ui.CaptionButton("×","Закрыть");close.Click+=(_,_)=>Close();buttons.Children.Add(min);buttons.Children.Add(max);buttons.Children.Add(close);Grid.SetColumn(buttons,1);bar.Children.Add(buttons);root.Children.Add(bar);Grid.SetRow(body,1);root.Children.Add(body);shell=new Border{Background=NeonUi.Canvas,BorderBrush=NeonUi.Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),ClipToBounds=true,Child=root};Content=shell;
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Spacing=4};var min=Ui.CaptionButton("−","Свернуть");min.Click+=(_,_)=>WindowState=WindowState.Minimized;var max=Ui.CaptionButton("□","Развернуть или восстановить");max.Click+=(_,_)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;var close=Ui.CaptionButton("×","Закрыть");close.Click+=(_,_)=>Close();buttons.Children.Add(min);buttons.Children.Add(max);buttons.Children.Add(close);Grid.SetColumn(buttons,1);bar.Children.Add(buttons);root.Children.Add(bar);Grid.SetRow(body,1);root.Children.Add(body);Grid.SetRowSpan(Interactions,2);root.Children.Add(Interactions);shell=new Border{Background=NeonUi.Canvas,BorderBrush=NeonUi.Line,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(18),ClipToBounds=true,Child=root};Content=shell;
         PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);max.Content=WindowState==WindowState.Maximized?"❐":"□";}};
         Opened+=(_,_)=>Ui.FitWindow(this);
     }
@@ -65,8 +66,13 @@ internal static class Ui {
             throw new InvalidOperationException("Scaled or secondary monitor window bounds");
         Console.WriteLine("PASS: agent window placement, scaled work area and secondary monitor geometry");
     }
-    internal static async Task<bool> Confirm(Window owner,string message){var w=new F5Dialog("Подтверждение",540,310);var p=new StackPanel{Margin=new Thickness(22),Spacing=16};p.Children.Add(Text(message));var buttons=new WrapPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};var yes=ActionButton("Подтвердить",true);yes.Click+=(_,_)=>w.Close(true);var no=Button("Отмена");no.Click+=(_,_)=>w.Close(false);buttons.Children.Add(no);buttons.Children.Add(yes);p.Children.Add(buttons);w.Body=new ScrollViewer{Content=p};return await w.ShowDialog<bool?>(owner)==true;}
-    internal static async Task Notice(Window owner,string message){var w=new F5Dialog("Сообщение",540,300);var p=new StackPanel{Margin=new Thickness(22),Spacing=12};p.Children.Add(Text(message));var b=Button("Закрыть");b.Click+=(_,_)=>w.Close();p.Children.Add(b);w.Body=new ScrollViewer{Content=p};await w.ShowDialog(owner);}
+    static InteractionLayer? Layer(Window owner)=>owner switch{
+        LocalWindow local=>local.interactionLayer,
+        F5Dialog dialog=>dialog.Interactions,
+        _=>null
+    };
+    internal static Task<bool> Confirm(Window owner,string message)=>Layer(owner)?.Message(message,true)??Task.FromResult(false);
+    internal static Task Notice(Window owner,string message)=>Layer(owner)?.Message(message,false)??Task.CompletedTask;
     static FilePickerFileType Type(string filter){var parts=filter.Split('|');return new FilePickerFileType(parts[0]){Patterns=parts.Length>1?parts[1].Split(';'):new[]{"*"}};}
     internal static async Task<string?> Pick(Window owner,string filter){var files=await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Выберите файл",AllowMultiple=false,FileTypeFilter=new[]{Type(filter)}});return files.Count==1?files[0].TryGetLocalPath():null;}
     internal static async Task<string?> Save(Window owner,string filter,string name){var file=await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions{Title="Сохранить файл",SuggestedFileName=name,FileTypeChoices=new[]{Type(filter)},ShowOverwritePrompt=true});return file?.TryGetLocalPath();}

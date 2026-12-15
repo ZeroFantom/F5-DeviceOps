@@ -59,23 +59,29 @@ internal static partial class Program {
         }return result;
     }
     static (RecordedStep Selector,AutomationElement Button)[] Match(List<(RecordedStep Selector,AutomationElement Button)> candidates,RecordedStep x)=>candidates.Where(b=>b.Selector.Window.Equals(x.Window,StringComparison.OrdinalIgnoreCase)&&b.Selector.Name.Equals(x.Name,StringComparison.OrdinalIgnoreCase)&&(x.AutomationId.Length==0||b.Selector.AutomationId==x.AutomationId)).ToArray();
-    static async Task<RecordedScenario?> Record(Avalonia.Controls.Window owner,string kind,string source){
-        if(!DesktopReady()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||File.Exists(Path.Combine(Queue,"studio.claim")))throw new InvalidOperationException("Finish existing maintenance and resolve claims first.");
+    static async Task<RecordedScenario?> Record(Avalonia.Controls.Window owner,string kind,string source,Func<bool> available){
+        if(!available()||!DesktopReady()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||File.Exists(Path.Combine(Queue,"studio.claim")))throw new InvalidOperationException("Finish existing maintenance and resolve claims first.");
         if(!Path.GetExtension(source).Equals(".exe",StringComparison.OrdinalIgnoreCase)||new FileInfo(source).Length is <=0 or >2147483648L)throw new InvalidDataException("Invalid installer file");
-        var id=Guid.NewGuid().ToString("N");var dir=Path.Combine(Root,"packages",id);Directory.CreateDirectory(dir);var file=Path.Combine(dir,"installer.exe");File.Copy(source,file);
-        string sha;using(var input=File.OpenRead(file))sha=Convert.ToHexString(SHA256.HashData(input));
-        await Task.Run(()=>Verify(file,new InstallerRequest(id,kind,sha,DateTimeOffset.UtcNow.AddMinutes(2))));
-        if(!await Ui.Confirm(owner,"Запустить подписанный установщик на свободном административном ПК? Установка будет реальной.")){Directory.Delete(dir,true);return null;}
+        var id=Guid.NewGuid().ToString("N");var dir=Path.Combine(Root,"packages",id);var file=Path.Combine(dir,"installer.exe");
+        // A package can be large. Keep Agent heartbeats and the cancel control responsive.
+        var sha=await Task.Run(()=>{
+            Directory.CreateDirectory(dir);File.Copy(source,file);
+            using var input=File.OpenRead(file);
+            var digest=Convert.ToHexString(SHA256.HashData(input));
+            Verify(file,new InstallerRequest(id,kind,digest,DateTimeOffset.UtcNow.AddMinutes(2)));
+            return digest;
+        });
+        if(!available()||!await Ui.Confirm(owner,"Запустить подписанный установщик на свободном административном ПК? Установка будет реальной.")){Directory.Delete(dir,true);return null;}
         var claim=Path.Combine(Queue,"studio.claim");var studioClaim=new StudioClaim(id,kind,sha);
         using(var gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
-            if(!DesktopReady()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||File.Exists(claim))throw new InvalidOperationException("Есть активная операция. Повторите позже.");
+            if(!available()||!DesktopReady()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||File.Exists(claim))throw new InvalidOperationException("Есть активная операция. Повторите позже.");
             ClaimStudio(claim,studioClaim);
         }
         ComponentEventSpool.Add(Root,"worker","studio-started");
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=dir})??throw new IOException("Installer failed to launch");
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var steps=new List<RecordedStep>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;
         while(DateTime.UtcNow<until){
-            if(!DesktopReady())throw new InvalidOperationException("Desktop locked. Manual review required.");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
+            if(!available()||!DesktopReady())throw new InvalidOperationException("Desktop locked. Manual review required.");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20)){
                 if(!root.HasExited||root.ExitCode is not (0 or 3010)||steps.Count==0)throw new InvalidOperationException("Installer completion not confirmed; review manually.");
                 File.Delete(claim);ComponentEventSpool.Add(Root,"worker","studio-completed");return new(1,kind,sha,steps.ToArray());
@@ -84,15 +90,16 @@ internal static partial class Program {
             if(scanned.Outcome!="scanned")throw new IOException("Studio: исследование не подтверждено");
             var candidates=scanned.Candidates;
             var n=await ChooseButton(owner,candidates,steps.Count,()=>{
-                if(!DesktopReady()||DateTime.UtcNow>=until)return -1;
+                if(!available()||!DesktopReady()||DateTime.UtcNow>=until)return -1;
                 living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
                 return living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20)?0:1;
             });
             if(n<0){ComponentEventSpool.Add(Root,"worker","worker-review");throw new InvalidOperationException("Запись прервана. Проверьте установщик вручную.");}
             if(n==0||n>candidates.Length)continue;
             if(steps.Count>=40)throw new InvalidOperationException("Step limit reached");var x=candidates[n-1];
-            if(!DesktopReady()||DateTime.UtcNow>=until)throw new InvalidOperationException("Desktop locked or deadline expired");
+            if(!available()||!DesktopReady()||DateTime.UtcNow>=until)throw new InvalidOperationException("Desktop locked or deadline expired");
             var invoked=await StudioExchange(StudioCall("invoke",studioClaim,tracked,x),StudioCallBudget);
+            if(!available())throw new InvalidOperationException("Запись прервана. Проверьте установщик вручную.");
             if(invoked.Outcome=="missing"){await Ui.Notice(owner,"Кнопка больше не доступна однозначно. Обновите список.");continue;}
             if(invoked.Outcome!="invoked")throw new IOException("Studio: действие не подтверждено");
             steps.Add(x);ComponentEventSpool.Add(Root,"worker","worker-step-"+steps.Count);await Task.Delay(750);

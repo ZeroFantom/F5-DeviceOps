@@ -8,7 +8,7 @@ using FlaUI.UIA3;
 using System.Diagnostics;
 using System.Net.Http.Json;
 using Button = Avalonia.Controls.Button;
-using Window = Avalonia.Controls.Window;
+
 
 namespace F5.AgentInternal;
 
@@ -24,8 +24,9 @@ internal sealed partial class LocalWindow {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         stop.CancelAfter(TimeSpan.FromMinutes(3));
         var ct=stop.Token;
-        var prompt=new Window{Title="F5 · Подтверждение сценария",Width=465,Topmost=true,
-            SizeToContent=SizeToContent.Height,Background=Canvas,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterScreen};
+        var prompt=new StackPanel{Spacing=12};
+        Task<bool>? panelClosed=null;
+        bool returnToTray=false;
         async Task<RecordingPlan> Exchange(string phase){
             using var response=await Send(HttpMethod.Post,"recording/play",new RecordingPlayback(job.Id,phase,completed));
             response.EnsureSuccessStatusCode();
@@ -36,7 +37,7 @@ internal sealed partial class LocalWindow {
         try{
             var plan=await Exchange("waiting");
             void EnsureReady(){
-                if(!CanReplay()||ct.IsCancellationRequested)throw new OperationCanceledException();
+                if(!CanReplay()||ct.IsCancellationRequested||panelClosed?.IsCompleted==true)throw new OperationCanceledException();
             }
             async Task CheckLease(string phase){
                 EnsureReady();
@@ -49,22 +50,27 @@ internal sealed partial class LocalWindow {
             bool free=job.Target=="free";
             var msg=Label(free?"Переключайте окна по подсказкам. Ярлыки будут выделены без запуска программ.":
                 "После подтверждения перейдите в нужное окно. Смена окна при выполнении прервёт сценарий.",14,Muted);
-            var start=new Button{Content="Разрешить один запуск"};
-            var cancel=new Button{Content="Отмена"};
+            var start=GuestPortalUi.Button("Разрешить один запуск",primary:true);
+            var cancel=GuestPortalUi.Button("Отмена");
             start.Click+=(_,_)=>approved.TrySetResult();
             cancel.Click+=(_,_)=>stop.Cancel();
-            prompt.Closed+=(_,_)=>stop.Cancel();
+
             string StepName(RecordingStep step)=>(free?step.Application+" · окно "+step.WindowIndex+" · ":"")+(step.Kind switch{"tab"=>"Вкладка","shortcut"=>"Выделить ярлык",_=>"Кнопка"})+" · "+step.Name;
-            prompt.Content=new StackPanel{Spacing=12,Margin=new Thickness(18),Children={
-                Label(free?"Выполнить действия в нескольких окнах?":"Выполнить действия в "+plan.Application+"?",19,Ink),msg,
-                new ScrollViewer{MaxHeight=220,Content=Label(string.Join("\n",plan.Steps.Select((s,i)=>(i+1)+". "+StepName(s))),14,Ink)},
-                new StackPanel{Orientation=Avalonia.Layout.Orientation.Horizontal,Spacing=10,Children={start,cancel}}}};
-            prompt.Show();
+            prompt.Children.Add(msg);
+            prompt.Children.Add(new ScrollViewer{MaxHeight=220,Content=Label(string.Join("\n",plan.Steps.Select((s,i)=>(i+1)+". "+StepName(s))),14,Ink)});
+            prompt.Children.Add(start);prompt.Children.Add(cancel);
+            if(InteractionOpen||automationOpen)throw new OperationCanceledException();
+            returnToTray=!IsVisible||WindowState==WindowState.Minimized;
+            if(Unlocked||checkingPin)LockAdmin();
+            Reveal();
+            panelClosed=ShowInteractionAsync(free?"Действия в нескольких окнах":"Действия в "+plan.Application,
+                prompt,cancel,ct,dismissOnDeactivate:false);
+            EnsureReady();
             while(!approved.Task.IsCompleted){
-                await Task.WhenAny(approved.Task,Task.Delay(1600,ct));
+                await Task.WhenAny(approved.Task,panelClosed,Task.Delay(1600,ct));
                 await CheckLease("waiting");
             }
-            start.IsEnabled=false;
+            start.IsVisible=false;
             var windows=new Dictionary<(string,int),(IntPtr Handle,int Pid,long Started)>();
             (IntPtr Handle,int Pid,long Started)? Foreground(RecordingStep step){
                 var hwnd=GetForegroundWindow();
@@ -92,7 +98,7 @@ internal sealed partial class LocalWindow {
                 var key=(name.ToUpperInvariant(),step.WindowIndex??1);
                 var until=Environment.TickCount64+(free?30000:10000);
                 msg.Text=(completed+1)+" / "+plan.Steps.Length+" · "+StepName(step)+"\n"+
-                    (step.Kind=="shortcut"?"Покажите рабочий стол.":"Перейдите в нужное окно.");
+                    (step.Kind=="shortcut"?"Щёлкните мышью по свободному месту рабочего стола. Не сворачивайте F5.":"Перейдите в нужное окно.");
                 while(true){
                     await CheckLease("playing");
                     if(Environment.TickCount64>=until)throw new InvalidOperationException();
@@ -103,7 +109,7 @@ internal sealed partial class LocalWindow {
                         continue;
                     }
                     var (hwnd,pid,_)=actual.Value;
-                    bool Active()=>!ct.IsCancellationRequested&&Foreground(step)==actual;
+                    bool Active()=>!ct.IsCancellationRequested&&!panelClosed.IsCompleted&&Foreground(step)==actual;
                     // Disambiguate on every step, then verify the foreground immediately
                     // before invoking. An uncertain invocation is never retried.
                     var acted=await Task.Run(()=>{
@@ -137,7 +143,8 @@ internal sealed partial class LocalWindow {
         catch(Exception e) when(e is not OutOfMemoryException){state="failed";WriteLog("Playback: "+e.GetType().Name);}
         finally{
             stop.Cancel();
-            if(prompt.IsVisible)prompt.Close();
+            FinishInteraction(prompt,false);
+            if(returnToTray&&!InteractionOpen&&!Unlocked&&!exiting&&IsVisible)MinimizeToTray();
             try{await Exchange(state);}catch(Exception e) when(e is not OutOfMemoryException){WriteLog("Playback confirmation: "+e.GetType().Name);}
         }
     }

@@ -8,8 +8,9 @@ internal static class EntryPoint {
     internal static bool Tray, Managed;
     internal static EventWaitHandle? RevealSignal;
     internal static Func<Avalonia.Controls.Window>? WindowFactory;
-    internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=factory;return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
+    internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=()=>ProtectedAutomation.Observe(factory());return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
+        if(args is ["--agent-mode",var guardedMode,var guardChannel])return ProtectedAutomation.Run(guardedMode,guardChannel,Main);
         if(args is ["--studio-uia-worker",var studioParent,var studioStarted])return Automation.Program.StudioUiaWorker(studioParent,studioStarted);
         if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return Automation.Program.RecordingSelfTest();}
         if(args is ["--installer-uia-worker",var installerParent,var installerStarted,var job,var channel])return Automation.Program.InstallerWorker(installerParent,installerStarted,job,channel);
@@ -43,7 +44,7 @@ internal static class EntryPoint {
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])
             return GuestAiBenchmark.Run(auditContext,auditOutput,Console.Out).GetAwaiter().GetResult();
         if(args is ["--guest-profile-self-test"]){
-                WindowsSessionBoundary.SelfTest();GuestCapabilityInventory.SelfTest();
+                WindowsSessionBoundary.SelfTest();ProtectedAutomation.SelfTest();GuestCapabilityInventory.SelfTest();
             try{
                 if(GuestExperience.ActivityVisible(false,true,false,false,false,false)||!GuestExperience.ActivityVisible(false,true,true,false,false,false)||!GuestExperience.ActivityVisible(false,false,false,false,false,true)||GuestExperience.ActivityVisible(true,true,true,true,true,true)||GuestExperience.ActivityVisible(false,false,true,false,false,false))throw new InvalidOperationException("Activity notice lifecycle failed");
                 JobCancellationTests.Run();
@@ -53,7 +54,7 @@ internal static class EntryPoint {
         if(args is ["--migration-self-test"]){LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.UpdaterTransitionKit.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--rgb-sdk-self-test"]){GHubPreferences.SelfTest();GHubSettings.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
         if(args is ["--scenario-self-test"]){GHubPreferences.SelfTest();GHubSettings.SelfTest();Automation.Program.AppSelfTest();Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
-        if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(()=>new GuestScenarioRecorder()):3;
+        if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(GuestScenarioRecorder.CreateWindow):3;
         if(args is ["--worker-job" or "--record-window",var demand]&&Guid.TryParseExact(demand,"N",out _))return Automation.Program.RunMode(args);
         if(args is ["--worker"])return Automation.Program.RunMode([]);
         if(args is ["--studio"])return Automation.Program.RunMode(["--studio"]);

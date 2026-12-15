@@ -59,7 +59,7 @@ internal sealed partial class LocalWindow {
     }
     void HandleFocusLoss(){
         if(IsActive)return;
-        if(peripheralTest is {} panel&&!panel.StartMenu.Paused&&panel.StartMenu.Begin(Environment.TickCount64)){
+        if(!InteractionOpen&&peripheralTest is {} panel&&!panel.StartMenu.Paused&&panel.StartMenu.Begin(Environment.TickCount64)){
             panel.Stop();
             if(IsVisible&&WindowState!=WindowState.Minimized&&RemoteReady&&StartIsForeground()){
                 _=WaitForStart(panel);
@@ -67,7 +67,7 @@ internal sealed partial class LocalWindow {
             }
             panel.StartMenu.Reset();
         }
-        if(recoveryDialog?.IsActive!=true&&(adminSession!=null||checkingPin))LockAdmin();
+        if(adminSession!=null||checkingPin)LockAdmin();
     }
     async Task WaitForStart(PeripheralHealthPanel panel){
         var epoch=lockEpoch;

@@ -6,17 +6,26 @@ import {stationFromHash} from './StationWorkspace';
 import {useResource,Trend,number,date,type PageProps} from './TelemetryUi';
 import {TrafficActions,useTrafficActions} from './TrafficActions';
 import {type Traffic,current,speed,trafficPath} from './TrafficModel';
+import {NetworkBadges,NetworkFilters,networkDescription,networkMatch,type NetworkFilter,type NetworkReport} from './NetworkBadges';
 import './traffic.css';
+
+function networkReport(pc:Traffic,live:boolean):NetworkReport|null{
+ if(!live||!pc.latest)return null;
+ const {sample}=pc.latest;
+ return {...sample.tools,publicIp:sample.publicIp,country:pc.country,region:pc.region,countryCode:pc.countryCode,vpn:pc.vpn};
+}
 
 const traceLabels:Record<string,string>={starting:'Сбор событий Windows запускается.',denied:'Windows отклонила доступ службы к событиям ETW.',busy:'Ресурсы ETW заняты. Служба повторит подключение.',failed:'Не удалось запустить ETW. Служба повторит подключение.'};
 
 function TrafficDetail({pc,live}:{pc:Traffic;live:boolean}){
  const sample=pc.latest?.sample,apps=live?sample?.applications||[]:[];
- const meta=[['LAN',sample?.localIps?.join(', ')],['IP соединения',pc.latest?.observedIp],['Внешний IP',sample?.publicIp],
-  ['Регион',[pc.country,pc.region].filter(Boolean).join(' / ')]];
+ const meta:[string,string|null|undefined][]=[['LAN',sample?.localIps?.join(', ')],['IP соединения',pc.latest?.observedIp],['Внешний IP',live?sample?.publicIp:null],
+  ['Регион',live&&pc.countryCode?[pc.country||pc.countryCode,pc.region].filter(Boolean).join(' / '):null],
+  ['VPN-адаптер',!live||pc.vpn==null?'Нет данных':pc.vpn?'Подключён':'Не подключён']];
  return <>
   <div className="traffic-summary">
    <strong><StationModel/>{pc.name}</strong>
+   <NetworkBadges data={networkReport(pc,live)} details/>
    <span><ArrowDown size={16}/>Приём <b>{speed(live?sample?.downloadMbps:null)}</b></span>
    <span><ArrowUp size={16}/>Отдача <b>{speed(live?sample?.uploadMbps:null)}</b></span>
    <small>{!live?'Нет свежих данных · ':''}{date(pc.latest?.at)}</small>
@@ -43,6 +52,7 @@ function TrafficDetail({pc,live}:{pc:Traffic;live:boolean}){
 export function TrafficPanel(props:PageProps&{stationId?:string}){
  const [query,setQuery]=useState(''),[selected,setSelected]=useState<string[]>([]),[focus,setFocus]=useState(stationFromHash);
  const [now,setNow]=useState(Date.now);
+ const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
  const id=props.stationId||focus;
  const fleet=useResource<Traffic[]>(props.stationId?null:'/network-traffic',props,10000);
  const detail=useResource<Traffic>(id?trafficPath(id):null,props,10000);
@@ -64,7 +74,9 @@ export function TrafficPanel(props:PageProps&{stationId?:string}){
 
  const active=rows.filter(pc=>!fleet.error&&current(pc,now)),fresh=active.filter(pc=>pc.latest?.sample.downloadMbps!=null&&pc.latest?.sample.uploadMbps!=null);
  const sum=(key:'downloadMbps'|'uploadMbps')=>fresh.length?fresh.reduce((n,x)=>n+(x.latest?.sample[key]||0),0):null;
- const ordered=rows.filter(pc=>[pc.name,...pc.latest?.sample.localIps??[]].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ const reports=new Map(active.map(pc=>[pc.id,networkReport(pc,true)]));
+ const ordered=rows.filter(pc=>networkMatch(reports.get(pc.id),networkFilter)&&
+  [pc.name,...pc.latest?.sample.localIps??[],reports.get(pc.id)?.publicIp].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   .sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
  const selectable=ordered.filter(pc=>active.includes(pc));
  const all=selectable.length>0&&selectable.every(x=>selected.includes(x.id));
@@ -94,6 +106,7 @@ export function TrafficPanel(props:PageProps&{stationId?:string}){
    <div className="traffic-select">
     <label><input type="checkbox" aria-label="Выбрать доступные ПК" disabled={!selectable.length||busy} checked={all}
      onChange={()=>toggle(selectable.map(x=>x.id),all)}/>Доступные ПК · {selectable.length}</label>
+    <NetworkFilters reports={[...reports.values()]} value={networkFilter} change={setNetworkFilter}/>
     {selected.length>0&&<>
      <button type="button" className="secondary" disabled={busy} onClick={()=>setSelected([])}>Снять выбор</button>
      <div className="traffic-targets">
@@ -107,21 +120,22 @@ export function TrafficPanel(props:PageProps&{stationId?:string}){
    </div>
    {selected.length>0&&blocked&&<small className="traffic-warning">У отмеченных ПК нет свежих данных. Дождитесь связи или снимите с них выбор.</small>}
    {composer}
-   {fleet.loading&&!fleet.data?<p>Загрузка…</p>:ordered.length?<DataTable listOnly key={query} columns={['Станция','Приём','Отдача','Zapret','WARP','Fixnet','Последний замер']}>
+   {fleet.loading&&!fleet.data?<p>Загрузка…</p>:ordered.length?<DataTable listOnly key={JSON.stringify([query,networkFilter])} columns={['Станция','Приём','Отдача','Zapret','WARP','Fixnet','Последний замер']}>
     {ordered.map(x=>{
-     const live=active.includes(x),checked=selected.includes(x.id);
+     const live=active.includes(x),checked=selected.includes(x.id),data=reports.get(x.id),description=networkDescription(data);
      return <tr key={x.id} data-selected={checked}>
       <td><div className="traffic-first">
        <input type="checkbox" checked={checked} disabled={busy||!live&&!checked} aria-label={'Выбрать '+x.name} onChange={()=>toggle([x.id],checked)}/>
-       <button className="traffic-pc" type="button" aria-label={'Открыть трафик '+x.name} disabled={busy}
+       <button className="traffic-pc" type="button" title={description} aria-description={description} aria-label={'Открыть трафик '+x.name} disabled={busy}
         onClick={()=>{location.hash='traffic?pc='+encodeURIComponent(x.id);}}>
-        <StationModel/><span><b>{x.name}</b><small>{x.latest?.sample.localIps?.[0]||'—'}</small></span>
+        <StationModel/><span><b>{x.name}</b><small>{x.latest?.sample.localIps?.[0]||'—'}</small>
+         <NetworkBadges data={data} compact/></span>
        </button>
       </div></td>
       <td data-field="Приём">{speed(live?x.latest?.sample.downloadMbps:null)}</td><td data-field="Отдача">{speed(live?x.latest?.sample.uploadMbps:null)}</td>
       {(['zapret','warp','fixnet'] as const).map((k,i)=>{
        const running=live?x.latest?.sample.tools?.[k]:null;
-       return <td key={k} data-field={['Zapret','WARP','Fixnet'][i]}><span title="Состояние процесса на ПК" className="tool-state" data-live={running}>{running==null?'Нет данных':running?'Запущен':'Выключен'}</span></td>;
+       return <td key={k} data-field={['Zapret','WARP','Fixnet'][i]}><span title={k==='warp'?'Процесс WARP на ПК. Состояние подключения неизвестно.':'Состояние процесса на ПК'} className="tool-state" data-network={k} data-live={running}>{running==null?'Нет данных':running?'Запущен':'Выключен'}</span></td>;
       })}
       <td>{live?date(x.latest?.at):'Нет связи'}</td>
      </tr>;

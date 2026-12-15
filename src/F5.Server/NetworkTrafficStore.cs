@@ -47,8 +47,13 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
         }
     }
     public record Point(DateTimeOffset At,double? DownloadMbps,double? UploadMbps);
-    public record Entry(DateTimeOffset At,string? ObservedIp,NetworkSample Sample);
-    public record Station(string Id,string Name,bool Fresh,Entry? Latest,Point[] History,string? Country,string? Region);
+    public record Entry(DateTimeOffset At,string? ObservedIp,NetworkSample Sample){
+        // A station report is immutable. Scan its adapters once on receipt, not
+        // on every fleet refresh or heartbeat. This field stays off the wire.
+        internal bool? Vpn {get;}=VpnStatus(Sample.StationNetwork);
+    }
+    public record Station(string Id,string Name,bool Fresh,Entry? Latest,Point[] History,string? Country,string? Region,
+        string? CountryCode=null,bool? Vpn=null);
     static bool Speed(double? n)=>n==null||double.IsFinite(n.Value)&&n>=0&&n<=1_000_000;
     static bool Ip(string? s)=>s!=null&&s.Length<=64&&IPAddress.TryParse(s,out _);
     static bool Public(string? s){if(!IPAddress.TryParse(s,out var a)||IPAddress.IsLoopback(a))return false;var b=a.GetAddressBytes();return a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork?b[0]!=0&&b[0]!=10&&b[0]!=127&&b[0]<224&&!(b[0]==169&&b[1]==254)&&!(b[0]==172&&b[1]>=16&&b[1]<=31)&&!(b[0]==192&&b[1]==168)&&!(b[0]==100&&b[1]>=64&&b[1]<=127):!a.IsIPv6LinkLocal&&!a.IsIPv6SiteLocal&&!a.IsIPv6Multicast&&!a.IsIPv4MappedToIPv6&&(b[0]&0xe0)==0x20;}
@@ -73,11 +78,47 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
         var code=Value("country_code");
         return new(now,Value("country_name"),Value("region"),code is {Length:2}&&code.All(char.IsAsciiLetterUpper)?code:null);
     }
+    // Neither a foreign IP nor a process name proves a VPN connection. Match
+    // known tunnel drivers only. A generic TAP/Wintun device alone is ambiguous.
+    static readonly string[] VpnDrivers=[
+        "WireGuard Tunnel","OpenVPN Data Channel Offload","OpenVPN Connect",
+        "Cisco AnyConnect Secure Mobility Client Virtual Miniport Adapter",
+        "Cisco Secure Client Virtual Miniport Adapter","Fortinet SSL VPN Virtual Ethernet Adapter",
+        "NordLynx Tunnel","ProtonVPN Tunnel","Mullvad Tunnel","AmneziaVPN Tunnel"
+    ];
+    static bool? VpnStatus(StationNetwork? state){
+        if(state==null)return null;
+        bool? result=null;
+        foreach(var a in state.Adapters){
+            const StringComparison cmp=StringComparison.OrdinalIgnoreCase;
+            bool Has(string value)=>a.Name.Contains(value,cmp)||a.Description.Contains(value,cmp);
+            if(Has("warp")||Has("cloudflare")||Has("hyper-v")||Has("vEthernet")||Has("fixnet"))continue;
+            if(!VpnDrivers.Any(driver=>a.Description.StartsWith(driver,cmp))&&
+                !(Has("OpenVPN")&&(a.Description.StartsWith("TAP-Windows Adapter",cmp)||a.Description.StartsWith("Wintun",cmp))))continue;
+            if(a.Enabled&&a.Connected)return true;
+            if(!a.Connected)result=false;
+        }
+        return result;
+    }
+    // The country and the command gate must always refer to the same fresh IP.
+    Location? ConfirmedLocation(string? ip,DateTimeOffset now)=>
+        ip!=null&&Public(ip)&&geo.TryGetValue(ip,out var v)&&v.Code!=null&&v.Fresh(now)?v:null;
+    static bool Fresh(Entry? e,DateTimeOffset now)=>e!=null&&e.At<=now&&now-e.At<=SampleLifetime;
+    NetworkBadges? Current(Entry? entry,DateTimeOffset now){
+        if(!Fresh(entry,now))return null;
+        var sample=entry!.Sample;
+        var location=ConfirmedLocation(sample.PublicIp,now);
+        var tools=sample.Tools;
+        return new(sample.PublicIp,location?.Code,location?.Country,location?.Region,
+            tools?.Zapret,tools?.Warp,tools?.Fixnet,entry.Vpn);
+    }
+    internal NetworkBadges? Badges(string id){
+        lock(gate)return Current(latest.GetValueOrDefault(id),DateTimeOffset.UtcNow);
+    }
     internal bool ZapretAllowed(string id){
         lock(gate){
             var now=DateTimeOffset.UtcNow;
-            return latest.TryGetValue(id,out var e)&&e.At<=now&&now-e.At<=SampleLifetime&&
-                e.Sample.PublicIp is {} ip&&Public(ip)&&geo.TryGetValue(ip,out var location)&&location.Fresh(now)&&location.Code=="RU";
+            return latest.TryGetValue(id,out var e)&&Fresh(e,now)&&ConfirmedLocation(e.Sample.PublicIp,now)?.Code=="RU";
         }
     }
     async Task Resolve(string ip){
@@ -102,12 +143,13 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
         lock(gate)return LanLabels.Match(stations.Select(s=>(s.Id,s.Name,latest.GetValueOrDefault(s.Id))),DateTimeOffset.UtcNow);
     }
     public Station Read(AgentView a,bool detailed){
-        lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;var g=e?.Sample.PublicIp is {} ip&&geo.TryGetValue(ip,out var v)&&v.Fresh(now)?v:null;
-            var fresh=e!=null&&now-e.At<=SampleLifetime;
+        lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;
+            var badges=Current(e,now);
+            var fresh=badges!=null;
             // The fleet picker needs each station's own adapter IDs. Keep application
             // and history data on the detail route, and never offer stale inventory.
             if(!detailed&&e!=null)e=e with{Sample=e.Sample with{Applications=[],StationNetwork=fresh?e.Sample.StationNetwork:null}};
-            return new(a.Id,a.Name,fresh,e,detailed?analytics.History(a.Id,now):[],g?.Country,g?.Region);
+            return new(a.Id,a.Name,fresh,e,detailed?analytics.History(a.Id,now):[],badges?.Country,badges?.Region,badges?.CountryCode,badges?.Vpn);
         }
     }
     internal string? Target(string id,AgentView[] all){lock(gate){var now=DateTimeOffset.UtcNow;if(!latest.TryGetValue(id,out var e)||now-e.At>SampleLifetime||!IPAddress.TryParse(e.ObservedIp,out var ip)||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork||!e.Sample.LocalIps.Contains(ip.ToString()))return null;var b=ip.GetAddressBytes();if(!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31))return null;if(all.Any(a=>a.Id!=id&&latest.TryGetValue(a.Id,out var other)&&now-other.At<=SampleLifetime&&other.ObservedIp==e.ObservedIp))return null;return ip.ToString();}}

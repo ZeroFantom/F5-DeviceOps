@@ -369,7 +369,30 @@ sealed partial class Store {
     }
     // LAN refresh needs only names. Avoid collecting job histories or expiring jobs here.
     internal (string Id,string Name)[] LanStations(){lock(gate)return records.Select(a=>(a.Id,a.Name)).ToArray();}
-    public AgentView[] Views() { lock(gate) { for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]); return records.Select(a=>new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45), ServiceOnline(a), a.ServiceLastSeen, a.ServiceVersion, ServiceOnline(a)&&a.AutomationReady,ServiceOnline(a)&&a.FirmwareRestartReady,ServiceOnline(a)&&a.FixesReady,ServiceOnline(a)&&a.ApexNetworkReady,ServiceOnline(a)&&a.ZapretStageReady,ServiceOnline(a)&&a.WarpFallbackReady,PinConfigured(a),a.LastSeen is {} pinSeen&&DateTimeOffset.UtcNow-pinSeen<TimeSpan.FromSeconds(45)&&a.PinProtection,a.LastSeen is {} toolSeen&&DateTimeOffset.UtcNow-toolSeen<TimeSpan.FromSeconds(45)&&a.StationTools,ServiceOnline(a)&&a.WindowsHealthReady,ServiceOnline(a)&&a.WindowsServicingReady,ServiceOnline(a)&&a.StorageHealthReady,BootHealthReady:ServiceOnline(a)&&a.BootHealthReady,GameNetworkReady:ServiceOnline(a)&&a.GameNetworkReady,BrowserRollbackReady:ServiceOnline(a)&&a.BrowserRollbackReady,LauncherWorkflowReady:ServiceOnline(a)&&a.LauncherWorkflowReady,BrowserModes:ServiceOnline(a)?a.BrowserModes:null,Updater:ServiceOnline(a)&&UpdaterObservation.Valid(a.Updater)?a.Updater:null,DesiredRgb:a.DesiredRgb,RemoteCommands:a.RemoteCommands,AutomationStatus:ServiceOnline(a)?a.AutomationStatus:null,DesktopAppsReady:ServiceOnline(a)&&a.DesktopAppsReady,NetworkIssues:ServiceOnline(a)?a.NetworkIssues:null,ZapretAllowed:ZapretAllowed(a.Id),PolicyBrowsers:PolicyBrowserKeys(a),PolicyRgbReady:PolicyRgbReady(a))).ToArray(); } }
+    public AgentView[] Views() {
+        lock(gate){
+            for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]);
+            return records.Select(a=>{
+                var badges=NetworkTraffic?.Badges(a.Id);
+                var service=ServiceOnline(a);
+                return new AgentView(a.Id,a.Name,a.Club,a.LastSeen,a.Snapshot,a.Jobs.ToArray(),
+                    a.LastSeen is {} t && DateTimeOffset.UtcNow-t < TimeSpan.FromSeconds(45),service,a.ServiceLastSeen,
+                    a.ServiceVersion,service&&a.AutomationReady,service&&a.FirmwareRestartReady,service&&a.FixesReady,
+                    service&&a.ApexNetworkReady,service&&a.ZapretStageReady,service&&a.WarpFallbackReady,PinConfigured(a),
+                    a.LastSeen is {} pinSeen&&DateTimeOffset.UtcNow-pinSeen<TimeSpan.FromSeconds(45)&&a.PinProtection,
+                    a.LastSeen is {} toolSeen&&DateTimeOffset.UtcNow-toolSeen<TimeSpan.FromSeconds(45)&&a.StationTools,
+                    service&&a.WindowsHealthReady,service&&a.WindowsServicingReady,service&&a.StorageHealthReady,
+                    BootHealthReady:service&&a.BootHealthReady,GameNetworkReady:service&&a.GameNetworkReady,
+                    BrowserRollbackReady:service&&a.BrowserRollbackReady,
+                    LauncherWorkflowReady:service&&a.LauncherWorkflowReady,BrowserModes:service?a.BrowserModes:null,
+                    Updater:service&&UpdaterObservation.Valid(a.Updater)?a.Updater:null,DesiredRgb:a.DesiredRgb,
+                    RemoteCommands:a.RemoteCommands,AutomationStatus:service?a.AutomationStatus:null,
+                    DesktopAppsReady:service&&a.DesktopAppsReady,NetworkIssues:service?a.NetworkIssues:null,
+                    ZapretAllowed:badges?.CountryCode=="RU",PolicyBrowsers:PolicyBrowserKeys(a),
+                    PolicyRgbReady:PolicyRgbReady(a),NetworkBadges:badges);
+            }).ToArray();
+        }
+    }
     const string ClubSetting="server-club:v1";
     internal record ClubIdentity(string? Name,string[] ExistingClubs,bool Conflict);
     internal ClubIdentity ClubState(){lock(gate){

@@ -160,7 +160,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.1.17',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.1.18',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
@@ -222,12 +222,78 @@ try{
         await call('service/'+pc.id+'/jobs/'+delivered.job.id+'/result','POST',pc.serviceToken,{state:'completed',summary:'Synthetic read-only check'});
         await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);
     }
+    const noticePath='admin/guest-support/notice';
     const notice={agentIds:[a.id],kind:'toast',text:'Первое',confirmed:true};
-    await call('admin/guest-support/notice','POST',key,notice);
-    await call('admin/guest-support/notice','POST',key,{...notice,text:'Последнее'});
-    const notices=(await agent(a,{})).guest.notices;
-    assert.equal(notices.filter(x=>x.kind==='toast').length,1);
-    assert.equal(notices.find(x=>x.kind==='toast').text,'Последнее');
+    const sendNotice=async (patch={},expected=200)=>{
+        const result=await call(noticePath,'POST',key,{...notice,...patch},expected);
+        if(expected===200)checkResponse('post','/api/v1/'+noticePath,result);
+        return result;
+    };
+    const ackNotice=(pc,id,auth=pc.token,status=204)=>call('agent/'+pc.id+'/guest-notice/ack','POST',auth,{id},status);
+    const noticeAgent=(pc,agentVersion)=>agent(pc,{snapshot:{machine:pc===a?'LAB-01':'LAB-02',os:'Windows fixture',devices:[],agentVersion}});
+    const pending=async pc=>(await agent(pc,{})).guest.notices;
+    {
+        const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
+        await service(offline,{version:'1.1.18'});
+        assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
+        assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
+        await call(noticePath,'POST',a.token,notice,401);
+        await call(noticePath,'POST',a.serviceToken,notice,401);
+        const crossOrigin=await fetch(base+'/api/v1/'+noticePath,{method:'POST',headers:{Origin:'https://invalid.example',Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(notice)});
+        assert.equal(crossOrigin.status,401);
+        for(const patch of [{confirmed:false},{kind:'other'},{text:' '},{text:'x\u0000y'},{text:'x'.repeat(1001)},{agentIds:[]},{agentIds:[a.id,uuid()]},{agentIds:Array(101).fill(a.id)},
+            {durationSeconds:0},{durationSeconds:-1},{durationSeconds:1.5},{durationSeconds:301},{kind:'center',durationSeconds:31}])
+            await sendNotice(patch,400);
+        assert.deepEqual(await pending(a),[]);
+        assert.deepEqual(await sendNotice({agentIds:[b.id],durationSeconds:5}),[{id:b.id,status:'queued'}]);
+        const [legacy]=await pending(b);
+        assert(!Object.hasOwn(legacy,'durationSeconds'));
+        const group=[a.id,b.id,a.id,offline.id];
+        assert.deepEqual(await sendNotice({agentIds:group,durationSeconds:300}),[
+            {id:a.id,status:'queued'},{id:b.id,status:'skipped'},{id:offline.id,status:'offline'}]);
+        assert.deepEqual(await pending(b),[legacy]);
+        assert.deepEqual(await pending(offline),[]);
+        await call('admin/agents/'+offline.id,'DELETE',key,undefined,204);
+        await ackNotice(b,legacy.id);
+        await noticeAgent(b,'1.1.19');
+        const [initial]=await pending(a);
+        assert.equal(initial.durationSeconds,300);
+        assert(Date.parse(initial.expires)<=Date.now()+21000);
+        assert.deepEqual(await sendNotice({kind:'center',durationSeconds:30}),[{id:a.id,status:'queued'}]);
+        const pair=[a.id,b.id];
+        assert.deepEqual(await sendNotice({agentIds:pair,kind:'center',durationSeconds:1}),[{id:a.id,status:'cooldown'},{id:b.id,status:'queued'}]);
+        assert.deepEqual(await sendNotice({agentIds:pair,text:'Последнее',durationSeconds:1}),[{id:a.id,status:'queued'},{id:b.id,status:'queued'}]);
+        const heartbeat=await agent(a,{});
+        checkResponse('post','/api/v1/agent/{id}/heartbeat',heartbeat);
+        const [centerA,toastA]=heartbeat.guest.notices,[centerB,toastB]=await pending(b);
+        assert.equal(heartbeat.guest.enabled,false);
+        assert.equal(heartbeat.guest.desktopWidget,false);
+        assert.equal(centerA.kind,'center');
+        assert.equal(centerA.durationSeconds,30);
+        assert.equal(centerB.kind,'center');
+        assert.equal(centerB.durationSeconds,1);
+        assert(Date.parse(centerB.expires)>Date.now()+60000);
+        assert.equal(toastA.kind,'toast');
+        assert.equal(toastA.text,'Последнее');
+        assert.equal(toastB.durationSeconds,1);
+        assert.equal(new Set([initial,centerA,toastA,centerB,toastB].map(x=>x.id)).size,5);
+        assert.equal((await service(a)).guest??null,null);
+        await ackNotice(a,centerA.id,a.serviceToken,401);
+        await ackNotice(a,'invalid',a.token,400);
+        await ackNotice(b,centerA.id);
+        await ackNotice(a,initial.id);
+        assert.deepEqual(await pending(a),[centerA,toastA]);
+        assert.deepEqual(await pending(b),[centerB,toastB]);
+        for(const [pc,center,toast] of [[a,centerA,toastA],[b,centerB,toastB]]){
+            await ackNotice(pc,center.id);
+            await ackNotice(pc,center.id);
+            assert.deepEqual(await pending(pc),[toast]);
+            await ackNotice(pc,toast.id);
+            assert.deepEqual(await pending(pc),[]);
+        }
+        assert.deepEqual(await sendNotice({kind:'center'}),[{id:a.id,status:'cooldown'}]);
+        console.log('PASS: timed notices, agent compatibility, multi-target delivery, center priority, cooldown and isolated ACK without guest login or AI');
+    }
     const uiPolicy={agentIds:[a.id],enabled:true,confirmed:true};
     const widget='admin/guest-support/desktop-widget';
     assert.equal((await agent(a,{})).guest.desktopWidget,false);
@@ -248,6 +314,11 @@ try{
     checkResponse('get','/api/v1/admin/guest-support/{id}',hidden);
     assert.equal(hidden.enabled,true);
     assert.equal(hidden.desktopWidget,false);
+    await sendNotice();
+    const [withoutWidget]=await pending(a);
+    assert.equal(withoutWidget.kind,'toast');
+    assert(!Object.hasOwn(withoutWidget,'durationSeconds'));
+    await ackNotice(a,withoutWidget.id);
     assert.equal((await agent(a,{})).guest.desktopWidget,false);
     assert.equal((await call('admin/guest-support/enabled-stations')).find(pc=>pc.id===a.id).desktopWidget,false);
     await call(guestPath(a)+'gaming-profile/issue','POST',a.token,{confirmed:true},403);
@@ -662,17 +733,45 @@ try{
     const traffic={localIps:['192.168.10.11'],downloadMbps:1,uploadMbps:.5,applications:[{name:'warp-svc',downloadMbps:.2,uploadMbps:.1,routing:false}],applicationState:'estimated',downloadBytes:1250000,uploadBytes:625000,intervalSeconds:10};
     const adapterId='daa892e0-858a-453e-ae93-55ab33318e00';
     traffic.stationNetwork={adapters:[{id:adapterId,name:'Ethernet',description:'Adapter',enabled:true,connected:true,linkMbps:0,linkOptions:[0,100]}],uploadLimitMbps:0};
+    traffic.publicIp='203.0.113.11';
+    traffic.tools={zapret:false,warp:true,fixnet:false};
+    traffic.stationNetwork.adapters.push({id:randomUUID(),name:'CloudflareWARP',description:'WireGuard Tunnel',enabled:true,connected:true});
     const trafficPath='service/'+a.id+'/network-traffic';
     await call(trafficPath,'POST',a.token,traffic,401);
     await call(trafficPath,'POST',a.serviceToken,{...traffic,downloadBytes:1},400);
+    await call(trafficPath,'POST',a.serviceToken,{...traffic,publicIp:'192.168.10.11'},400);
+    assert.equal((await agent(a,{})).networkBadges??null,null);
     await call(trafficPath,'POST',a.serviceToken,traffic,204);
     await call(trafficPath,'POST',a.serviceToken,traffic,429);
     const bTrafficPath='service/'+b.id+'/network-traffic',bControl='admin/network-traffic/'+b.id+'/control';
     const bAdapter={...traffic.stationNetwork.adapters[0],id:randomUUID()};
-    const bTraffic={localIps:['192.168.10.12'],applications:[],applicationState:'unavailable',stationNetwork:{adapters:[bAdapter],uploadLimitMbps:0}};
+    const vpnAdapter={id:randomUUID(),name:'Private',description:'OpenVPN Data Channel Offload',enabled:true,connected:true};
+    const bTraffic={localIps:['192.168.10.12'],applications:[],applicationState:'unavailable',stationNetwork:{adapters:[bAdapter,vpnAdapter],uploadLimitMbps:0}};
     await call(bTrafficPath,'POST',a.serviceToken,bTraffic,401);
     await call(bTrafficPath,'POST',b.serviceToken,{...bTraffic,stationNetwork:{...bTraffic.stationNetwork,adapters:[bAdapter,bAdapter]}},400);
     await call(bTrafficPath,'POST',b.serviceToken,bTraffic,204);
+    {
+        const badgesA={publicIp:traffic.publicIp,countryCode:null,country:null,region:null,...traffic.tools,vpn:null};
+        const badgesB={publicIp:null,countryCode:null,country:null,region:null,zapret:null,warp:null,fixnet:null,vpn:true};
+        const views=await call('admin/agents');
+        checkResponse('get','/api/v1/admin/agents',views);
+        assert.deepEqual(views.find(pc=>pc.id===a.id).networkBadges,badgesA);
+        assert.deepEqual(views.find(pc=>pc.id===b.id).networkBadges,badgesB);
+        const heartbeat=await agent(a,{});
+        checkResponse('post','/api/v1/agent/{id}/heartbeat',heartbeat);
+        assert.deepEqual(heartbeat.networkBadges,badgesA);
+        assert.deepEqual((await agent(b,{})).networkBadges,badgesB);
+        await agent(a,{},b.token,401);
+        assert(!Object.hasOwn(await service(a),'networkBadges'));
+        const trafficList=await call('admin/network-traffic');
+        checkResponse('get','/api/v1/admin/network-traffic',trafficList);
+        assert.deepEqual(trafficList.find(pc=>pc.id===a.id).vpn,null);
+        assert.equal(trafficList.find(pc=>pc.id===b.id).vpn,true);
+        const networkDetail=await call('admin/network-traffic/'+b.id);
+        assert.equal(networkDetail.vpn,true);
+        assert.equal(networkDetail.countryCode,null);
+        console.log('PASS: independent VPN evidence, WARP process, public IP, per-agent network badges and role isolation');
+    }
     const control='admin/network-traffic/'+a.id+'/control';
     const action={action:'restart',adapterId,mbps:0,confirm:true};
     await call(control,'POST',a.token,action,401);
@@ -737,6 +836,8 @@ try{
     assert.equal((await call('admin/website-rules/status')).find(x=>x.id===a.id).state,'pending');
     assert.equal((await call('admin/network-traffic/'+a.id)).history.length,3);
     assert.equal((await call('admin/network-traffic/'+a.id)).fresh,false);
+    assert.equal((await agent(a,{})).networkBadges??null,null);
+    assert((await call('admin/agents')).every(pc=>pc.networkBadges===null));
     await agent(a,{usage:sample(2)}); // duplicate must not increment starts or time, even across a server restart
     const persisted=await call('admin/analytics?days=7');
     assert.deepEqual(persisted.games,report.games);assert.deepEqual(persisted.traffic,report.traffic);
