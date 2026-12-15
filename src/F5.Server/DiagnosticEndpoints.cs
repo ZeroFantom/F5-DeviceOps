@@ -19,6 +19,15 @@ internal static class DiagnosticEndpoints
             var state=aiPolicy.Set(req);
             return state==null?Results.Conflict():Results.Ok(AiSettings(ctx,state));
         });
+        admin.MapGet("/diagnostics/ai-models",async Task<IResult>(HttpContext ctx)=>{
+            ctx.Response.Headers.CacheControl="no-store";
+            if(!authorizeAi(ctx))return Results.Unauthorized();
+            if(!ownerAi(ctx))return Results.StatusCode(403);
+            if(ctx.Request.Query.Count!=0)return Results.BadRequest();
+            var models=await AdminAiModel.List(ctx.RequestAborted);
+            if(!authorizeAi(ctx))return Results.Unauthorized();
+            return ownerAi(ctx)?Results.Ok(models):Results.StatusCode(403);
+        });
         admin.MapGet("/diagnostics/ai-readiness",async Task<IResult>(HttpContext ctx)=>{
             ctx.Response.Headers.CacheControl="no-store";
             if(!authorizeAi(ctx))return Results.Unauthorized();

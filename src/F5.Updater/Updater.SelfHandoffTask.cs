@@ -63,7 +63,7 @@ sealed partial class Updater {
     static void ArmHandoff(SelfStage receipt,string key){
         using var id=WindowsIdentity.GetCurrent();
         if(!id.IsSystem)throw new IOException("Automatic handoff requires SYSTEM");
-        if(!RepairSessionClear()||AutomationBusy()||File.Exists(Tx)||
+        if(!UpdateSessionGuard.SelfUpdateAllowed()||AutomationBusy()||File.Exists(Tx)||
            File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
         if(receipt.Schema!=1||!NewerSelfVersion(receipt.Version,ReleaseVersion.Current))throw new InvalidDataException("Self-update receipt");
         var manifest=Path.Combine(SelfPending,"transition.json");var sig=Path.Combine(SelfPending,"transition.sig");

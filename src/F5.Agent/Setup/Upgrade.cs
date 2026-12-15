@@ -89,10 +89,6 @@ sealed partial class SetupForm {
         // The public Updater opens this window on an enrolled PC. SDKs live outside
         // the component transaction and also work with the 1.1.15 Agent still running.
         await PrepareLighting();
-        if(!Idle()){
-            Say("Agent или Worker работает. Для одной подсветки можно закрыть это окно. Для замены компонентов закройте Agent и Worker и выберите обновление из комплекта.");
-            return;
-        }
         if(!await Upgrade())return;
         if(Directory.Exists(UpdaterRoot)){
             _=ReleaseTrust.PublicKey(ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),4096));
@@ -116,6 +112,45 @@ sealed partial class SetupForm {
             await ProvisionInitialUpdater(key);Say("Задача обновления активна. Проверка выполняется каждые пять минут.");
         }
     }
+    // Cooperative pause used only by the managed, non-elevated tray Agent.
+    // The Agent checks two minutes of desktop inactivity, games and pending work.
+    sealed class MaintenancePause : IDisposable {
+        readonly string marker=Path.Combine(Agent,UpdatePause.FileName);
+        bool requested;
+        public async Task Wait(Action<string> notify){
+            if(WorkerBusy())throw new IOException("Закройте Worker и дождитесь завершения заданий.");
+            if(!RunningOther("F5.Agent"))return;
+            dynamic? task=ExistingTask(AgentTask);
+            if(task is null||!(bool)task.Enabled||(int)task.GetInstances(0).Count!=1||
+                (int)task.Definition.Actions.Count!=1||(int)task.Definition.Principal.LogonType!=3||
+                (int)task.Definition.Principal.RunLevel!=0)
+                throw new IOException("Закройте запущенные вручную Agent и Worker.");
+            dynamic action=task.Definition.Actions.Item(1);
+            if((int)action.Type!=0||!string.Equals((string)action.Path,Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)||
+               (string)action.Arguments!="--tray --managed"||File.Exists(marker))
+                throw new IOException("Проверьте задачу запуска Agent и дождитесь завершения других обновлений.");
+            notify("Ожидание паузы Agent. Закройте игры, выйдите из режима администратора и оставьте ПК без ввода на две минуты.");
+            var pause=new UpdatePause(Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddSeconds(165));
+            WriteMigration(marker,pause);
+            requested=true;
+            try{
+                for(int n=0;n<75;n++){
+                    await Task.Delay(2000);
+                    if(Idle())return;
+                    if(WorkerBusy())break;
+                }
+                throw new IOException("Agent или Worker занят. Компоненты не изменены. Закройте их и повторите.");
+            }finally{File.Delete(marker);}
+        }
+        public void Resume(){
+            requested=false;
+            TryStartManagedAgent();
+        }
+        public void Dispose(){
+            // Leave an unresolved migration to the existing recovery path.
+            if(requested&&!File.Exists(MigrationMarker))TryStartManagedAgent();
+        }
+    }
     async Task<bool> Upgrade(){
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(!Directory.Exists(Root)||!Directory.Exists(Agent)||!File.Exists(Path.Combine(Root,"settings.json")))throw new IOException("Нужна существующая установка F5.");
@@ -127,16 +162,25 @@ sealed partial class SetupForm {
         if(hasUpdater&&ReadMigrationText(UpdaterVersion,256).Trim()!=previous)throw new IOException("Маркер установленной версии не соответствует компонентам; требуется диагностика.");
         var p=new UpgradePlan(Guid.NewGuid().ToString("N"),previous,ReleaseVersion.Current,hasUpdater,updaterEnabled,workerEnabled,Directory.Exists(Path.Combine(Root,"automation-bin")));
         var parts=UpgradeParts(p);foreach(var part in parts){var source=Path.Combine(Kit,part.Name);CheckTree(source);if(VersionAt(source)!=p.Target||!File.Exists(Path.Combine(source,"F5."+part.Name+".exe")))throw new IOException("Неполный комплект "+part.Name);}
-        if(!Idle())throw new IOException("Закройте Agent и Worker и дождитесь завершения заданий, затем повторите обновление из комплекта.");
-        if(!await Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? ПК должен быть свободен, задания на сервере завершены, агент и Worker закрыты. Сохраняются настройки и токены. Старый Worker будет отключён; настройте его заново после перехода."))return false;
+        var warning=p.LegacyAutomation?" Устаревший Worker будет отключён. Настройте его заново после перехода.":"";
+        if(!await Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? Завершите задания, закройте игры и Worker. Установщик запросит паузу управляемого Agent и сохранит настройки и токены.{warning}"))return false;
         using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));CheckNoMigration();
         using var runLock=hasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();
         if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Сначала завершите самообновление Updater.");if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите Updater.");
         if(VersionAt(Path.Combine(Root,"bin"))!=previous||VersionAt(Agent)!=previous)throw new IOException("Версия изменилась во время подготовки");
         var backup=BackupOf(p);var stage=Path.Combine(backup,"stage");Directory.CreateDirectory(stage);Protect(backup);
         Stage(0,"1/6. Подготовка копии компонентов…");
-        await Task.Run(()=>{foreach(var part in parts)CopyTree(Path.Combine(Kit,part.Name),Path.Combine(stage,part.Name));if(hasUpdater)File.Copy(UpdaterVersion,Path.Combine(backup,"version.old"));});
-        WriteMigration(MigrationMarker,p); // durable record before changing tasks or live binaries
+        using var pause=new MaintenancePause();
+        try{
+            await Task.Run(()=>{foreach(var part in parts)CopyTree(Path.Combine(Kit,part.Name),Path.Combine(stage,part.Name));if(hasUpdater)File.Copy(UpdaterVersion,Path.Combine(backup,"version.old"));});
+            await pause.Wait(message=>Say(message));
+            if(!Idle()||VersionAt(Path.Combine(Root,"bin"))!=previous||VersionAt(Agent)!=previous)
+                throw new IOException("Состояние станции изменилось до начала перехода.");
+            WriteMigration(MigrationMarker,p); // durable record before changing tasks or live binaries
+        }catch{
+            if(!File.Exists(MigrationMarker)&&Directory.Exists(backup))Directory.Delete(backup,true);
+            throw;
+        }
         FileStream? gate=null;
         try {
             ComponentEventSpool.Add(Root,"updater","migration-started");
@@ -147,7 +191,7 @@ sealed partial class SetupForm {
             await Task.Run(()=>{foreach(var part in parts)DirectorySwap.Apply(part.Live,Path.Combine(stage,part.Name),Path.Combine(backup,part.Name));if(p.LegacyAutomation)Directory.Move(Path.Combine(Root,"automation-bin"),Path.Combine(backup,"automation-bin"));Protect(Agent,true);if(hasUpdater)WriteVersion(p.Target);});
             File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;
             Stage(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
-            Stage(5,"6/6. Завершение перехода…");SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");TryStartManagedAgent();Say("Готово. Резервные бинарники: "+backup+". Запустите агент в обычном сеансе; Worker настройте заново при необходимости.");return true;
+            Stage(5,"6/6. Завершение перехода…");if(!p.LegacyAutomation)SetTask(WorkerTask,workerEnabled);SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);progress.Value=6;ComponentEventSpool.Add(Root,"updater","migration-completed");pause.Resume();Say("Готово. Служба подтвердила связь. Резервная копия сохранена в "+backup+".");return true;
         }catch(Exception e){
             gate?.Dispose();gate=null;
             // После удаления журнала переход уже завершён: не отменяем подтверждённую установку.
@@ -185,6 +229,11 @@ sealed partial class SetupForm {
         var root=Path.Combine(Path.GetTempPath(),"f5-migration-metadata-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{
             var marker=Path.Combine(root,"marker.json");var now=DateTimeOffset.UtcNow;
+            var pause=new UpdatePause(Guid.NewGuid().ToString("N"),now.AddSeconds(165));
+            WriteMigration(marker,pause);
+            var received=ReadMigration<UpdatePause>(marker);
+            if(received!=pause||!received.Valid(now)||!received.Valid(now.AddSeconds(150))||received.Valid(now.AddSeconds(165)))
+                throw new Exception("Managed pause request lifetime");
             WriteMigration(marker,new{version="1.0.0",utc=now});
             if(!MigrationHealthMarker(marker,"1.0.0",now)||MigrationHealthMarker(marker,"1.1.0",now))throw new Exception("Migration heartbeat version");
             WriteMigration(marker,new{version="1.0.0",utc=now.AddSeconds(20)});

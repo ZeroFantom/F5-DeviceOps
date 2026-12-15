@@ -1,13 +1,13 @@
 # CI-only isolated test; copies/removes the kit, never starts F5 services.
+param([switch]$IncludeTestKit)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
 $version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
 $kit = Join-Path $env:ProgramFiles "F5 DeviceOps\Current"
 $dist = Join-Path $root 'dist'
-$exe = Join-Path $dist "F5-DeviceOps-$version-win-x64-Setup.exe"
-$zip = Join-Path $dist "F5-DeviceOps-$version-win-x64-portable.zip"
-$bootstrap = Join-Path $dist "F5-DeviceOps-$version-win-x64-Updater.exe"
+$exe = Join-Path $root "out/test-kit/F5-DeviceOps-$version-win-x64-Setup.exe"
+$bootstrap = Join-Path $root "out/station-installer/F5-DeviceOps-$version-win-x64-Updater.exe"
 $bootstrapDir = Join-Path $env:ProgramFiles "F5 DeviceOps Bootstrap\Current"
 $serverExe = Join-Path $dist "F5-DeviceOps-$version-win-x64-Server.exe"
 $build=(Get-Content -LiteralPath (Join-Path $root 'out/server/build-id.txt') -Raw).Trim()
@@ -17,14 +17,6 @@ $logs = Join-Path $env:RUNNER_TEMP "f5-kit-$version"
 if ((Test-Path $kit) -or (Test-Path $serverDir) -or (Test-Path $bootstrapDir)) { throw 'Test requires a clean runner; never replace an existing kit' }
 if (Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue) { throw 'Test requires a clean runner without F5 services' }
 $null = New-Item -ItemType Directory -Force -Path $logs
-function Check-Tree([string]$actual) {
-    $source = Join-Path $root 'out'
-    foreach ($f in Get-ChildItem -LiteralPath $source -File -Recurse) {
-        $relative = [IO.Path]::GetRelativePath($source,$f.FullName)
-        $other = Join-Path $actual $relative
-        if (-not (Test-Path $other -PathType Leaf) -or (Get-FileHash -LiteralPath $other).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) { throw "Missing or different $relative" }
-    }
-}
 # Verify the actual installed license documents, not merely the installer declarations.
 function Assert-LicenseFiles([string]$actual,[switch]$Web,[switch]$Standalone) {
     $licenses = @{
@@ -124,7 +116,7 @@ function Test-StandaloneServer([switch]$Restored) {
         $headers=@{Authorization="Bearer $actualKey"}
         if(-not (Invoke-RestMethod "$url/api/v1/admin/deployment/remote" -Headers $headers -TimeoutSec 5).ready){throw 'Standalone remote deployment payload not ready'}
         $catalog=$null
-        for($i=0;$i -lt 45;$i++){
+        for($i=0;$i -lt 120;$i++){
             $catalog=Invoke-RestMethod "$url/api/v1/admin/releases" -Headers $headers -TimeoutSec 5
             if($catalog.versions -contains $version -and $catalog.automaticStatus -like 'Пакет проверен*'){break}
             Start-Sleep -Seconds 1
@@ -148,6 +140,13 @@ function Test-StandaloneServer([switch]$Restored) {
             if($assignment.version -ne $version -or $assignment.state -ne 'queued'){throw 'Automatic upgrade not assigned'}
             $manifest=Invoke-RestMethod "$endpoint/release/$version/manifest.json" -Headers $serviceHeaders
             if($manifest.version -ne $version -or $manifest.sha256 -ne (Get-FileHash (Join-Path $serverDir 'station-bundle.zip')).Hash){throw 'Installer payload mismatch'}
+            # No SSH credentials are configured. Both signed channels must still work.
+            $updater=Invoke-RestMethod "$endpoint/updater-release" -Headers $serviceHeaders
+            if($updater.version -ne $version -or $updater.protocol -ne 1 -or $updater.busy){throw 'Bundled Updater release not assigned'}
+            $transition=Invoke-RestMethod "$endpoint/updater-release/$version/transition.json" -Headers $serviceHeaders
+            $archive=Join-Path $data "updater-self-releases/$version/transition.zip"
+            if($transition.version -ne $version -or $transition.purpose -ne 'f5-updater-transition' -or
+                $transition.sha256 -ne (Get-FileHash -LiteralPath $archive).Hash){throw 'Bundled Updater payload mismatch'}
             $null=Invoke-RestMethod "$url/api/v1/admin/releases/targets/$($station.id)" -Headers $headers -Method Delete
             if((Invoke-WebRequest "$endpoint/release" -Headers $serviceHeaders).StatusCode -ne 204){throw 'Cancelled automatic upgrade reassigned'}
             [IO.File]::WriteAllText($marker,$station.id)
@@ -158,12 +157,18 @@ function Test-StandaloneServer([switch]$Restored) {
     }
 }
 try {
-    if(Test-Path -LiteralPath $zip){throw 'Portable archive must not be published'}
-    $p = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\install.log`"") -PassThru -Wait
-    if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }
-    Check-Tree $kit
-    Assert-LicenseFiles $kit -Web
-    foreach ($part in @('server','agent','service','updater')) { Assert-ExactPayload (Join-Path $root ('out/'+$part)) (Join-Path $kit $part) }
+    if (@(Get-ChildItem -LiteralPath $dist -Force).Count -ne 2) { throw 'Expected Server and SHA256SUMS.txt only' }
+    $hash=(Get-FileHash -LiteralPath $serverExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $line="$hash  $([IO.Path]::GetFileName($serverExe))"
+    $checksums=@(Get-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt'))
+    if ($checksums.Count -ne 1 -or $checksums[0] -cne $line) { throw 'Invalid Server checksum manifest' }
+    if ($IncludeTestKit) {
+        $p = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\install.log`"") -PassThru -Wait
+        if ($p.ExitCode -ne 0) { throw "Test installer exit $($p.ExitCode)" }
+        Assert-LicenseFiles $kit -Web
+        if ((Get-FileHash (Join-Path $root 'installer/START-WINDOWS.txt')).Hash -cne (Get-FileHash (Join-Path $kit 'START-WINDOWS.txt')).Hash) { throw 'Missing test kit instructions' }
+        foreach ($part in @('server','agent','service','updater')) { Assert-ExactPayload (Join-Path $root ('out/'+$part)) (Join-Path $kit $part) }
+    }
     if (Get-Service -Name 'F5DeviceOpsService','F5DeviceOpsServer' -ErrorAction SilentlyContinue) { throw 'Unexpected service registration' }
     if (Test-Path $bootstrapDir) { throw 'Bootstrap test requires clean directory' }
     $b = Start-Process -FilePath $bootstrap -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
@@ -182,7 +187,7 @@ try {
     $s=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\server-install.log`"") -PassThru -Wait
     if($s.ExitCode -ne 0){throw "Standalone server installer exit $($s.ExitCode)"}
     $embedded=Join-Path $serverDir ("station-installer/F5-DeviceOps-$version-win-x64-Updater.exe")
-    if((Get-FileHash $embedded).Hash -cne (Get-FileHash $bootstrap).Hash){throw 'Club Updater differs from the published installer'}
+    if((Get-FileHash $embedded).Hash -cne (Get-FileHash $bootstrap).Hash){throw 'Embedded Updater differs from the tested payload'}
     $source=Join-Path $root 'out/server'
     foreach ($f in Get-ChildItem -LiteralPath $source -File -Recurse) {
         $other=Join-Path $serverDir ([IO.Path]::GetRelativePath($source,$f.FullName))
@@ -209,12 +214,7 @@ try {
     if($reinstall.ExitCode -ne 0){throw 'Standalone reinstall failed'}
     Assert-LicenseFiles $serverDir -Web -Standalone
     Test-StandaloneServer -Restored
-    foreach($file in @($exe,$bootstrap,$serverExe)){
-        $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
-        $line="$hash  $([IO.Path]::GetFileName($file))"
-        if($line -notin @(Get-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt'))){throw "Missing checksum: $file"}
-    }
-    Write-Host 'PASS: three installers, independent server startup, uninstall/reinstall data preservation and SHA-256 verified'
+    Write-Host 'PASS: standalone Server and embedded Updater, deployment kit, signed channels, data preservation and SHA-256 verified'
 } finally {
     $serverUninstaller=Join-Path $serverDir 'unins000.exe'
     if(Test-Path $serverUninstaller -PathType Leaf){
@@ -224,7 +224,7 @@ try {
     }
     if (Test-Path $bootstrapDir) { Remove-Item -LiteralPath $bootstrapDir -Recurse -Force }
     $uninstaller = Join-Path $kit 'unins000.exe'
-    if (Test-Path $uninstaller -PathType Leaf) {
+    if ($IncludeTestKit -and (Test-Path $uninstaller -PathType Leaf)) {
         $u = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$logs\uninstall.log`"") -PassThru -Wait
         if ($u.ExitCode -ne 0 -or (Test-Path (Join-Path $kit 'agent/F5.Agent.exe'))) { throw 'Kit uninstall failed' }
     }

@@ -1,6 +1,7 @@
-import {RecordingPanel} from './RecordingPanel';
-import {ArrowUpRight} from 'lucide-react';
-import {WorkspaceTabs} from './WorkspaceUi';
+import {RecordingPanel,type SavedRecording} from './RecordingPanel';
+import {ArrowUpRight,ArrowLeft,ChevronRight,Workflow,CircleDot} from 'lucide-react';
+import {DataTable} from './DataTable';
+import {AssetsPanel} from './AssetsPanel';
 import {useState,useRef,useEffect} from 'react';
 import {writeAdmin,messageOf,ApiError} from './api';
 import {useResource,date} from './TelemetryUi';
@@ -36,13 +37,13 @@ const starterScenarios=[
  {label:'Параметры указателя',dialog:'mouse',tab:'Параметры указателя'},
  {label:'Колесо мыши',dialog:'mouse',tab:'Колесико'}
 ];
-function LinearEditor(props:PageProps&{catalog:Catalog;active:boolean}){
- const saved=useResource<SavedLinear[]>('/guest-scenario-drafts',props),m=useMutation(props),[draft,setDraft]=useState<LinearDraft>(()=>initial(props.catalog.dialogs[0]?.id||'sound'));
+function LinearEditor(props:PageProps&{catalog:Catalog;active:boolean;draft?:SavedLinear}){
+ const saved=useResource<SavedLinear[]>('/guest-scenario-drafts',props),m=useMutation(props),[draft,setDraft]=useState<LinearDraft>(()=>props.draft?{...props.draft,name:props.draft.autoName?null:props.draft.name,description:props.draft.autoDescription?null:props.draft.description}:initial(props.catalog.dialogs[0]?.id||'sound'));
  useEffect(()=>{if(props.active)saved.refresh();},[props.active]);
  const dialog=props.catalog.dialogs.find(x=>x.id===draft.dialog);
  function load(d:SavedLinear){if(!window.confirm('Открыть сохранённый черновик? Несохранённые правки будут заменены.'))return;setDraft({key:d.key,revision:d.revision,scenarioId:d.scenarioId,name:d.autoName?null:d.name,description:d.autoDescription?null:d.description,dialog:d.dialog,days:d.days,steps:d.steps});}
  async function save(copy=false){await m.run(async()=>{const req={...draft,key:copy?guid():draft.key,revision:copy?0:draft.revision,scenarioId:copy?null:draft.scenarioId,name:draft.name?.trim()||null,description:draft.description?.trim()||null};const r=await writeAdmin<SavedLinear>('/guest-scenario-drafts',props.session,req);setDraft({key:r.key,revision:r.revision,scenarioId:r.scenarioId,name:r.autoName?null:r.name,description:r.autoDescription?null:r.description,dialog:r.dialog,days:r.days,steps:r.steps});saved.refresh();m.setNotice('Черновик сохранён.');});}
- return <div className="settings-stack"><section className="settings-card settings-form"><h3>Линейный сценарий FlaUI</h3>
+ return <div className="settings-stack"><section className="settings-card settings-form"><h3>Системное окно</h3>
  <div className="studio-presets"><small>Быстрый старт · Windows на русском</small><div className="toolbar">
  {starterScenarios.map(p=>{
   const d=props.catalog.dialogs.find(x=>x.id===p.dialog);
@@ -136,10 +137,11 @@ function GraphCanvas({graph,positions,selected,onSelect,onMove,onReset,onArrange
  <rect width="220" height="106" rx="16"/><circle cx="0" cy="45" r="4" fill="var(--f5-accent)"/>{n.kind!=='end'&&<circle cx="220" cy="45" r="4" fill="var(--f5-accent)"/>}<text x="15" y="27" className="studio-node-title">{i+1}. {nodeName(n)}</text><text x="15" y="51">{(n.element?.name||(n.kind==='end'?(n.result==='failure'?'Ошибка':'Успех'):'Выберите элемент')).slice(0,22)}</text><text x="15" y="81" className="studio-node-subtitle">{graph.entry===n.id?'Вход в сценарий':n.kind==='end'?'Конец маршрута':outgoing(n).filter(f=>!!n[f]).length+' / '+outgoing(n).length+' переходов'}</text></g>;})}</svg></div>}
  </div>;
 }
-function GraphEditor(props:PageProps&{catalog:Catalog;active:boolean}){
+function GraphEditor(props:PageProps&{catalog:Catalog;active:boolean;draft?:SavedGraph}){
  const saved=useResource<SavedGraph[]>('/guest-scenario-graph-drafts',props),m=useMutation(props),first=props.catalog.dialogs[0]?.id||'sound';
- const [key,setKey]=useState(guid),[revision,setRevision]=useState(0),[description,setDescription]=useState(''),[graph,setGraph]=useState<Graph>(()=>({schema:2,id:'graph-'+guid(),name:'',dialog:first,entry:'',nodes:[]}));
- const [positions,setPositions]=useState<Position[]>([]),[selected,setSelected]=useState(''),[reveal,setReveal]=useState<{id:string;sequence:number}|null>(null);
+ const source=props.draft;
+ const [key,setKey]=useState(()=>source?.key??guid()),[revision,setRevision]=useState(source?.revision||0),[description,setDescription]=useState(source?.autoDescription?'':source?.description||''),[graph,setGraph]=useState<Graph>(()=>({schema:2,id:'graph-'+(source?.key||guid()),name:source?.autoName?'':source?.name||'',dialog:source?.dialog||first,entry:source?.entry||'',nodes:source?.nodes||[]}));
+ const [positions,setPositions]=useState<Position[]>(source?.positions||[]),[selected,setSelected]=useState(''),[reveal,setReveal]=useState<{id:string;sequence:number}|null>(null);
  function revealNode(id:string){setSelected(id);setReveal(old=>({id,sequence:(old?.sequence||0)+1}));}
  const currentPositions=graph.nodes.map((n,i)=>positions.find(p=>p.nodeId===n.id)||{nodeId:n.id,x:40+(i%4)*320,y:40+Math.floor(i/4)*205});
  const selectedNode=graph.nodes.some(n=>n.id===selected)?selected:graph.nodes[0]?.id||'';
@@ -191,14 +193,56 @@ function SignedLibrary(props:PageProps){
  async function publish(){if(!file||!keyId||!window.confirm('Опубликовать подписанный сценарий? Сервер проверит подпись и ограничения.'))return;
   await m.run(async()=>{const response=await fetch('/api/v1/admin'+path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+props.session.token,'Content-Type':'application/json'},body:await file.text()});if(!response.ok){let msg='Ошибка HTTP '+response.status;try{const error=await response.json();if(typeof error.error==='string')msg=error.error;}catch{}throw new ApiError(response.status,msg);}reset();refresh();m.setNotice('Подписанный сценарий опубликован.');});
  }
- return <section className="settings-card settings-form"><h3>Подписанная библиотека</h3><p>Подпись выполняется отдельно, доверенный закрытый ключ не передаётся в браузер.</p><div className="toolbar"><select value={kind} disabled={m.busy} onChange={e=>{reset();setKind(e.target.value==='graph'?'graph':'linear');}}><option value="linear">Линейные</option><option value="graph">Графы</option></select><button className="secondary" disabled={m.busy} onClick={refresh}>Обновить</button></div><code className="break-code">{keyId||'Доверенный ключ не настроен'}</code>
+ return <section className="settings-card settings-form"><h3>Подписанная библиотека</h3><p>Подпись выполняется отдельно, доверенный закрытый ключ не передаётся в браузер.</p><div className="toolbar"><select value={kind} disabled={m.busy} onChange={e=>{reset();setKind(e.target.value==='graph'?'graph':'linear');}}><option value="linear">Линейные</option><option value="graph">Графы</option></select></div><code className="break-code">{keyId||'Доверенный ключ не настроен'}</code>
  <label>Импорт подписанного файла<input type="file" accept=".json,application/json" disabled={m.busy||!keyId} onChange={e=>{void choose(e.target.files?.[0]);e.target.value='';}}/></label>{file&&<><p>{file.name}</p><pre className="job-result">{JSON.stringify(preview,null,2)}</pre><button disabled={m.busy} onClick={()=>void publish()}>Опубликовать</button></>}
  {rows.map(x=><article className="settings-card" key={x.id}><div className="section-heading"><strong>{x.name}</strong><span>{x.revoked?'Отозван':x.verified?'Подпись подтверждена':'Недоступен'}</span></div><p>{x.dialog} · до {date(x.expiresAt)} · {x.agentIds.length} ПК</p><details><summary>Содержимое</summary><pre className="job-result">{JSON.stringify(x.body,null,2)}</pre></details><div className="toolbar"><button className="secondary" disabled={m.busy||!x.verified} onClick={()=>setAssignment({row:x,ids:[...x.agentIds]})}>Назначить ПК</button><button className="secondary" disabled={m.busy||x.revoked} onClick={()=>{if(window.confirm('Отозвать '+x.name+'?'))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(x.id)+'/revoke',props.session,{confirmed:true});setAssignment(null);refresh();});}}>Отозвать</button></div></article>)}
  {assignment&&<div className="settings-card"><h3>Назначение · {assignment.row.name}</h3><StationPicker stations={fleet.data||[]} available={s=>s.online} selected={assignment.ids} onChange={ids=>setAssignment({...assignment,ids})} disabled={m.busy}/><div className="toolbar"><button disabled={m.busy||!!fleet.error||assignment.ids.length>100||assignment.ids.some(id=>!assignment.row.agentIds.includes(id)&&!fleet.data?.some(s=>s.online&&s.id===id))} onClick={()=>{if(window.confirm('Сохранить назначение на '+assignment.ids.length+' ПК?'))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(assignment.row.id)+'/assign',props.session,{confirmed:true,agentIds:assignment.ids,expected:assignment.row.agentIds});setAssignment(null);refresh();m.setNotice('Назначение сохранено.');});}}>Сохранить</button><button className="secondary" disabled={m.busy} onClick={()=>setAssignment(null)}>Отмена</button></div></div>}<Feedback error={linear.error||graphs.error||fleet.error||m.error} notice={m.notice}/></section>;
 }
+type Page={kind:'flow';draft?:SavedRecording}|{kind:'linear';draft?:SavedLinear}|{kind:'graph';draft?:SavedGraph}|{kind:'signed'|'app'|'installer'};
 export function ScenarioStudio(props:PageProps){
- const catalog=useResource<Catalog>('/guest-scenario-catalog',props),[tab,setTab]=useState<'linear'|'graph'|'library'|'app'|'recording'>('graph');
- return <section className="panel settings-form studio-page"><WorkspaceTabs id="studio" label="Редакторы сценариев" tabs={([['linear','Линейный редактор'],['graph','Граф'],['recording','Запись с ПК'],['app','Из приложения'],['library','Библиотека']] as const)} value={tab} onChange={setTab}/><Feedback error={catalog.error}/>{catalog.data?<><div role="tabpanel" id="studio-panel-linear" aria-labelledby="studio-tab-linear" hidden={tab!=='linear'}><LinearEditor {...props} active={tab==='linear'} catalog={catalog.data}/></div><div role="tabpanel" id="studio-panel-graph" aria-labelledby="studio-tab-graph" hidden={tab!=='graph'}><GraphEditor {...props} active={tab==='graph'} catalog={catalog.data}/></div></>:tab!=='library'&&<p>Загрузка каталога…</p>}<div role="tabpanel" id="studio-panel-recording" aria-labelledby="studio-tab-recording" hidden={tab!=='recording'}><RecordingPanel {...props} active={tab==='recording'}/></div><div role="tabpanel" id="studio-panel-app" aria-labelledby="studio-tab-app" hidden={tab!=='app'}><ApplicationDraft {...props} active={tab==='app'}/></div>{tab==='library'&&<div role="tabpanel" id="studio-panel-library" aria-labelledby="studio-tab-library"><SignedLibrary {...props}/></div>}</section>;
+ const [page,open]=useState<Page|null>(null),[filter,setFilter]=useState('');
+ const catalog=useResource<Catalog>('/guest-scenario-catalog',props);
+ const recorded=useResource<SavedRecording[]>(page?null:'/recordings',props,15000);
+ const linear=useResource<SavedLinear[]>(page?null:'/guest-scenario-drafts',props,15000);
+ const graphs=useResource<SavedGraph[]>(page?null:'/guest-scenario-graph-drafts',props,15000);
+ const back=()=>open(null);
+ if(page?.kind==='flow')return <RecordingPanel {...props} back={back} draft={page.draft}/>;
+ if(page)return <section className="panel settings-form studio-page">
+  <button className="secondary studio-back" onClick={back}><ArrowLeft size={16}/>К сценариям</button>
+  {page.kind==='app'?<ApplicationDraft {...props} active/>:page.kind==='signed'?<SignedLibrary {...props}/>:page.kind==='installer'?<AssetsPanel {...props}/>:!catalog.data?
+   <Feedback error={catalog.error}/>:page.kind==='linear'?<LinearEditor {...props} draft={page.draft} active catalog={catalog.data}/>:page.kind==='graph'?<GraphEditor {...props} draft={page.draft} active catalog={catalog.data}/>:null}
+ </section>;
+ const dialog=(id:string)=>catalog.data?.dialogs.find(d=>d.id===id)?.name||id;
+ const rows=[
+  ...(recorded.data||[]).map(d=>({key:d.key,name:d.name,app:d.application||dialog(d.target),steps:d.steps.length,type:d.sha256?'Установщик':'Запись',updated:d.updatedAt,show:()=>open({kind:'flow',draft:d})})),
+  ...(linear.data||[]).map(d=>({key:d.key,name:d.name,app:dialog(d.dialog),steps:d.steps.length,type:'Системное окно',updated:d.updatedAt,show:()=>open({kind:'linear',draft:d})})),
+  ...(graphs.data||[]).map(d=>({key:d.key,name:d.name,app:dialog(d.dialog),steps:d.nodes.length,type:'С условиями',updated:d.updatedAt,show:()=>open({kind:'graph',draft:d})}))
+ ].filter(x=>(x.name+' '+x.app).toLowerCase().includes(filter.trim().toLowerCase())).sort((a,b)=>b.updated.localeCompare(a.updated));
+ const error=recorded.error||linear.error||graphs.error||catalog.error;
+ return <section className="panel studio-catalog">
+  <div className="section-heading"><h2>Студия сценариев</h2>
+   <button onClick={()=>open({kind:'flow'})}><CircleDot size={17}/>Записать сценарий</button></div>
+  <div className="toolbar">
+   <input type="search" aria-label="Поиск сценария" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Название или приложение"/>
+   <details><summary>Создать вручную</summary><div className="toolbar">
+    <button className="secondary" onClick={()=>open({kind:'linear'})}>Системное окно</button>
+    <button className="secondary" onClick={()=>open({kind:'graph'})}>С условиями</button>
+    <button className="secondary" onClick={()=>open({kind:'app'})}>Получить элементы окна</button>
+   </div></details>
+   <details><summary>Публикации</summary><div className="toolbar">
+    <button className="secondary" onClick={()=>open({kind:'signed'})}>Подписанные сценарии</button>
+    <button className="secondary" onClick={()=>open({kind:'installer'})}>Установщики</button>
+   </div></details>
+  </div>
+  <Feedback error={error}/>
+  <DataTable key={filter} listOnly columns={['Сценарий','Приложение','Тип','Шаги','Изменён']}>
+   {rows.map(x=><tr key={x.type+x.key}>
+    <td><button className="secondary studio-link" onClick={x.show}><Workflow size={16}/>{x.name}<ChevronRight size={14}/></button></td>
+    <td>{x.app}</td><td>{x.type}</td><td>{x.steps}</td><td>{date(x.updated)}</td>
+   </tr>)}
+  </DataTable>
+  {!rows.length&&!error&&<div className="rec-empty"><Workflow size={30}/><b>{recorded.loading?'Загрузка…':filter?'Совпадений нет':'Сценариев пока нет'}</b><span>Запишите действия на ПК или начните с шаблона системного окна.</span></div>}
+ </section>;
 }
 
 const scanHints:Record<string,string>={

@@ -25,12 +25,13 @@ sealed class UsageCollector {
             // Reserve a sequence number so the server breaks the interval on the next sample.
             if(WTSGetActiveConsoleSessionId()!=(uint)session){previous.Clear();gpu.Reset();cs2.Reset();dota.Reset();frames.Reset();return null;}
             var input=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
-            var idle=!GetLastInputInfo(ref input)||unchecked((uint)Environment.TickCount-input.Tick)>120000;
+            var observed=GetLastInputInfo(ref input);
+            var idle=!observed||unchecked((uint)Environment.TickCount-input.Tick)>120000;
             GetWindowThreadProcessId(GetForegroundWindow(),out var foregroundPid);
-            var apps=new HashSet<string>(StringComparer.OrdinalIgnoreCase);string? foreground=null;
+            var apps=new HashSet<string>(StringComparer.OrdinalIgnoreCase);string? foreground=null;bool gameObserved=false;
             var next=new Dictionary<(int Pid,long Started),(long Tick,double CpuMs)>();
             var resources=new Dictionary<string,ResourceTotal>(StringComparer.OrdinalIgnoreCase);
-            foreach(var p in Process.GetProcesses()){using(p){try{if(p.SessionId!=session)continue;var n=p.ProcessName;if(!UsageCatalog.Include(n))continue;
+            foreach(var p in Process.GetProcesses()){using(p){try{if(p.SessionId!=session)continue;var n=p.ProcessName;gameObserved|=UpdateSessionGuard.IsGame(n);if(!UsageCatalog.Include(n))continue;
                 if((uint)p.Id==foregroundPid){foreground=n;apps.Add(n);}
                 else if(p.MainWindowHandle!=IntPtr.Zero||UsageCatalog.Game(n)!=null||UsageCatalog.Launcher(n)!=null)apps.Add(n);
                 if(UsageCatalog.Game(n)!=null||UsageCatalog.Launcher(n)!=null){
@@ -67,7 +68,8 @@ sealed class UsageCollector {
             if(!selected.Contains("dota2",StringComparer.OrdinalIgnoreCase))dota.Reset();
             var frameKey=!idle&&foreground!=null&&UsageCatalog.Game(foreground)!=null&&resources.TryGetValue(foreground,out var front)?front.Keys.FirstOrDefault(k=>k.Pid==(int)foregroundPid):default;
             var frame=frames.Poll(frameKey.Pid>0?foreground:null,frameKey);
-            return new(run,currentSequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match,frame);
+            return new(run,currentSequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match,frame,
+                MaintenanceIdle:observed&&idle&&!gameObserved);
         }catch{
             // Never bridge an unknown observation interval using cached counters.
             previous.Clear();

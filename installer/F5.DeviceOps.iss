@@ -2,6 +2,9 @@
 #ifndef ReleaseVersion
   #error ReleaseVersion is required
 #endif
+#ifndef IncludeTestKit
+  #error Only build the optional test kit from Package-Windows.ps1 -IncludeTestKit
+#endif
 #define KitName "F5 DeviceOps " + ReleaseVersion
 [Setup]
 AppId=F5.DeviceOps.Kit.Stable
@@ -18,7 +21,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 Compression=lzma2/fast
 SolidCompression=yes
-OutputDir=..\dist
+OutputDir=..\out\test-kit
 OutputBaseFilename=F5-DeviceOps-{#ReleaseVersion}-win-x64-Setup
 SetupIconFile=..\src\F5.Agent\f5.ico
 UninstallDisplayIcon={app}\agent\F5.Agent.exe

@@ -25,6 +25,18 @@ export function StaffPanel({session,onExpire}:Props){
  const tab=tabs.find(([id])=>id===requested)?.[0]??'list';
  async function refresh(signal?:AbortSignal){const [a,b,p]=await Promise.all([readAdmin<Account[]>('/accounts',session,signal),readAdmin<Bot[]>('/telegram',session,signal),readAdmin<Profile>('/accounts/me',session,signal)]);if(signal?.aborted)return;setAccounts(a);setBots(b);setMe(p);if(p.personal&&p.owner){const pending=await readAdmin<Invitation[]>(invitePath,session,signal);if(!signal?.aborted)setInvitations(pending);}else{setInvitations([]);setChallenge(null);}}
  useEffect(()=>{const c=new AbortController();void refresh(c.signal).catch(e=>{if(!c.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[session,onExpire]);
+ useEffect(()=>{if(tab!=='list'||loading||busy)return;
+  const c=new AbortController();let pending=false;
+  async function poll(){
+   if(document.hidden||pending||active.current)return;
+   pending=true;
+   try{const rows=await readAdmin<Account[]>('/accounts',session,c.signal);if(!c.signal.aborted&&!active.current)setAccounts(rows);}
+   catch(e){if(!c.signal.aborted&&e instanceof ApiError&&e.status===401)onExpire();}
+   finally{pending=false;}
+  }
+  const timer=window.setInterval(poll,10000);
+  return()=>{c.abort();window.clearInterval(timer);};
+ },[tab,loading,busy,session,onExpire]);
  useEffect(()=>{if(!isOwner||tab!=='invite')return;const c=new AbortController();let polling=false;const tick=async()=>{if(polling||active.current)return;polling=true;try{const rows=await readAdmin<Invitation[]>(invitePath,session,c.signal);if(!c.signal.aborted){setInvitations(rows);setChallenge(old=>old&&rows.some(r=>r.id===old.id)?old:null);}}catch(e){if(!c.signal.aborted&&e instanceof ApiError&&e.status===401)onExpire();}finally{polling=false;}};void tick();const timer=window.setInterval(tick,2500);return()=>{c.abort();clearInterval(timer);};},[isOwner,session,onExpire,tab]);
  async function run(action:()=>Promise<void>){if(active.current)return;active.current=true;setBusy(true);setError('');setNotice('');try{await action();}catch(e){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}finally{active.current=false;setBusy(false);}}
  const path=(a:Account)=>'/accounts/'+encodeURIComponent(a.id);
@@ -35,7 +47,7 @@ export function StaffPanel({session,onExpire}:Props){
  <WorkspaceTabs id="staff" label="Администраторы" tabs={tabs} value={tab} onChange={v=>{if(!busy)location.hash=v==='list'?'staff':'staff?tab='+v;}}/>
  {error&&<p role="alert" className="feedback error">{error}</p>}{notice&&<p role="status" className="online">{notice}</p>}
  <WorkspaceTabPanel id="staff" value={tab}><div className="settings-stack">
- {tab==='list'&&<section className="panel"><div className="section-heading"><div><h2>Администраторы клуба</h2><p>Личные аккаунты, доступ и подтверждённая привязка Telegram.</p></div><button className="secondary" disabled={busy} onClick={()=>void run(()=>refresh())}>Обновить</button></div>
+ {tab==='list'&&<section className="panel"><div className="section-heading"><div><h2>Администраторы клуба</h2><p>Личные аккаунты, доступ и подтверждённая привязка Telegram.</p></div></div>
  {!loading&&!isOwner&&<p>Управление персоналом доступно только старшему администратору. Рабочие права администраторов равны.</p>}
  {loading?<p role="status">Загрузка…</p>:accounts.length===0?<p>Аккаунтов нет.</p>:<div className="account-list staff-cards">{accounts.map(a=><article className="settings-card" key={a.id}><div className="section-heading">
  <div className="staff-identity"><span className="avatar" aria-hidden="true">{Array.from(a.name||a.login)[0]?.toLocaleUpperCase('ru')}</span>

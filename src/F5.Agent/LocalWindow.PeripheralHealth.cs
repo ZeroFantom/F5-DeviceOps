@@ -67,9 +67,11 @@ internal sealed partial class LocalWindow {
         catch(Exception e){if(Unlocked&&initialEpoch==lockEpoch)ShowPeripheralStatus("Заключение не подтверждено сервером. "+result.Summary);WriteLog("Peripheral report: "+e.GetType().Name);}
     }
     async Task<JobResult> RunPeripheralHealth(Job? job){
-        if((job==null?!Unlocked||!IsActive:!RemoteJob(job))||peripheralTest!=null||localBusy||serviceJob!=null||guest.ActionRunning||
-            (job==null?active!=null:active?.Id!=job.Id)||GuestResources.GameRunning())
-            return new("declined","Нужен свободный ПК без запущенной игры.");
+        if(job==null&&(!Unlocked||!IsActive))return new("declined","Откройте окно Agent и войдите в режим администратора.");
+        if(peripheralTest!=null||localBusy||serviceJob!=null||guest.ActionRunning||(job==null?active!=null:active?.Id!=job.Id))
+            return new("declined","Дождитесь завершения текущего задания на ПК.");
+        if(job!=null&&!RemoteReady)return new("declined","Для проверки требуется связь с сервером и открытый сеанс Windows.");
+        if(GuestResources.GameRunning())return new("declined","Закройте игру на ПК и повторите проверку.");
         if(job==null)Navigate("Периферия");
         else{
             LockAdmin();
@@ -79,8 +81,9 @@ internal sealed partial class LocalWindow {
                 var deadline=DateTimeOffset.UtcNow.AddSeconds(45);
                 while(!IsActive&&RemoteJob(job)&&IsVisible&&DateTimeOffset.UtcNow<deadline)
                     await Task.Delay(200,lifetime.Token);
-                if(!IsActive||!IsVisible||!RemoteJob(job)||GuestResources.GameRunning())
-                    return new("declined","Не удалось начать проверку в активном окне.");
+                if(!RemoteJob(job))return new("declined","Во время запуска проверки сеанс или задание стали недоступны.");
+                if(!IsActive||!IsVisible)return new("declined","Окно F5 Agent не стало активным. Откройте его на ПК и повторите команду.");
+                if(GuestResources.GameRunning())return new("declined","Закройте игру на ПК и повторите проверку.");
             }finally{ClearRemotePanel();}
         }
         var epoch=lockEpoch;
@@ -89,9 +92,14 @@ internal sealed partial class LocalWindow {
         peripheralTest=panel;
         if(job!=null)ShowRemotePanel(panel);else{pageScroll.Content=panel;pageScroll.Offset=default;}
         try{
-            var result=await panel.Result;
-            if(job!=null&&Unlocked&&epoch==lockEpoch)ShowPeripheralStatus(result.Summary);
-            return result;
+            if(job==null)return await panel.Result;
+            // Do not block all further jobs if the remote test is left open beyond server retention.
+            var remaining=job.Created.AddMinutes(120)-DateTimeOffset.UtcNow;
+            if(remaining>TimeSpan.Zero){
+                try{return await panel.Result.WaitAsync(remaining,lifetime.Token);}
+                catch(TimeoutException){}
+            }
+            return new("declined","Истёк срок проверки. Отправьте новое задание.");
         }
         finally{if(ReferenceEquals(peripheralTest,panel))LeavePeripheralTest();}
     }

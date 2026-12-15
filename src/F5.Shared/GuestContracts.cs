@@ -26,7 +26,7 @@ public static class AiResourceProfiles {
     public static AiResourceProfile? Find(string? key)=>key switch{"economy"=>Economy,"standard"=>Standard,"balanced"=>Balanced,"enhanced"=>Enhanced,_=>null};
     public static bool Valid(AiResourceProfile? profile)=>profile!=null&&Find(profile.Key)==profile;
 }
-public sealed record AiTuningRequest(bool Confirm,string? Expected=null,bool? Automatic=null,bool? AutoDownload=null);
+public sealed record AiTuningRequest(bool Confirm,string? Expected=null,bool? Automatic=null,bool? AutoDownload=null,string? Profile=null);
 
 // Aggregate inference metrics only. Never include conversation, prompt, answer or local file paths.
 public sealed record AiInference(DateTimeOffset At,string Profile,int? PromptTokens,int? CompletionTokens,int DurationMs);

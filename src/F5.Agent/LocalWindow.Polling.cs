@@ -103,6 +103,7 @@ internal sealed partial class LocalWindow {
         try{await guest.Apply(data?.Guest);}catch(Exception e){WriteLog("Guest policy: "+e.GetType().Name);}
         if(exiting)return;
         LaunchRequestedAutomation(data);
+        if(replay is {IsCompleted:false})return;
         LaunchRequestedApplication(data);
         try{await DesktopWork();}catch(Exception e){WriteLog("Desktop work: "+e.GetType().Name);}
         if(exiting)return;

@@ -55,7 +55,7 @@ export function WebsitePanel(props:PageProps&{diagnostics:boolean;stations:Stati
  }
  return <div className="settings-stack">
  <Feedback error={rules.error||status.error||fleetError||m.error} notice={m.notice}/>
- {!props.diagnostics?<><section className="panel"><div className="section-heading"><div><h2>Правила сайтов</h2><p>Блокировка доменов вместе со всеми поддоменами в Chrome и Edge. Политика применяется выбранными ПК. Ревизия: {rules.data?.revision??'—'}</p></div><div className="toolbar"><button className="secondary" disabled={m.busy} onClick={()=>{rules.refresh();status.refresh();refreshFleet();}}>Обновить</button><button disabled={m.busy||!rules.data||rows.length>=50} onClick={()=>edit()}>Новая категория</button></div></div>
+ {!props.diagnostics?<><section className="panel"><div className="section-heading"><div><h2>Правила сайтов</h2><p>Блокировка доменов вместе со всеми поддоменами в Chrome и Edge. Политика применяется выбранными ПК. Ревизия: {rules.data?.revision??'—'}</p></div><div className="toolbar"><button disabled={m.busy||!rules.data||rows.length>=50} onClick={()=>edit()}>Новая категория</button></div></div>
  <div className="section-heading"><div><strong>GitHub · The Block List Project</strong>
  <p>Ежедневно для назначенных категорий. Сначала действуют ваши домены, затем популярные сайты по рейтингу CrUX. Лимит на ПК — 1 000 правил, у прежней службы — 200.</p></div>
  <button className="secondary" disabled={m.busy||!!draft} onClick={()=>void refreshFeeds()}>Обновить из GitHub</button></div>

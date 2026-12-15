@@ -1,8 +1,22 @@
 namespace F5.Shared;
-public record InstalledComponent(string Key,string State,string? Version,string? Available,string? Activity,string? Evidence,string? InstallDrive=null);
+public record InstalledComponent(string Key,string State,string? Version,string? Available,string? Activity,string? Evidence,string? InstallDrive=null,string? InstallPath=null);
 public static class LauncherLocation {
     // Null is a legacy report; unknown/ambiguous never authorizes client maintenance.
     public static bool Valid(string? value)=>value is null or "C:" or "D:" or "ambiguous" or "unknown";
+    // Display only. Never publish per-user directories or use this report as a command path.
+    static readonly HashSet<string> SharedFolders=new(StringComparer.OrdinalIgnoreCase){
+        "Program Files","Program Files (x86)","Games","Игры","Steam","Riot Games","Epic Games","Battle.net",
+        "TLauncher","Electronic Arts","Ubisoft","GOG Galaxy"
+    };
+    public static bool PublicPath(string? drive,string? path){
+        if(drive is not ("C:" or "D:")||path is not {Length:>=8 and <=260}||
+           !path.StartsWith(drive+"\\",StringComparison.OrdinalIgnoreCase)||
+           !path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))return false;
+        var parts=path[3..].Split('\\');
+        return parts.Length>=2&&SharedFolders.Contains(parts[0])&&parts.All(part=>
+            part.Length>0&&part.Trim()==part&&!part.EndsWith('.')&&part.IndexOfAny(['/',':','*','?','"','<','>','|'])<0&&
+            !part.Any(ch=>char.IsControl(ch)||char.GetUnicodeCategory(ch)==System.Globalization.UnicodeCategory.Format));
+    }
     public static bool Candidate(InstalledComponent item)=>item.State=="installed"&&item.InstallDrive=="C:"&&!string.IsNullOrWhiteSpace(item.Version);
 }
 public record InstalledGame(string Name,string Launcher,string? Drive=null,string? ProductId=null,string? BuildVersion=null);

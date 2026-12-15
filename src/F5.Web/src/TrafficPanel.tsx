@@ -1,3 +1,4 @@
+import {StationModel} from './StationModel';
 import {DataTable} from './DataTable';
 import {Sections} from './Timeline';
 import {SelectField} from './WorkspaceUi';
@@ -7,12 +8,13 @@ import {writeAdmin,ApiError,messageOf} from './api';
 import {useResource,Metrics,Trend,number,date} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 interface AppTraffic {name:string;downloadMbps:number;uploadMbps:number;routing:boolean}
-interface Sample {traceState?:string;stationNetwork?:NetworkState;downloadMbps:number|null;uploadMbps:number|null;localIps:string[];publicIp:string|null;applications?:AppTraffic[];applicationState?:string}
+interface Sample {tools?:{zapret:boolean;warp:boolean;fixnet:boolean}|null;traceState?:string;stationNetwork?:NetworkState;downloadMbps:number|null;uploadMbps:number|null;localIps:string[];publicIp:string|null;applications?:AppTraffic[];applicationState?:string}
 interface Traffic {id:string;name:string;fresh:boolean;latest:{at:string;observedIp:string|null;sample:Sample}|null;history:{at:string;downloadMbps:number|null;uploadMbps:number|null}[];country:string|null;region:string|null}
 interface Limit {available:boolean;state:string;mbps:number|null;target:string|null;detail:string}
 const speed=(n:number|null|undefined)=>number(n,' Мбит/с');
 export function TrafficPanel(props:PageProps&{stationId?:string}){
  const fleet=useResource<Traffic[]>(props.stationId?null:'/network-traffic',props,10000),[selection,setId]=useState(stationFromHash()),[rate,setRate]=useState(100),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [query,setQuery]=useState('');
  const [tab,setTab]=useState(props.stationId||stationFromHash()?'График':'Все станции');
  const id=props.stationId||selection,rows=fleet.data||[];
  useEffect(()=>{if(!props.stationId&&!id&&fleet.data&&tab!=='Все станции')setId(fleet.data.find(x=>x.fresh)?.id||'');},[fleet.data,id,props.stationId,tab]);
@@ -29,8 +31,25 @@ export function TrafficPanel(props:PageProps&{stationId?:string}){
  const sample=d?.latest?.sample,apps=d?.fresh?sample?.applications||[]:[];
  return <div className="settings-stack"><Sections label="Трафик" value={tab} onChange={setTab} items={[...(props.stationId?[]:['Все станции']),'График','Приложения','Адаптеры','Лимит на ПК','Маршрутизатор']}/>
  {tab==='Все станции'&&<Metrics items={[{label:'Входящий',value:speed(sum('downloadMbps'))},{label:'Исходящий',value:speed(sum('uploadMbps'))},{label:'Свежие измерения',value:fresh.length+' / '+rows.length}]}/>}
- <section className={tab==='Все станции'?'panel':'traffic-bar'}><div className="toolbar">{!props.stationId&&<SelectField label="Рабочая станция" value={id} disabled={busy||!!fleet.error} onChange={v=>{setId(v);if(!v)setTab('Все станции');else if(tab==='Все станции')setTab('График');}} options={[{value:'',label:'Выберите ПК'},...rows.map(x=>({value:x.id,label:x.name,disabled:!x.fresh,detail:!x.fresh?'Нет свежих данных':undefined}))]}/>}{d&&tab!=='Все станции'&&<details className="network-meta"><summary>{d.name} · {d.fresh?'Данные':'Нет связи'} · {date(d.latest?.at)}</summary><p>LAN · {sample?.localIps?.join(', ')||'—'} · IP соединения · {d.latest?.observedIp||'—'} · Внешний IP · {sample?.publicIp||'—'} · {[d.country,d.region].filter(Boolean).join(' / ')||'Регион не определён'}</p></details>}<button className="secondary" disabled={busy} onClick={()=>{fleet.refresh();detail.refresh();limit.refresh();}}>Обновить</button></div>
- {fleet.error&&<p role="alert">{fleet.error}</p>}{detail.error&&<p role="alert">{detail.error}</p>}{tab==='Все станции'&&(fleet.loading?<p>Загрузка…</p>:<DataTable columns={["ПК", "Входящий", "Исходящий", "Данные"]}>{[...rows].sort((a,b)=>(b.fresh?(b.latest?.sample.downloadMbps||0)+(b.latest?.sample.uploadMbps||0):-1)-(a.fresh?(a.latest?.sample.downloadMbps||0)+(a.latest?.sample.uploadMbps||0):-1)).map(x=><tr key={x.id}><td><button className="secondary" disabled={busy||!x.fresh||!!fleet.error} onClick={()=>{setId(x.id);setTab("График");}}>{x.name}</button></td><td>{speed(x.fresh?x.latest?.sample.downloadMbps:null)}</td><td>{speed(x.fresh?x.latest?.sample.uploadMbps:null)}</td><td>{x.fresh?'Свежие':'Нет свежих'}</td></tr>)}</DataTable>)}</section>
+ <section className={tab==='Все станции'?'panel':'traffic-bar'}>
+ <div className="toolbar">
+ {tab==='Все станции'?<input type="search" aria-label="Поиск станции" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя ПК или IP"/>:
+ !props.stationId&&<SelectField label="Рабочая станция" value={id} disabled={busy||!!fleet.error} onChange={setId} options={rows.map(x=>({value:x.id,label:x.name,disabled:!x.fresh,detail:!x.fresh?'Нет свежих данных':undefined}))}/>}
+ {d&&tab!=='Все станции'&&<details className="network-meta"><summary>{d.name} · {d.fresh?'Данные':'Нет связи'} · {date(d.latest?.at)}</summary><p>LAN · {sample?.localIps?.join(', ')||'—'} · IP соединения · {d.latest?.observedIp||'—'} · Внешний IP · {sample?.publicIp||'—'} · {[d.country,d.region].filter(Boolean).join(' / ')||'Регион не определён'}</p></details>}
+ </div>
+ {fleet.error&&<p role="alert">{fleet.error}</p>}{detail.error&&<p role="alert">{detail.error}</p>}
+ {tab==='Все станции'&&(fleet.loading?<p>Загрузка…</p>:<DataTable listOnly key={query} columns={['Станция','Приём','Отдача','Zapret','WARP','Fixnet','Последний замер']}>
+  {rows.filter(x=>[x.name,...x.latest?.sample.localIps??[]].join(' ').toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})).map(x=>
+   <tr key={x.id}>
+    <td><button className="traffic-pc" disabled={busy||!x.fresh||!!fleet.error} onClick={()=>{setId(x.id);setTab('График');}}><StationModel/><span><b>{x.name}</b><small>{x.latest?.sample.localIps?.[0]||'—'}</small></span></button></td>
+    <td>{speed(x.fresh?x.latest?.sample.downloadMbps:null)}</td><td>{speed(x.fresh?x.latest?.sample.uploadMbps:null)}</td>
+    {(['zapret','warp','fixnet'] as const).map(k=>{
+      const active=x.fresh?x.latest?.sample.tools?.[k]:null;
+      return <td key={k}><span title="Состояние процесса на ПК" className="tool-state" data-live={active}>{active==null?'Нет данных':active?'Запущен':'Выключен'}</span></td>;
+    })}
+    <td>{x.fresh?date(x.latest?.at):'Нет связи'}</td>
+   </tr>)}
+ </DataTable>)}</section>
  {d&&tab!=='Все станции'&&<>
  {tab==='График'&&<Trend key={'traffic-'+id} title="История трафика, Мбит/с" points={d.history||[]} gapMs={45000} series={[{label:'Входящий',read:p=>p.downloadMbps},{label:'Исходящий',read:p=>p.uploadMbps}]}/>}
 

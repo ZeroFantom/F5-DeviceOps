@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react';
-import {Activity, AppWindow, Boxes, ChartNoAxesCombined, CircleCheckBig, ClipboardList, Download,
- FileClock, FolderClosed, HardDriveDownload, LifeBuoy, Map as MapIcon, MessagesSquare, Monitor, MonitorDown,
- Network, PanelsTopLeft, RadioTower, RefreshCw, ScrollText, Send, ServerCog,
+import {Activity, AppWindow, ChartNoAxesCombined, CircleCheckBig, ClipboardList, Download,
+ FileClock, FolderClosed, HardDriveDownload, LifeBuoy, MessagesSquare, Monitor, MonitorDown,
+ Network, PanelsTopLeft, RadioTower, ScrollText, Send, ServerCog,
  Settings2, ShieldCheck, TriangleAlert, Users, Workflow, type LucideIcon} from 'lucide-react';
 import {WorkspaceTabPanel,WorkspaceTabs} from './WorkspaceUi';
 
@@ -9,7 +9,7 @@ type Link = readonly [id:string,label:string,icon:LucideIcon];
 export const groups: [string,Link[]][]=[
  ['Парк компьютеров',[
   ['stations','Рабочие станции',Monitor],['hardware','Мониторинг',Activity],
-  ['operations','Центр операций',ClipboardList],['clubmap','Карта клуба',MapIcon],
+  ['operations','Центр операций',ClipboardList],
  ]],
  ['Инфраструктура',[
   ['network','Сеть',Network],['deployment','Развёртывание F5',MonitorDown],
@@ -28,12 +28,11 @@ export const groups: [string,Link[]][]=[
 
 // Keep published fragments as direct links to tabs, including LAN deployment links.
 const sections:Record<string,Link[]>={
- studio:[['studio','Студия сценариев',Workflow],['assets','Пакеты и сценарии',Boxes],['guestcatalog','Гостевые сценарии',AppWindow]],
  ai:[['ai','Админский AI',Settings2],['guestai','Гостевой AI',Users]],
  operations:[['operations','Операции',ClipboardList],['incidents','Инциденты',TriangleAlert],['events','Журнал событий',FileClock],['diagnostics','Диагностика',Activity]],
  guests:[['guests','Профили гостей',Users],['tickets','Обращения гостей',LifeBuoy]],
  network:[['network','Локальная сеть',RadioTower],['traffic','Трафик',ChartNoAxesCombined]],
- deployment:[['deployment','Первое подключение',Download],['remote','Удалённая установка',HardDriveDownload],['acceptance','Приёмка',CircleCheckBig],['releases','Обновления F5',RefreshCw]],
+ deployment:[['deployment','Первое подключение',Download],['remote','Удалённая установка',HardDriveDownload]],
 };
 const aliases:Link[]=[['webrules','Правила сайтов',AppWindow],['stations?view=policies','Политики браузеров',ServerCog],['stations?view=policies&policy=check','Проверка правил',CircleCheckBig],['stations?view=policies&policy=downloads','Читы в загрузках',AppWindow]];
 const routes=groups.flatMap(([,items])=>items);
@@ -42,6 +41,8 @@ for(const [parent,tabs] of Object.entries(sections))for(const [id] of tabs)paren
 parents.set('webrules','stations');
 export function getRoute(){
  const [id,query]=location.hash.slice(1).split('?');
+ if(id==='assets'||id==='guestcatalog')return 'studio';
+ if(id==='releases'||id==='acceptance')return 'deployment';
  if(id==='adminai'||id==='aisettings')return 'ai';
  if(id==='deployment'&&new URLSearchParams(query).get('pc'))return 'remote';
  return parents.has(id)?id:'stations';

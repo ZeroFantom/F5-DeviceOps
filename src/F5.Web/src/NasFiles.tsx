@@ -43,6 +43,21 @@ export function NasFiles({club,session,onExpire}:Props){
    .finally(()=>{if(!c.signal.aborted)setLoading(false);});
   return()=>c.abort();
  },[club,path,session,epoch,onExpire]);
+ useEffect(()=>{
+  if(loading||busy||operation||batch||preview||selected.length)return;
+  const c=new AbortController();let pending=false;
+  const timer=window.setInterval(async()=>{
+   if(document.hidden||pending||active.current)return;
+   pending=true;
+   try{
+    const next=await readAdmin<Folder>('/storage/files?'+query({club,path}),session,c.signal);
+    if(!c.signal.aborted&&!active.current)setFolder(next);
+    if(trashOpen&&!c.signal.aborted&&!active.current)await readTrash(c.signal);
+   }catch(e){if(!c.signal.aborted&&e instanceof ApiError&&e.status===401)onExpire();}
+   finally{pending=false;}
+  },15000);
+  return()=>{c.abort();window.clearInterval(timer);};
+ },[club,path,session,loading,busy,operation,batch,preview,selected.length,trashOpen,onExpire]);
  async function run(action:(signal:AbortSignal)=>Promise<void>){if(active.current)return;const c=new AbortController();active.current=c;setBusy(true);setError('');setNotice('');
   try{await action(c.signal);}catch(e){if(!c.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}}
   finally{if(active.current===c)active.current=null;if(!c.signal.aborted)setBusy(false);}
@@ -116,7 +131,7 @@ export function NasFiles({club,session,onExpire}:Props){
   void run(async signal=>{await writeAdmin('/storage/file-action?'+query({club}),session,{path:source,action:direct?'delete-permanent':action,destination:target,expectedModified:entry.modified,directory:entry.directory,confirmed:true,...(direct?{permanentConfirmed:true}:{})},signal);if(!signal.aborted){setOperation(null);setDirectDelete(false);setNotice(direct?'Объект удалён без корзины F5.':action==='delete'?'Объект перемещён в корзину.':'Операция завершена.');setEpoch(v=>v+1);if(trashOpen){setTrash(null);await readTrash(signal);}}});
  }
  const parts=path?path.split('/'):[],rows=(folder?.entries||[]).filter(e=>e.name.toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>Number(b.directory)-Number(a.directory)||(sort==='modified'?Date.parse(b.modified)-Date.parse(a.modified):sort==='size'?(b.bytes??0)-(a.bytes??0):a.name.localeCompare(b.name,'ru',{numeric:true})));
- return <section className="panel"><div className="section-heading"><div><h2>Файлы NAS</h2><p>Доступ через F5 Server. Учётные данные SMB остаются на сервере.</p></div><div className="toolbar"><button type="button" className="secondary" disabled={busy} onClick={()=>trashOpen?setTrashOpen(false):openTrash()}>{trashOpen?'Закрыть корзину':'Корзина'}</button><button className="secondary" disabled={busy||loading} onClick={()=>{setEpoch(x=>x+1);if(trashOpen){setTrash(null);void run(readTrash);}}}>Обновить</button></div></div>
+ return <section className="panel"><div className="section-heading"><div><h2>Файлы NAS</h2><p>Доступ через F5 Server. Учётные данные SMB остаются на сервере.</p></div><div className="toolbar"><button type="button" className="secondary" disabled={busy} onClick={()=>trashOpen?setTrashOpen(false):openTrash()}>{trashOpen?'Закрыть корзину':'Корзина'}</button></div></div>
  {trashOpen&&<section className="settings-card nas-trash"><div className="section-heading"><div><h3>Корзина SMB</h3><p>Объекты остаются на NAS до восстановления или окончательного удаления.</p></div><button className="secondary" disabled={busy} onClick={()=>{setTrash(null);void run(readTrash);}}>Обновить корзину</button></div>{trash?(<>{(trash.truncated||trash.skipped>0)&&<p className="feedback">Неполный список: пропущено {trash.skipped} записей. Проверьте служебный каталог NAS.</p>}{trash.entries.length===0?<p>Корзина пуста.</p>:trash.entries.map(e=><article key={e.id} className="nas-trash-row"><div><strong>{e.path}</strong><small>{e.directory?'Папка':size(e.bytes)} · {new Date(e.deletedAt).toLocaleString('ru-RU')}</small></div><div className="toolbar"><button type="button" className="secondary" disabled={busy} aria-label={'Восстановить '+e.path} onClick={()=>changeTrash(e,'restore')}>Восстановить</button><button type="button" className="secondary" disabled={busy} aria-label={'Окончательно удалить '+e.path} onClick={()=>changeTrash(e,'purge')}>Окончательно удалить</button></div></article>)}</>):<p>{busy?'Читаем корзину…':'Корзина недоступна. Повторите проверку.'}</p>}</section>}
  <div className="nas-breadcrumbs" aria-label="Путь к папке"><button className="secondary" disabled={busy} onClick={()=>setPath('')}>Корень</button>{parts.map((p,i)=><button key={i} className="secondary" disabled={busy} onClick={()=>setPath(parts.slice(0,i+1).join('/'))}>{p}</button>)}</div>
  <div className="toolbar"><label>Сортировка<select value={sort} onChange={e=>setSort(e.target.value)}><option value="name">По имени</option><option value="modified">По дате</option><option value="size">По размеру</option></select></label><input placeholder="Поиск по названию" aria-label="Поиск файлов" value={filter} onChange={e=>{setFilter(e.target.value);setSelected([]);setBatch(null);}}/><label className="file-pick">Выбрать файл<input ref={upload} type="file" disabled={busy||loading}/></label><button disabled={busy||loading||!folder} onClick={uploadFile}>Загрузить</button></div>

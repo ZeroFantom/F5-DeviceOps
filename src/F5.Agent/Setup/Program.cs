@@ -257,7 +257,17 @@ sealed partial class SetupForm : F5Dialog {
     }
     async Task EnableServiceStartup(){RequireAdmin();if(!await Confirm("Включить автозапуск F5 и до двух попыток восстановления при аварийном завершении службы?"))return;await Run("sc.exe","config",ServiceName,"start=","auto");await ConfigureServiceRecovery();Say(await Run("sc.exe","qc",ServiceName));Say(await Run("sc.exe","qfailure",ServiceName));}
     async Task Diagnose(){foreach(var x in new[]{("Служба",Path.Combine(Root,"bin")),("Агент",Agent)}){try{Say(x.Item1+": "+AssemblyName.GetAssemblyName(Path.Combine(x.Item2,"F5.Shared.dll")).Version?.ToString(3));}catch{Say(x.Item1+": версия недоступна");}}try{Say(await Run("sc.exe","query",ServiceName));Say(await Run("sc.exe","qc",ServiceName));Say(await Run("sc.exe","qfailure",ServiceName));Say(await Run("sc.exe","qfailureflag",ServiceName));}catch(Exception e){Say(e.Message);}Say("Миграция: "+(File.Exists(Path.Combine(Root,"migration.json"))?"есть журнал восстановления":"нет"));Say("Обновление: "+(File.Exists(Path.Combine(Root,"updater","transaction.json"))?"есть незавершённая транзакция":"нет"));Say("Связь: "+(Healthy()?"свежий":"нет / недоступен"));Say("Агент: "+Process.GetProcessesByName("F5.Agent").Count(p=>p.Id!=Environment.ProcessId)+"; Worker: "+Process.GetProcessesByName("F5.Automation").Length);}
-    static bool Idle(){if(Process.GetProcessesByName("F5.Setup").Length!=0||Process.GetProcessesByName("F5.ControlCenter").Length!=0||Process.GetProcessesByName("F5.Agent").Any(p=>p.Id!=Environment.ProcessId)||Process.GetProcessesByName("F5.Automation").Length!=0)return false;var q=Path.Combine(Root,"automation");return !Directory.Exists(q)||!Directory.EnumerateFiles(q).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");}
+    static bool RunningOther(string name){
+        var running=Process.GetProcessesByName(name);
+        try{return running.Any(p=>p.Id!=Environment.ProcessId);}
+        finally{foreach(var process in running)process.Dispose();}
+    }
+    static bool WorkerBusy(){
+        if(RunningOther("F5.Setup")||RunningOther("F5.ControlCenter")||RunningOther("F5.Automation"))return true;
+        var q=Path.Combine(Root,"automation");
+        return Directory.Exists(q)&&Directory.EnumerateFiles(q).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");
+    }
+    static bool Idle()=>!RunningOther("F5.Agent")&&!WorkerBusy();
     static void RequireExternalKit(){if(Path.GetFullPath(Self).StartsWith(Agent+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Для ремонта или удаления откройте F5 Agent из доверенного установочного комплекта этой версии и закройте установленный агент.");}
     static bool IsStopped(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);return sc.Status==System.ServiceProcess.ServiceControllerStatus.Stopped;}
     static async Task StopService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Stopped){sc.Stop();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30)));}}

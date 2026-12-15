@@ -127,6 +127,11 @@ jobs:
         run: |
           & ./out/service/F5.Service.exe --network-package-self-test
           if ($LASTEXITCODE -ne 0) { throw 'Network package policy self-test failed' }
+      - name: Validate signed Updater publication
+        shell: pwsh
+        run: |
+          & ./out/server/F5.Server.exe --updater-release-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Updater publication test failed' }
       - name: Validate SSH deployment trust policy
         shell: pwsh
         run: |
@@ -294,9 +299,9 @@ jobs:
             choco install innosetup --version=6.4.3 --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
           }
-      - name: Validate binaries and build three EXE installers
+      - name: Build Server with embedded Updater and isolated installer test kit
         shell: pwsh
-        run: ./scripts/Package-Windows.ps1
+        run: ./scripts/Package-Windows.ps1 -IncludeTestKit
       - name: Verify signed Updater reference packaging with disposable key
         shell: pwsh
         run: |
@@ -322,7 +327,7 @@ jobs:
           }
       - name: Test installation and removal on clean Windows runner
         shell: pwsh
-        run: ./scripts/Test-WindowsInstaller.ps1
+        run: ./scripts/Test-WindowsInstaller.ps1 -IncludeTestKit
       - uses: actions/upload-artifact@v4
         if: always()
         with:

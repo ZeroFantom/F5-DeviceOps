@@ -30,7 +30,7 @@ sealed class GuestSupport {
     }
     static T? Read<T>(string path) where T:class {try{return File.Exists(path)?JsonSerializer.Deserialize<T>(File.ReadAllText(path),Json):null;}catch{return null;}}
     static void Save<T>(string path,T value){var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(value,Json));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
-    bool Enabled(string id){lock(gate)return enabled.Contains(id);}
+    internal bool Enabled(string id){lock(gate)return enabled.Contains(id);}
     void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in queues.Keys.ToArray()){queues[id].RemoveAll(n=>n.Expires<=now);if(queues[id].Count==0)queues.Remove(id);}foreach(var id in centerSent.Where(x=>now-x.Value>TimeSpan.FromMinutes(2)).Select(x=>x.Key).ToArray())centerSent.Remove(id);}
     public GuestState State(string id){lock(gate){Prune();return new(enabled.Contains(id),queues.TryGetValue(id,out var q)?q.ToArray():[],enabled.Contains(id)&&networkTools.Contains(id),UiAutomation:enabled.Contains(id)&&uiAutomation.Contains(id),DisplayChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&displayChanges.Contains(id),PeripheralChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&peripheralChanges.Contains(id),WindowExploration:enabled.Contains(id)&&uiAutomation.Contains(id)&&windowExploration.Contains(id));}}
     void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}

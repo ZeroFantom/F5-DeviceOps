@@ -83,7 +83,7 @@ export function GameRoomsPanel(props:PageProps){
  const [stage,setStage]=useState('Основное');
  return <div className="settings-stack"><div className="section-heading">
  <Sections label="Игровые комнаты" items={['Создать комнату','Подготовка','Открытые комнаты']} value={part} onChange={setPart}/>
- <button className="secondary" disabled={m.busy} onClick={control.refresh}>Обновить</button></div>
+ </div>
  <Feedback error={control.error||m.error} notice={m.notice}/>
  {part==='Создать комнату'&&<form className="panel settings-form" onSubmit={e=>{e.preventDefault();void prepare();}} onInvalid={e=>{if((e.target as HTMLElement).closest('.room-base'))setStage('Основное');else setStage('Параметры игры');}}>
  <div className="room-game-cards">{(Object.keys(games) as Game[]).map(g=><button type="button" className="studio-template" aria-pressed={game===g} key={g} onClick={()=>changeGame(g)}><strong>{games[g]}</strong><small>{g==='cs2'?'Карты, раунды, деньги и боты':g==='minecraft'?'Мир, режим и сложность':'Лобби, режим и боты'}</small></button>)}</div>

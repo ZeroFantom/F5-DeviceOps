@@ -22,7 +22,7 @@ sealed partial class Updater {
         while((read=await targetStream.ReadAsync(buf,ct))>0){if(targetBytes.Length+read>8192)throw new IOException("Updater target size");targetBytes.Write(buf,0,read);}
         var target=System.Text.Json.JsonSerializer.Deserialize<SelfRelease>(targetBytes.ToArray(),Package.Json);
         if(target==null||target.Protocol!=1||target.Busy||!NewerSelfVersion(target.Version,ReleaseVersion.Current))return;
-        if(!RepairSessionClear()||AutomationBusy())return;
+        if(!UpdateSessionGuard.SelfUpdateAllowed()||AutomationBusy())return;
         var key=Package.ReadText(Path.Combine(Up,"release-public.xml"),16384);
         if(File.Exists(SelfLastResult)){
             var prior=Package.Read<HandoffResult>(SelfLastResult);

@@ -9,9 +9,21 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
     static AiTuningState Default()=>new(AiResourceProfiles.Standard);
     static AiTuningState Commercial(AiTuningState s)=>s.Profile.Key=="balanced"?s with{Profile=AiResourceProfiles.Standard}:s;
     AiTuningState Read(string id){using var c=database.Open();return Commercial(EquipmentHistory.Read<AiTuningState>(c,null,Key(id))??Default());}
+    internal sealed record Station(string Id,string Name,string Club,bool Online,bool Enabled,bool Automatic,bool AutoDownload,
+        AiResourceProfile Profile,string? Runtime,string? RuntimeProfile);
+    internal Station[] Stations(IEnumerable<AgentView> stations,Func<string,bool> enabled){
+        using var c=database.Open();
+        var now=DateTimeOffset.UtcNow;
+        return stations.Select(pc=>{
+            var state=Commercial(EquipmentHistory.Read<AiTuningState>(c,null,Key(pc.Id))??Default());
+            var runtime=Runtime(pc,now);
+            return new Station(pc.Id,pc.Name,pc.Club,pc.Online,enabled(pc.Id),state.Automatic,state.AutoDownload,
+                state.Profile,runtime?.State,runtime?.Profile);
+        }).ToArray();
+    }
     internal AiResourceProfile Current(string id)=>Read(id).Profile;
     internal GuestState Policy(string id,GuestState guest){var state=Read(id);return guest with{AiProfile=state.Profile,AiAutoDownload=guest.Enabled&&state.AutoDownload};}
-        static AiRuntime? Runtime(AgentView pc,DateTimeOffset now)=>pc.Online&&pc.Snapshot?.Ai is {} r&&r.At<=now.AddMinutes(1)&&now-r.At<=TimeSpan.FromSeconds(90)&&AiRuntimePolicy.Valid(r,now)?r:null;
+    static AiRuntime? Runtime(AgentView pc,DateTimeOffset now)=>pc.Online&&pc.Snapshot?.Ai is {} r&&r.At<=now.AddMinutes(1)&&now-r.At<=TimeSpan.FromSeconds(90)&&AiRuntimePolicy.Valid(r,now)?r:null;
     internal AiTuningView View(AgentView pc){
         var now=DateTimeOffset.UtcNow;var history=performance.Read(pc.Id,now);
         return new(Read(pc.Id),Adjust(Recommend(hardware.Read(pc.Id),pc.ServiceOnline,now),history,now),Runtime(pc,now),AiPerformance.Summarize(history),history.TakeLast(30).Reverse().ToArray());
@@ -42,13 +54,22 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         return new(AiResourceProfiles.Standard,"Умеренная нагрузка; стандартный профиль",points.Length);
     }
     internal AiTuningView Change(AgentView pc,AiTuningRequest req){
-        var rec=View(pc).Recommendation;
+        var manual=AiResourceProfiles.Find(req.Profile);
+        if(req.Profile!=null&&(manual==null||manual==AiResourceProfiles.Balanced||req.Expected!=null||req.Automatic==true))
+            throw new InvalidDataException("Выберите доступную модель или автоподбор.");
+        var rec=req.Expected==null?null:View(pc).Recommendation;
         using var c=database.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",pc.Id)))if(check.ExecuteScalar()==null)throw new InvalidDataException("ПК удалён");
         var old=Commercial(EquipmentHistory.Read<AiTuningState>(c,t,Key(pc.Id))??Default());
-        if(req.Automatic==null&&req.Expected==null&&req.AutoDownload==null)throw new InvalidDataException("Нет изменения");
-        if(req.Expected!=null&&(rec.Profile==null||rec.Profile.Key!=req.Expected))throw new InvalidDataException("Рекомендация изменилась или данные устарели");
-        var next=old with{Automatic=req.Automatic??old.Automatic,AutoDownload=req.AutoDownload??old.AutoDownload,Profile=req.Expected!=null?rec.Profile!:old.Profile,ReviewedAt=req.Expected!=null?DateTimeOffset.UtcNow:old.ReviewedAt};
+        if(manual==null&&req.Automatic==null&&req.Expected==null&&req.AutoDownload==null)throw new InvalidDataException("Нет изменения");
+        if(req.Expected!=null&&rec?.Profile?.Key!=req.Expected)throw new InvalidDataException("Рекомендация изменилась или данные устарели");
+        var next=old with{
+            Automatic=manual!=null?false:req.Automatic??old.Automatic,
+            AutoDownload=req.AutoDownload??old.AutoDownload,
+            Profile=manual??rec?.Profile??old.Profile,
+            ReviewedAt=req.Expected!=null?DateTimeOffset.UtcNow:
+                manual!=null||req.Automatic==true&&!old.Automatic?null:old.ReviewedAt
+        };
         Database.Put(c,t,"settings",Key(pc.Id),Database.Json(next));t.Commit();return View(pc);
     }
     internal static bool Due(AiTuningState state,DateTimeOffset now)=>state.Automatic&&(state.ReviewedAt==null||now-state.ReviewedAt>=TimeSpan.FromHours(72));

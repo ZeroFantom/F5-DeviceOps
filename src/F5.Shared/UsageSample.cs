@@ -3,7 +3,7 @@ public sealed record UsageResource(string Name,double? CpuPercent,long? RamBytes
 public sealed record Cs2MapSample(string Map,string Mode,string Phase);
 public sealed record DotaMatchSample(string MatchId,string Phase);
 public sealed record FrameSample(string Name,int Frames,double MeanFrameMs,double P99FrameMs,double Low1Fps,double? Low01Fps);
-public sealed record UsageSample(string RunId,long Sequence,string[] Running,string? Foreground,bool Idle,UsageResource[]? Resources=null,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,FrameSample? Frame=null);
+public sealed record UsageSample(string RunId,long Sequence,string[] Running,string? Foreground,bool Idle,UsageResource[]? Resources=null,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,FrameSample? Frame=null,bool MaintenanceIdle=false);
 public static class UsageCatalog {
     static readonly Dictionary<string,string> Games=new(StringComparer.OrdinalIgnoreCase){
         ["cs2"]="Counter-Strike 2",["csgo"]="Counter-Strike",["dota2"]="Dota 2",["valorant-win64-shipping"]="VALORANT",["r5apex"]="Apex Legends",["r5apex_dx12"]="Apex Legends",["tslgame"]="PUBG: BATTLEGROUNDS",["fortniteclient-win64-shipping"]="Fortnite",["gta5"]="GTA V",["gta5_enhanced"]="GTA V",["fivem"]="FiveM",["league of legends"]="League of Legends",["overwatch"]="Overwatch 2",["rocketleague"]="Rocket League",["rainbowsix"]="Rainbow Six Siege",["rainbowsix_vulkan"]="Rainbow Six Siege",["robloxplayerbeta"]="Roblox",["minecraft.windows"]="Minecraft",["phasmophobia"]="Phasmophobia",["rustclient"]="Rust",["eldenring"]="Elden Ring",["deadbydaylight-win64-shipping"]="Dead by Daylight",["cod"]="Call of Duty",["warframe.x64"]="Warframe",["helldivers2"]="Helldivers 2",["marvel-win64-shipping"]="Marvel Rivals"

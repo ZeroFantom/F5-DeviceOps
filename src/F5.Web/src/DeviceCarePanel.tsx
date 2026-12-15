@@ -1,7 +1,7 @@
 import {DataTable} from './DataTable';
 import {useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
-import {useResource,number,type Station,type PageProps} from './TelemetryUi';
+import {useResource,number,StationSelect,type Station,type PageProps} from './TelemetryUi';
 import {peripheralLabels} from './PeripheralFindings';
 
 type Alert={control:string;priority:'urgent'|'planned';reason:string;evidence:number};
@@ -15,7 +15,7 @@ function label(control:string){
 export function DeviceCarePanel(props:PageProps&{stationId?:string}){
  const fleet=useResource<Station[]>('/agents',props,10000);
  const available=(id:string)=>!fleet.error&&fleet.data?.some(s=>s.id===id&&s.online);
- const report=useResource<StationUse[]>('/device-care',props,60000);
+ const report=useResource<StationUse[]>('/device-care',props,15000);
  const [selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const stations=report.data??[],id=props.stationId||selected;
  const pc=stations.find(s=>s.id===id);
@@ -27,15 +27,16 @@ export function DeviceCarePanel(props:PageProps&{stationId?:string}){
   catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(e instanceof ApiError&&e.status===409?'Поступили новые данные. Проверьте обновлённое предупреждение.':messageOf(e));report.refresh();}
   finally{setBusy(false);}
  }
- return <section className="panel"><div className="section-heading"><div><h2>Проверка устройств за 24 часа</h2><p>Общая очередь по станциям за скользящие сутки. У каждой записи есть причина и время последнего признака.</p></div><button type="button" className="secondary" onClick={report.refresh}>Обновить очередь</button></div>
+ return <section className="panel"><div className="section-heading"><div><h2>Проверка устройств за 24 часа</h2></div></div>
  {report.error||error?<p role="alert">{error||report.error}</p>:null}
- {report.data&&(!alerts.length?<p>Предупреждений за сутки нет.</p>:<DataTable columns={["Приоритет", "Станция", "Что проверить", "Последний признак", ""]}>
+ {report.data&&(!alerts.length?<p>Предупреждений за сутки нет.</p>:<DataTable listOnly columns={["Приоритет", "Станция", "Что проверить", "Последний признак", ""]}>
  {alerts.map(a=><tr key={a.station.id+a.control}><td><strong>{a.priority==='urgent'?'Срочно':'Планово'}</strong></td><td>{a.station.name}</td><td><strong>{label(a.control)}</strong><p>{a.reason}</p></td><td>{new Date(a.evidence).toLocaleString('ru-RU')}</td><td><button type="button" className="secondary" disabled={busy} onClick={()=>void change('/agents/'+a.station.id+'/device-care/dismiss',{control:a.control,evidence:a.evidence})}>Снять предупреждение</button></td></tr>)}</DataTable>)}
  <details><summary>Наблюдения и настройки по ПК</summary>
- {!props.stationId&&<label>Станция наблюдения<select value={id} onChange={e=>setSelected(e.target.value)}><option value="">Выберите ПК</option>{stations.map(s=><option key={s.id} value={s.id} disabled={!available(s.id)}>{s.name}</option>)}</select></label>}
+ {!props.stationId&&<StationSelect label="Станция наблюдения" value={id} onChange={setSelected}
+  stations={(fleet.data??[]).filter(s=>stations.some(row=>row.id===s.id))} available={s=>!fleet.error&&s.online}/>}
  {pc&&<><p>{pc.name} · игровое время с наблюдениями ≈ {number(pc.samples/12)} мин.</p>
  <label><input type="checkbox" checked={pc.enabled} disabled={busy||report.loading||!available(pc.id)||!!report.error} onChange={e=>void change('/agents/'+pc.id+'/device-use',{enabled:e.target.checked})}/> Считать использование в играх на этой станции</label>
  <p>Раз в пять секунд Agent проверяет фиксированные кнопки мыши и служебные клавиши в поддерживаемых играх. Для микрофона проверяется доступность входа. На сервер поступают только минутные суммы. Отключение удаляет собранные показатели станции.</p>
- {pc.controls.length>0&&<DataTable columns={["Устройство или клавиша", "Что наблюдалось"]}>{pc.controls.map(m=><tr key={m.control}><td>{label(m.control)}</td><td>{m.control==='microphone'?'Вход недоступен в '+m.down+' из '+m.observations+' проверенных минут':'Нажато в '+m.down+' из '+m.observations+' замеров'}</td></tr>)}</DataTable>}</>}
+ {pc.controls.length>0&&<DataTable listOnly columns={["Устройство или клавиша", "Что наблюдалось"]}>{pc.controls.map(m=><tr key={m.control}><td>{label(m.control)}</td><td>{m.control==='microphone'?'Вход недоступен в '+m.down+' из '+m.observations+' проверенных минут':'Нажато в '+m.down+' из '+m.observations+' замеров'}</td></tr>)}</DataTable>}</>}
  </details></section>;
 }

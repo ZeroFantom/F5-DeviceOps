@@ -16,6 +16,23 @@ sealed class NetworkMonitor {
     bool traceReady;long traceStarted;
     string? publicIp;
     DateTimeOffset nextPublic=DateTimeOffset.MinValue;
+    static NetworkTools? RunningTools(){
+        if(!OperatingSystem.IsWindows())return null;
+        try{
+            bool zapret=false,warp=false,fixnet=false;
+            foreach(var process in Process.GetProcesses()){
+                using(process){
+                    try{
+                        var name=process.ProcessName.ToLowerInvariant();
+                        zapret|=name is "winws" or "winws2" or "nfqws" or "zapret" or "zapret-service";
+                        warp|=name is "warp-svc" or "cloudflare warp" or "cloudflare-warp" or "warp";
+                        fixnet|=name.StartsWith("fixnet",StringComparison.Ordinal);
+                    }catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception){ }
+                }
+            }
+            return new(zapret,warp,fixnet);
+        }catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception){return null;}
+    }
     public static bool Routing(string name)=>NetworkRouting.IsTool(name);
     static double Rate(long bytes,double seconds)=>Math.Round(Math.Max(0,bytes)*8d/Math.Max(.001,seconds)/1_000_000,3);
     void Count(int pid,int size,bool rx){
@@ -100,7 +117,7 @@ sealed class NetworkMonitor {
                 try{using var response=await publicHttp.GetAsync("https://api64.ipify.org?format=json",ct);if(response.IsSuccessStatusCode){var value=await response.Content.ReadFromJsonAsync<PublicResult>(cancellationToken:ct);if(IPAddress.TryParse(value?.ip,out var ip)&&!IPAddress.IsLoopback(ip))publicIp=ip.ToString();}}catch(Exception) when(!ct.IsCancellationRequested){}
             }
         }
-        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState);
+        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState,Tools:RunningTools());
     }
     sealed record PublicResult(string ip);
     internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||!Routing("Fixnet.Client.exe")||!Routing("Cloudflare WARP")||Routing("steam"))throw new InvalidOperationException("Network rates");}

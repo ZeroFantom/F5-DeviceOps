@@ -1,4 +1,4 @@
-"""Verify three installer files and record CI provenance outside the release package."""
+"""Verify the standalone Server installer and record CI provenance outside the release package."""
 import argparse
 import hashlib
 import json
@@ -43,7 +43,7 @@ def installer_pe(path):
 def verify(dist, version):
     require(re.fullmatch(r"\d{1,5}\.\d{1,5}\.\d{1,5}", version), "Invalid version")
     require(dist.is_dir() and not dist.is_symlink() and not getattr(dist, "is_junction", lambda: False)(), "Invalid dist")
-    expected = {f"F5-DeviceOps-{version}-win-x64-{kind}.exe" for kind in ("Setup", "Updater", "Server")}
+    expected = {f"F5-DeviceOps-{version}-win-x64-Server.exe"}
     manifest = dist / "SHA256SUMS.txt"
     require({p.name for p in dist.iterdir()} == expected | {manifest.name}, "Unexpected or missing package entry")
     require(regular(manifest) and manifest.stat().st_size <= 4096, "Invalid manifest")
@@ -92,17 +92,19 @@ def self_test():
     with tempfile.TemporaryDirectory() as temp:
         dist = Path(temp)
         version = "1.1.0"
-        names = [f"F5-DeviceOps-{version}-win-x64-{kind}.exe" for kind in ("Setup", "Updater", "Server")]
+        base = f"F5-DeviceOps-{version}-win-x64"
+        name = f"{base}-Server.exe"
         # Synthetic PE header, not an executable program.
         pe = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\x00\x00\x64\x86"
-        for name in names:
-            (dist / name).write_bytes(pe)
-        # Inno Setup can use an x86 stub while carrying x64 application binaries.
-        (dist / names[2]).write_bytes(pe[:-2] + b"\x4c\x01")
         manifest = dist / "SHA256SUMS.txt"
-        valid = "".join(f"{digest(dist / name)}  {name}\n" for name in names)
+        (dist / name).write_bytes(pe)
+        manifest.write_text(f"{digest(dist / name)}  {name}\n", encoding="ascii")
+        require(len(verify(dist, version)) == 1, "Valid x64 fixture rejected")
+        # Inno Setup can use an x86 stub while carrying x64 application binaries.
+        (dist / name).write_bytes(pe[:-2] + b"\x4c\x01")
+        valid = f"{digest(dist / name)}  {name}\n"
         manifest.write_text(valid, encoding="ascii")
-        require(len(verify(dist, version)) == 3, "Valid fixture rejected")
+        require(len(verify(dist, version)) == 1, "Valid fixture rejected")
         with tempfile.TemporaryDirectory() as metadata:
             provenance = Path(metadata) / "pilot-provenance.json"
             expected_sha = "a" * 40
@@ -112,7 +114,7 @@ def self_test():
                       "installerFiles": verify(dist, version), "manifestSha256": digest(manifest),
                       "physicalAcceptance": False, "authenticodeVerified": False}
             provenance.write_text(json.dumps(record), encoding="utf-8")
-            require(len(verify_download(dist, provenance, expected_sha, "123", "1", expected_ref)) == 3,
+            require(len(verify_download(dist, provenance, expected_sha, "123", "1", expected_ref)) == 1,
                     "Valid download rejected")
             for changed in ({"sourceSha": "b" * 40}, {"runAttempt": "2"}, {"event": "pull_request"},
                             {"ref": "refs/heads/main"}, {"manifestSha256": "0" * 64}, {"physicalAcceptance": True}):
@@ -132,17 +134,18 @@ def self_test():
         manifest.write_text(valid + valid.splitlines()[0] + "\n", encoding="ascii")
         rejected()
         manifest.write_text(valid, encoding="ascii")
-        (dist / "unexpected.txt").write_text("fixture")
+        for extra in ("unexpected.txt", f"{base}-Updater.exe", f"{base}-Setup.exe", f"{base}-portable.zip"):
+            (dist / extra).write_bytes(pe)
+            rejected()
+            (dist / extra).unlink()
+        (dist / name).write_bytes(pe + b"x")
         rejected()
-        (dist / "unexpected.txt").unlink()
-        (dist / names[0]).write_bytes(pe + b"x")
+        (dist / name).write_bytes(b"not PE")
+        manifest.write_text(f"{digest(dist / name)}  {name}\n", encoding="ascii")
         rejected()
-        (dist / names[0]).write_bytes(b"not PE")
+        (dist / name).unlink()
         rejected()
-        (dist / names[0]).write_bytes(pe)
-        (dist / names[1]).unlink()
-        rejected()
-    print("PASS: exact three-package inventory, Windows PE headers and checksum failures")
+    print("PASS: Server-only inventory, Windows PE headers and checksum failures")
 
 
 def main():
@@ -185,7 +188,7 @@ def main():
         "note": "Windows job package check only; verify completed full CI and exact integration push before pilot."
     }
     args.output.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print("PASS: three verified installer files, CI provenance recorded separately")
+    print("PASS: verified Server installer, CI provenance recorded separately")
 
 
 if __name__ == "__main__":

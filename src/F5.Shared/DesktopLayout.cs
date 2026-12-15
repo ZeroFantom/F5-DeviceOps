@@ -1,15 +1,23 @@
+using System.Text.Json.Serialization;
 namespace F5.Shared;
 
-public record DesktopIcon(string Key,int X,int Y);
+public record DesktopIcon(string Key,int X,int Y,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]string? OriginalTarget=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]byte[]? OriginalIconPng=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]string? Target=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]byte[]? IconPng=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]bool? UseTargetIcon=null){
+    [JsonIgnore]public bool Customized=>Target!=null||IconPng!=null||UseTargetIcon==true;
+}
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons);
 public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null);
-public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null);
+public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null);
 public record DesktopRename(string From,string To);
-public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null);
+public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null,string? Target=null,byte[]? IconPng=null,bool? UseTargetIcon=null);
 public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons);
 public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null);
 public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false);
-public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null);
+public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false);
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
     public string TaskKind()=>QuarantineMissing?"repair":"repair-only";
 }
@@ -19,8 +27,30 @@ public static class DesktopLayout {
     public static bool ValidKey(string? k)=>k is {Length:>0 and <=240}&&!k.Any(char.IsControl);
     public static bool Valid(DesktopGrid? g)=>g!=null&&g.Width is >=100 and <=32768&&g.Height is >=100 and <=32768&&g.StepX is >=16 and <=1024&&g.StepY is >=16 and <=1024&&g.Icons is {Length:<=500}&&g.Icons.All(i=>i!=null&&ValidKey(i.Key)&&i.X>=0&&i.Y>=0&&i.X<g.Width&&i.Y<g.Height)&&g.Icons.Select(i=>i.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count()==g.Icons.Length;
     static readonly StringComparer Names=StringComparer.OrdinalIgnoreCase;
-    static bool Shortcut(string? key)=>DesktopContentRules.Segment(key)&&!string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(key))&&
+    public static bool ShortcutsOnly(DesktopGrid? grid)=>Valid(grid)&&grid!.Icons.All(i=>Shortcut(i.Key)&&
+        (i.OriginalTarget==null||DesktopAppearance.ValidTarget(i.Key,i.OriginalTarget))&&
+        (i.Target==null||DesktopAppearance.ValidTarget(i.Key,i.Target))&&
+        (i.OriginalIconPng==null||DesktopAppearance.ValidIcon(i.OriginalIconPng))&&
+        (i.IconPng==null||i.UseTargetIcon!=true&&DesktopAppearance.ValidIcon(i.IconPng)))&&
+        grid.Icons.Sum(i=>(long)(i.IconPng?.Length??0)+(i.OriginalIconPng?.Length??0))<=2*1024*1024;
+    public static bool Shortcut(string? key)=>DesktopContentRules.Segment(key)&&!string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(key))&&
         (key!.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)||key.EndsWith(".url",StringComparison.OrdinalIgnoreCase));
+    // Profiles created by earlier versions may carry screenshots, document
+    // bytes and nested folders. Do not retain them, even as disabled entries.
+    public static DesktopLayoutProfile? Migrate(DesktopLayoutProfile profile){
+        if(!Valid(profile.Grid))throw new InvalidDataException("Invalid desktop profile");
+        var entries=profile.Content?.Entries??[];
+        var nonLinks=entries.Where(e=>e!=null&&e.Kind!="shortcut").Select(e=>e.Path).ToHashSet(Names);
+        var icons=profile.Grid.Icons.Where(i=>Shortcut(i.Key)&&!nonLinks.Contains(i.Key)).ToArray();
+        if(icons.Length==0)return null;
+        var grid=profile.Grid with{Icons=icons};
+        var keys=icons.Select(i=>i.Key).ToHashSet(Names);
+        var aliases=profile.Renames?.Where(r=>r!=null&&keys.Contains(r.To)&&Shortcut(r.From)).ToArray();
+        if(!ShortcutsOnly(grid)||!ValidRenames(grid,aliases))throw new InvalidDataException("Invalid shortcut metadata");
+        var links=profile.Content==null?null:new DesktopContent(entries.Where(e=>e!=null&&keys.Contains(e.Path)&&DesktopContentRules.Valid(new([e]))).ToArray());
+        if(links!=null&&!DesktopContentRules.Valid(links))throw new InvalidDataException("Invalid shortcut entries");
+        return profile with{Grid=grid,Content=links,ContentCount=links?.Entries.Length??0,Preview=null,Renames=aliases};
+    }
     public static bool ValidRenames(DesktopGrid grid,DesktopRename[]? renames){
         if(renames==null)return true;
         if(renames.Length>1000)return false;
@@ -44,10 +74,10 @@ public static class DesktopLayout {
                 for(int n=0;n<aliases.Count;n++)if(Names.Equals(aliases[n].To,icon.Key))aliases[n]=aliases[n] with{To=key};
                 aliases.Add(new(icon.Key,key));
             }
-            return new DesktopIcon(key,change.X,change.Y);
+            return icon with{Key=key,X=change.X,Y=change.Y,Target=change.Target,IconPng=change.IconPng,UseTargetIcon=change.UseTargetIcon};
         }).ToArray();
         var grid=p.Grid with{Icons=icons};
-        if(!Valid(grid)||!ValidRenames(grid,aliases.ToArray())||icons.Select(i=>(i.X,i.Y)).Distinct().Count()!=icons.Length)
+        if(!ShortcutsOnly(grid)||!ValidRenames(grid,aliases.ToArray())||icons.Select(i=>(i.X,i.Y)).Distinct().Count()!=icons.Length)
             throw new InvalidDataException("Конфликт имён, формата ярлыков или координат.");
         var content=p.Content==null?null:new DesktopContent(p.Content.Entries.Select(e=>
             e.Kind=="shortcut"&&edits.TryGetValue(e.Path,out var edit)&&edit.NewKey!=null?e with{Path=edit.NewKey}:e).ToArray());
@@ -101,7 +131,15 @@ public static class DesktopLayout {
         if(renamed.Content!.Entries.Single().Path!="Игры.lnk"||renamed.Renames!.Single().From!="Game.lnk"||
            renamed.Content.Entries[0].Exe!="game.exe")throw new Exception("Shortcut content name mismatch");
         if(Edit(renamed,[new("Игры.lnk",0,0,"Game.lnk")]).Renames!.Single().From!="Игры.lnk")throw new Exception("Shortcut reverse mapping");
+        var old=profile with{
+            Grid=profile.Grid with{Icons=[..profile.Grid.Icons,new("Folder.lnk",10,0),new("Readme.txt",20,0)]},
+            Preview=[1,2],Content=new([..profile.Content!.Entries,new("Folder.lnk","directory"),
+                new("Folder.lnk/Private.lnk","shortcut",Exe:"game.exe",Parent:"Game"),new("Readme.txt","file",[1,2])])};
+        var clean=Migrate(old);
+        if(clean?.Grid.Icons.Single().Key!="Game.lnk"||clean.Preview!=null||clean.ContentCount!=1||
+           clean.Content?.Entries.Single()!=profile.Content.Entries[0])throw new Exception("Legacy desktop retained private files");
         DesktopContentRules.SelfTest();
+        DesktopAppearance.SelfTest();
         if(new DesktopRepairRequest([],true).TaskKind()!="repair"||new DesktopRepairRequest([],true,false).TaskKind()!="repair-only")throw new Exception("Desktop repair mode contract failed");
         Console.WriteLine("PASS: desktop resolution/DPI grid adaptation, collision avoidance, missing icons and bounds");
     }

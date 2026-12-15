@@ -114,6 +114,16 @@ try{
  await call('admin/agents/admin-pin','POST',key,{agentIds:[pc.id],pin:'654321'},204);
  await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,gameRecoveryReady:true},pinProtection:true});
  await call(recovery,'POST',key,{confirm:true},409);
+ const autoPath='admin/agents/'+pc.id+'/game-maintenance';
+ const observeIdle=async (run,maintenanceIdle,running=[])=>{
+   const usage={runId:run.repeat(32),sequence:1,running,foreground:null,idle:true,maintenanceIdle};
+   await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,gameRecoveryReady:true},pinProtection:true,usage});
+   return (await call(autoPath)).ready;
+ };
+ assert.equal(await observeIdle('c',false),false);
+ assert.equal(await observeIdle('d',true),true);
+ assert.equal(await observeIdle('e',true,['cs2']),false);
+ console.log('PASS: idle game maintenance without a manual disk policy, unknown input and game block');
  const compatibility='admin/station-compatibility/'+pc.id;
  const policy=await call(compatibility+'/policy');
  const ordinary=await call(compatibility+'/policy','POST',key,{revision:policy.policy.revision,mode:'ordinary',confirm:true});

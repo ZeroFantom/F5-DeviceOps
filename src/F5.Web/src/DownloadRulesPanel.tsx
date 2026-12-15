@@ -40,7 +40,7 @@ export function DownloadRulesPanel(props:PageProps){
  return <section className="panel download-policy">
   <div className="section-heading"><div><h2>Проверка загрузок на читы</h2>
    <p>Все ПК клуба · Agent обновляет правила раз в минуту. Совпадение имени вызывает уведомление без блокировки гостя.</p></div>
-   <button className="secondary" disabled={m.busy||rules.loading} onClick={rules.refresh}>Обновить данные</button></div>
+   </div>
   <Feedback error={rules.error||m.error} notice={m.notice}/>
   <div className="download-policy-grid">
    <div className="settings-card">

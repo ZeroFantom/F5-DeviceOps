@@ -15,7 +15,7 @@ async function create(name,club){
  p.session=(await call('agent/'+p.id+'/admin-pin/verify','POST',p.token,{pin:'654321'})).session;
  return p;
 }
-const work=(p,code=200)=>call('agent/'+p.id+'/desktop/work','GET',p.token,undefined,code);
+const work=(p,code=200)=>call('agent/'+p.id+'/desktop/work?shortcuts=1','GET',p.token,undefined,code);
 const result=(p,body,code=204)=>call('agent/'+p.id+'/desktop/result','POST',p.token,body,code);
 const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfer/'+op,'POST',p.token,{session,...body},code);
 try{
@@ -142,6 +142,45 @@ try{
  await exchange('recording',[{...tab,kind:'edit'}],{id:general.frame.id},400);
  await exchange('recording',[tab],{id:general.frame.id,application:'C:/Private.exe'},400);
  await exchange('stopped',[tab],{id:general.frame.id,application:'Test'});
+ const save={key:randomBytes(16).toString('hex'),revision:0,name:'UI test',recordingId:general.frame.id,order:[0]};
+ const list='admin/recordings';
+ await call(list,'GET',d.token,undefined,401);
+ await call(list,'POST',key,{...save,order:[1]},400);
+ await call(list,'POST',key,{...save,order:[0,0]},400);
+ await call(list,'POST',key,{...save,recordingId:id+'x'},409);
+ assert.equal((await call(list,'POST',key,save)).revision,1);
+ await call(list,'POST',key,save,409);
+ assert.equal((await call(list)).find(s=>s.key===save.key).steps[0].name,tab.name);
+ await serviceState({automationStatus:'on-demand'});
+ await control('play',409,{key:save.key,revision:0});
+ const job=(await control('play',200,{key:save.key,revision:1})).frame.id;
+ assert.equal((await agentPoll()).recording.command,'play');
+ const path='agent/'+d.id+'/recording/play', step={id:job,state:'waiting',completed:0};
+ await call(path,'POST',d.serviceToken,step,401);
+ await call('agent/'+a.id+'/recording/play','POST',a.token,step,409);
+ assert.equal((await call(path,'POST',d.token,step)).application,'Test');
+ await call(path,'POST',d.token,{...step,state:'stopped',completed:1},400);
+ await call(path,'POST',d.token,{...step,state:'playing'});
+ await call(path,'POST',d.token,{...step,state:'playing',completed:2},400);
+ await call(path,'POST',d.token,{...step,state:'stopped',completed:1});
+ assert.equal((await control('read')).frame.phase,'stopped');
+ await call(path,'POST',d.token,step,409);
+ // A different station receives the same approved plan. A web stop invalidates its next permit.
+ const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
+ const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.16',automationStatus:'on-demand'});
+ const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
+ const waiting={...step,id:other.frame.id};
+ const permit=await call(rxPlay,'POST',receiver.token,waiting);
+ assert.equal(permit.steps[0].name,tab.name);
+ const halted=await call(target,'POST',key,{leaseId:lease,command:'stop'});
+ assert.equal(halted.frame.error,'cancelled');
+ await call(rxPlay,'POST',receiver.token,{...waiting,state:'playing'},409);
+ await call(list+'/'+save.key+'?revision=1','DELETE',d.token,undefined,401);
+ await call(list+'/'+save.key+'?revision=0','DELETE',key,undefined,409);
+ await call(list+'/'+save.key+'?revision=1','DELETE',key,undefined,204);
+ await call(list+'/'+save.key+'?revision=1','DELETE',key,undefined,404);
+ console.log('PASS: recording library, revision checks, station-bound playback, progress and terminal state');
  console.log('PASS: visible recording contract, exclusive lease, pause, resume, immutable steps, trusted targets and station isolation');
  }
  const palette=p=>'admin/agents/'+p.id+'/rgb-profiles';const initial=await call(palette(a));assert.deepEqual(initial.profiles,[]);
@@ -188,16 +227,25 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true});
  await call('admin/desktop/capture','POST',key,{sourceId:d.id},409);
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
+ // Disallow capture on versions that still send entire files and unfiltered previews.
+ await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.16'},pinProtection:true,stationTools:true,remoteCommands:true});
+ for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},204);
  await work(b,204);
+ // A pre-release client with matching version but no shortcut-only capability gets no payload.
+ await call('agent/'+a.id+'/desktop/work','GET',a.token,undefined,204);
+ await call('admin/desktop/capture','POST',key,{sourceId:a.id},204);
  const cap=await work(a);assert.equal(cap.kind,'capture');
  await result(b,{id:cap.id,success:true,summary:'Mock',grid},404);
  await result(a,{id:cap.id,success:true,summary:'Bad',grid:{...grid,width:0}},400);
  const preview=Buffer.alloc(400000,1);preview[0]=255;preview[1]=216;preview[preview.length-2]=255;preview[preview.length-1]=217;
- await result(a,{id:cap.id,success:true,summary:'Mock',grid,preview:preview.toString('base64')});
- assert.equal((await call('admin/desktop/layouts?preview='+a.id)).profiles.find(x=>x.sourceId===a.id).preview,preview.toString('base64'));
+ await result(a,{id:cap.id,success:true,summary:'Mock',grid,preview:preview.toString('base64')},400);
+ await result(a,{id:cap.id,success:true,summary:'Mock',grid:{...grid,icons:[{key:'private.txt',x:0,y:0}]}},400);
+ await result(a,{id:cap.id,success:true,summary:'Mock',grid});
+ assert.ok(!(await call('admin/desktop/layouts?preview='+a.id)).profiles.find(x=>x.sourceId===a.id).preview);
  await call('admin/desktop/apply','POST',key,{sourceId:a.id,agentIds:[b.id],excludeIcons:['invalid'],confirm:true},400);
 
  await result(a,{id:cap.id,success:true,summary:'Mock',grid});
@@ -239,6 +287,35 @@ try{
   await result(target,{id:edited.id,success:true,summary:'Mock only'});
  }
  console.log('PASS: desktop edits, aliases, invalid paths, stale version, two targets and exclusions');
+ const rollout=body=>call('admin/desktop/rollout','POST',key,body,204);
+ const picture={target:'both',jpeg:'/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJVAA//Z'};
+ const combined={...layout,capturedAt:secondEdit.capturedAt,repair:true,background:picture};
+ for(const body of [{...combined,capturedAt:source.capturedAt},{...combined,background:{target:'lock',jpeg:preview.toString('base64')}}])
+  await call('admin/desktop/rollout','POST',key,body,body.capturedAt===source.capturedAt?409:400);
+ await work(b,204);
+ await rollout(combined);
+ for(const kind of ['repair-only','apply-edited','wallpaper-both']){
+  const pending=await work(b);assert.equal(pending.kind,kind);
+  assert.equal((await work(b)).id,pending.id);
+  if(kind==='wallpaper-both')assert.deepEqual(pending.background,picture);
+  else assert.ok(!pending.background);
+  await result(b,{id:pending.id,success:true,summary:'ok'});
+ }
+ await work(b,204);
+ await call('admin/desktop/capture','POST',key,{sourceId:a.id,includeContent:true,confirm:true},204);
+ const snapshotId=(await work(a)).id;
+ const returnContent=(entries,code)=>result(a,{id:snapshotId,success:true,summary:'test',grid,content:{entries}},code);
+ for(const entry of [{path:'folder',kind:'directory'},{path:'Steam.lnk',kind:'file',data:'AA=='},{path:'folder/Game.lnk',kind:'shortcut',exe:'app.exe',parent:'App'}])
+  await returnContent([entry],400);
+ await returnContent([{path:'Steam.lnk',kind:'shortcut',exe:'steam.exe',parent:'Steam'}],204);
+ const savedDesktop=(await call('admin/desktop/layouts?detail='+a.id)).profiles[0];
+ const customization={sourceId:a.id,capturedAt:savedDesktop.capturedAt,icons:[{...grid.icons[0],target:'C:\\Program Files\\Steam\\steam.exe'},grid.icons[1]]};
+ await call(editUrl,'POST',key,{...customization,icons:[{...grid.icons[0],target:'C:\\Windows\\cmd.exe'},grid.icons[1]]},400);
+ const savedEdit=await call(editUrl,'POST',key,customization);
+ await rollout({...layout,includeContent:true,agentIds:[a.id],applySource:true,capturedAt:savedEdit.capturedAt});
+ const atSource=await work(a);assert.equal(atSource.grid.icons[0].target,customization.icons[0].target);
+ await result(a,{id:atSource.id,success:true,summary:'ok'});
+ console.log('PASS: shortcut-only desktop, screenshot rejection, atomic validation and ordered wallpaper rollout');
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
  const inspect={leaseId,studioDialog:'sound'};
  await call(studio,'POST',key,inspect);

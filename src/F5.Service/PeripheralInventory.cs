@@ -22,7 +22,9 @@ internal static class PeripheralInventory {
             ct.ThrowIfCancellationRequested();
             if(item["Present"] is not true)throw new InvalidDataException("PnP presence unconfirmed");
             int? error=item["ConfigManagerErrorCode"] is uint n&&n<=65535?(int)n:null;
-            var projected=Project(station,item["PNPClass"] as string,item["PNPDeviceID"] as string,item["Name"] as string,error);
+            var kind=item["PNPClass"] as string;
+            var instance=item["PNPDeviceID"] as string;
+            var projected=Project(station,kind,instance,PeripheralNames.Resolve(kind,instance,item["Name"] as string),error);
             if(projected==null||rows.Count>=128)throw new InvalidDataException("Incomplete peripheral inventory");
             rows.Add(projected);
         }}
@@ -45,6 +47,7 @@ internal static class PeripheralInventory {
         }
     }
     internal static void SelfTest(){
+        PeripheralNames.SelfTest();
         var x=Project("a","Mouse",@"HID\VID_1234&PID_5678\1","Mouse\nTest",0);
         if(x==null||x.Kind!="mouse"||x.Name!="MouseTest"||x.Instance.Length!=64||Instance("A",@"hid\vid_1234&pid_5678\1")!=x.Instance||
             Instance("b",@"HID\VID_1234&PID_5678\1")==x.Instance||Instance("a",@"HID\VID_1234&PID_5678\2")==x.Instance||

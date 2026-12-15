@@ -7,7 +7,7 @@ namespace F5.AgentInternal;
 
 /// <summary>Только дескрипторы подключённых HID; ни подписки на ввод, ни чтения/записи HID reports.</summary>
 internal static class PeripheralDescriptorProbe {
-    internal record Descriptor(string Kind,ushort Vendor,ushort Product,ushort Revision,string? SerialCandidate);
+    internal record Descriptor(string Kind,ushort Vendor,ushort Product,ushort Revision,string? SerialCandidate,string? Model);
     internal record Report(Descriptor[] Items,bool Incomplete);
     [StructLayout(LayoutKind.Sequential)]struct Attributes {
         public uint Size;public ushort VendorId,ProductId,VersionNumber;
@@ -64,7 +64,7 @@ internal static class PeripheralDescriptorProbe {
             if(!HidD_GetAttributes(handle,ref attributes)||attributes.VendorId==0||attributes.ProductId==0){incomplete=true;continue;}
             string? serial=null;var bytes=new byte[512];
             if(HidD_GetSerialNumberString(handle,bytes,(uint)bytes.Length))serial=Encoding.Unicode.GetString(bytes).Split('\0')[0];
-            rows.Add(new(kind,attributes.VendorId,attributes.ProductId,attributes.VersionNumber,Fingerprint("hid",attributes.VendorId.ToString("X4"),attributes.ProductId.ToString("X4"),serial)));
+            rows.Add(new(kind,attributes.VendorId,attributes.ProductId,attributes.VersionNumber,Fingerprint("hid",attributes.VendorId.ToString("X4"),attributes.ProductId.ToString("X4"),serial),F5.Shared.PeripheralNames.ReadHidModel(handle)));
         }
         // Do not collapse identical collections or treat a duplicated serial as a unique physical identity.
         return new(rows.ToArray(),incomplete);

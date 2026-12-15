@@ -19,7 +19,25 @@ internal static class WarpFallback {
             if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Недопустимый путь WARP.");
         return sha;
     }
-    internal static bool Ready(){try{_ = Approval();return true;}catch{return false;}}
+    // Heartbeats report the installed CLI only if its bytes match the approved build.
+    // Always perform an uncached verification before invocation.
+    static readonly object readinessGate=new();
+    static (string Pin,long Size,DateTime Modified,long Checked,bool Valid)? lastCheck;
+    internal static bool Ready(){
+        try{
+            var expected=Approval();
+            var info=new FileInfo(Exe);
+            lock(readinessGate){
+                if(lastCheck is {} previous&&previous.Pin==expected&&previous.Size==info.Length&&
+                   previous.Modified==info.LastWriteTimeUtc&&Environment.TickCount64-previous.Checked<30000)
+                    return previous.Valid;
+                using var file=File.OpenRead(Exe);
+                var valid=ApexNetworkPolicy.Matches(expected,Convert.ToHexString(SHA256.HashData(file)));
+                lastCheck=(expected,file.Length,info.LastWriteTimeUtc,Environment.TickCount64,valid);
+                return valid;
+            }
+        }catch{return false;}
+    }
     static void Verify(){
         var expected=Approval();
         using var file=File.OpenRead(Exe);var actual=Convert.ToHexString(SHA256.HashData(file));

@@ -1,128 +1,164 @@
-import {DesktopEditor,type Grid} from './DesktopEditor';
+import {useEffect,useState} from 'react';
+import {AppWindow,ArrowLeft,ArrowRight,ChevronsRight,History,ImageIcon,Layers,Send} from 'lucide-react';
+import {DesktopEditor,Picture,raster,type Grid} from './DesktopEditor';
 import {DataTable} from './DataTable';
-import {useState,useEffect,useRef} from 'react';
 import {writeAdmin} from './api';
-import {useResource,date} from './TelemetryUi';
-import type {PageProps,Station} from './TelemetryUi';
-import {useMutation,Feedback,BlockReason} from './AdminUi';
-type Profile={sourceId:string;sourceName:string;capturedAt:string;contentCount?:number;preview?:string;grid:Grid};
+import {useResource,date,type PageProps,type Station} from './TelemetryUi';
+import {useMutation,Feedback,BlockReason,StationPicker} from './AdminUi';
+import {FeatureSwitch} from './WorkspaceUi';
+import './Desktop.css';
+
+type Profile={sourceId:string;sourceName:string;capturedAt:string;canCopy?:boolean;grid:Grid};
 type Job={id:string;agentId:string;kind:string;state:string;summary?:string|null;expiresAt:string};
 type Pc=Station&{remoteCommands?:boolean;adminPinConfigured?:boolean;adminPinReady?:boolean;stationToolsReady?:boolean;snapshot?:{agentVersion?:string}|null};
+const modes=[['links','Ярлыки',AppWindow],['picture','Обои',ImageIcon],['both','Вместе',Layers]] as const;
+const kinds:Record<string,string>={'apply-edited':'Расстановка и имена','apply-content-edited':'Ярлыки и имена',capture:'Снять сетку','capture-content':'Снять эталон',apply:'Расстановка','apply-content':'Ярлыки и сетка',repair:'Ремонт с карантином','repair-only':'Ремонт','wallpaper-desktop':'Обои','wallpaper-lock':'Экран блокировки','wallpaper-both':'Оба экрана'};
+const states:Record<string,string>={queued:'В очереди',delivered:'Передано',completed:'Завершено',failed:'Ошибка',expired:'Истекло'};
+const screenNames={desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'};
+
+function Preview({grid,excluded}:{grid:Grid;excluded:string[]}){
+ return <div className="desk-mini" aria-label="Расположение ярлыков" style={{aspectRatio:grid.width+'/'+grid.height}}>
+  {grid.icons.map(icon=><span key={icon.key} data-skip={excluded.includes(icon.key)} title={icon.key}
+    style={{left:Math.min(96,100*icon.x/grid.width)+'%',top:Math.min(92,100*icon.y/grid.height)+'%',width:Math.min(10,100*grid.stepX/grid.width)+'%'}}>
+    {icon.iconPng||icon.originalIconPng?<Picture data={icon.iconPng||icon.originalIconPng!}/>:<AppWindow/>}
+  </span>)}
+ </div>;
+}
+
 export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelection=false,...props}:PageProps&{allowSourceSelection?:boolean;stations:Pc[];selected:string[];fresh:boolean;disabled:boolean}){
- const [source,setSource]=useState(''),[content,setContent]=useState(true);
- const [captureSource,setCaptureSource]=useState<string|null>(null),[captureFiles,setCaptureFiles]=useState(true);
- const [editing,setEditing]=useState<Profile|null>(null);
- const [excluded,setExcluded]=useState<string[]>([]);
+ const [step,setStep]=useState(0),[mode,setMode]=useState<typeof modes[number][0]>('links');
+ const [fix,setFix]=useState(false),[gridOn,setGrid]=useState(true),[content,setContent]=useState(true);
+ const [quarantine,setQuarantine]=useState(false);
+ const [sourceId,setSource]=useState(''),[editing,setEditing]=useState<Profile|null>(null);
+ const [targets,setTargets]=useState(selected),[area,setArea]=useState(''),[excluded,setExcluded]=useState<string[]>([]);
+ const [file,setFile]=useState(''),[image,setImage]=useState(''),[uploading,setUploading]=useState(false);
+ const [screen,setScreen]=useState<keyof typeof screenNames>('desktop');
  const data=useResource<{profiles:Profile[];tasks:Job[]}>('/desktop/layouts',props,5000),m=useMutation(props);
- const profiles=data.data?.profiles||[],jobs=data.data?.tasks||[],profile=profiles.find(p=>p.sourceId===source),sourcePc=stations.find(s=>s.id===source);
- const preview=useResource<{profiles:Profile[]}>(profile?'/desktop/layouts?preview='+encodeURIComponent(source)+'&version='+encodeURIComponent(profile.capturedAt):null,props);
- const image=preview.data?.profiles.find(p=>p.sourceId===source&&p.capturedAt===profile?.capturedAt)?.preview;
- useEffect(()=>setExcluded([]),[source]);
+ const busy=disabled||uploading||m.busy;
+ const profiles=data.data?.profiles||[],jobs=data.data?.tasks||[];
+ const layout=mode!=='picture'&&gridOn,repair=mode!=='picture'&&fix,picture=mode!=='links';
+ const stationList=[...stations].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
+ const current=(s:Pc)=>!!s.snapshot?.agentVersion&&s.snapshot.agentVersion===document.documentElement.dataset.release;
+ const available=(s:Pc)=>!!(s.online&&current(s)&&s.stationToolsReady&&(s.remoteCommands||s.adminPinConfigured&&s.adminPinReady))&&
+   !jobs.some(j=>j.agentId===s.id&&['queued','delivered'].includes(j.state));
+ const saved=(s:Pc)=>profiles.some(p=>p.sourceId===s.id);
+ const options=stationList.filter(s=>allowSourceSelection||selected.includes(s.id)||saved(s));
+ const source=sourceId||(selected.length===1&&options.some(s=>s.id===selected[0]&&(saved(s)||available(s)))?selected[0]:options.find(saved)?.id||options.find(available)?.id||'');
+ const pc=stations.find(s=>s.id===source),brief=profiles.find(p=>p.sourceId===source);
+ const detail=useResource<{profiles:Profile[]}>(layout&&brief?'/desktop/layouts?detail='+source+'&version='+encodeURIComponent(brief.capturedAt):null,props,0);
+ const profile=detail.data?.profiles.find(p=>p.sourceId===source&&p.capturedAt===brief?.capturedAt);
+ const clubs=[...new Set(stationList.map(s=>s.club))];
+ const club=layout?pc?.club:area||stations.find(s=>selected.includes(s.id))?.club||clubs[0];
+ const pool=stationList.filter(s=>s.club===club&&(!layout||s.id!==source));
+ const ready=pool.filter(available),chosen=ready.filter(s=>targets.includes(s.id));
+ const blocked=busy?'Выполняется запрос.':!fresh||data.error||!data.data?'Проверьте связь с сервером.':null;
+ const captureReason=blocked||(!pc?'Выберите ПК.':!pc.online?'Для нового снимка нужен ПК в сети.':
+  !current(pc)?'Для получения только ярлыков нужен Agent '+document.documentElement.dataset.release+'.':!available(pc)?'Agent занят или недоступен.':null);
+ const reason=blocked||(!layout&&!repair&&!picture?'Включите ремонт или перенос сетки.':
+  layout&&(!pc||!profile)?(brief?'Загружаем эталон…':'Сначала снимите эталон.'):
+  layout&&profile&&excluded.length>=profile.grid.icons.length?'Выберите хотя бы один ярлык.':
+  picture&&!image?'Выберите изображение для обоев.':null);
+ const actions=[repair&&(quarantine?'Ремонт с карантином':'Ремонт'),layout&&('Сетка '+pc?.name+(content&&profile?.canCopy?' и ярлыки':'')),
+   picture&&('Обои · '+screenNames[screen])].filter(Boolean).join(' → ');
+ useEffect(()=>{setExcluded([]);setEditing(null);},[source]);
+ async function capture(){
+  if(captureReason||!window.confirm((brief?'Заменить сохранённый эталон и правки':'Сохранить ярлыки')+' с '+pc?.name+'?'))return;
+  await m.run(async()=>{
+   await writeAdmin('/desktop/capture',props.session,{sourceId:source,confirm:true,includeContent:true});
+   setSource(source);setExcluded([]);data.refresh();m.setNotice('Запрошены ярлыки с '+pc?.name+'. Статус доступен в заданиях.');
+  });
+ }
  async function save(icons:Grid['icons']){
   if(!editing||editing.capturedAt!==profile?.capturedAt)return;
   await m.run(async()=>{
-   await writeAdmin('/desktop/edit',props.session,{sourceId:source,capturedAt:editing.capturedAt,icons});
+   const edits=icons.map(({key,x,y,newKey,target,iconPng,useTargetIcon})=>({key,x,y,newKey,target:target||undefined,iconPng,useTargetIcon}));
+   await writeAdmin('/desktop/edit',props.session,{sourceId:source,capturedAt:editing.capturedAt,icons:edits});
    setExcluded(old=>icons.filter(i=>old.includes(i.key)).map(i=>i.newKey??i.key));
    setEditing(null);data.refresh();m.setNotice('Сетка сохранена. Проверьте получателей перед отправкой.');
   });
  }
- const chosen=stations.filter(s=>selected.includes(s.id));
- const captureId=captureSource??(selected.length===1?selected[0]:'');
- const reference=stations.find(s=>s.id===captureId);
- const blocked=disabled||m.busy?'Выполняется запрос.':!fresh||data.error||!data.data?'Нет актуальных данных станций или эталонов.':null;
- const check=(s:Pc)=>!s.online?'Agent вне сети.':!s.stationToolsReady?'Обновите Agent для работы с рабочим столом.':
-   !s.remoteCommands&&(!s.adminPinConfigured||!s.adminPinReady)?'Проверьте PIN и разрешения Agent.':
-   jobs.some(j=>j.agentId===s.id&&['queued','delivered'].includes(j.state))?'На ПК уже есть задача рабочего стола.':null;
- const common=blocked||(!selected.length?'Выберите целевые ПК на вкладке «Станции».':selected.length>100?'Максимум 100 целевых ПК.':
-  chosen.length!==selected.length?'Часть ПК больше недоступна.':chosen.map(s=>{const reason=check(s);return reason?s.name+' · '+reason:null;}).find(Boolean)||null);
- const latestCapture=reference?jobs.filter(j=>j.agentId===reference.id&&['capture','capture-content'].includes(j.kind))
-  .sort((a,b)=>Date.parse(b.expiresAt)-Date.parse(a.expiresAt))[0]:undefined;
- const captureReason=blocked||(!reference?'Выберите эталонный ПК.':check(reference));
- const applyReason=common||(!profile||!sourcePc?'Выберите сохранённый эталон.':selected.includes(source)?'Исключите эталон из целевых ПК.':chosen.some(s=>s.club!==sourcePc.club)?'Перенос разрешён внутри одного клуба.':!content&&excluded.length>=profile.grid.icons.length?'Выберите хотя бы один значок.':content&&!profile.contentCount?'У эталона нет сохранённого содержимого. Сохраните его заново или выберите «Только сетка».':null);
- async function send(kind:string,body:object,confirmText:string){if(!window.confirm(confirmText))return;await m.run(async()=>{await writeAdmin('/desktop/'+kind,props.session,body);data.refresh();m.setNotice('Задание назначено. Выполнение подтверждается отдельно.');});}
- const eligible=stations.filter(s=>s.id!==source&&sourcePc&&s.club===sourcePc.club&&s.online&&(s.remoteCommands||s.adminPinConfigured&&s.adminPinReady)&&s.stationToolsReady&&
-  !jobs.some(j=>j.agentId===s.id&&['queued','delivered'].includes(j.state)));
- const sendToClub=async()=>{
-  if(!profile||!eligible.length||!fresh||data.error||editing||content&&!profile.contentCount||!content&&excluded.length>=profile.grid.icons.length)return;
-  const skipped=stations.filter(s=>s.id!==source&&s.club===sourcePc?.club&&!eligible.includes(s));
-  if(!window.confirm('Применить «'+profile.sourceName+'» на '+eligible.length+' ПК? Будут изменены позиции и имена ярлыков.\n'+eligible.map(s=>s.name).join(', ')+(skipped.length?'\nНедоступны · '+skipped.map(s=>s.name).join(', '):'')))return;
+ async function send(rows:Pc[],applySource=false){
+  if(reason||!rows.length||!window.confirm(actions+' · '+rows.length+' ПК\n'+rows.map(s=>s.name).join(', ')+'\nОтправить задания?'))return;
   await m.run(async()=>{
-   let sent=0;
-   for(let i=0;i<eligible.length;i+=100){
-    const agentIds=eligible.slice(i,i+100).map(s=>s.id);
-    await writeAdmin('/desktop/apply',props.session,{sourceId:source,agentIds,confirm:true,includeContent:content,excludeIcons:excluded,capturedAt:profile.capturedAt});
-    sent+=agentIds.length;m.setNotice('Назначено заданий · '+sent+' из '+eligible.length);data.refresh();
+   for(let i=0;i<rows.length;i+=100){
+    await writeAdmin('/desktop/rollout',props.session,{agentIds:rows.slice(i,i+100).map(s=>s.id),confirm:true,repair,quarantineMissing:repair&&quarantine,
+     ...(layout?{sourceId:source,capturedAt:profile!.capturedAt,includeContent:content&&!!profile?.canCopy,excludeIcons:excluded,applySource}:{}),
+     ...(picture?{background:{jpeg:image,target:screen}}:{})});
+    m.setNotice('Назначено на '+Math.min(rows.length,i+100)+' из '+rows.length+' ПК.');data.refresh();
    }
+   setStep(2);
   });
- };
- const kinds:Record<string,string>={'apply-edited':'Сетка и имена','apply-content-edited':'Содержимое, сетка и имена',capture:'Снять сетку','capture-content':'Снять полный эталон',apply:'Применить сетку','apply-content':'Синхронизировать рабочий стол',repair:'Исправить и убрать ненайденные ярлыки','repair-only':'Исправить ярлыки без перемещения'};
- const states:Record<string,string>={queued:'В очереди',delivered:'Передано',completed:'Завершено',failed:'Не подтверждено',expired:'Истекло'};
- return <section className="panel settings-form"><div className="section-heading"><div><h2>Рабочий стол</h2><p>Сохраните эталон и проверьте его перед применением. Для групповой отправки отметьте получателей на вкладке «Станции».</p></div><button type="button" className="secondary" disabled={m.busy} onClick={data.refresh}>Обновить статус</button></div>
- <Feedback error={data.error||m.error} notice={m.notice}/>
- <div className="capture-panel">
- <div className="capture-title"><h3>Снять эталон</h3><span>{reference?.name||'Исходный ПК'}</span></div>
- {allowSourceSelection&&<label>Эталонный ПК<select disabled={m.busy||!!editing||!fresh} value={reference?.id||''} onChange={e=>setCaptureSource(e.target.value)}>
-  <option value="">Выберите компьютер</option>{stations.map(s=><option key={s.id} value={s.id}>{s.name} · {s.club}{s.online?'':' · вне сети'}</option>)}
- </select></label>}
- <div role="group" aria-label="Состав эталона" className="capture-switch">
-  <button type="button" aria-pressed={!captureFiles} disabled={m.busy||!!editing} onClick={()=>setCaptureFiles(false)}>Только сетка</button>
-  <button type="button" aria-pressed={captureFiles} disabled={m.busy||!!editing} onClick={()=>setCaptureFiles(true)}>Содержимое и сетка</button>
- </div>
- <p>{captureFiles?'Снимок, позиции значков и разрешённые файлы с личного и общего рабочего стола. До 2 МиБ на файл и 4 МиБ суммарно. Существующие файлы сохранятся.':'Снимок и расположение значков в Проводнике. Файлы с рабочего стола не копируются.'}</p>
- {captureFiles&&<small>Выберите подготовленный ПК без личных файлов. Системные и исполняемые файлы, ярлыки с аргументами и неоднозначные цели пропускаются.</small>}
- {latestCapture?.state==='failed'&&<div className="capture-error" role="status"><strong>Последняя попытка · {reference?.name}</strong>
- <p>{latestCapture.summary||'Не удалось сохранить эталон.'}</p>
- {latestCapture.summary?.includes('IOException')&&<small>Обновите Agent на эталонном ПК для подробной диагностики. Проверьте открытые файлы и повторите снятие в режиме «Только сетка».</small>}</div>}
- <BlockReason reason={captureReason}/><button type="button" className="secondary" disabled={!!captureReason||!!editing} onClick={()=>void send('capture',{sourceId:captureId,includeContent:captureFiles,confirm:true},(reference?.name||'')+' · '+(captureFiles?'Передать снимок, сетку, файлы и папки личного и общего рабочего стола на Server? На эталоне не должно быть личных файлов.':'Сохранить схему и снимок области значков Explorer?'))}>Сохранить эталон</button>
- <small>Задание действует 20 минут. Agent ждёт 120 секунд бездействия и проверяет, что игра не запущена.</small>
- </div>
- <h3>Применить эталон</h3>
- <label>Эталон<select value={source} onChange={e=>{setSource(e.target.value);setContent(!!profiles.find(p=>p.sourceId===e.target.value)?.contentCount);}} disabled={m.busy||!!editing}><option value="">Выберите эталон</option>{profiles.map(p=><option key={p.sourceId} value={p.sourceId}>{p.sourceName} · {p.grid.icons.length} значков · {p.contentCount||0} объектов · {date(p.capturedAt)}</option>)}</select></label>
- {editing&&<>
- {editing.capturedAt!==profile?.capturedAt&&<p role="alert">Эталон изменился. Закройте редактор и откройте актуальную версию.</p>}
- <DesktopEditor grid={editing.grid} excluded={excluded} toggle={key=>setExcluded(old=>old.includes(key)?old.filter(x=>x!==key):[...old,key])} save={icons=>void save(icons)} cancel={()=>setEditing(null)} busy={m.busy}/>
- {image&&<details className="desktop-preview"><summary>Исходный снимок</summary><DesktopImage image={image}/></details>}
- </>}
- {profile&&!editing&&<>
- {!!profile.contentCount&&<label className="check-label"><input type="checkbox" checked={content} disabled={m.busy} onChange={e=>setContent(e.target.checked)}/> Копировать недостающие файлы и папки · {profile.contentCount} объектов</label>}
- <div className="toolbar">
- <button disabled={m.busy||!profile.grid.icons.length} onClick={()=>setEditing(profile)}>Редактировать сетку</button>
- <button className="secondary" disabled={disabled||m.busy||!eligible.length||!fresh||!!data.error||content&&!profile.contentCount||!content&&excluded.length>=profile.grid.icons.length} onClick={()=>void sendToClub()}>На все доступные ПК клуба · {eligible.length}</button>
- </div><div className="desktop-preview">
- <div><h3>{profile.sourceName} · {profile.grid.width} × {profile.grid.height}</h3>
- <small>Исходный снимок до редактирования</small>{image?<DesktopImage key={profile.capturedAt} image={image}/>:preview.loading?<p>Загружаем снимок…</p>:<p>Снимок недоступен. Показана схема значков.</p>}
- <svg className="icon-map" role="img" aria-label="Сетка рабочего стола" viewBox={'0 0 '+profile.grid.width+' '+profile.grid.height}>
- {profile.grid.icons.map(icon=><rect key={icon.key} x={icon.x} y={icon.y} width={profile.grid.width/80} height={profile.grid.width/80} rx={4} fill={excluded.includes(icon.key)?'#53576b':'#bca8ff'}><title>{icon.key}</title></rect>)}</svg></div>
- <div><h3>Переместить по сетке · {profile.grid.icons.length-excluded.length}</h3><p>Снимите отметку, чтобы сохранить позицию на целевом ПК. Копирование файлов настраивается отдельно.</p>
- <div className="toolbar"><button type="button" className="secondary" onClick={()=>setExcluded([])}>Все</button><button type="button" className="secondary" onClick={()=>setExcluded(profile.grid.icons.map(i=>i.key))}>Исключить все</button></div>
- <div className="device-list">{profile.grid.icons.map(({key})=><label className="check-label" key={key}><input type="checkbox" checked={!excluded.includes(key)} onChange={e=>setExcluded(e.target.checked?excluded.filter(x=>x!==key):[...excluded,key])}/>{key}</label>)}</div></div></div></>}
- {profile&&!editing&&<><BlockReason reason={applyReason}/><button type="button" disabled={!!applyReason||!!editing} onClick={()=>void send('apply',{sourceId:source,agentIds:selected,confirm:true,includeContent:content,excludeIcons:excluded,capturedAt:profile?.capturedAt},'Применить эталон на '+selected.length+' ПК? Будут применены позиции и переименования ярлыков. Существующие файлы не перезаписываются.')}>Применить к выбранным ПК</button></>}
- <div className="toolbar"><button type="button" className="secondary" disabled={!!common||!!editing} onClick={()=>void send('repair',{agentIds:selected,confirm:true,quarantineMissing:false},'Исправить ярлыки на выбранных ПК? Ненайденные и неоднозначные цели останутся на месте.')}>Исправить ярлыки</button>
- <button type="button" className="secondary" disabled={!!common||!!editing} onClick={()=>void send('repair',{agentIds:selected,confirm:true,quarantineMissing:true},'Исправить ярлыки и переместить только подтверждённо отсутствующие цели в локальную резервную папку? Неоднозначные цели остаются на месте.')}>Исправить и убрать ненайденные ярлыки</button></div>
- {!profile&&<BlockReason reason={common}/>}
- {jobs.length>0&&<DataTable columns={["ПК", "Операция", "Статус", "Результат"]}>{jobs.slice(-30).reverse().map(j=><tr key={j.id}><td>{stations.find(s=>s.id===j.agentId)?.name||j.agentId}</td><td>{kinds[j.kind]||j.kind}</td><td>{states[j.state]||j.state}</td><td>{j.summary||'—'}</td></tr>)}</DataTable>}</section>;
-}
-
-function DesktopImage({image}:{image:string}){
- const ref=useRef<HTMLCanvasElement>(null);
- const [failed,setFailed]=useState(false);
- useEffect(()=>{
-  let active=true;
-  async function draw(){
-   try{
-    const bytes=Uint8Array.from(atob(image),c=>c.charCodeAt(0));
-    const picture=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
-    try{
-     if(!active||!ref.current)return;
-     if(picture.width>1440||picture.height>1440)throw Error();
-     ref.current.width=picture.width;ref.current.height=picture.height;
-     ref.current.getContext('2d')?.drawImage(picture,0,0);
-     setFailed(false);
-    }finally{picture.close();}
-   }catch{if(active)setFailed(true);}
-  }
-  void draw();
-  return ()=>{active=false;};
- },[image]);
- return <>{failed&&<p>Снимок повреждён.</p>}<canvas ref={ref} hidden={failed} aria-label="Снимок рабочего стола эталона"/></>;
+ }
+ async function upload(f?:File){
+  if(!f)return;
+  setUploading(true);m.setError('');setImage('');setFile('');
+  try{setImage(await raster(f,true));setFile(f.name);}
+  catch{m.setError('Нужен PNG, WebP или JPEG до 20 МиБ.');}
+  finally{setUploading(false);}
+ }
+ return <section className="panel desk-panel">
+  <div className="section-heading"><h2>Рабочий стол</h2><small>После 2 мин бездействия вне игры · очередь на 20 мин</small></div>
+  <div className="desk-progress">{['Настройка','Получатели','Результаты'].map((title,i)=><span key={title} aria-current={i===step?'step':undefined}><b>{i+1}</b>{title}</span>)}
+   {!editing&&<button className="secondary" disabled={busy} onClick={()=>{setStep(step===2?0:2);m.setNotice('');}}>{step===2?<><ArrowLeft size={15}/>Новое задание</>:<><History size={15}/>Задания</>}</button>}
+  </div>
+  <Feedback error={data.error||m.error||(layout&&detail.error||'')} notice={m.notice}/>
+  {step===0&&<>
+   {!editing&&<>
+    <div className="desk-modes">{modes.map(([key,label,Icon])=><button key={key} disabled={busy} aria-pressed={key===mode} onClick={()=>{setMode(key);m.setError('');m.setNotice('');}}><Icon size={18}/>{label}</button>)}</div>
+    {mode!=='picture'&&<div className="toolbar">
+     <div className="desk-switch"><FeatureSwitch label="Ремонт" checked={fix} onChange={setFix}/>Исправить пути</div>
+     <div className="desk-switch"><FeatureSwitch label="Сетка" checked={gridOn} onChange={setGrid}/>Перенести сетку</div>
+     {repair&&<div className="desk-switch"><FeatureSwitch label="Карантин" checked={quarantine} onChange={setQuarantine}/>В карантин, если цель не найдена</div>}
+    </div>}
+   </>}
+   {layout&&<>
+    <div className="desk-source">
+     <label>Эталон<select value={source} onChange={e=>setSource(e.target.value)} disabled={busy||!!editing}>
+      <option value="" disabled>Выберите станцию</option>
+      {options.map(s=><option key={s.id} value={s.id} disabled={!saved(s)&&!available(s)}>{s.name} · {s.club}{saved(s)?' · сохранён':''}{!s.online?' · офлайн':!current(s)?' · нужен новый Agent':!available(s)?' · занят':''}</option>)}
+     </select></label>
+     {!editing&&<>
+      <button disabled={!!captureReason} title={captureReason||''} className="secondary" onClick={()=>void capture()}>Снять эталон</button>
+      {profile&&<button disabled={busy} onClick={()=>setEditing(profile)}>Редактировать сетку</button>}
+     </>}
+    </div>
+    {!profile&&!editing&&<small>{captureReason||'Сохраняются только ярлыки, их иконки и положение.'}</small>}
+    {editing?<>{editing.capturedAt!==profile?.capturedAt&&<p role="alert">Эталон изменился. Откройте свежую версию.</p>}
+     <DesktopEditor grid={editing.grid} excluded={excluded} toggle={key=>setExcluded(old=>old.includes(key)?old.filter(x=>x!==key):[...old,key])} save={icons=>void save(icons)} cancel={()=>setEditing(null)} busy={busy||editing.capturedAt!==profile?.capturedAt}/>
+    </>:profile&&<div className="desk-overview">
+     <Preview grid={profile.grid} excluded={excluded}/>
+     <div><small>Сохранён {date(profile.capturedAt)}</small><h3>{pc?.name} · {profile.grid.icons.length-excluded.length} из {profile.grid.icons.length} ярлыков</h3>
+      <p>{profile.grid.width} × {profile.grid.height} · сетка подстроится под экран получателя.</p>
+      {profile.canCopy?<div className="desk-switch"><FeatureSwitch label="Копирование" checked={content} onChange={setContent}/>Копировать недостающие ярлыки и исходные иконки</div>:
+        <small>Для копирования ярлыков снимите новый эталон.</small>}
+      <p>В редакторе можно перетащить или исключить ярлык, изменить имя, значок и путь.</p>
+     </div>
+    </div>}
+   </>}
+   {picture&&!editing&&<div className="desk-overview">
+    {image?<Picture data={image} wallpaper/>:<div className="desk-placeholder"><ImageIcon size={36}/>JPEG, PNG или WebP · до 20 МиБ</div>}
+    <div><label>Изображение<input type="file" accept="image/png,image/webp,image/jpeg" disabled={busy} onChange={e=>{void upload(e.target.files?.[0]);e.target.value='';}}/></label>
+     {file&&<small>{file}</small>}
+     <label>Куда установить<select value={screen} onChange={e=>setScreen(e.target.value as keyof typeof screenNames)}>{Object.entries(screenNames).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select></label>
+    </div>
+   </div>}
+   {!editing&&<div className="desk-next"><BlockReason reason={reason}/><button disabled={!!reason} onClick={()=>{m.setNotice('');setStep(1);}}>К получателям<ArrowRight size={16}/></button></div>}
+  </>}
+  {step===1&&<>
+   <div className="toolbar"><button className="secondary" disabled={busy} onClick={()=>setStep(0)}><ArrowLeft size={15}/>Настройка</button><ChevronsRight size={15}/><b>{actions}</b></div>
+   <div className="section-heading"><h3>Получатели · {chosen.length} из {ready.length}</h3>
+    {!layout&&clubs.length>1&&<label>Клуб<select value={club} onChange={e=>{setArea(e.target.value);setTargets([]);}}>{clubs.map(c=><option key={c}>{c}</option>)}</select></label>}
+   </div>
+   <StationPicker stations={pool} available={available} selected={chosen.map(s=>s.id)} onChange={setTargets} disabled={busy}/>
+   <BlockReason reason={reason||(!ready.length&&(!layout||!pc||!available(pc))?'Нет доступных ПК с Agent '+document.documentElement.dataset.release+'.':'')}/>
+   <div className="toolbar">
+    <button disabled={!!reason||!chosen.length} onClick={()=>void send(chosen)}><Send size={16}/>Отправить выбранным · {chosen.length}</button>
+    <button className="secondary" disabled={!!reason||!ready.length} onClick={()=>void send(ready)}>Все доступные ПК · {ready.length}</button>
+    {layout&&pc&&<button className="secondary" disabled={!!reason||!available(pc)} onClick={()=>void send([pc],true)}>Только на эталон · {pc.name}</button>}
+   </div>
+  </>}
+  {step===2&&(jobs.length?<DataTable listOnly columns={['ПК','Операция','Статус','Результат','Срок задания']}>
+   {[...jobs].reverse().map(j=><tr key={j.id}><td>{stations.find(s=>s.id===j.agentId)?.name||'—'}</td><td>{kinds[j.kind]||j.kind}</td><td>{states[j.state]||j.state}</td><td>{j.summary||'—'}</td><td>{date(j.expiresAt)}</td></tr>)}
+  </DataTable>:<p>Заданий пока нет.</p>)}
+ </section>;
 }

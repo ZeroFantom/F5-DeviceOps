@@ -108,10 +108,10 @@ sealed partial class SetupForm {
     // Shared local and managed maintenance transaction. Neither path writes registration,
     // component version marker, service binaries, release key or task definition.
     static async Task<UpdaterRepairPlan> ApplyUpdaterReplacement(string source,(string Version,string Hash,bool Incomplete,bool Absent) original,
-        string target,bool enabled,bool targetEnabled,string expectedHash,bool rollbackOnFailure,bool fromHandoff=false){
+        string target,bool enabled,bool targetEnabled,string expectedHash,bool rollbackOnFailure,Action? beginHandoff=null){
         using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();
-        if(!fromHandoff&&ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Automatic updater handoff pending");
+        if(beginHandoff==null&&ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Automatic updater handoff pending");
         if(File.Exists(UpdaterRepairMarker)||File.Exists(MigrationMarker))throw new IOException("Есть незавершённое обслуживание.");
         var live=Path.Combine(UpdaterRoot,"bin");
         if(ObserveUpdaterOriginal(live)!=original||VerifiedUpdaterTask()!=enabled)throw new IOException("Исходное состояние изменилось");
@@ -119,6 +119,23 @@ sealed partial class SetupForm {
         var plan=new UpdaterRepairPlan(Guid.NewGuid().ToString("N"),original.Version,target,original.Hash,expectedHash,enabled,original.Incomplete,original.Absent,targetEnabled);
         var dir=RepairFolder(plan);Directory.CreateDirectory(dir);Protect(dir);var stage=Path.Combine(dir,"stage");
         await Task.Run(()=>CopyTree(source,stage));CheckUpdaterHash(stage,target,plan.TargetHash);await TestUpdater(stage);
+        // The slow work is done. Recheck under the service operation lock immediately
+        // before writing the attempt marker. A busy station can retry on the next trigger.
+        using var operation=beginHandoff!=null?AcquireWindow():null;
+        FileStream AcquireWindow(){
+            FileStream? handle=null;
+            try{
+                handle=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+                CheckUpdaterIdle();
+                if(WorkerBusy()||!UpdateSessionGuard.SelfUpdateAllowed())throw new IOException("Station is no longer idle");
+                return handle;
+            }catch{
+                handle?.Dispose();
+                Directory.Delete(dir,true);
+                throw;
+            }
+        }
+        beginHandoff?.Invoke();
         WriteMigration(UpdaterRepairMarker,plan);
         try{
             SetTask(UpdaterTask,false);CheckUpdaterIdle();CheckUpdaterOriginal(live,plan);
@@ -238,14 +255,9 @@ sealed partial class SetupForm {
                 throw new IOException("Handoff outcome requires recovery");
             }
             if(File.Exists(UpdaterRepairMarker))throw new IOException("Unrelated updater maintenance");
-            // Fresh WTS evidence before the first attempt, not during recovery.
-            var sessionCheck=new ProcessStartInfo(Path.Combine(source,"F5.Updater.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=source};
-            sessionCheck.ArgumentList.Add("--session-evidence");
-            using(var child=Process.Start(sessionCheck)??throw new IOException("Session evidence unavailable")){
-                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                try{await child.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){try{child.Kill(true);}catch{}throw;}
-                if(child.ExitCode!=0)return 1;
-            }
+            // The updater is an isolated binary tree. The Agent and Service keep running.
+            // Standard component repair still requires all Windows users to sign out.
+            if(WorkerBusy()||!UpdateSessionGuard.SelfUpdateAllowed())return 1;
             var original=ObserveUpdaterOriginal(live);
             if(original.Incomplete||original.Absent||!VerifiedUpdaterTask()||!ManagedUpdaterRequestValid(station.Id,original.Version,ReleaseTrust.Fingerprint(key),m.UpdaterHash))
                 throw new IOException("Healthy original updater not confirmed");
@@ -254,8 +266,8 @@ sealed partial class SetupForm {
                 throw new IOException("Installed component versions disagree");
             // Attempt marker precedes the shared repair transaction. A restart
             // between markers leaves the original intact and is not retried.
-            WriteMigration(attempted,new SelfHandoffAttempt(1,station.Id,original.Version,m.Version,original.Hash,m.UpdaterHash));
-            await ApplyUpdaterReplacement(source,original,m.Version,true,true,m.UpdaterHash,true,fromHandoff:true);
+            await ApplyUpdaterReplacement(source,original,m.Version,true,true,m.UpdaterHash,true,
+                ()=>WriteMigration(attempted,new SelfHandoffAttempt(1,station.Id,original.Version,m.Version,original.Hash,m.UpdaterHash)));
             Finish("completed");return 0;
         }catch(Exception e){
             Console.Error.WriteLine("F5:UPDATER-HANDOFF-NOT-CONFIRMED|"+e.GetType().Name);return 1;

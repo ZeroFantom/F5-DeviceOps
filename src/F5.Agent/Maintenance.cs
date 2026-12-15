@@ -74,7 +74,14 @@ static class Lighting {
         return n;
     }
     static int Percentage(byte value)=>(int)Math.Round(value*100.0/255);
+    static readonly HashSet<string> BoardOnly=new(StringComparer.OrdinalIgnoreCase){"MB","Motherboard","VGA","GPU","FAN","LEDSTRIP"};
+    static bool TargetAllowed(string type,bool reserveMemory,HashSet<string> allow)=>
+        allow.Contains(type)&&(!reserveMemory||BoardOnly.Contains(type));
     internal static void SdkContractSelfTest(){
+        var targets=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"MB","VGA","DRAM","custom-zone"};
+        if(!TargetAllowed("MB",true,targets)||!TargetAllowed("VGA",true,targets)||TargetAllowed("DRAM",true,targets)||
+            TargetAllowed("custom-zone",true,targets)||!TargetAllowed("DRAM",false,targets)||TargetAllowed("FAN",false,targets))
+            throw new InvalidOperationException("Mystic Light controller isolation");
         var countParameter=typeof(MsiDevices).GetMethod("Invoke")!.GetParameters()[1];
         if(countParameter.ParameterType!=typeof(string[]).MakeByRefType()||ZoneCount("12")!=12||ZoneCount("0")!=0)
             throw new InvalidOperationException("Mystic Light LED count contract");
@@ -90,13 +97,17 @@ static class Lighting {
         try{Check(Export<MsiInit>(h,"MLAPI_Initialize")(),"инициализация");initialized=true;Check(Export<MsiDevices>(h,"MLAPI_GetDeviceInfo")(out var types,out var counts),"список устройств");
             if(types==null||counts==null||types.Length!=counts.Length)throw new InvalidOperationException("Некорректный ответ SDK");
             // Only motherboard-connected and internal components, never Logitech mouse/keyboard.
-            var allow=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"MB","Motherboard","DRAM","VGA","GPU","FAN","LEDSTRIP"};
+            var allow=new HashSet<string>(BoardOnly,StringComparer.OrdinalIgnoreCase){"DRAM"};
             var config=Path.Combine(Sdk,"msi-targets.txt");if(File.Exists(config))allow=new HashSet<string>(File.ReadAllLines(config).Select(x=>x.Trim()).Where(x=>x.Length>0&&!x.StartsWith('#')),StringComparer.OrdinalIgnoreCase);
-            var zoneCounts=counts.Select(ZoneCount).ToArray();
-            var set=Export<MsiSet>(h,"MLAPI_SetLedColor");var get=Export<MsiGet>(h,"MLAPI_GetLedColor");int ok=0;var errors=new List<string>();for(int i=0;i<types.Length;i++){if(!allow.Contains(types[i]))continue;for(uint k=0;k<zoneCounts[i];k++){RequirePermission(permitted);
+            var reserveMemory=F5.AgentInternal.RgbLocal.ReserveMemory(F5.AgentInternal.RgbLocal.Observe());
+            // With FURY running (or status unknown), never write memory or ambiguous custom targets.
+            var zoneCounts=types.Select((type,i)=>TargetAllowed(type,reserveMemory,allow)?ZoneCount(counts[i]):0).ToArray();
+            if(reserveMemory&&zoneCounts.Sum()==0&&types.Any(allow.Contains))
+                throw new InvalidOperationException("Mystic Light: нет доступных зон платы или видеокарты. Для управления памятью проверьте и закройте Kingston FURY CTRL.");
+            var set=Export<MsiSet>(h,"MLAPI_SetLedColor");var get=Export<MsiGet>(h,"MLAPI_GetLedColor");int ok=0;var errors=new List<string>();for(int i=0;i<types.Length;i++){for(uint k=0;k<zoneCounts[i];k++){RequirePermission(permitted);
                 if(repairOnly&&get(types[i],k,out var red,out var green,out var blue)==0&&red==c.R&&green==c.G&&blue==c.B){ok++;continue;}
                 RequirePermission(permitted);var rc=set(types[i],k,c.R,c.G,c.B);if(rc!=0){errors.Add($"{types[i]}:{k}: запись={rc}");continue;}bool verified=false;for(int retry=0;retry<3;retry++){RequirePermission(permitted);if(get(types[i],k,out var r,out var g,out var b)==0&&r==c.R&&g==c.G&&b==c.B){verified=true;break;}Thread.Sleep(100);}if(verified)ok++;else errors.Add($"{types[i]}:{k}: цвет не подтверждён чтением");}}
-            if(ok==0||errors.Count>0)throw new InvalidOperationException($"Mystic Light: принято {ok}; типы: {string.Join(", ",types)}; ошибки: {string.Join(", ",errors.Take(20))}. Уточните совместимость и msi-targets.txt.");return $"Mystic Light SDK подтвердил чтением цвет {hex} для {ok} зон ПК. Проверьте визуально; текущий эффект может менять цвет.";
+            if(ok==0||errors.Count>0)throw new InvalidOperationException($"Mystic Light: принято {ok}; типы: {string.Join(", ",types)}; ошибки: {string.Join(", ",errors.Take(20))}. Уточните совместимость и msi-targets.txt.");return $"Mystic Light SDK подтвердил чтением цвет {hex} для {ok} зон ПК."+(reserveMemory?" Память оставлена FURY CTRL.":"")+" Проверьте визуально.";
         }finally{try{if(initialized&&NativeLibrary.TryGetExport(h,"MLAPI_Release",out var release))Marshal.GetDelegateForFunctionPointer<MsiInit>(release)();}finally{NativeLibrary.Free(h);}}
     }
     public static async Task<string> Mouse(string hex,Func<bool>? permitted=null){

@@ -11,12 +11,26 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
     readonly object gate=new();
     readonly Dictionary<string,Ticket> tickets=new(StringComparer.Ordinal);
     readonly SemaphoreSlim packaging=new(2,2);
+    readonly SemaphoreSlim issue=new(1,1);
+    // A rotated invitation must not interrupt an authenticated download already granted.
+    readonly Dictionary<string,(DateTimeOffset Expires,string Ip)> downloads=new(StringComparer.Ordinal);
     sealed record Registration(string Nonce,string Ip,BootstrapAutoGrant Grant);
     sealed record Ticket(string Club,DateTimeOffset Expires,Dictionary<string,Registration> Stations);
     static string Hash(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(value)));
     static bool Secret(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
     static bool Name(string? value,int max)=>value!=null&&value.Length<=max&&System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[A-Za-z0-9][A-Za-z0-9_.-]*\z");
-    void Prune(){foreach(var id in tickets.Where(t=>t.Value.Expires<=DateTimeOffset.UtcNow).Select(t=>t.Key).ToArray())tickets.Remove(id);}
+    void Prune(){
+        var now=DateTimeOffset.UtcNow;
+        foreach(var id in tickets.Where(t=>t.Value.Expires<=now).Select(t=>t.Key).ToArray())tickets.Remove(id);
+        foreach(var id in downloads.Where(t=>t.Value.Expires<=now).Select(t=>t.Key).ToArray())downloads.Remove(id);
+    }
+    void Activate(string hash,string club,DateTimeOffset expires){
+        lock(gate){
+            Prune();
+            tickets.Clear();
+            tickets.Add(hash,new(club,expires,new(StringComparer.OrdinalIgnoreCase)));
+        }
+    }
     string? Club(){try{return store.RequireClub();}catch(InvalidDataException){return null;}}
     internal bool Ready=>origin!=null&&RemoteDeployment.Ready()&&Club()!=null;
     static string? Local(HttpContext ctx)=>ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} ip&&(ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork||ip.IsIPv4MappedToIPv6)&&SshManagement.OnLink(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null;
@@ -29,31 +43,34 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(!ctx.Request.IsHttps&&(ctx.Connection.RemoteIpAddress==null||!System.Net.IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress)))return Results.StatusCode(403);
         var club=Club();if(origin==null||club==null||!RemoteDeployment.Ready())return Results.Conflict(new{error="Для подготовки Updater нужны сетевой HTTPS и настроенный клуб, а также клиентский комплект на сервере."});
-        if(!await packaging.WaitAsync(0,ctx.RequestAborted))return Results.StatusCode(429);
-        FileStream? stream=null;string? hash=null;
+        if(!await issue.WaitAsync(0,ctx.RequestAborted))return Results.StatusCode(429);
+        FileStream? stream=null;
         try{
-            var secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));hash=Hash(secret);
+            var secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var expires=DateTimeOffset.UtcNow.AddHours(24);
-            lock(gate){Prune();if(tickets.Count>=10)return Results.Conflict(new{error="Слишком много действующих комплектов. Отзовите старые комплекты."});tickets.Add(hash,new(club,expires,new(StringComparer.OrdinalIgnoreCase)));}
             stream=Temp();
             using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,true)){
                 var name=$"F5-DeviceOps-{ReleaseVersion.Current}-win-x64-Updater.exe";
                 var installer=Path.Combine(AppContext.BaseDirectory,"station-installer",name);
                 if(File.Exists(installer)){
-                    // Deliver the exact GitHub installer with the short-lived ticket next to it.
+                    // Deliver the embedded station installer with the short-lived ticket next to it.
                     // The installer selects first enrollment or registered-station maintenance locally.
                     zip.CreateEntryFromFile(installer,"updater/"+name,CompressionLevel.NoCompression);
                 }else AddUpdater(zip);
                 using var config=zip.CreateEntry("updater/F5-enrollment.json").Open();
                 JsonSerializer.Serialize(config,new BootstrapBundle(origin.AbsoluteUri,secret,expires,ReleaseVersion.Current,tlsPin),Json);
             }
-            stream.Position=0;var result=Results.File(stream,"application/zip","F5-Club-Updater.zip");stream=null;return result;
-        }catch{if(hash!=null)lock(gate)tickets.Remove(hash);throw;}
-        finally{stream?.Dispose();packaging.Release();}
+            stream.Position=0;
+            ctx.RequestAborted.ThrowIfCancellationRequested();
+            var result=Results.File(stream,"application/zip","F5-Club-Updater.zip");
+            Activate(Hash(secret),club,expires);
+            stream=null;
+            return result;
+        }finally{stream?.Dispose();issue.Release();}
     }
     internal IResult Revoke(HttpContext ctx){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-        lock(gate)tickets.Clear();return Results.NoContent();
+        lock(gate){tickets.Clear();downloads.Clear();}return Results.NoContent();
     }
     internal IResult Register(HttpContext ctx,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null){
         var ip=Local(ctx);if(ip==null)return Results.StatusCode(403);
@@ -82,7 +99,9 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             try{
                 var pc=store.CreateBatch([new(r.Machine,r.Machine,t.Club)])[0];
                 var grant=new BootstrapAutoGrant(origin.AbsoluteUri,r.Machine,pc.Id,pc.ServiceToken,pc.Token,r.AgentUser,signingKey,ssh);
-                t.Stations.Add(r.Machine,new(r.Nonce,ip,grant));return Results.Ok(grant);
+                t.Stations.Add(r.Machine,new(r.Nonce,ip,grant));
+                downloads[grant.Id]=(t.Expires,ip);
+                return Results.Ok(grant);
             }catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
         }
     }
@@ -90,7 +109,7 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
         var ip=Local(ctx);if(ip==null)return Results.StatusCode(403);
         var header=ctx.Request.Headers.Authorization.ToString();
         if(!header.StartsWith("Bearer ",StringComparison.Ordinal)||!Guid.TryParseExact(id,"N",out _)||!Secret(header[7..])||!store.Auth(id,header[7..],true))return Results.Unauthorized();
-        lock(gate){Prune();if(!tickets.Values.Any(t=>t.Stations.Values.Any(s=>s.Ip==ip&&s.Grant.Id==id)))return Results.StatusCode(403);}
+        lock(gate){Prune();if(!downloads.TryGetValue(id,out var grant)||grant.Ip!=ip)return Results.StatusCode(403);}
         if(!RemoteDeployment.Ready())return Results.Conflict();
         if(!await packaging.WaitAsync(0,ctx.RequestAborted))return Results.StatusCode(429);
         FileStream? stream=null;
@@ -133,7 +152,13 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             Assert(Status(second)==200&&((IValueHttpResult)second).Value is BootstrapAutoGrant sshGrant&&sshGrant.Ssh==ssh);
             Assert(((IValueHttpResult)bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02"},null)).Value is BootstrapAutoGrant retry&&retry.Ssh==ssh);
             Assert(g.Ssh==null);
-            bundles.tickets[Hash(ticket)]=bundles.tickets[Hash(ticket)] with{Expires=DateTimeOffset.UtcNow.AddSeconds(-1)};
+            var replacement=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            bundles.Activate(Hash(replacement),"TEST",DateTimeOffset.UtcNow.AddMinutes(5));
+            Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==403);
+            Assert(bundles.downloads[g.Id].Ip=="192.168.10.11");
+            request=request with{Ticket=replacement};
+            Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==200);
+            bundles.tickets[Hash(replacement)]=bundles.tickets[Hash(replacement)] with{Expires=DateTimeOffset.UtcNow.AddSeconds(-1)};
             Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==403);
             Assert(store.Auth(g.Id,g.ServiceToken,true));
             Console.WriteLine("PASS: zero-touch ticket, idempotent retry, separate credentials, expiry and machine binding");

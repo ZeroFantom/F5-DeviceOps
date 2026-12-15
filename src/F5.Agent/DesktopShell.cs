@@ -19,6 +19,7 @@ internal sealed class DesktopShell:IDisposable {
         [PreserveSig]int BindToHandler(IntPtr context,ref Guid handler,ref Guid iid,out IntPtr result);
         [PreserveSig]int GetParent(out IntPtr parent);
         [PreserveSig]int GetDisplayName(uint sigdn,out IntPtr name);
+        [PreserveSig]int GetAttributes(uint flags,out uint result);
     }
     // IFolderView.Item supplies a PIDL relative to the view's shell folder.
     static string ItemKey(IntPtr folder,IntPtr child){
@@ -26,8 +27,9 @@ internal sealed class DesktopShell:IDisposable {
         Check(SHCreateItemWithParent(IntPtr.Zero,folder,child,ref iid,out var ptr));
         var item=(ShellItem)Obj(ptr);
         try{
-            const uint DesktopAbsoluteParsing=0x80028000;
-            Check(item.GetDisplayName(DesktopAbsoluteParsing,out var name));
+            const uint Folder=0x20000000,FilePath=0x80058000;
+            if(item.GetAttributes(Folder,out var attributes)<0||(attributes&Folder)!=0)return "";
+            if(item.GetDisplayName(FilePath,out var name)<0)return "";
             try{
                 var raw=Marshal.PtrToStringUni(name)??"";
                 return Path.IsPathRooted(raw)?Path.GetFileName(raw):raw;
@@ -57,7 +59,6 @@ internal sealed class DesktopShell:IDisposable {
         [PreserveSig]int SelectAndPositionItems(uint count,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]IntPtr[] items,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]Point[] positions,uint flags);
     }
     readonly List<object> com=[];readonly List<IntPtr> pidls=[];readonly Dictionary<string,IntPtr> itemIds=new(StringComparer.OrdinalIgnoreCase);
-    IntPtr shellHandle;
     FolderView view=null!;Point origin;DesktopGrid grid=null!;
     static void Check(int hr)=>Marshal.ThrowExceptionForHR(hr);
     T Own<T>(T obj) where T:class {com.Add(obj);return obj;}
@@ -76,7 +77,7 @@ internal sealed class DesktopShell:IDisposable {
             var sid=new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");var iid=typeof(Browser).GUID;
             Check(((Provider)dispatch).QueryService(ref sid,ref iid,out var ptr));var browser=(Browser)Own(Obj(ptr));
             Check(browser.QueryActiveShellView(out ptr));var shell=Own(Obj(ptr));view=(FolderView)shell;
-            Check(((ShellView)shell).GetWindow(out var h));shellHandle=h;
+            Check(((ShellView)shell).GetWindow(out var h));
             if(view.GetSpacing(out var spacing)!=0||!DesktopRead.Step(spacing.X,spacing.Y)){
                 if(view.GetDefaultSpacing(out spacing)!=0||!DesktopRead.Step(spacing.X,spacing.Y))
                     throw new DesktopReadError("Проводник не сообщил шаг сетки. Включите отображение значков и обновите рабочий стол.");
@@ -99,7 +100,9 @@ internal sealed class DesktopShell:IDisposable {
                         Check(view.Item(i,out var pidl));if(pidl==IntPtr.Zero)continue;
                         pidls.Add(pidl);
                         var key=ItemKey(folder,pidl);
-                        if(!DesktopLayout.ValidKey(key)||view.GetItemPosition(pidl,out var p)!=0)continue;
+                        // Keep occupied cells locally and never retain the names of non-shortcuts.
+                        if(!DesktopLayout.Shortcut(key))key="#"+i;
+                        if(view.GetItemPosition(pidl,out var p)!=0)continue;
                         var x=DesktopRead.Coordinate(p.X,origin.X,width,spacing.X);
                         var y=DesktopRead.Coordinate(p.Y,origin.Y,height,spacing.Y);
                         if(x!=null&&y!=null)rows.Add((new(key,x.Value,y.Value),pidl));
@@ -115,37 +118,11 @@ internal sealed class DesktopShell:IDisposable {
             if(!DesktopLayout.Valid(grid))throw new DesktopReadError("Сетка Проводника не соответствует ограничениям эталона.");
         }catch{Dispose();throw;}
     }
-    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
-    internal static DesktopGrid Capture(out byte[]? preview,out int skipped){
+    internal static DesktopGrid Capture(out int skipped){
         using var shell=new DesktopShell(capture:true);
         skipped=shell.skipped;
-        preview=null;
         if(!Idle())throw new DesktopReadError("ПК занят. Дождитесь двух минут бездействия после закрытия игры.");
-        try{preview=shell.Preview();}catch(Exception e) when(e is ExternalException or ArgumentException or IOException){ }
-        if(!Idle())throw new DesktopReadError("Во время чтения ПК стал занят. Снимок не отправлен.");
-        return shell.grid;
-    }
-    // Render only the Explorer shell view. Never copy the screen or other windows.
-    byte[]? Preview(){
-        if(!GetClientRect(shellHandle,out var area)||area.Right<1||area.Bottom<1||(long)area.Right*area.Bottom>17000000)return null;
-        using var bitmap=new System.Drawing.Bitmap(area.Right,area.Bottom,System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-        using(var graphics=System.Drawing.Graphics.FromImage(bitmap)){
-            var dc=graphics.GetHdc();
-            try{if(!PrintWindow(shellHandle,dc,1))return null;}
-            finally{graphics.ReleaseHdc(dc);}
-        }
-        var scale=Math.Min(1,1440d/Math.Max(area.Right,area.Bottom));
-        using var small=new System.Drawing.Bitmap(bitmap,Math.Max(1,(int)(area.Right*scale)),Math.Max(1,(int)(area.Bottom*scale)));
-        // Some Explorer builds acknowledge PrintWindow but return a blank surface.
-        var color=small.GetPixel(0,0);
-        bool hasDetails=false;
-        for(int y=0;y<small.Height&&!hasDetails;y+=8)
-            for(int x=0;x<small.Width;x+=8)
-                if(small.GetPixel(x,y)!=color){hasDetails=true;break;}
-        if(!hasDetails)return null;
-        using var output=new MemoryStream();
-        small.Save(output,System.Drawing.Imaging.ImageFormat.Jpeg);
-        return output.Length<=524288&&Idle()?output.ToArray():null;
+        return shell.grid with{Icons=shell.grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray()};
     }
     void Position(DesktopIcon[] items){
         if(items.Length==0)return;
@@ -163,7 +140,7 @@ internal sealed class DesktopShell:IDisposable {
         var planned=DesktopLayout.Plan(source,s.grid);if(planned.Length==0)throw new InvalidOperationException("Нет совпадающих значков.");
         var backup=Path.Combine(folder,"desktop-backups");Directory.CreateDirectory(backup);var file=Path.Combine(backup,jobId+".json");
         if(File.Exists(file))throw new IOException("Обнаружена предыдущая попытка. Повторное изменение заблокировано.");
-        using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s.grid);stream.Flush(true);}
+        using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s.grid with{Icons=s.grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray()});stream.Flush(true);}
         var old=s.grid.Icons.Where(i=>planned.Any(p=>string.Equals(i.Key,p.Key,StringComparison.OrdinalIgnoreCase))).ToArray();
         try{
             s.Position(planned);

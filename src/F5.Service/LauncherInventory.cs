@@ -51,7 +51,7 @@ static class LauncherInventory {
             // Preview and Java installers need separate version semantics. Do not treat them as comparable client versions.
             if(key=="epic"&&matches.Any(x=>x.Name.Equals("Epic Games Launcher Preview",StringComparison.OrdinalIgnoreCase))){version=null;evidence+="; обнаружен Epic Preview, версия не подтверждена";}
             if(key=="tlauncher"){version=null;evidence+="; версия Java-клиента не подтверждена";}
-            result.Add(new(key,matches.Length>0||paths.Length>0?"installed":"not-detected",version,null,null,evidence,drive));}
+            result.Add(new(key,matches.Length>0||paths.Length>0?"installed":"not-detected",version,null,null,evidence,drive,LauncherLocation.PublicPath(drive,f)?f:null));}
         Find("steam",["Steam"],[ @"Steam\steam.exe" ],["steam.exe"]);
         Find("epic",["Epic Games Launcher","Epic Games Launcher Preview"],[@"Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"],[@"Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe"]);
         Find("riot",["Riot Client"],[@"Riot Games\Riot Client\RiotClientServices.exe"],["RiotClientServices.exe"]);

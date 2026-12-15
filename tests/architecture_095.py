@@ -53,7 +53,10 @@ repair_spec=json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text(encodi
 assert repair_spec['type']=='boolean' and repair_spec['default'] is True
 for path in ('src/F5.Web/src/DesktopPanel.tsx','src/F5.Server/wwwroot/app.js'):
     source=(p/path).read_text(encoding='utf-8-sig')
-    assert 'quarantineMissing:false' in source and 'quarantineMissing:true' in source
+    if path.endswith('.tsx'):
+        assert 'quarantineMissing:repair&&quarantine' in source and '[quarantine,setQuarantine]=useState(false)' in source
+    else:
+        assert 'quarantineMissing:false' in source and 'quarantineMissing:true' in source
 assert 'r.TaskKind()' in (p/'src/F5.Server/DesktopLayouts.cs').read_text(encoding='utf-8-sig')
 assert 'quarantine:job.Kind=="repair"' in (agent/'LocalWindow.Maintenance.cs').read_text(encoding='utf-8-sig')
 assert 'else if(quarantine&&confirmedAbsent)' in (agent/'DesktopShortcutRepair.cs').read_text(encoding='utf-8-sig')

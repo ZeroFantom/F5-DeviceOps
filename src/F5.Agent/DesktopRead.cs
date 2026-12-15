@@ -10,14 +10,14 @@ internal sealed class DesktopReadError(string explanation):IOException(explanati
 internal static class DesktopRead {
     internal static string Describe(Exception error,bool content=false){
         if(error is DesktopReadError known)return known.Message;
-        string stage=content?"Содержимое рабочего стола":"Сетка Explorer";
+        string stage=content?"Ярлыки рабочего стола":"Сетка Explorer";
         string next=error switch{
             UnauthorizedAccessException=>"Проверьте доступ текущего пользователя к рабочему столу.",
             FileNotFoundException or DirectoryNotFoundException=>"Состав рабочего стола изменился. Обновите его и повторите чтение.",
             IOException when error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021)=>
-                "Файл занят другой программой. Закройте её или снимите только сетку.",
+                "Ярлык занят другой программой. Закройте её и повторите операцию.",
             COMException or InvalidCastException=>"Дождитесь загрузки Проводника в интерактивном сеансе и повторите чтение.",
-            _=>content?"Проверьте доступ к файлам или снимите только сетку.":"Обновите рабочий стол в Проводнике и повторите чтение."
+            _=>content?"Проверьте доступ к ярлыкам и повторите операцию.":"Обновите рабочий стол в Проводнике и повторите чтение."
         };
         return $"{stage} · 0x{error.HResult:X8}. {next}";
     }

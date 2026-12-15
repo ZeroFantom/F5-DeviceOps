@@ -21,7 +21,7 @@ export function GroupsPanel(props:Props){
   await m.run(async()=>{await writeAdmin('/station-groups',props.session,{confirm:true,revision,groups});setDraft(null);state.refresh();m.setNotice('Группы сохранены.');});
  }
  const available=draft?stations.filter(s=>s.club===draft.group.club&&!draft.original.some(g=>g.id!==draft.group.id&&g.agentIds.includes(s.id))):[];
- return <section className="panel"><div className="section-heading"><div><h2>Группы ПК</h2><p>Зоны клуба, тарифы и массовые команды.</p></div><div className="toolbar"><button className="secondary" disabled={m.busy} onClick={state.refresh}>Обновить</button><button disabled={m.busy||!allowed||rows.length>=200} onClick={()=>edit()}>Создать группу</button></div></div><Feedback error={state.error||club.error||m.error} notice={m.notice}/>
+ return <section className="panel"><div className="section-heading"><div><h2>Группы ПК</h2><p>Зоны клуба, тарифы и массовые команды.</p></div><div className="toolbar"><button disabled={m.busy||!allowed||rows.length>=200} onClick={()=>edit()}>Создать группу</button></div></div><Feedback error={state.error||club.error||m.error} notice={m.notice}/>
  <BlockReason reason={m.busy?'Выполняется запрос.':state.error||club.error?'Нет актуальных данных.':club.data?.conflict?'Конфликт клуба.':!name?'Сначала настройте клуб.':rows.length>=200?'Достигнут лимит 200 групп.':null}/><div className="settings-columns">{rows.map(g=>{const members=stations.filter(s=>g.agentIds.includes(s.id));
  const availableIds=g.agentIds.filter(id=>props.canSelect(id,false));
  const rgbIds=g.agentIds.filter(id=>props.canSelect(id,true));

@@ -5,18 +5,22 @@ using F5.Shared;
 namespace F5.AgentInternal;
 internal static class RgbLocal {
     static readonly Dictionary<string,string[]> Names=new(){
-        ["ghub"]=["lghub","lghub_agent"],["msi"]=["MSI Center","MSI.CentralServer","Mystic_Light_Service"],["signalrgb"]=["SignalRgb","SignalRgbLauncher"],["fury-ctrl"]=["FURY CTRL","Kingston FURY CTRL","FURYCTRL"],["openrgb"]=["OpenRGB"]};
+        ["ghub"]=["lghub","lghub_agent"],["msi"]=["MSI Center","MSI.CentralServer","Mystic_Light_Service"],["signalrgb"]=["SignalRgb","SignalRgbLauncher"],["fury-ctrl"]=["FURY CTRL","Kingston FURY CTRL","FURYCTRL","KingstonFURYCTRL"],["openrgb"]=["OpenRGB"]};
     internal static RgbWatch Observe(){
         using var self=Process.GetCurrentProcess();int session=self.SessionId;
+        // MSI Center commonly leaves only its Windows services in session 0.
+        bool Relevant(string key,Process process)=>key=="fury-ctrl"||process.SessionId==session||key=="msi"&&process.SessionId==0;
         return new(DateTimeOffset.UtcNow,Names.Select(x=>{
-            try{foreach(var name in x.Value){var ps=Process.GetProcessesByName(name);try{if(ps.Any(p=>p.SessionId==session))return new RgbProcess(x.Key,"observed");}finally{foreach(var p in ps)p.Dispose();}}return new RgbProcess(x.Key,"not-observed");}catch{return new RgbProcess(x.Key,"unknown");}
+            try{foreach(var name in x.Value){var ps=Process.GetProcessesByName(name);try{if(ps.Any(p=>Relevant(x.Key,p)))return new RgbProcess(x.Key,"observed");}finally{foreach(var p in ps)p.Dispose();}}return new RgbProcess(x.Key,"not-observed");}catch{return new RgbProcess(x.Key,"unknown");}
         }).ToArray());
     }
     internal static bool OpenRgbExclusive(){var w=Observe();if(!Seen(w,"openrgb"))return false;try{foreach(var key in Names.Keys.Where(k=>k!="openrgb"))foreach(var name in Names[key]){var ps=Process.GetProcessesByName(name);try{if(ps.Length!=0)return false;}finally{foreach(var p in ps)p.Dispose();}}return true;}catch{return false;}}
     internal static async Task<RgbWatch> ObserveWithSdk(){var w=Observe() with{Sdks=RgbSdkProvisioning.Report()};if(!Seen(w,"openrgb"))return w;try{var devices=await OpenRgbSdk.List();var observed=w with{OpenRgb=devices.Select(x=>x.Public with{Target=devices.Count(d=>d.Identity==x.Identity)==1?OpenRgbSdk.Target(x.Identity):null}).ToArray()};return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;}catch{return w;}}
     static bool Seen(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="observed");
     static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
-    static bool NativeAllowed(RgbWatch w,string key)=>Clear(w,"signalrgb")&&Clear(w,"openrgb")&&(key!="msi"||Clear(w,"fury-ctrl"));
+    // FURY CTRL owns DRAM, not the mouse, motherboard or graphics card.
+    internal static bool ReserveMemory(RgbWatch watch)=>!Clear(watch,"fury-ctrl");
+    static bool NativeAllowed(RgbWatch w,string key)=>key is ("msi" or "ghub")&&Clear(w,"signalrgb")&&Clear(w,"openrgb");
     internal static async Task<string> Native(string key,Func<Task<string>> apply,string? sdk=null,Func<bool>? permitted=null){
         CheckControllers(key);
         if(sdk!=null){
@@ -28,7 +32,11 @@ internal static class RgbLocal {
         return await apply();
     }
     static void CheckControllers(string key){
-        var watch=Observe();if(!NativeAllowed(watch,key))throw new InvalidOperationException("Конфликт RGB-контроллеров: "+string.Join(", ",watch.Processes.Where(p=>p.Key!=key&&p.State!="not-observed").Select(p=>p.Key+"="+p.State))+". Закройте конфликтующий контроллер штатно; автоматического переключения нет.");
+        var watch=Observe();
+        if(NativeAllowed(watch,key))return;
+        var conflicts=watch.Processes.Where(p=>p.Key is ("signalrgb" or "openrgb")&&p.State!="not-observed")
+            .Select(p=>(p.Key=="signalrgb"?"SignalRGB":"OpenRGB")+(p.State=="unknown"?" (нет данных)":""));
+        throw new InvalidOperationException("Проверьте и закройте контроллер общей подсветки: "+string.Join(", ",conflicts)+".");
     }
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:16038/api/v1/"),Timeout=TimeSpan.FromSeconds(4),MaxResponseContentBufferSize=65536};
     static async Task<JsonDocument> Read(HttpResponseMessage response){
@@ -53,6 +61,12 @@ internal static class RgbLocal {
     }
     internal static void SelfTest(){
         RgbWatch W(string? active)=>new(DateTimeOffset.UtcNow,RgbControllers.Keys.Select(k=>new RgbProcess(k,k==active?"observed":"not-observed")).ToArray());
-        if(!NativeAllowed(W("ghub"),"ghub")||NativeAllowed(W("signalrgb"),"ghub")||NativeAllowed(W("openrgb"),"msi")||NativeAllowed(W("fury-ctrl"),"msi")||!RgbControllers.Valid(W(null),DateTimeOffset.UtcNow))throw new Exception("RGB conflict policy failed");
+        if(!NativeAllowed(W("ghub"),"ghub")||NativeAllowed(W("signalrgb"),"ghub")||NativeAllowed(W("openrgb"),"msi")||!NativeAllowed(W("fury-ctrl"),"msi")||!RgbControllers.Valid(W(null),DateTimeOffset.UtcNow))throw new Exception("RGB conflict policy failed");
+        var combined=W("ghub");
+        foreach(var state in new[]{"observed","unknown"}){
+            var watch=combined with{Processes=combined.Processes.Select(p=>p.Key=="fury-ctrl"?p with{State=state}:p).ToArray()};
+            if(!NativeAllowed(watch,"ghub")||!NativeAllowed(watch,"msi")||!ReserveMemory(watch)||ReserveMemory(combined))
+                throw new Exception("FURY isolation failed");
+        }
     }
 }

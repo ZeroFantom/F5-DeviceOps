@@ -223,7 +223,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
             var lines=new List<string>();
             foreach(var d in data.Items){
                 var count=d.SerialCandidate==null?0:data.Items.Count(x=>x.SerialCandidate==d.SerialCandidate);
-                lines.Add((d.Kind=="mouse"?"Мышь":"Клавиатура")+" · VID "+d.Vendor.ToString("X4")+" / PID "+d.Product.ToString("X4")+" · ревизия "+d.Revision.ToString("X4")+
+                lines.Add((d.Kind=="mouse"?"Мышь":"Клавиатура")+(d.Model==null?"":" · "+d.Model)+" · VID "+d.Vendor.ToString("X4")+" / PID "+d.Product.ToString("X4")+" · ревизия "+d.Revision.ToString("X4")+
                     " · серийный признак "+(count==1?d.SerialCandidate![..12]+" (кандидат)":count>1?"повторяется":"недоступен"));
             }
             if(data.Incomplete)lines.Add("Часть HID-коллекций недоступна; отсутствие записи не доказывает отсутствие устройства.");

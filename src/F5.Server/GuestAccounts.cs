@@ -33,6 +33,12 @@ sealed class GuestAccounts(Database db){
         using var cmd=Database.Command(c,t,"SELECT payload FROM settings WHERE id=$id",("$id",key));
         return cmd.ExecuteScalar() is string json?Database.Decode<Account>(json):null;
     }
+    // Called while the station store may be locked. Never wait for the guest lock here.
+    internal bool FreeForMaintenance(string station){
+        if(!Monitor.TryEnter(gate))return false;
+        try{Prune(DateTimeOffset.UtcNow);return !active.ContainsKey(station);}
+        finally{Monitor.Exit(gate);}
+    }
     void Prune(DateTimeOffset now){
         foreach(var id in active.Where(x=>x.Value.Expires<=now||x.Value.Until<=now).Select(x=>x.Key).ToArray())active.Remove(id);
         foreach(var id in attempts.Where(x=>now-x.Value.At>=TimeSpan.FromMinutes(1)).Select(x=>x.Key).ToArray())attempts.Remove(id);

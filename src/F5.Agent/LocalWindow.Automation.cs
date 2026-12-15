@@ -17,9 +17,12 @@ internal sealed partial class LocalWindow {
             StartAutomatic(id,false);
         }
         if(data.Recording is {} capture&&capture.Id!=lastRecorder&&RecordingProtocol.ValidOrder(capture)&&
-           capture.Command=="start"&&data.ServiceJob==null&&data.Job==null){
+           capture.Command is "start" or "play"&&data.ServiceJob==null&&data.Job==null){
             lastRecorder=capture.Id;
-            StartAutomatic(capture.Id,true);
+            if(capture.Command=="play"){
+                if(!CanReplay())recordingDeclined=capture.Id;
+                else replay=Replay(capture);
+            }else StartAutomatic(capture.Id,true);
         }
     }
     void StartAutomatic(string id,bool record){

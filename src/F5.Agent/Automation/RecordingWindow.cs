@@ -28,7 +28,7 @@ internal static partial class Program {
             begin.IsEnabled=pause.IsEnabled=false;
             var actions=new WrapPanel{Orientation=Orientation.Horizontal,Children={begin,pause,stop}};
             Body=new ScrollViewer{Content=new StackPanel{Margin=new Thickness(18),Spacing=12,Children={
-                status,info,Ui.Text("В Studio передаются названия кнопок и вкладок. Текст полей и ввод с клавиатуры не записываются.",13),last,actions}}};
+                status,info,Ui.Text("В Studio передаются названия кнопок, вкладок и выбранных ярлыков. Ввод с клавиатуры не записывается.",13),last,actions}}};
             begin.Click+=async(_,_)=>await Begin();
             pause.Click+=(_,_)=>{localPause=!localPause;capture?.Pause(localPause||remotePause);pause.Content=localPause?"Продолжить":"Пауза";};
             stop.Click+=(_,_)=>Stop();

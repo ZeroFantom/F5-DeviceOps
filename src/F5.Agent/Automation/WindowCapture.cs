@@ -12,6 +12,19 @@ internal static partial class Program {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr handle,out uint pid);
 
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder name,int max);
+    internal static bool DesktopLink(IntPtr hwnd,string? name){
+        if(name is not {Length:>0 and <=80}||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0)return false;
+        var cls=new System.Text.StringBuilder(80);
+        if(GetClassName(hwnd,cls,cls.Capacity)==0||cls.ToString() is not ("WorkerW" or "Progman"))return false;
+        foreach(var folder in new[]{Environment.SpecialFolder.DesktopDirectory,Environment.SpecialFolder.CommonDesktopDirectory}){
+            var root=Environment.GetFolderPath(folder);
+            if(string.IsNullOrEmpty(root)||root.StartsWith(@"\\"))continue;
+            if(File.Exists(Path.Combine(root,name.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)?name:name+".lnk")))return true;
+        }
+        return false;
+    }
+
     // Event subscriptions are attached to a chosen window, never to the desktop.
     // UIA is confined to the separate, visible recording process.
     sealed class WindowCapture(string target,Process process,IntPtr chosen,string? hash){
@@ -37,10 +50,12 @@ internal static partial class Program {
         // Only event sender metadata is used. Values, editable text, keystrokes, positions
         // and arbitrary window titles are outside the protocol.
         internal RecordingStep? Describe(AutomationElement element,int owner,string title,bool tab){
+            bool shortcut=tab&&element.ControlType==ControlType.ListItem&&target=="application"&&
+                process.ProcessName.Equals("explorer",StringComparison.OrdinalIgnoreCase)&&DesktopLink(chosen,element.Name);
             if(element.Properties.ProcessId.ValueOrDefault!=owner||
-               element.ControlType!=(tab?ControlType.TabItem:ControlType.Button)||
+               !shortcut&&element.ControlType!=(tab?ControlType.TabItem:ControlType.Button)||
                element.Properties.IsPassword.ValueOrDefault)return null;
-            string type=tab?"tab":"button";
+            string type=shortcut?"shortcut":tab?"tab":"button";
             var name=element.Name;
             if(hash==null)name=name?.Trim();
             if(GuestScenarioCatalog.Find(target)!=null)name=GuestScenarioCatalog.Canonical(target,type,name);

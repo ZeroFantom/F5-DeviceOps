@@ -3,7 +3,7 @@ using F5.Shared;
 sealed partial class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
-    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null);
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? IdleWindow=null);
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
@@ -44,12 +44,17 @@ sealed partial class ClubAnalytics {
     static bool Detailed(string key)=>key.StartsWith("game:",StringComparison.Ordinal)||key.StartsWith("app:",StringComparison.Ordinal)&&UsageCatalog.Launcher(key[4..])!=null;
     static string[] Names(UsageSample s)=>s.Running.Where(UsageCatalog.Include).Select(UsageCatalog.Key).Distinct(StringComparer.Ordinal).ToArray();
     // The sample covers known processes only. No observation is not proof of an idle club session.
-    internal string GameActivity(string id,DateTimeOffset now){
+    Previous? FreshUsage(string id,DateTimeOffset now){
         using var c=db.Open();
         using var cmd=Database.Command(c,null,"SELECT payload FROM analytics_usage_state WHERE id=$id",("$id",id));
-        if(cmd.ExecuteScalar() is not string json)return "unknown";
+        if(cmd.ExecuteScalar() is not string json)return null;
         var sample=Database.Decode<Previous>(json);
-        if(sample==null||sample.At>now||now-sample.At>TimeSpan.FromSeconds(25)||sample.Running==null)return "unknown";
+        return sample?.Running!=null&&sample.At<=now&&now-sample.At<=TimeSpan.FromSeconds(25)?sample:null;
+    }
+    internal string? IdleWindow(string id,DateTimeOffset now)=>FreshUsage(id,now)?.IdleWindow;
+    internal string GameActivity(string id,DateTimeOffset now){
+        var sample=FreshUsage(id,now);
+        if(sample==null)return "unknown";
         return sample.Running.Any(x=>x.StartsWith("game:",StringComparison.Ordinal))?"game-observed":"no-known-game";
     }
     internal void Observe(string id,UsageSample sample,DateTimeOffset now){
@@ -123,7 +128,10 @@ sealed partial class ClubAnalytics {
             Database.Execute(c,t,"INSERT OR IGNORE INTO analytics_frames(id,app,at,payload) VALUES($id,$app,$at,$p)",
                 ("$id",id),("$app",UsageCatalog.Key(frame.Name)),("$at",Database.Time(now)),("$p",Database.Json(frame)));
         ObserveSessions(c,t,id,sample,now,names,foreground,continuous,seconds,old?.Foreground,map);
-        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota))));t.Commit();
+        // Old agents cannot distinguish a failed GetLastInputInfo call from an idle station.
+        var idleWindow=sample.Idle&&sample.MaintenanceIdle&&!names.Any(n=>n.StartsWith("game:",StringComparison.Ordinal))
+            ? (continuous?old?.IdleWindow:null)??Guid.NewGuid().ToString("N") : null;
+        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,idleWindow))));t.Commit();
     }
     public sealed record FramePoint(DateTimeOffset At,string StationId,string Station,int Frames,double Fps,double MeanFrameMs,double P99FrameMs,double Low1Fps,double? Low01Fps);
     internal FramePoint[] ReadFrames(AgentView[] stations,string name,int hours,DateTimeOffset now){
@@ -322,6 +330,18 @@ sealed partial class ClubAnalytics {
     internal static void SelfTest(){
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
             var db=new Database(dir);var a=new ClubAnalytics(db);var now=new DateTimeOffset(2026,1,1,12,0,0,TimeSpan.Zero);var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
+            var other=Guid.NewGuid().ToString("N");
+            void IdleTest(long seq,bool idle,bool verified,params string[] running)=>a.Observe(other,new(run,seq,running,null,idle,MaintenanceIdle:verified),now.AddSeconds(seq*10));
+            IdleTest(1,true,false);
+            if(a.IdleWindow(other,now.AddSeconds(10))!=null)throw new Exception("Unverified idle input");
+            IdleTest(2,true,true);
+            var token=a.IdleWindow(other,now.AddSeconds(20));
+            IdleTest(3,true,true);
+            if(token==null||a.IdleWindow(other,now.AddSeconds(30))!=token||a.IdleWindow(other,now.AddSeconds(56))!=null)throw new Exception("Idle window continuity");
+            IdleTest(4,false,true);
+            if(a.IdleWindow(other,now.AddSeconds(40))!=null)throw new Exception("Input cancels maintenance");
+            IdleTest(5,true,true,"cs2");
+            if(a.IdleWindow(other,now.AddSeconds(50))!=null)throw new Exception("Game cancels maintenance");
             var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
             if(a.GameActivity(id,now)!="unknown")throw new Exception("Missing game activity evidence");
             a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false,Cs2Map:new("de_mirage","competitive","live")),now);

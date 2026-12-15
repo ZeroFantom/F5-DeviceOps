@@ -19,12 +19,12 @@ function parseScenario(raw:unknown):Scenario{
 }
 export function AssetsPanel(props:PageProps){
  const fileInput=useRef<HTMLInputElement>(null);
- const stats=useResource<Stats>('/assets',props),scenarios=useResource<Scenario[]>('/scenarios',props),m=useMutation(props),[draft,setDraft]=useState<Scenario|null>(null),[fileName,setFileName]=useState(''),generation=useRef(0);
+ const stats=useResource<Stats>('/assets',props,15000),scenarios=useResource<Scenario[]>('/scenarios',props,15000),m=useMutation(props),[draft,setDraft]=useState<Scenario|null>(null),[fileName,setFileName]=useState(''),generation=useRef(0);
  function refresh(){stats.refresh();scenarios.refresh();}
  async function choose(file?:File){const id=++generation.current;setDraft(null);setFileName(file?.name||'');m.setError('');if(!file)return;try{if(file.size>65536)throw Error('Максимальный размер — 64 КиБ.');const parsed=parseScenario(JSON.parse(await file.text()));if(id===generation.current)setDraft(parsed);}catch(e){if(id===generation.current)m.setError(messageOf(e));}}
  return <div className="settings-stack"><Metrics items={[{label:'Пакеты',value:String(stats.data?.packages??'—')},{label:'Кеш',value:bytes(stats.data?.bytes),detail:'Лимит '+bytes(stats.data?.quota)},{label:'Срок хранения',value:stats.data?stats.data.ttlHours+' ч':'—'},{label:'Сценарии',value:String(stats.data?.scenarios??'—')}]}/><PanelCard title="Пакеты обслуживания" icon={Boxes}
   description={'Копии на NAS · '+(stats.data?.nasWrites??'—')+'    /    Восстановления · '+(stats.data?.nasRestores??'—')+'    /    Ошибки · '+(stats.data?.nasFailures??'—')}
-  action={<button className="secondary" disabled={m.busy} onClick={refresh}>Обновить</button>}>
+  >
   <Feedback error={stats.error||scenarios.error||m.error} notice={m.notice}/>
   <div className="scenario-upload" onDragOver={e=>e.preventDefault()} onDrop={e=>{
     e.preventDefault();
@@ -45,7 +45,7 @@ export function GuestCatalog(props:PageProps){
  const catalog=useResource<Catalog>('/guest-scenarios',props);
  return <PanelCard icon={AppWindow} title="Каталог гостевых сценариев"
   description="Гость подтверждает действия на своём ПК."
-  action={<button className="secondary" disabled={catalog.loading} onClick={catalog.refresh}>Обновить</button>}>
+  >
   <Feedback error={catalog.error}/>
   {catalog.loading?<p>Загрузка…</p>:catalog.data&&!catalog.data.dialogs.length&&<p>Нет доступных сценариев.</p>}
   <div className="permission-grid">{catalog.data?.dialogs.map((d,i)=><article className="settings-card" key={i}>

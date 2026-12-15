@@ -1,0 +1,37 @@
+.ai-launch{display:grid;grid-template-columns:minmax(0,2fr) minmax(150px,1fr) auto;align-items:end;gap:12px}
+.ai-launch>button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px}
+.ai-launch>button.ai-stop{background:#382637;border-color:#61384e;color:#ffc2cb}
+.ai-control .ai-help[role=status],.ai-control .ai-help{font-size:13px;color:var(--muted);margin:12px 0 0}
+.ai-control [data-slot=card-action] .ai-status{margin:0}
+.ai-status{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:20px;white-space:nowrap;background:#8b889f16;color:#b9b8cb;font-size:12px;font-weight:550}
+.ai-status:before{content:'';flex:none;width:6px;height:6px;background:currentColor;border-radius:50%}
+.ai-status[data-on=true]{color:#79e0be;background:#59deb511}
+.ai-fleet{grid-template-columns:minmax(0,1fr)}
+.ai-fleet [data-slot=card-content],.ai-fleet .records{min-width:0}
+.ai-fleet .toolbar{align-items:flex-end}
+.ai-fleet .toolbar input{max-width:24rem}
+.ai-fleet .record-table td{vertical-align:middle;white-space:nowrap}
+.ai-fleet td small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.ai-fleet td small.online{color:#74dfba}
+.ai-fleet td select{font-size:13px;width:218px;padding-block:8px}
+.ai-machine{display:flex;align-items:center;gap:10px}
+.ai-machine .station-model{font-size:6.5px;flex-shrink:0}
+@media(max-width:770px){.ai-launch{grid-template-columns:minmax(0,1fr)}.ai-fleet .toolbar input{width:100%;max-width:none}}
+@media(max-width:620px){
+ .ai-fleet .record-table :is(table,tbody){display:block;width:100%}
+ .ai-fleet .record-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .ai-fleet .record-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto 4rem;grid-template-areas:'station state state' 'model model access' 'context output rights';align-items:center;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
+ .ai-fleet .record-table.table-scroll:not(.record-grid) tbody tr td:nth-child(n){border:0;background:transparent;padding:0;min-width:0}
+ .ai-fleet .record-table td:first-child{grid-area:station}
+ .ai-fleet .record-table td:nth-child(2){grid-area:model}
+ .ai-fleet .record-table td:nth-child(3){grid-area:context}
+ .ai-fleet .record-table td:nth-child(3):before{content:'Контекст · '}
+ .ai-fleet .record-table td:nth-child(4){grid-area:output}
+ .ai-fleet .record-table td:nth-child(5){grid-area:state;justify-self:end}
+ .ai-fleet .record-table td:nth-child(6){grid-area:access;justify-self:end}
+ .ai-fleet .record-table td:last-child{grid-area:rights;justify-self:end}
+ .ai-fleet td select{width:100%}
+ .ai-fleet .ai-machine>div:last-child{overflow-wrap:anywhere;white-space:normal}
+ .ai-fleet td a.action{padding-inline:7px;white-space:nowrap;min-width:max-content}
+ .ai-fleet td a svg{display:none}
+}

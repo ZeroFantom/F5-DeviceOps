@@ -1,10 +1,10 @@
 import {useMemo,useState} from 'react';
-import {ArrowDownToLine,ArrowUpFromLine,Gamepad2,AppWindow,ChevronLeft,ChevronRight,Monitor,Activity} from 'lucide-react';
+import {ArrowDownToLine,ArrowUpFromLine,Gamepad2,AppWindow,ChevronRight,Monitor,Activity} from 'lucide-react';
 import {Trend,number,bytes} from './TelemetryUi';
 import {SelectField} from './WorkspaceUi';
 import {Sections} from './Timeline';
 import {Bar,useDepth} from './ChartMode';
-import {ViewSwitch,useListView} from './DataTable';
+import {Pagination} from './Pagination';
 import {StationModel} from './StationModel';
 import type {Report} from './AnalyticsPanel';
 
@@ -64,7 +64,7 @@ const starts:Field=['Запуски',number],active:Field=['Активное в�
 const peak:Field=['Пиковая скорость',v=>number(v,' Мбит/с')];
 function Leaders({data,inspect}:{data:Report;inspect:(name:string)=>void}){
  const [group,setGroup]=useState(data.games.length?'Игры':data.applications.length?'Приложения':'Станции'),[sort,setSort]=useState(0),[game,setGame]=useState(''),[page,setPage]=useState(0);
- const [cards,change]=useListView('f5.analytics.leaders');
+ const [size,setSize]=useState(6);
  const games=[...new Set(data.gameStations.map(p=>p.game))].sort();
  const chosen=games.includes(game)?game:games[0]||'';
  const byPc=group==='Станции',distribution=group==='Игра по ПК',isGame=group==='Игры';
@@ -98,15 +98,14 @@ function Leaders({data,inspect}:{data:Report;inspect:(name:string)=>void}){
  const order=sort<fields.length?sort:0;
  items.sort((a,b)=>(b.values[order]??-1)-(a.values[order]??-1)||a.name.localeCompare(b.name,'ru',{numeric:true}));
  const max=items[0]?.values[order]||1;
- const size=6,last=Math.max(0,Math.ceil(items.length/size)-1),current=Math.min(page,last);
+ const last=Math.max(0,Math.ceil(items.length/size)-1),current=Math.min(page,last);
  return <section className="panel leaders">
   <div className="section-heading"><h3><Icon size={18}/>Рейтинг</h3>
    <Sections label="Категории рейтинга" items={['Игры','Приложения','Станции','Игра по ПК']} value={group} onChange={next=>{setGroup(next);setSort(0);setPage(0);}}/>
    {distribution&&<SelectField label="Игра" value={chosen} onChange={v=>{setGame(v);setPage(0);}} disabled={!games.length} options={games.map(x=>({value:x,label:x}))}/>}
    <SelectField label="Сортировка" value={String(order)} onChange={v=>{setSort(Number(v));setPage(0);}} options={fields.map(([label],i)=>({label,value:String(i)}))}/>
-   <ViewSwitch cards={cards} change={change} label="Вид рейтинга"/>
   </div>
-  {!items.length?<p>Нет наблюдений за период.</p>:<div className={'leader-grid '+(cards?'as-cards':'as-list')}>
+  {!items.length?<p>Нет наблюдений за период.</p>:<div className="leader-grid as-list">
    {items.slice(current*size,(current+1)*size).map((r,i)=>{
     const main=r.values[order],title=<>{r.name}{isGame&&<ChevronRight size={15}/>}</>;
     return <article className="leader" key={r.id||r.name}>
@@ -122,10 +121,8 @@ function Leaders({data,inspect}:{data:Report;inspect:(name:string)=>void}){
     </article>;
    })}
   </div>}
-  {last>0&&<div className="leader-pages"><span>{current*size+1}–{Math.min(items.length,(current+1)*size)} из {items.length}</span>
-   <button type="button" className="secondary" aria-label="Предыдущие места" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft size={16}/></button>
-   <button type="button" className="secondary" aria-label="Следующие места" disabled={current>=last} onClick={()=>setPage(current+1)}><ChevronRight size={16}/></button>
-  </div>}
+  {items.length>0&&<Pagination label="Страницы рейтинга" total={items.length} size={size} page={current}
+   onPage={setPage} onSize={v=>{setSize(v);setPage(0);}} sizes={[6,12,24,48]}/>}
  </section>;
 }
 export function AnalyticsOverview({data,inspect}:{data:Report;inspect:(name:string)=>void}){

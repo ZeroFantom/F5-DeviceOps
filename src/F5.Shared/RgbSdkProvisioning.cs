@@ -95,12 +95,17 @@ public static class RgbSdkProvisioning {
             return File.Exists(MachineFile(p))||!machineOnly&&File.Exists(UserFile(p))?"damaged":"missing";
         }catch(Exception e) when(e is IOException or BadImageFormatException or UnauthorizedAccessException or System.Security.SecurityException){return "unavailable";}
     }
-    public static RgbSdkReport[] Report()=>Packages.Select(p=>new RgbSdkReport(p.Key,p.Version,Inspect(p))).ToArray();
+    public static RgbSdkReport[] Report()=>Packages.Select(p=>{
+        var state=Inspect(p);
+        // A custom DLL may use a different runtime. Never suggest the pinned prerequisite for it.
+        return new RgbSdkReport(p.Key,p.Version,state,state is not ("manual" or "unavailable")&&RuntimeMissing(p.Key));
+    }).ToArray();
     // The pinned Logitech wrapper imports the x64 Visual C++ 2013 runtime.
     // Report the missing prerequisite without loading native code in Service/Updater.
-    public static string RuntimeHint(string key)=>key=="ghub"&&OperatingSystem.IsWindows()&&
-        !File.Exists(Path.Combine(Environment.SystemDirectory,"MSVCR120.dll"))
-        ?" В System32 нет MSVCR120.dll. Проверьте Microsoft Visual C++ 2013 Redistributable (x64).":string.Empty;
+    public static bool RuntimeMissing(string key)=>key=="ghub"&&OperatingSystem.IsWindows()&&
+        !File.Exists(Path.Combine(Environment.SystemDirectory,"MSVCR120.dll"));
+    public static string RuntimeHint(string key)=>RuntimeMissing(key)
+        ?" В System32 нет MSVCR120.dll. Выберите «Подсветка → Загрузить SDK» в панели для установки Visual C++ 2013 x64.":string.Empty;
     public static string Summary()=>string.Join(" · ",Report().Select(r=>
         (r.Key=="ghub"?"Logitech LED":"Mystic Light")+" "+(r.State switch{
             "installed"=>r.Version+" в Program Files, SHA-256 совпадает"+RuntimeHint(r.Key),
@@ -130,14 +135,14 @@ public static class RgbSdkProvisioning {
     }
 
     /// <summary>Проверяет обе библиотеки независимо. Ошибка поставщика не отменяет установку станции.</summary>
-    public static async Task<JobResult> PrepareMachine(CancellationToken ct,Action<string>? progress=null){
+    public static async Task<JobResult> PrepareMachine(CancellationToken ct,Action<string>? progress=null,Func<Task<string>>? installRuntime=null){
         if(!Elevated())return new("failed","Для общей установки SDK нужен Updater или служба F5.");
         return await Prepare(ct,progress,async p=>{
             await Ensure(p.Name,null,cancellation:ct);
             return Inspect(p);
-        });
+        },installRuntime);
     }
-    static async Task<JobResult> Prepare(CancellationToken ct,Action<string>? progress,Func<Package,Task<string>> install){
+    static async Task<JobResult> Prepare(CancellationToken ct,Action<string>? progress,Func<Package,Task<string>> install,Func<Task<string>>? installRuntime=null){
         var notes=new List<string>();
         bool failed=false;
         foreach(var p in Packages){
@@ -147,8 +152,13 @@ public static class RgbSdkProvisioning {
             try{
                 var state=await install(p);
                 if(state is not ("installed" or "manual"))failed=true;
+                string? runtime=null;
+                if(state=="installed"&&installRuntime!=null&&RuntimeMissing(p.Key)){
+                    progress?.Invoke("Проверка и установка Microsoft Visual C++ 2013 x64");
+                    runtime=await installRuntime();
+                }
                 notes.Add(title+": "+(state switch{
-                    "installed"=>p.Version+", SHA-256 совпадает."+RuntimeHint(p.Key),
+                    "installed"=>p.Version+", SHA-256 совпадает."+(runtime!=null?" "+runtime:RuntimeHint(p.Key)),
                     "manual"=>"оставлена локальная DLL",
                     _=>"проверьте доступ и разрядность DLL"
                 }));
@@ -261,6 +271,11 @@ public static class RgbSdkProvisioning {
         StoreSelfTest().GetAwaiter().GetResult();
         if(!SafeUri(new Uri(Packages[0].Url),"logitechg.com")||SafeUri(new Uri("https://logitechg.com.example.org/a"),"logitechg.com")||SafeUri(new Uri("http://logitechg.com/a"),"logitechg.com"))throw new Exception("SDK source allowlist");
         if(!RgbControllers.Valid(new RgbWatch(DateTimeOffset.UtcNow,RgbControllers.Keys.Select(k=>new RgbProcess(k,"unknown")).ToArray(),Sdks:Packages.Select(p=>new RgbSdkReport(p.Key,p.Version,"missing")).ToArray()),DateTimeOffset.UtcNow))throw new Exception("SDK status");
+        var report=new RgbSdkReport("ghub","9.00","cached",true);
+        var json=System.Text.Json.JsonSerializer.Serialize(report);
+        if(System.Text.Json.JsonSerializer.Deserialize<RgbSdkReport>(json)!=report||
+            System.Text.Json.JsonSerializer.Serialize(report with{RuntimeMissing=false}).Contains("RuntimeMissing"))
+            throw new Exception("SDK status compatibility");
         foreach(var p in Packages){
             try{VerifyPackage(p.Name,[0,1,2],CancellationToken.None).GetAwaiter().GetResult();throw new Exception("Invalid archive accepted");}
             catch(IOException){}

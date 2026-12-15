@@ -113,9 +113,15 @@ try{
  let sw=await call(softwarePath);checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
  assert.equal(sw.sample.launchers.length,5);assert.equal(sw.sample.additionalLaunchers??null,null);
  const located={...legacySoftware,launchers:legacySoftware.launchers.map(x=>({...x,installDrive:x.key==='steam'?'C:':x.key==='epic'?'D:':x.key==='riot'?'ambiguous':'unknown'}))};
+ const steamPath=String.raw`C:\Program Files (x86)\Steam\steam.exe`;
+ located.launchers.find(x=>x.key==='steam').installPath=steamPath;
+ for(const bad of [String.raw`C:\Users\Test\Steam\steam.exe`,String.raw`C:\Games\..\Users\Test\steam.exe`,String.raw`D:\Steam\steam.exe`,String.raw`C:\Steam\steam.exe:bad.exe`]){
+   await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installPath:bad}:x)},400);
+ }
  await call(s+'/software','POST',pc.serviceToken,located,204);
  sw=await call(softwarePath);checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
  assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installDrive,'C:');
+ assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installPath,steamPath);
  assert.equal(sw.sample.launchers.find(x=>x.key==='epic').installDrive,'D:');
  assert.equal(sw.sample.launchers.find(x=>x.key==='riot').installDrive,'ambiguous');
  await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installDrive:'E:'}:x)},400);
@@ -265,10 +271,17 @@ try{
   await call(path2,'GET',pc.token,undefined,401);
  }finally{await call('admin/agents/'+eventPc.id,'DELETE',key,undefined,204);}
  console.log('PASS: display modes, EDID, peripherals, health coverage, gaming load and API role isolation');
+ const aiFleet='admin/guest-support/ai-stations';
+ await call(aiFleet,'GET',pc.token,undefined,401);
+ const readStationAI=async()=>{const rows=await call(aiFleet);checkResponse('get','/api/v1/'+aiFleet,rows);return rows.find(x=>x.id===pc.id);};
  const enabledAI='admin/guest-support/enabled-stations';
  await call(enabledAI,'GET',pc.token,undefined,401);
  const setGuest=enabled=>call('admin/guest-support/config','POST',key,{agentIds:[pc.id],enabled,confirmed:true},204);
  await setGuest(true);
+ const oneStation=await readStationAI();
+ assert.equal(oneStation.enabled,true);
+ assert.equal(oneStation.automatic,true);
+ assert(!('notices' in oneStation||'snapshot' in oneStation||'jobs' in oneStation));
  const activeGuests=await call(enabledAI);
  checkResponse('get','/api/v1/'+enabledAI,activeGuests);
  assert(activeGuests.some(x=>x.id===pc.id&&!x.uiAutomation&&!x.networkTools));
@@ -278,6 +291,19 @@ try{
  await call(ai,'POST',pc.token,{confirm:true,automatic:false},401);
  await call(ai,'POST',key,{confirm:false,automatic:false},400);
  await call(ai,'POST',key,{confirm:true,expected:'enhanced'},409);
+ assert.equal((await readStationAI()).enabled,false);
+ for(const invalid of [{profile:'balanced'},{profile:'not-a-model'},{profile:'enhanced',automatic:true},{profile:'standard',expected:'economy'}])
+   await call(ai,'POST',key,{confirm:true,...invalid},409);
+ for(const profile of ['economy','enhanced','standard']){
+   const set=await call(ai,'POST',key,{confirm:true,profile});
+   assert.equal(set.state.profile.key,profile);
+   assert.equal(set.state.automatic,false);
+   const row=await readStationAI();
+   assert.equal(row.profile.key,profile);
+   assert.equal(row.autoDownload,false);
+   assert.equal(row.enabled,false);
+ }
+ assert.equal((await call(ai,'POST',key,{confirm:true,automatic:true})).state.automatic,true);
  const changed=await call(ai,'POST',key,{confirm:true,automatic:false});assert.equal(changed.state.automatic,false);
  assert.equal((await call(ai)).state.automatic,false);
  assert.equal((await call(ai)).state.autoDownload,false);

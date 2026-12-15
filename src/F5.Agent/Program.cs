@@ -4,10 +4,42 @@ using F5.Shared;
 record Settings(string Server,string Id,string Token,string? TlsPin=null);
 record LocalSoftware(PcSoftware? Sample,SoftwareAssessment[]? Assessments=null);
 static class Inventory {
-    public static async Task<Snapshot> Read(){DisplayMode[]? displays=null;try{displays=DisplayInventory.Read();}catch{}var at=DateTimeOffset.UtcNow;try{
-        using var p=new Process{StartInfo=new ProcessStartInfo("powershell.exe","-NoLogo -NoProfile -NonInteractive -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ErrorActionPreference='Stop'; @(Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in @('Keyboard','Mouse','AudioEndpoint','MEDIA','HIDClass','Monitor','Display') } | Select-Object @{n='Class';e={[string]$_.Class}},@{n='Name';e={[string]$_.FriendlyName}},@{n='Status';e={[string]$_.Status}}) | ConvertTo-Json -AsArray -Compress\""){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8}};
-        // Windows PowerShell 5.1 does not implement -AsArray; serialize the array using -InputObject instead.
-        p.StartInfo.Arguments=p.StartInfo.Arguments.Replace("@(Get-PnpDevice","$items=@(Get-PnpDevice").Replace(") | ConvertTo-Json -AsArray -Compress", "); ConvertTo-Json -InputObject $items -Compress");
-        p.Start();var stdout=p.StandardOutput.ReadToEndAsync();var stderr=p.StandardError.ReadToEndAsync();using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20));try{await p.WaitForExitAsync(cts.Token);}catch(OperationCanceledException){p.Kill(true);throw new TimeoutException("Инвентаризация превысила 20 секунд");}var output=await stdout;var err=await stderr;if(p.ExitCode!=0)throw new Exception("Get-PnpDevice: "+err.Trim());var devices=JsonSerializer.Deserialize<Device[]>(output)??[];return new(Environment.MachineName,Environment.OSVersion.VersionString,devices.Take(500).ToArray(),null,Displays:displays,InventoryAt:at);
-    }catch(Exception e){return new(Environment.MachineName,Environment.OSVersion.VersionString,[],e.Message,Displays:displays,InventoryAt:at);}}
+    // The local instance ID is only used to read descriptors. It is never part of a Device or an error response.
+    sealed record PnpDevice(string Class,string Name,string Status,string InstanceId);
+    public static async Task<Snapshot> Read(){
+        DisplayMode[]? displays=null;
+        try{displays=DisplayInventory.Read();}catch{}
+        var at=DateTimeOffset.UtcNow;
+        try{
+            const string script="""
+                [Console]::OutputEncoding=[Text.Encoding]::UTF8
+                $ErrorActionPreference='Stop'
+                $items=@(Get-PnpDevice -PresentOnly |
+                    Where-Object { $_.Class -in @('Keyboard','Mouse','AudioEndpoint','MEDIA','HIDClass','Monitor','Display') } |
+                    Select-Object -First 500 @{n='Class';e={[string]$_.Class}},@{n='Name';e={[string]$_.FriendlyName}},@{n='Status';e={[string]$_.Status}},@{n='InstanceId';e={[string]$_.InstanceId}})
+                ConvertTo-Json -InputObject $items -Compress
+                """;
+            var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
+                StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8
+            };
+            foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-Command",script})start.ArgumentList.Add(arg);
+            using var p=Process.Start(start)??throw new IOException();
+            var stdout=p.StandardOutput.ReadToEndAsync();
+            var stderr=p.StandardError.ReadToEndAsync();
+            using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            try{await p.WaitForExitAsync(cts.Token).ConfigureAwait(false);}catch(OperationCanceledException){p.Kill(true);throw new TimeoutException();}
+            var output=await stdout;
+            await stderr;
+            if(p.ExitCode!=0)throw new IOException();
+            var items=JsonSerializer.Deserialize<PnpDevice[]>(output)??[];
+            // HID firmware and composite USB parents may respond slowly. Do not block the Avalonia dispatcher.
+            var devices=await Task.Run(()=>items.Take(500).Select(d=>new Device(d.Class,
+                string.Concat(PeripheralNames.Resolve(d.Class,d.InstanceId,d.Name).Take(512)),d.Status)).ToArray());
+            return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at);
+        }catch(Exception e){
+            var reason=e is TimeoutException?"Инвентаризация превысила 20 секунд":"Не удалось получить устройства Windows ("+e.GetType().Name+")";
+            return new(Environment.MachineName,Environment.OSVersion.VersionString,[],reason,Displays:displays,InventoryAt:at);
+        }
+    }
 }

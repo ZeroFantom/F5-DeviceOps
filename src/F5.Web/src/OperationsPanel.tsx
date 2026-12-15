@@ -35,7 +35,7 @@ export function OperationsPanel(props:PageProps){
  return <section className="panel operation-history" aria-busy={result.loading}>
   <div className="section-heading">
    <div><h2>Операции сервера</h2><p>История развёртывания и работы с хранилищем. Сервер не повторяет прерванные операции автоматически.</p></div>
-   <button className="secondary" disabled={result.loading} onClick={result.refresh}><RefreshCw size={15}/>Обновить</button>
+
   </div>
   <div className="operation-filters">
    <label>Поиск по истории
@@ -58,7 +58,7 @@ export function OperationsPanel(props:PageProps){
   {report&&report.counts.unknown>0&&(!status||status==='unknown')&&
    <p className="operation-warning"><HelpCircle size={16}/>После перезапуска сервера часть результатов неизвестна. Проверьте состояние ПК или хранилища перед повторной попыткой.</p>}
   {result.loading&&!report?<p role="status">Загрузка операций…</p>:report&&<>
-   {report.rows.length?<DataTable columns={['Обновление','Операция','Статус','Этап']}>
+   {report.rows.length?<DataTable listOnly paged columns={['Обновление','Операция','Статус','Этап']}>
     {report.rows.map(x=><tr key={x.id}>
      <td><time dateTime={x.updated}>{date(x.updated)}</time></td>
      <td><strong>{kinds[x.kind]||x.kind}</strong><code>{x.id}</code></td>

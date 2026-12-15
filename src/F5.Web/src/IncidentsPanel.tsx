@@ -98,7 +98,7 @@ export function IncidentsPanel(props:PageProps){
   <section className="panel incident-overview">
    <div className="section-heading">
     <div><h2>Перезагрузки Windows</h2><p>Одна перезагрузка может оставить несколько записей.</p></div>
-    <button className="secondary" disabled={data.loading||peripheral.loading} onClick={()=>{fleet.refresh();data.refresh();peripheral.refresh();}}><RefreshCw size={15}/>Обновить</button>
+
    </div>
    <div className="incident-filters">
     <StationSelect stations={fleet.data||[]} all history value={id} onChange={station}/>
@@ -141,7 +141,7 @@ export function IncidentsPanel(props:PageProps){
    </div>
    {data.loading&&!r?<p role="status">Загрузка событий…</p>:!r?<p>Отчёт недоступен.</p>:<>
     {(wmi||r.rows.some(x=>x.detail.evidence.process==='wmiprvse.exe'))&&<p className="incident-wmi"><Info size={16}/><span>Windows указала посредника WMI. По имени wmiprvse.exe нельзя определить, какая программа отправила запрос.</span></p>}
-    {r.rows.length?<DataTable columns={['Время записи','Станция','Событие','Процесс','Задание F5']}>
+    {r.rows.length?<DataTable listOnly paged columns={['Время записи','Станция','Событие','Процесс','Задание F5']}>
      {r.rows.map(x=>{const e=x.detail.evidence;return <tr key={x.stationId+':'+e.provider+':'+e.recordId+':'+e.at}>
       <td><EventTime event={e}/></td>
       <td><a className="incident-pc" href={'#stations?pc='+encodeURIComponent(x.stationId)}><Monitor size={14}/>{x.stationName}</a></td>
@@ -162,7 +162,7 @@ export function IncidentsPanel(props:PageProps){
   </section>
   <section className="panel incident-results peripheral-history"><h3>Инциденты периферии</h3><p>Здесь действуют только фильтры станции и периода. Показаны повторные ошибки устройств и замечания оператора.</p>
    {peripheral.error&&<p role="alert">{peripheral.error}</p>}
-   {pr&&<>{pr.rows.length?<DataTable columns={['Время','ПК','Свидетельство','Детали']}>
+   {pr&&<>{pr.rows.length?<DataTable listOnly paged columns={['Время','ПК','Свидетельство','Детали']}>
     {pr.rows.map((x,i)=><tr key={x.stationId+':'+x.evidence.at+':'+i}><td>{date(x.evidence.at)}</td><td>{x.stationName}</td>
      <td>{x.evidence.kind==='operator-issue'?'Замечания оператора':'Повторный код ошибки PnP'}</td>
      <td>{x.evidence.device||'Локальный тест'}{x.evidence.errorCode!=null&&<div>Код PnP: {x.evidence.errorCode}</div>}<PeripheralFindings findings={x.evidence.findings}/></td>

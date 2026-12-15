@@ -17,42 +17,51 @@ internal static class AdminAiModel {
     }
     internal static bool Configured(AdminAiPolicy.Options settings)=>Model(settings)!=null;
     internal sealed record Readiness(string State,DateTimeOffset At,bool ModelListed,LocalAiMemory.Snapshot Memory);
-    // Only the configured identifier is compared; never return the provider's raw model list.
-    internal static string ModelListState(JsonElement root,string model){
+    internal sealed record Catalog(string State,string[] Models);
+    // Only model IDs are needed here. Never forward provider metadata, private paths or endpoints.
+    static Catalog ParseCatalog(JsonElement root){
         if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("data",out var list)||
-            list.ValueKind!=JsonValueKind.Array||list.GetArrayLength()>512)return "invalid-response";
-        bool found=false;
+            list.ValueKind!=JsonValueKind.Array||list.GetArrayLength()>512)return new("invalid-response",[]);
+        var ids=new HashSet<string>(StringComparer.Ordinal);
         foreach(var entry in list.EnumerateArray()){
             if(entry.ValueKind!=JsonValueKind.Object||!entry.TryGetProperty("id",out var id)||id.ValueKind!=JsonValueKind.String||
-                id.GetString() is not {Length:>=1 and <=512} value||value.Any(char.IsControl))return "invalid-response";
-            if(string.Equals(value,model,StringComparison.Ordinal))found=true;
+                id.GetString() is not {Length:>=1 and <=512} value||value.Any(char.IsControl))return new("invalid-response",[]);
+            if(value.Length>160||value.Trim()!=value||value.StartsWith('/')||value.Contains("..")||
+                value.Contains('\\')||value.Contains("://")||value.Length>2&&value[1]==':'&&value[2]=='/')continue;
+            ids.Add(value);
         }
-        return found?"model-listed":"model-not-listed";
+        var preferred=Model(AdminAiPolicy.Options.Default);
+        return new("ok",ids.OrderByDescending(x=>x==preferred).ThenBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray());
     }
-    internal static async Task<Readiness> Probe(AdminAiPolicy.Options settings,CancellationToken ct){
-        Readiness Report(string state){
-            var memory=LocalAiMemory.Read();
-            return new(state,DateTimeOffset.UtcNow,state=="model-listed",memory with{OutputTokens=Math.Min(memory.OutputTokens,settings.OutputTokens)});
-        }
-        var model=Model(settings);if(model==null)return Report("not-configured");
-        if(!await Gate.WaitAsync(0,ct))return Report("busy");
+    internal static async Task<Catalog> List(CancellationToken ct){
+        if(!await Gate.WaitAsync(0,ct))return new("busy",[]);
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(5));
             using var req=new HttpRequestMessage(HttpMethod.Get,"v1/models");
             using var response=await Http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
-            if(!response.IsSuccessStatusCode)return Report("unavailable");
-            const int max=65536;if(response.Content.Headers.ContentLength>max)return Report("invalid-response");
+            if(!response.IsSuccessStatusCode)return new("unavailable",[]);
+            const int max=65536;if(response.Content.Headers.ContentLength>max)return new("invalid-response",[]);
             await using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
             using var buffer=new MemoryStream();var chunk=new byte[4096];int read;
             while((read=await stream.ReadAsync(chunk.AsMemory(),timeout.Token))>0){
-                if(buffer.Length+read>max)return Report("invalid-response");buffer.Write(chunk,0,read);
+                if(buffer.Length+read>max)return new("invalid-response",[]);buffer.Write(chunk,0,read);
             }
             using var doc=JsonDocument.Parse(buffer.ToArray(),new JsonDocumentOptions{MaxDepth=12});
-            return Report(ModelListState(doc.RootElement,model));
-        }catch(OperationCanceledException) when(!ct.IsCancellationRequested){return Report("timeout");}
-        catch(JsonException){return Report("invalid-response");}
-        catch(Exception e) when(e is HttpRequestException or IOException or InvalidOperationException){return Report("unavailable");}
+            return ParseCatalog(doc.RootElement);
+        }catch(OperationCanceledException) when(!ct.IsCancellationRequested){return new("timeout",[]);}
+        catch(JsonException){return new("invalid-response",[]);}
+        catch(Exception e) when(e is HttpRequestException or IOException or InvalidOperationException){return new("unavailable",[]);}
         finally{Gate.Release();}
+    }
+    internal static async Task<Readiness> Probe(AdminAiPolicy.Options settings,CancellationToken ct){
+        var model=Model(settings);
+        var state="not-configured";
+        if(model!=null){
+            var catalog=await List(ct);
+            state=catalog.State!="ok"?catalog.State:catalog.Models.Contains(model,StringComparer.Ordinal)?"model-listed":"model-not-listed";
+        }
+        var memory=LocalAiMemory.Read();
+        return new(state,DateTimeOffset.UtcNow,state=="model-listed",memory with{OutputTokens=Math.Min(memory.OutputTokens,settings.OutputTokens)});
     }
     internal static bool Valid(Request? req)=>req is {ConfirmLocal:true,Question:{Length:>=3 and <=600} q}&&q.Trim()==q&&!q.Any(char.IsControl);
     internal static string[]? Select(string? raw,IReadOnlyCollection<string> allowed){
@@ -137,9 +146,10 @@ internal static class AdminAiModel {
     internal static void SelfTest(){
         using var models=JsonDocument.Parse("{\"data\":[{\"id\":\"local-model\"},{\"id\":\"other\"}]}");
         using var malformed=JsonDocument.Parse("{\"data\":[{\"id\":1}]}");
-        if(ModelListState(models.RootElement,"local-model")!="model-listed"||
-            ModelListState(models.RootElement,"Local-model")!="model-not-listed"||
-            ModelListState(malformed.RootElement,"local-model")!="invalid-response")
+        using var filtered=JsonDocument.Parse("""{"data":[{"id":"a/model"},{"id":"a/model"},{"id":"https://host"},{"id":"C:/a"},{"id":"/opt/models"},{"id":"../x"}]}""");
+        var listed=ParseCatalog(models.RootElement);
+        if(listed.State!="ok"||!listed.Models.Contains("local-model")||listed.Models.Contains("Local-model")||
+            ParseCatalog(malformed.RootElement).State!="invalid-response"||ParseCatalog(filtered.RootElement).Models.Single()!="a/model")
             throw new InvalidOperationException("Admin AI model list contract");
         var allowed=new[]{"fleet","workers"};
         if(Select("{\"sources\":[\"fleet\"]}",allowed)?.Single()!="fleet"||

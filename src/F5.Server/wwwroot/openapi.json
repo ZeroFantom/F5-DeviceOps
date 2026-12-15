@@ -524,7 +524,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "update-rgb-sdk: проверка и загрузка библиотек подсветки без смены цвета, служба 1.1.16+, один ПК, confirmInstallation=true, без color. update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
+        "description": "update-rgb-sdk: проверка и загрузка библиотек подсветки без смены цвета, при отсутствии MSVCR120.dll установка проверенного Microsoft Visual C++ 2013 x64 без автоматической перезагрузки, служба 1.1.16+, один ПК, confirmInstallation=true, без color. update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду."
       }
     },
     "/api/v1/service/{id}/heartbeat": {
@@ -9072,6 +9072,19 @@
                       "boolean",
                       "null"
                     ]
+                  },
+                  "profile": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "economy",
+                      "standard",
+                      "enhanced",
+                      null
+                    ],
+                    "description": "Ручной выбор отменяет автоподбор. Нельзя сочетать с expected или automatic=true."
                   }
                 },
                 "required": [
@@ -10739,7 +10752,7 @@
     "/api/v1/admin/desktop/layouts": {
       "get": {
         "summary": "Профили рабочего стола",
-        "description": "Параметр запроса preview с идентификатором источника добавляет к соответствующему профилю снимок Explorer в формате JPEG (Base64), если он доступен.",
+        "description": "Без параметров возвращает список эталонов с координатами ярлыков. Параметр detail ограничивает выборку одним эталоном и добавляет значки и пути. Снимки экрана не собираются.",
         "security": [
           {
             "bearerAuth": []
@@ -10755,13 +10768,25 @@
           "500": {
             "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "detail",
+            "in": "query",
+            "required": false,
+            "description": "Идентификатор эталонного ПК",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ]
       }
     },
     "/api/v1/admin/desktop/capture": {
       "post": {
         "summary": "Снять профиль рабочего стола",
-        "description": "Ставит задачу сбора геометрии выбранной станции; нужны готовый PIN и отсутствие другой задачи.",
+        "description": "Получить сетку ярлыков доступной станции с актуальным агентом. Папки и файлы рабочего стола не переносятся.",
         "security": [
           {
             "bearerAuth": []
@@ -10781,7 +10806,7 @@
                   "includeContent": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Копирование ограниченного содержимого вместе с координатами; явное подтверждение обязательно."
+                    "description": "Включить данные для создания недостающих ярлыков .lnk. Нужен confirm=true."
                   },
                   "confirm": {
                     "type": "boolean"
@@ -10851,7 +10876,24 @@
                   "includeContent": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Копирование ограниченного содержимого вместе с координатами; явное подтверждение обязательно."
+                    "description": "Включить данные для создания недостающих ярлыков .lnk. Нужен confirm=true."
+                  },
+                  "capturedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Версия эталона обязательна при изменении ярлыков или применении на исходном ПК."
+                  },
+                  "excludeIcons": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "applySource": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Применить только к исходному ПК."
                   }
                 },
                 "required": [
@@ -10859,6 +10901,162 @@
                   "agentIds",
                   "confirm"
                 ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Операция принята или завершена без тела ответа согласно описанию."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "409": {
+            "description": "Конфликт состояния; повторять изменяющую операцию без сверки нельзя."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/desktop/rollout": {
+      "post": {
+        "summary": "Развернуть рабочий стол",
+        "description": "Одна очередь для ремонта, ярлыков и обоев на выбранных ПК. Для ярлыков укажите sourceId и capturedAt. Для перемещения ненайденных ярлыков требуется repair=true. Лимит запроса 5 МиБ.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "agentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "includeContent": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Включить данные для создания недостающих ярлыков .lnk. Нужен confirm=true."
+                  },
+                  "capturedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Версия эталона обязательна при изменении ярлыков или применении на исходном ПК."
+                  },
+                  "excludeIcons": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "applySource": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Применить только к исходному ПК."
+                  },
+                  "repair": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "quarantineMissing": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "background": {
+                    "type": "object",
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "desktop",
+                          "lock",
+                          "both"
+                        ]
+                      },
+                      "jpeg": {
+                        "type": "string",
+                        "contentEncoding": "base64",
+                        "contentMediaType": "image/jpeg",
+                        "maxLength": 4194304,
+                        "description": "JPEG до 3 МиБ, не более 3840 × 2160."
+                      }
+                    },
+                    "required": [
+                      "target",
+                      "jpeg"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "agentIds",
+                  "confirm"
+                ],
+                "anyOf": [
+                  {
+                    "required": [
+                      "sourceId",
+                      "capturedAt"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "background"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "repair"
+                    ],
+                    "properties": {
+                      "repair": {
+                        "const": true
+                      }
+                    }
+                  }
+                ],
+                "dependentRequired": {
+                  "sourceId": [
+                    "capturedAt"
+                  ],
+                  "capturedAt": [
+                    "sourceId"
+                  ],
+                  "excludeIcons": [
+                    "sourceId"
+                  ]
+                }
               }
             }
           }
@@ -10970,6 +11168,18 @@
               "type": "string",
               "pattern": "^[a-fA-F0-9]{32}$"
             }
+          },
+          {
+            "name": "shortcuts",
+            "in": "query",
+            "required": false,
+            "description": "Укажите 1, если Agent собирает только ярлыки. Без параметра сервер отклоняет задания захвата эталона и возвращает 204.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
           }
         ],
         "responses": {
@@ -10991,7 +11201,7 @@
     "/api/v1/agent/{id}/desktop/result": {
       "post": {
         "summary": "Результат задачи рабочего стола",
-        "description": "Сохраняет результат задачи своей станции; grid допустим только для успешного capture; повтор терминального результата не выполняет работу.",
+        "description": "Сетка принимается только при успешном получении эталона. Изображения экрана запрещены. Повтор результата не запускает задание заново.",
         "security": [
           {
             "bearerAuth": []
@@ -11058,6 +11268,24 @@
                             },
                             "y": {
                               "type": "integer"
+                            },
+                            "originalIconPng": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "contentEncoding": "base64",
+                              "contentMediaType": "image/png",
+                              "maxLength": 87384,
+                              "description": "Значок PNG до 128 × 128 и 64 КиБ."
+                            },
+                            "originalTarget": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "maxLength": 260,
+                              "description": "Разрешённый локальный путь к .exe для .lnk либо ссылка запуска Steam для .url."
                             }
                           },
                           "required": [
@@ -11074,7 +11302,7 @@
                       "object",
                       "null"
                     ],
-                    "description": "Только успешный capture-content. Максимум 500 объектов и 4 МиБ декодированного содержимого.",
+                    "description": "Только для capture-content. До 500 описаний ярлыков .lnk без файлов, папок и вложенных путей.",
                     "properties": {
                       "entries": {
                         "type": "array",
@@ -11084,39 +11312,29 @@
                           "properties": {
                             "path": {
                               "type": "string",
-                              "maxLength": 220
+                              "maxLength": 180
                             },
                             "kind": {
                               "type": "string",
-                              "enum": [
-                                "directory",
-                                "file",
-                                "shortcut"
-                              ]
+                              "const": "shortcut"
                             },
                             "data": {
-                              "type": [
-                                "string",
-                                "null"
-                              ],
-                              "contentEncoding": "base64"
+                              "type": "null"
                             },
                             "exe": {
-                              "type": [
-                                "string",
-                                "null"
-                              ]
+                              "type": "string",
+                              "maxLength": 180
                             },
                             "parent": {
-                              "type": [
-                                "string",
-                                "null"
-                              ]
+                              "type": "string",
+                              "maxLength": 180
                             }
                           },
                           "required": [
                             "path",
-                            "kind"
+                            "kind",
+                            "exe",
+                            "parent"
                           ]
                         }
                       }
@@ -19297,11 +19515,16 @@
                           ]
                         },
                         "outputTokens": {
-                          "type": "integer",
-                          "enum": [
-                            0,
-                            256,
-                            512
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "const": 0
+                            },
+                            {
+                              "type": "integer",
+                              "minimum": 128,
+                              "maximum": 512
+                            }
                           ]
                         }
                       }
@@ -19319,6 +19542,68 @@
           },
           "403": {
             "description": "Admin AI отключён"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/ai-models": {
+      "get": {
+        "summary": "Модели LM Studio на сервере",
+        "description": "Доступно владельцу до запуска помощника. Возвращает идентификаторы из локального /v1/models без служебных данных провайдера.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Модели LM Studio на сервере",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "busy",
+                        "unavailable",
+                        "invalid-response",
+                        "timeout"
+                      ]
+                    },
+                    "models": {
+                      "type": "array",
+                      "maxItems": 512,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "models"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Лишние параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нужна личная сессия владельца."
           },
           "500": {
             "description": "Непредвиденная ошибка"
@@ -23571,9 +23856,100 @@
         }
       }
     },
+    "/api/v1/admin/guest-support/ai-stations": {
+      "get": {
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Гостевой AI на рабочих станциях",
+        "responses": {
+          "200": {
+            "description": "Гостевой AI на рабочих станциях",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "club": {
+                        "type": "string"
+                      },
+                      "online": {
+                        "type": "boolean"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "automatic": {
+                        "type": "boolean"
+                      },
+                      "autoDownload": {
+                        "type": "boolean"
+                      },
+                      "profile": {
+                        "$ref": "#/components/schemas/HeartbeatAiProfile"
+                      },
+                      "runtime": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "runtimeProfile": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "club",
+                      "online",
+                      "enabled",
+                      "automatic",
+                      "autoDownload",
+                      "profile",
+                      "runtime",
+                      "runtimeProfile"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        },
+        "description": "Все зарегистрированные ПК. Состояние запущенной модели передаётся только при свежей телеметрии агента."
+      }
+    },
     "/api/v1/admin/desktop/edit": {
       "post": {
-        "summary": "Сохранить позиции и имена ярлыков в существующем эталоне",
+        "summary": "Изменить сетку, имена, пути и значки ярлыков эталона",
         "security": [
           {
             "bearerAuth": []
@@ -23624,6 +24000,30 @@
                         "y": {
                           "type": "integer",
                           "minimum": 0
+                        },
+                        "target": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 260,
+                          "description": "Разрешённый локальный путь к .exe для .lnk либо ссылка запуска Steam для .url."
+                        },
+                        "iconPng": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "contentEncoding": "base64",
+                          "contentMediaType": "image/png",
+                          "maxLength": 87384,
+                          "description": "Значок PNG до 128 × 128 и 64 КиБ."
+                        },
+                        "useTargetIcon": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
                         }
                       }
                     }
@@ -24294,7 +24694,7 @@
     "/api/v1/admin/agents/{id}/recording": {
       "post": {
         "summary": "Управление записью действий на одной станции",
-        "description": "Запрос start с новым leaseId и target. Продление через read в течение 25 секунд. Доступны pause, resume и stop. Максимум 15 минут. Для приложения доступна ручная инструкция, для установщиков предусмотрено отдельное утверждение по SHA-256.",
+        "description": "Для записи укажите start, новый leaseId и target. Для воспроизведения укажите play, новый leaseId, key и revision сохранённого сценария. Продлевайте сеанс через read в течение 25 секунд. Доступны stop и при записи pause, resume. Максимум 15 минут. Для установщиков предусмотрено отдельное утверждение по SHA-256.",
         "parameters": [
           {
             "name": "id",
@@ -24400,6 +24800,184 @@
           },
           "409": {
             "description": "Станция занята, завершён сеанс или команда неприменима"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/recordings": {
+      "get": {
+        "summary": "Сохранённые записи",
+        "description": "До 100 сценариев для библиотек станции и установщиков.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedRecording"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      },
+      "post": {
+        "summary": "Сохранить или заменить запись",
+        "description": "Укажите recordingId завершённой записи того же веб-сеанса либо key и revision сохранённой записи. Для новой записи нужен новый key и revision 0. Поле order задаёт подмножество и порядок исходных шагов по индексам от нуля.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedRecording"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый формат или набор шагов"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Станция занята, завершён сеанс или команда неприменима"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/recording/play": {
+      "post": {
+        "summary": "Подтвердить состояние воспроизведения",
+        "description": "Только для Agent выбранной станции. План получен в ответ на waiting. Перед каждым шагом требуется проверить действительность плана через playing. Запуск выполняется после локального подтверждения.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingPlayback"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый формат или набор шагов"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Станция занята, завершён сеанс или команда неприменима"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/recordings/{key}": {
+      "delete": {
+        "summary": "Удалить сохранённую запись с проверкой версии",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Запись удалена"
+          },
+          "400": {
+            "description": "Некорректная версия"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Запись не найдена"
+          },
+          "409": {
+            "description": "Версия изменилась"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -25660,6 +26238,18 @@
                 "type": "null"
               }
             ]
+          },
+          "installPath": {
+            "description": "Путь к однозначно определённому клиенту в общей папке. Только для отображения.",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 260
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25829,6 +26419,18 @@
                             "ambiguous",
                             "unknown"
                           ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "installPath": {
+                      "description": "Путь к однозначно определённому клиенту в общей папке. Только для отображения.",
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 260
                         },
                         {
                           "type": "null"
@@ -26447,6 +27049,34 @@
               "busy"
             ],
             "nullable": true
+          },
+          "tools": {
+            "description": "Запущенные сетевые приложения по данным службы. Отсутствие сведений означает неизвестное состояние.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "zapret": {
+                    "type": "boolean"
+                  },
+                  "warp": {
+                    "type": "boolean"
+                  },
+                  "fixnet": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "zapret",
+                  "warp",
+                  "fixnet"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -28015,6 +28645,11 @@
                 "type": "null"
               }
             ]
+          },
+          "maintenanceIdle": {
+            "type": "boolean",
+            "default": false,
+            "description": "Агент подтвердил простой без обнаруженной игры."
           }
         },
         "required": [
@@ -34807,6 +35442,11 @@
             "maxLength": 24,
             "description": "Версия проверенного профиля Agent. Версия импортированной DLL может отличаться."
           },
+          "runtimeMissing": {
+            "type": "boolean",
+            "default": false,
+            "description": "Для Logitech LED требуется Microsoft Visual C++ 2013 x64. Поле передаётся при отсутствии MSVCR120.dll в System32."
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -34843,7 +35483,8 @@
               "start",
               "pause",
               "resume",
-              "stop"
+              "stop",
+              "play"
             ]
           }
         },
@@ -34878,8 +35519,17 @@
               "read",
               "pause",
               "resume",
-              "stop"
+              "stop",
+              "play"
             ]
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{32}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -34899,7 +35549,8 @@
             "type": "string",
             "enum": [
               "button",
-              "tab"
+              "tab",
+              "shortcut"
             ]
           },
           "name": {
@@ -34936,7 +35587,8 @@
               "recording",
               "paused",
               "stopped",
-              "failed"
+              "failed",
+              "playing"
             ]
           },
           "application": {
@@ -35024,17 +35676,175 @@
               "start",
               "pause",
               "resume",
-              "stop"
+              "stop",
+              "play"
             ]
           },
           "frame": {
             "$ref": "#/components/schemas/RecordingFrame"
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 40
           }
         },
         "required": [
           "target",
           "command",
           "frame"
+        ]
+      },
+      "RecordingEdit": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{32}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1
+          },
+          "order": {
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 40,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 39
+            }
+          },
+          "recordingId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{32}$"
+          }
+        },
+        "required": [
+          "key",
+          "revision",
+          "name",
+          "order"
+        ]
+      },
+      "SavedRecording": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{32}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "application": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "$ref": "#/components/schemas/RecordingStep"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "key",
+          "revision",
+          "name",
+          "target",
+          "steps",
+          "updatedAt"
+        ]
+      },
+      "RecordingPlayback": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{32}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "playing",
+              "stopped",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 40
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "completed"
+        ]
+      },
+      "RecordingPlan": {
+        "type": "object",
+        "properties": {
+          "application": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1
+          },
+          "steps": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "$ref": "#/components/schemas/RecordingStep"
+            }
+          }
+        },
+        "required": [
+          "application",
+          "steps"
         ]
       }
     }

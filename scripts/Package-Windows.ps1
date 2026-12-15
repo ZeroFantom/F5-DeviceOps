@@ -1,5 +1,5 @@
-# Engineering/CI only. Operators receive the graphical EXE installers.
-param([switch]$VerifyOnly,[string]$ReleasePrivateKeyFile,[string]$UpdaterReferenceOutputDirectory)
+# Engineering/CI only. Only Server and its checksum are public release artifacts.
+param([switch]$VerifyOnly,[switch]$IncludeTestKit,[string]$ReleasePrivateKeyFile,[string]$UpdaterReferenceOutputDirectory)
 $ErrorActionPreference = 'Stop'
 if([bool]$ReleasePrivateKeyFile -ne [bool]$UpdaterReferenceOutputDirectory){throw 'Provide both signing key path and reference output directory, or neither'}
 if($VerifyOnly -and $ReleasePrivateKeyFile){throw 'VerifyOnly never signs'}
@@ -29,9 +29,21 @@ function Assert-PublishInventory([string]$publishRoot) {
         throw 'Invalid or linked publish root'
     }
     $expected = @('server','agent','service','updater')
+    # Generated Inno installers sit alongside component trees. Never treat them as input.
+    $generated = @{'station-installer'='Updater'; 'test-kit'='Setup'}
     foreach ($item in Get-ChildItem -LiteralPath $publishRoot -Force) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in publish root' }
         if ($item.PSIsContainer) {
+            if ($item.Name -cin $generated.Keys) {
+                $kind = $generated[$item.Name]
+                foreach ($old in Get-ChildItem -LiteralPath $item.FullName -Force) {
+                    if ($old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                        $old.Name -cnotmatch ('\AF5-DeviceOps-\d{1,5}\.\d{1,5}\.\d{1,5}-win-x64-'+$kind+'\.exe\z')) {
+                        throw 'Unexpected installer output'
+                    }
+                }
+                continue
+            }
             if ($item.Name -cnotin $expected) { throw "Unexpected output directory: $($item.Name)" }
         } elseif ($item.Name -cne 'START-WINDOWS.txt') {
             throw "Unexpected output file: $($item.Name)"
@@ -55,7 +67,10 @@ function Test-PublishInventory {
         }
         [IO.File]::WriteAllText((Join-Path $fixture 'START-WINDOWS.txt'),'fixture')
         Assert-PublishInventory $fixture
-        foreach ($bad in @('unexpected.txt','agent/F5-enrollment.json','service/deviceops.sqlite3-journal','updater/.env.local','server/settings.json')) {
+        $null = New-Item -ItemType Directory -Path (Join-Path $fixture 'station-installer')
+        [IO.File]::WriteAllText((Join-Path $fixture 'station-installer/F5-DeviceOps-1.0.0-win-x64-Updater.exe'),'fixture')
+        Assert-PublishInventory $fixture
+        foreach ($bad in @('unexpected.txt','station-installer/F5-enrollment.json','agent/F5-enrollment.json','service/deviceops.sqlite3-journal','updater/.env.local','server/settings.json')) {
             $file = Join-Path $fixture $bad
             [IO.File]::WriteAllText($file,'fixture')
             $rejected = $false
@@ -97,13 +112,26 @@ if (-not (Select-String -LiteralPath (Join-Path $out 'server/wwwroot/index.html'
 Write-Host "Validated four x64 self-contained components, version $version"
 if ($VerifyOnly) { return }
 $null = New-Item -ItemType Directory -Force -Path $dist
-Copy-Item -LiteralPath (Join-Path $root 'installer/START-WINDOWS.txt') -Destination (Join-Path $out 'START-WINDOWS.txt') -Force
 $base = "F5-DeviceOps-$version-win-x64"
-$zip = Join-Path $dist "$base-portable.zip"
-$exe = Join-Path $dist "$base-Setup.exe"
-$bootstrap = Join-Path $dist "$base-Updater.exe"
+$exe = Join-Path $out "test-kit/$base-Setup.exe"
+$bootstrap = Join-Path $out "station-installer/$base-Updater.exe"
 $server = Join-Path $dist "$base-Server.exe"
-foreach ($path in @($zip,$exe,$bootstrap,$server,(Join-Path $dist 'SHA256SUMS.txt'))) { if (Test-Path $path) { Remove-Item -LiteralPath $path -Force } }
+$manifest = Join-Path $dist 'SHA256SUMS.txt'
+if ((Get-Item -LiteralPath $dist -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked release directory' }
+# Only known build artifacts can be replaced. Refuse unrelated files and links.
+$oldArtifacts = @(Get-ChildItem -LiteralPath $dist -Force)
+foreach ($item in $oldArtifacts) {
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $item.Name -cnotmatch '\A(SHA256SUMS\.txt|F5-DeviceOps-\d{1,5}\.\d{1,5}\.\d{1,5}-win-x64-((Setup|Updater|Server)\.exe|portable\.zip))\z') {
+        throw 'Unexpected release directory contents'
+    }
+}
+foreach ($item in $oldArtifacts) { Remove-Item -LiteralPath $item.FullName -Force }
+foreach ($folder in @('station-installer','test-kit')) {
+    $directory = Join-Path $out $folder
+    if (Test-Path -LiteralPath $directory) { Get-ChildItem -LiteralPath $directory -Force | Remove-Item -Force }
+}
+$null = New-Item -ItemType Directory -Force -Path (Split-Path $bootstrap -Parent)
 $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($command) { $iscc = $command.Source } else { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
 if (-not (Test-Path $iscc -PathType Leaf)) { throw 'Inno Setup 6 compiler not found' }
@@ -121,21 +149,25 @@ try {
         }
     }
 } finally { $archive.Dispose() }
+& $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.Bootstrap.iss')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $bootstrap -PathType Leaf) -or (Get-Item $bootstrap).Length -le 0) { throw 'Bootstrap compilation failed' }
 $marker=Join-Path $serverRoot 'build-id.txt'
 $lines=@(Get-ChildItem -LiteralPath $serverRoot -File -Recurse | Where-Object FullName -ne $marker | Sort-Object FullName | ForEach-Object { ([IO.Path]::GetRelativePath($serverRoot,$_.FullName))+' '+(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash })
+$lines += "station-installer/$base-Updater.exe " + (Get-FileHash -LiteralPath $bootstrap -Algorithm SHA256).Hash
 $build=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))).Substring(0,16).ToLowerInvariant()
 [IO.File]::WriteAllText($marker,$build)
-& $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.DeviceOps.iss')
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe -PathType Leaf)) { throw 'Inno Setup compilation failed' }
-& $iscc "/DReleaseVersion=$version" (Join-Path $root 'installer/F5.Bootstrap.iss')
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $bootstrap -PathType Leaf)) { throw 'Bootstrap compilation failed' }
-& $iscc "/DReleaseVersion=$version" "/DServerBuild=$build" (Join-Path $root 'installer/F5.Server.iss')
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $server -PathType Leaf)) { throw 'Standalone server compilation failed' }
-foreach ($path in @($exe,$bootstrap,$server)) {
-    if ((Get-Item -LiteralPath $path).Length -le 0) { throw "Empty installer: $path" }
+if ($IncludeTestKit) {
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path $exe -Parent)
+    Copy-Item -LiteralPath (Join-Path $root 'installer/START-WINDOWS.txt') -Destination (Join-Path $out 'START-WINDOWS.txt') -Force
+    & $iscc "/DReleaseVersion=$version" '/DIncludeTestKit=1' (Join-Path $root 'installer/F5.DeviceOps.iss')
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe -PathType Leaf) -or (Get-Item $exe).Length -le 0) { throw 'Test kit compilation failed' }
 }
-@($exe,$bootstrap,$server) | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+& $iscc "/DReleaseVersion=$version" "/DServerBuild=$build" (Join-Path $root 'installer/F5.Server.iss')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $server -PathType Leaf) -or (Get-Item $server).Length -le 0) { throw 'Standalone server compilation failed' }
+$hash = (Get-FileHash -LiteralPath $server -Algorithm SHA256).Hash.ToLowerInvariant()
+"$hash  $base-Server.exe" | Set-Content -LiteralPath $manifest -Encoding ascii
 if($ReleasePrivateKeyFile){
     & (Join-Path $PSScriptRoot 'New-UpdaterReference.ps1') -PrivateKeyFile $ReleasePrivateKeyFile -OutputDirectory $UpdaterReferenceOutputDirectory -Version $version
 }
+if (@(Get-ChildItem -LiteralPath $dist -Force).Count -ne 2) { throw 'Expected Server and SHA256SUMS.txt only' }
 Write-Host "Release artifacts ready in $dist (unsigned EXE, verify provenance)."

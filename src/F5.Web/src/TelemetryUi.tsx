@@ -1,4 +1,5 @@
 import {Bar} from './ChartMode';
+import {Pagination} from './Pagination';
 import {SelectField} from './WorkspaceUi';
 import {useEffect,useState} from 'react';
 import {readAdmin,ApiError,messageOf} from './api';
@@ -47,7 +48,11 @@ export const date=(v:string|null|undefined)=>v&&Number.isFinite(Date.parse(v))?n
 export function bytes(n:number|null|undefined){if(n==null||!Number.isFinite(n))return '—';const units=['Б','КиБ','МиБ','ГиБ','ТиБ'];let i=0;while(n>=1024&&i<units.length-1){n/=1024;i++;}return number(n,' '+units[i]);}
 export function Metrics({items}:{items:{label:string;value:string;detail?:string}[]}){return <div className="metrics">{items.map(x=><article key={x.label}><span>{x.label}</span><strong>{x.value}</strong>{x.detail&&<small>{x.detail}</small>}</article>)}</div>;}
 export function Rank({title,items,format=number}:{title:string;items:{name:string;value:number}[];format?:(n:number)=>string}){
+ const [page,setPage]=useState(0),[size,setSize]=useState(6);
  const rows=items.filter(x=>Number.isFinite(x.value)&&x.value>0).sort((a,b)=>b.value-a.value),max=rows[0]?.value||1;
- return <section className="panel rank-panel"><h3>{title}</h3>{rows.length?rows.slice(0,30).map((x,i)=><div className="rank-row" key={x.name+i}><div><span>{x.name}</span><strong>{format(x.value)}</strong></div><Bar ratio={x.value/max}/></div>):<p>Нет измерений.</p>}</section>;
+ const current=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1));
+ return <section className="panel rank-panel"><h3>{title}</h3>{rows.length?rows.slice(current*size,(current+1)*size).map((x,i)=><div className="rank-row" key={x.name+i}><div><span>{x.name}</span><strong>{format(x.value)}</strong></div><Bar ratio={x.value/max}/></div>):<p>Нет измерений.</p>}
+  {rows.length>0&&<Pagination total={rows.length} page={current} size={size} sizes={[6,12,24,48]} onPage={setPage} onSize={n=>{setSize(n);setPage(0);}} label={'Страницы · '+title}/>}
+ </section>;
 }
 export {Trend} from './Timeline';

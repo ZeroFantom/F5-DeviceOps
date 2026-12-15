@@ -1,5 +1,6 @@
 // Synthetic initialized club: a personal owner session is required for staff changes.
 import assert from 'node:assert/strict';
+import {checkResponse} from './openapi_response.mjs';
 import {randomUUID} from 'node:crypto';
 import {ownerFixture,staffFixture} from './initialized_fixture.mjs';
 const base=(process.env.F5_TEST_URL||'http://127.0.0.1:5275')+'/api/v1';
@@ -36,6 +37,18 @@ const auth=await login(creds,id);
 const aiSettings='/admin/diagnostics/ai-settings';
 const initialAi=await (await req(aiSettings,'GET',200,owner)).json();
 assert.equal(initialAi.enabled,false);assert.equal(initialAi.canChange,true);assert.equal(initialAi.provider,'local');
+const modelPath='/admin/diagnostics/ai-models';
+await req(modelPath,'GET',401);
+await req(modelPath,'GET',403,auth);
+await req(modelPath,'GET',403,emergency);
+await req(modelPath+'?url=https://invalid.example/','GET',400,owner);
+const modelReply=await req(modelPath,'GET',200,owner);
+assert.equal(modelReply.headers.get('cache-control'),'no-store');
+const ownerModels=await modelReply.json();
+checkResponse('get','/api/v1'+modelPath,ownerModels);
+assert.deepEqual(Object.keys(ownerModels).sort(),['models','state']);
+assert.ok(['ok','busy','timeout','unavailable','invalid-response'].includes(ownerModels.state));
+assert.ok(ownerModels.models.every(id=>typeof id==='string'&&id.length>0&&id.length<=160));
 await req('/admin/diagnostics/ai-readiness','GET',401);
 await req('/admin/diagnostics/ai-readiness','GET',403,owner);
 const ordinaryAi=await (await req(aiSettings,'GET',200,auth)).json();assert.equal(ordinaryAi.canChange,false);

@@ -33,7 +33,7 @@ export function WorkerStatus({pc}:{pc:Station}){
  </div>;
 }
 
-export type SdkReport={key:string;version:string;state:string};
+export type SdkReport={key:string;version:string;state:string;runtimeMissing?:boolean};
 const sdkStates:Record<string,[string,string]>={
  installed:['В Program Files','SHA-256 совпадает'],
  manual:['Локальная DLL','SHA-256 отличается. Замена через Setup'],
@@ -51,14 +51,15 @@ export function SdkStatus({sdks,live,serviceOnline,supported,busy,install}:{sdks
   {!live||!sdks?.length?<p>{live?'Этот Agent не сообщает о версиях SDK. Обновите Agent для проверки библиотек.':'Нет свежих данных от Agent. Состояние библиотек пока неизвестно.'}</p>:
   <><div className="sdk-grid">{sdks.map(item=>{
    const [label,detail]=sdkStates[item.state]||sdkStates.unavailable;
-   const good=['installed','cached'].includes(item.state);
-   const Mark=good?CircleCheck:item.state==='missing'?Download:item.state==='manual'?Box:CircleAlert;
-   return <div key={item.key} data-state={good?'good':item.state}>
+   const missingRuntime=item.key==='ghub'&&item.runtimeMissing;
+   const good=['installed','cached'].includes(item.state)&&!missingRuntime;
+   const Mark=missingRuntime?CircleAlert:good?CircleCheck:item.state==='missing'?Download:item.state==='manual'?Box:CircleAlert;
+   return <div key={item.key} data-state={missingRuntime?'unavailable':good?'good':item.state}>
     <div><strong>{item.key==='ghub'?'Logitech LED':'MSI Mystic Light'}</strong><small>Профиль {item.version}</small></div>
-    <div><Mark size={16} aria-hidden="true"/><b>{label}</b></div><small>{detail}</small>
+    <div><Mark size={16} aria-hidden="true"/><b>{label}</b></div><small>{missingRuntime?'Нужен Visual C++ 2013 x64. Нажмите «Загрузить SDK».':detail}</small>
    </div>;
   })}</div>
   </>}
-  <small>{!serviceOnline?'Для общей загрузки SDK дождитесь подключения службы F5.':!supported?'Запустите Updater 1.1.16 или новее на этом ПК. Для загрузки из панели обновите службу F5.':'Служба проверит обе DLL и загрузит недостающие. Цвет не изменится. G HUB и MSI Center устанавливаются отдельно.'}</small>
+  <small>{!serviceOnline?'Для общей загрузки SDK дождитесь подключения службы F5.':!supported?'Запустите Updater 1.1.16 или новее на этом ПК. Для загрузки из панели обновите службу F5.':'Служба проверит SDK и при необходимости установит Visual C++ 2013 x64 без перезагрузки. G HUB и MSI Center устанавливаются отдельно.'}</small>
  </div>;
 }

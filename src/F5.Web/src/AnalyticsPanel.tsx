@@ -1,6 +1,6 @@
 import {AnalyticsOverview,hours} from './AnalyticsOverview';
 import {ChartModeSwitch,GroupedCharts,useDepth} from './ChartMode';
-import {RefreshCw} from 'lucide-react';
+import {ChevronRight,X} from 'lucide-react';
 import {DataTable} from './DataTable';
 import {gameLabel} from './GameLabels';
 import {ChartDeck,Sections} from './Timeline';
@@ -56,12 +56,13 @@ function HourDistribution({cells,metric,format}:{cells:ActivityCell[];metric:'ob
  </div>;
 }
 export function AnalyticsPanel(props:PageProps){
- const fleet=useResource<Station[]>('/agents',props),[id,setId]=useState(''),[days,setDays]=useState(7),[detail,setDetail]=useState(''),[interval,setIntervalHours]=useState(24),[sessionPage,setSessionPage]=useState(0);
+ const fleet=useResource<Station[]>('/agents',props,15000),[id,setId]=useState(''),[days,setDays]=useState(7),[detail,setDetail]=useState(''),[interval,setIntervalHours]=useState(24),[sessionPage,setSessionPage]=useState(0);
  const [section,setSection]=useState('Обзор');
- const data=useResource<Report>('/analytics?'+new URLSearchParams({days:String(days),...(id?{id}:{})}),props),d=data.data;
+ const data=useResource<Report>(section==='FPS'?'/analytics?days=7':'/analytics?'+new URLSearchParams({days:String(days),...(id?{id}:{})}),props,30000),d=data.data;
  const daily=d?.daily||[],resources=d?.resources||[];
- const subjects=[...new Set([...daily.filter(x=>x.game).map(x=>x.name),...resources.map(x=>x.name)])].sort(),subject=subjects.includes(detail)?detail:subjects[0]||'';
- const isGame=daily.some(x=>x.name===subject&&x.game)||resources.some(x=>x.name===subject&&x.game);
+ const games=[...new Set([...(d?.games||[]).map(x=>x.name),...daily.filter(x=>x.game).map(x=>x.name),...resources.filter(x=>x.game).map(x=>x.name)])];
+ const subjects=(section==='FPS'?games:[...new Set([...games,...resources.map(x=>x.name)])]).sort(),subject=subjects.includes(detail)?detail:subjects[0]||'';
+ const isGame=games.includes(subject);
  const time=daily.filter(x=>x.name===subject&&x.game===isGame),load=resources.filter(x=>x.name===subject&&x.game===isGame);
  const hourly=useResource<HourlyUsage[]>(section==='По часам'&&subject?'/analytics/hourly?'+new URLSearchParams({name:subject,game:String(isGame),hours:String(interval),...(id?{id}:{})}):null,props,30000);
  const hourRows=hourly.data||[];
@@ -78,37 +79,30 @@ export function AnalyticsPanel(props:PageProps){
  const heatFormat=(v:number)=>heatMetric==='observedStarts'?number(v):hours(v);
  const performance=useResource<PerformanceComparison>(section==='FPS'&&subject&&isGame?'/analytics/performance?'+new URLSearchParams({name:subject,hours:String(interval)}):null,props,30000);
  const comparison=performance.data,comparisonRows=comparison?.stations||[];
- const eligible=comparisonRows.filter(x=>x.samples>=(comparison?.minimumSamples??5));
- const ranked=eligible.filter(x=>x.fps!=null);
  const [onlyDrops,setOnlyDrops]=useState(false);
+ const compared=comparisonRows.filter(x=>!onlyDrops||x.status==='possible-drop');
  const performanceStatus={'insufficient':'Мало данных','possible-drop':'Возможная просадка','no-drop-detected':'Просадка не выявлена','no-data':'Нет замеров'};
  const changePercent=(v:number|null)=>v==null?'—':(v>0?'+':'')+number(v,'%');
  const sessionStatus={observed:'Наблюдается','not-observed':'Перестала наблюдаться',gap:'Разрыв измерений'};
- function refresh(){
-  data.refresh();fleet.refresh();
-  if(section==='По часам')hourly.refresh();
-  if(section==='Сессии')sessions.refresh();
-  if(section==='Активность')heatData.refresh();
-  if(section==='FPS'){frameData.refresh();performance.refresh();}
- }
  const showSubject=['По дням','По часам','FPS','Сессии','Активность'].includes(section);
  return <GroupedCharts.Provider value={true}><div className="settings-stack analytics">
  <div className="analytics-controls">
-  <StationSelect history stations={fleet.data||[]} all value={id} onChange={v=>{setId(v);setSessionPage(0);}}/>
+  {section==='FPS'?(id&&<button type="button" className="secondary" aria-label="Показать замеры всех ПК" onClick={()=>{setId('');setSessionPage(0);}}>
+   {fleet.data?.find(x=>x.id===id)?.name||'Станция'} <X size={15}/>
+  </button>):<StationSelect history stations={fleet.data||[]} all value={id} onChange={v=>{setId(v);setSessionPage(0);}}/>}
   {section==='Активность'?<SelectField label="Период" value={String(heatDays)} onChange={v=>setHeatDays(Number(v))} options={choices([['1','24 часовых интервала'],['7','7 дней'],['30','30 дней']])}/>:section==='По часам'||section==='FPS'?<SelectField label="Интервал" value={String(interval)} onChange={v=>setIntervalHours(Number(v))} options={choices([['24','24 часа'],['72','72 часа'],['168','7 дней']])}/>:<SelectField label="Период" value={String(days)} onChange={v=>{setDays(Number(v));setSessionPage(0);}} options={choices([['1','Сегодня (UTC)'],['7','7 дней'],['30','30 дней'],['90','90 дней']])}/>}
   {section==='Активность'?<SelectField label="Объект" value={heatScope==='all'?'':subject}
    onChange={v=>{setHeatScope(v?'subject':'all');if(v){setDetail(v);setSessionPage(0);}}}
    options={[{value:'',label:'Все игры'},...subjects.map(x=>({value:x,label:x}))]}/>:
-   showSubject&&<SelectField label="Игра / лаунчер" value={subject} onChange={v=>{setDetail(v);setSessionPage(0);}} disabled={!subjects.length} options={subjects.map(x=>({value:x,label:x}))}/>}
+   showSubject&&<SelectField label={section==='FPS'?'Игра':'Игра / лаунчер'} value={subject} onChange={v=>{setDetail(v);setSessionPage(0);}} disabled={!subjects.length} options={subjects.map(x=>({value:x,label:x}))}/>}
   {d&&!showSubject&&<small>{d.stations} ПК · {d.from.slice(0,10)} — {d.to.slice(0,10)} UTC</small>}
   {section!=='Сессии'&&<ChartModeSwitch/>}
-  <button className="secondary" aria-label="Обновить аналитику" title="Обновить аналитику" onClick={refresh} disabled={data.loading}><RefreshCw size={17}/></button>
  </div>
  {data.loading&&!d&&<p role="status">Загрузка…</p>}{fleet.error&&<p role="alert">{fleet.error}</p>}{data.error&&<p role="alert">{data.error}</p>}
  <Sections label="Разделы аналитики" items={['Обзор','По дням','По часам','Активность','FPS','Сессии','CS2','Dota 2']} value={section} onChange={setSection}/>
  {d&&<>
  {section==='Обзор'&&<AnalyticsOverview data={d} inspect={name=>{setDetail(name);setSessionPage(0);setSection('По дням');}}/>}
- {showSubject&&section!=='Активность'&&!subjects.length&&<p>Нет данных по играм и лаунчерам за период.</p>}
+ {showSubject&&section!=='Активность'&&section!=='FPS'&&!subjects.length&&<p>Нет данных по играм и лаунчерам за период.</p>}
  {section==='По дням'&&<> <ChartDeck key={JSON.stringify([id,subject,days,interval])}><Trend title="Время работы и активности, ч" points={time} daily gapMs={90000000} series={[{label:'Работа',read:p=>p.runningSeconds/3600},{label:'Активность',read:p=>p.activeSeconds/3600}]}/><Trend title="Запуски за день" points={time} daily gapMs={90000000} series={[{label:'Наблюдаемые запуски',read:p=>p.observedStarts}]}/><Trend title="CPU, %" points={load} max={100} daily gapMs={90000000} series={[{label:'Среднее',read:p=>p.averageCpuPercent},{label:'Пик',read:p=>p.peakCpuPercent}]}/><Trend title="RAM, ГиБ" points={load} daily gapMs={90000000} series={[{label:'Среднее',read:p=>p.averageRamBytes==null?null:p.averageRamBytes/1073741824},{label:'Пик',read:p=>p.peakRamBytes==null?null:p.peakRamBytes/1073741824}]}/>
  <Trend title="GPU по дням, %" points={load} max={100} daily gapMs={90000000} series={[{label:'Среднее',read:p=>p.graphics?.averageGpuPercent},{label:'Пик',read:p=>p.graphics?.peakGpuPercent}]}/><Trend title="Видеопамять по дням, ГиБ" points={load} daily gapMs={90000000} series={[{label:'Выделенная',read:p=>p.graphics?.averageDedicatedBytes==null?null:p.graphics.averageDedicatedBytes/1073741824},{label:'Общая',read:p=>p.graphics?.averageSharedBytes==null?null:p.graphics.averageSharedBytes/1073741824}]}/><Trend title="Доля активного времени, %" points={time} daily gapMs={90000000} max={100} series={[{label:"Активность / работа",read:p=>p.runningSeconds>0?100*p.activeSeconds/p.runningSeconds:null}]}/></ChartDeck>
  <details className="chart-notes"><summary>Как считаются показатели</summary>Дни учитываются по UTC. CPU показывает долю вычислительной мощности ПК, RAM — сумму рабочих наборов процессов. GPU показывает наиболее загруженный движок игры. Видеопамять может включать разделяемые ресурсы. Доля активности — отношение активного времени к времени работы.</details>
@@ -130,15 +124,44 @@ export function AnalyticsPanel(props:PageProps){
  {heatData.data.cells.length>0&&<HourDistribution cells={heatData.data.cells} metric={heatMetric} format={heatFormat}/>}
  <div className="table-scroll heat-grid"><table aria-label="Тепловая карта по дням недели и часам"><thead><tr><th>День</th>{Array.from({length:24},(_,h)=><th key={h}>{String(h).padStart(2,'0')}</th>)}</tr></thead><tbody>{weekdayNames.map((day,w)=><tr key={day}><th scope="row">{day}</th>{Array.from({length:24},(_,h)=>{const cell=heatCells.get(w+':'+h);const v=cell?.[heatMetric];const label=cell&&v!=null?heatFormat(v):'—';return <td key={h} title={day+' '+String(h).padStart(2,'0')+':00 · '+label+(cell?' · наблюдаемых часовых интервалов: '+cell.observedHours:'')} className={cell&&v!=null&&v>0?'heat-cell heat-'+Math.min(7,Math.max(1,Math.ceil(7*v/heatMax))):undefined}>{label}</td>;})}</tr>)}</tbody></table></div>
  <p>Интенсивность: от меньшего к большему значению. Максимум: {heatFormat(Math.max(0,...heatData.data.cells.map(x=>x[heatMetric])))}</p>{!heatData.data.cells.length&&<p>Нет почасовых наблюдений для выбранного объекта.</p>}</>}</section></>}
- {section==='FPS'&&<> <section className="panel"><div className="toolbar"><h3>FPS и Frame Time · {subject||'—'}</h3></div><p>До 500 последних коротких замеров выбранного интервала. FPS рассчитан по Present() основного swap chain, не равен частоте реально отображённых кадров. Low — обратная величина среднего времени самых медленных 1% / 0,1% кадров отдельного замера; для 0,1% нужно не менее 1000 кадров. Пропуски не заполняются. Для графика выберите один ПК.</p>{frameData.error&&<p role="alert">{frameData.error}</p>}{frameData.loading&&<p>Загрузка…</p>}{!frameData.loading&&!frameRows.length&&<p>Нет измерений. Нужен настроенный PresentMon на ПК.</p>}</section>
- {id&&<ChartDeck key={JSON.stringify([id,subject,days,interval])}><Trend title="FPS и Low" points={frameRows} gapMs={90000} series={[{label:'FPS',read:p=>p.fps},{label:'1% Low',read:p=>p.low1Fps},{label:'0,1% Low',read:p=>p.low01Fps}]}/><Trend title="Время кадра, мс" points={frameRows} gapMs={90000} series={[{label:'Среднее',read:p=>p.meanFrameMs},{label:'P99',read:p=>p.p99FrameMs}]}/></ChartDeck>}
- <section className="panel"><div className="toolbar"><h3>Сравнение производительности · {subject||'—'}</h3></div><p>Сравнение всех ПК клуба независимо от фильтра станции. Средние по отдельным замерам PresentMon за выбранный почасовой период; это не контролируемый бенчмарк. Возможная просадка: падение среднего FPS или 1% Low на 25% и более относительно предыдущих 75% периода, не менее 5 замеров в каждой части. Различия карт, настроек и нагрузки могут объяснять результат.</p>{comparison&&<p>Базовый период: {date(comparison.from)} — {date(comparison.recentFrom)}; недавний: {date(comparison.recentFrom)} — {date(comparison.to)}.</p>}{performance.error&&<p role="alert">{performance.error}</p>}{performance.loading&&<p>Загрузка…</p>}{comparison&&<><Metrics items={[{label:'ПК с измерениями',value:number(comparisonRows.filter(x=>x.samples>0).length)},{label:'ПК с 5+ замерами',value:number(eligible.length)},{label:'Возможные просадки',value:number(comparisonRows.filter(x=>x.status==='possible-drop').length)},{label:'Нет данных',value:number(comparisonRows.filter(x=>x.status==='no-data').length)}]}/><div className="settings-columns"><Rank title="Средний FPS по ПК" items={ranked.map(x=>({name:x.name,value:x.fps!}))}/><Rank title="Средний 1% Low по ПК" items={eligible.filter(x=>x.low1Fps!=null).map(x=>({name:x.name,value:x.low1Fps!}))}/></div>
- <label><input type="checkbox" checked={onlyDrops} onChange={e=>setOnlyDrops(e.target.checked)}/> Только возможные просадки</label>
- <DataTable columns={["ПК", "Замеры", "FPS", "1% Low", "0,1% Low", "Frame Time / P99, мс", "FPS до / недавно", "1% Low до / недавно", "Изменение FPS / Low", "Замеры до / недавно", "Статус"]}>{comparisonRows.filter(x=>!onlyDrops||x.status==='possible-drop').map(x=><tr key={x.id}><td>{x.name}</td><td>{x.samples}</td><td>{number(x.fps)}</td><td>{number(x.low1Fps)}</td><td>{number(x.low01Fps)}</td><td>{number(x.meanFrameMs)} / {number(x.meanP99Ms)}</td><td>{number(x.baselineFps)} / {number(x.recentFps)}</td><td>{number(x.baselineLow1)} / {number(x.recentLow1)}</td><td>{changePercent(x.fpsChangePercent)} / {changePercent(x.low1ChangePercent)}</td><td>{x.baselineSamples} / {x.recentSamples}</td><td>{performanceStatus[x.status]}</td></tr>)}</DataTable></>}</section>
- <section className="panel"><h3>Замеры кадров</h3><DataTable columns={["ПК", "Время", "FPS", "1% Low", "0,1% Low", "Frame Time сред. / P99, мс", "Кадров"]}>{frameRows.slice().reverse().map(x=><tr key={x.stationId+':'+x.at}><td>{x.station}</td><td>{date(x.at)}</td><td>{number(x.fps)}</td><td>{number(x.low1Fps)}</td><td>{number(x.low01Fps)}</td><td>{number(x.meanFrameMs)} / {number(x.p99FrameMs)}</td><td>{x.frames}</td></tr>)}</DataTable></section></>}
+ {section==='FPS'&&(!subject?<section className="panel">В клубе пока нет замеров по играм за 7 дней.</section>:<>
+  {id&&frameRows.length>0&&<ChartDeck key={JSON.stringify([id,subject,interval])}>
+   <Trend title="Частота кадров" points={frameRows} gapMs={90000} series={[{label:'FPS',read:p=>p.fps},{label:'При просадках',read:p=>p.low1Fps},{label:'Редкие просадки',read:p=>p.low01Fps}]}/>
+   <Trend title="Время кадра, мс" points={frameRows} gapMs={90000} series={[{label:'Среднее',read:p=>p.meanFrameMs},{label:'Медленные кадры',read:p=>p.p99FrameMs}]}/>
+  </ChartDeck>}
+  <section className="panel fps-grid">
+   <div className="fps-summary"><h3>Сравнение ПК · {subject}</h3>
+    <label><input type="checkbox" checked={onlyDrops} onChange={e=>setOnlyDrops(e.target.checked)}/> Только с просадками</label>
+   </div>
+   {!id&&<p className="fps-softer">Выберите ПК, чтобы открыть его график.</p>}
+   {performance.error&&<p role="alert">{performance.error}</p>}{performance.loading&&<p>Загрузка…</p>}
+   {comparison&&(compared.length?<DataTable listOnly key={JSON.stringify([onlyDrops,subject,interval])} columns={['ПК','Средний FPS','При просадках','Изменение FPS','Замеры','Состояние']}>
+    {compared.map(x=><tr key={x.id}>
+     <td><button className="fps-station" aria-pressed={x.id===id} onClick={()=>{setId(x.id);setSessionPage(0);window.scrollTo(0,0);}}>{x.name}<ChevronRight size={14}/></button></td>
+     <td>{number(x.fps)}</td><td>{number(x.low1Fps)}</td><td>{changePercent(x.fpsChangePercent)}</td><td>{x.samples}</td>
+     <td><details><summary className={x.status==='possible-drop'?'fps-warning':''}>{performanceStatus[x.status]}</summary>
+      <small>Средний FPS · {number(x.baselineFps)} → {number(x.recentFps)}<br/>
+       При просадках · {number(x.baselineLow1)} → {number(x.recentLow1)} ({changePercent(x.low1ChangePercent)})<br/>
+       Замеры · {x.baselineSamples} → {x.recentSamples}
+      </small></details></td>
+    </tr>)}
+   </DataTable>:<p>{onlyDrops?'Станций с просадками нет.':'Нет станций за период.'}</p>)}
+   {comparison&&<details className="chart-notes"><summary>Как определяются просадки</summary>
+    Сравниваем последнюю четверть периода с предыдущими тремя. Начиная с {date(comparison.recentFrom)} отмечаем падение среднего FPS или FPS у 1 % самых медленных кадров на 25 % и более.
+    Для каждой части нужно не менее {comparison.minimumSamples} замеров. На частоту кадров влияют карта и настройки игры.
+   </details>}
+  </section>
+  <section className="panel">
+   <h3>Замеры кадров · {id?fleet.data?.find(x=>x.id===id)?.name||'Станция':'Все ПК'}</h3>
+   {frameData.error?<p role="alert">{frameData.error}</p>:frameData.loading?<p>Загрузка…</p>:!frameRows.length?<p>За этот период замеров нет. Проверьте PresentMon на ПК.</p>:
+    <DataTable listOnly key={JSON.stringify([id,subject,interval])} columns={['ПК','Время','FPS','При просадках','Редкие просадки','Время кадра, мс','Кадров']}>
+     {frameRows.slice().reverse().map(x=><tr key={x.stationId+':'+x.at}><td>{x.station}</td><td>{date(x.at)}</td><td>{number(x.fps)}</td><td>{number(x.low1Fps)}</td><td>{number(x.low01Fps)}</td><td>{number(x.meanFrameMs)} / {number(x.p99FrameMs)}</td><td>{x.frames}</td></tr>)}
+    </DataTable>}
+  </section>
+ </>)}
  {section==='Сессии'&&<> <section className="panel"><div className="toolbar"><h3>История сессий · {subject||'—'}</h3></div><p>Начало и конец наблюдения, а не точное время запуска/закрытия процесса. При обрыве связи длительность не увеличивается. Сессии, пересекающие выбранный период, показаны целиком. Последняя карта — последнее подтверждённое наблюдение.</p>
  {sessions.error&&<p role="alert">{sessions.error}</p>}{sessions.loading&&<p>Загрузка…</p>}{!sessions.loading&&!sessionRows.length&&<p>Нет наблюдаемых сессий.</p>}
- <DataTable columns={["ПК", "Первое / последнее наблюдение", "Статус", "Работа / активность", "CPU сред. / пик", "GPU сред. / пик", "RAM сред. / пик", "VRAM выделенная сред. / пик", "Общая GPU-память сред. / пик", "Последняя карта / режим"]}>{sessionRows.map(x=><tr key={x.session}><td>{x.station}</td><td>{date(x.started)} / {date(x.lastSeen)}</td><td>{sessionStatus[x.state]}</td><td>{hours(x.runningSeconds)} / {hours(x.activeSeconds)}</td><td>{number(x.cpu.average,'%')} / {number(x.cpu.peak,'%')}</td><td>{number(x.gpu.average,'%')} / {number(x.gpu.peak,'%')}</td><td>{bytes(x.ram.average)} / {bytes(x.ram.peak)}</td><td>{bytes(x.dedicated.average)} / {bytes(x.dedicated.peak)}</td><td>{bytes(x.shared.average)} / {bytes(x.shared.peak)}</td><td>{gameLabel(x.lastMap)} / {gameLabel(x.lastMode)}</td></tr>)}</DataTable>
+ <DataTable paged columns={["ПК", "Первое / последнее наблюдение", "Статус", "Работа / активность", "CPU сред. / пик", "GPU сред. / пик", "RAM сред. / пик", "VRAM выделенная сред. / пик", "Общая GPU-память сред. / пик", "Последняя карта / режим"]}>{sessionRows.map(x=><tr key={x.session}><td>{x.station}</td><td>{date(x.started)} / {date(x.lastSeen)}</td><td>{sessionStatus[x.state]}</td><td>{hours(x.runningSeconds)} / {hours(x.activeSeconds)}</td><td>{number(x.cpu.average,'%')} / {number(x.cpu.peak,'%')}</td><td>{number(x.gpu.average,'%')} / {number(x.gpu.peak,'%')}</td><td>{bytes(x.ram.average)} / {bytes(x.ram.peak)}</td><td>{bytes(x.dedicated.average)} / {bytes(x.dedicated.peak)}</td><td>{bytes(x.shared.average)} / {bytes(x.shared.peak)}</td><td>{gameLabel(x.lastMap)} / {gameLabel(x.lastMode)}</td></tr>)}</DataTable>
  <div className="toolbar"><button className="secondary" disabled={sessionPage===0||sessions.loading} onClick={()=>setSessionPage(x=>Math.max(0,x-1))}>Назад</button><span>Страница {sessionPage+1}</span><button className="secondary" disabled={!sessions.data?.hasMore||sessions.loading} onClick={()=>setSessionPage(x=>Math.min(99,x+1))}>Далее</button></div></section></>}
  {section==='CS2'&&<> <section className="panel"><h3>CS2 · карты и режимы</h3><p>Только данные GSI от выбранных ПК за указанный период. Входы — наблюдаемые переходы на карту или возобновление измерений, не точное число матчей. Фаза live может включать наблюдение за игрой; перерывы в телеметрии не учитываются.</p>
  <div className="settings-columns"><Rank title="Карты · время live" items={(d.cs2Maps||[]).map(x=>({name:gameLabel(x.map)+' · '+gameLabel(x.mode),value:x.liveSeconds}))} format={hours}/><Rank title="Карты · наблюдаемые входы" items={(d.cs2Maps||[]).map(x=>({name:gameLabel(x.map)+' · '+gameLabel(x.mode),value:x.observedEntries}))}/></div>

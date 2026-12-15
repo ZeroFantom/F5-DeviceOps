@@ -1,0 +1,18 @@
+.guest-directory-row a.guest-seat,button.traffic-pc,.tool-state{display:inline-flex;align-items:center;gap:8px;width:fit-content;max-width:100%;border-radius:11px;font-size:13px;font-weight:600;white-space:nowrap;line-height:1.35}
+.guest-directory-row a.guest-seat{justify-self:start;padding:7px 10px;text-decoration:none;background:#242333;color:#d4cbf7;border:1px solid #403d55}
+.guest-seat[data-live=true] svg:first-child{color:#61dbb7}
+button.traffic-pc{padding:3px 8px;justify-content:start;background:transparent;color:inherit;box-shadow:none;text-align:left;border:0}
+button.traffic-pc .station-model{font-size:6.5px;flex-shrink:0}
+button.traffic-pc small{display:block;color:#a6abc2;font-size:12px;font-weight:400}
+.guest-directory-row a.guest-seat:hover,button.traffic-pc:hover{color:#d7c7ff;background:#b598fe17}
+.tool-state{padding:5px 9px;border-radius:20px;font-size:12px;font-weight:500;color:#afb4c5;background:#9aa0b411}
+.tool-state[data-live=true]{color:#73e5bb;background:#64d7bb12}
+.tool-state[data-live]:before{content:'';border-radius:50%;background:currentColor;width:6px;height:6px}
+
+.software-inventory .record-table h4{font-size:14px;letter-spacing:-.01em;margin:0}
+.software-inventory .client-tools,.software-inventory .app-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.software-inventory .client-tools button{font-size:12px;padding:7px 10px;min-height:32px}
+.software-inventory .client-path{overflow-wrap:anywhere;user-select:text}
+.software-inventory .install-state{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#a8b0c5}
+.software-inventory .install-state::before{content:'';flex:none;width:6px;height:6px;background:currentColor;border-radius:50%}
+.software-inventory .install-state[data-installed=true]{color:#6edebc}
