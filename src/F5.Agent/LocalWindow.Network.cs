@@ -10,7 +10,8 @@ namespace F5.AgentInternal;
 internal sealed partial class LocalWindow {
     readonly Grid networkStrip=new(){VerticalAlignment=VerticalAlignment.Center,ColumnDefinitions=new("*,Auto"),ColumnSpacing=9,MaxWidth=650};
     NetworkBadges? shownNetwork;
-    bool networkRendered;
+    bool networkRendered,wideNetwork;
+    Action? networkSizeChanged;
     long networkReceivedAt;
 
     void ExpireNetworkBadges(){
@@ -32,10 +33,16 @@ internal sealed partial class LocalWindow {
             .Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase));
         var away=state?.CountryCode is {Length:2} code&&!string.Equals(code,"RU",StringComparison.OrdinalIgnoreCase);
         var place=state==null?"Сеть · нет данных":location.Length==0?"Регион неизвестен":location;
+        bool wide=address.Length>21||place.Length>25;
+        if(wideNetwork!=wide){
+            wideNetwork=wide;
+            networkSizeChanged?.Invoke();
+        }
         var accent=away?Brush.Parse("#FFD69B"):Portal.Muted;
         var geo=Portal.Text(place,12,accent,away);
         var ip=Portal.Text(address,12,state==null?Portal.Muted:Portal.Ink,true);
-        foreach(var line in new[]{ip,geo}){line.TextWrapping=TextWrapping.NoWrap;line.TextTrimming=TextTrimming.CharacterEllipsis;}
+        ip.TextWrapping=TextWrapping.Wrap;
+        geo.TextWrapping=TextWrapping.Wrap;geo.MaxLines=2;geo.TextTrimming=TextTrimming.CharacterEllipsis;
         var copy=new StackPanel{Spacing=1,Children={ip,geo}};
         var summary=NeonUi.IconLabel("Браузеры",copy,away?accent:Portal.Accent);
         string Details(bool? status)=>status switch{true=>"да",false=>"нет",_=>"нет данных"};

@@ -115,7 +115,7 @@ internal sealed partial class LocalWindow : Window {
         Grid.SetColumn(pageScroll,1);body.Children.Add(pageScroll);
         void AdaptLayout(double width){
             var compact=width<902;
-            bool stacked=width<1100;
+            bool stacked=width<(wideNetwork?1320:1100);
             body.ColumnDefinitions=new(compact?"158,*":"214,*");
             pageScroll.Margin=compact?new(12,14):new(24,18,24,8);
             host.IsVisible=width>=774;
@@ -124,8 +124,9 @@ internal sealed partial class LocalWindow : Window {
             Grid.SetColumnSpan(networkStrip,stacked?3:1);
             networkStrip.Margin=stacked?new(10,0,8,7):new(18,0);
             networkStrip.HorizontalAlignment=stacked?HorizontalAlignment.Stretch:HorizontalAlignment.Center;
-            networkStrip.Width=stacked?double.NaN:Math.Min(480,width-645);
+            networkStrip.Width=stacked?double.NaN:Math.Min(wideNetwork?630:480,width-645);
         }
+        networkSizeChanged=()=>AdaptLayout(Bounds.Width>0?Bounds.Width:Width);
         AdaptLayout(Width);
         SizeChanged+=(_,_)=>AdaptLayout(Bounds.Width);
         Opened+=(_,_)=>{Ui.FitWindow(this);AdaptLayout(Width);};
