@@ -62,7 +62,8 @@ static class Lighting {
         var p=SdkPath(file);
         try{return p!=null?NativeLibrary.Load(p,typeof(Lighting).Assembly,DllImportSearchPath.UseDllDirectoryForDependencies|DllImportSearchPath.System32):RgbSdkProvisioning.Load(file);}
         catch(BadImageFormatException){throw new IOException("SDK должен быть x64: "+file);}
-        catch(DllNotFoundException){throw new IOException("Не удалось загрузить SDK или его зависимость: "+file);}
+        catch(DllNotFoundException){throw new IOException("Не удалось загрузить SDK или его зависимость: "+file+"."+
+            (file=="LogitechLedEnginesWrapper.dll"?RgbSdkProvisioning.RuntimeHint("ghub"):""));}
     }
     static void RequirePermission(Func<bool>? permitted){if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; дальнейшие изменения остановлены.");}
     static void Check(int code,string stage){if(code!=0)throw new InvalidOperationException($"Mystic Light: {stage}, код {code}");}

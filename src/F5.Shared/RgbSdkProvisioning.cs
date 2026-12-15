@@ -96,11 +96,16 @@ public static class RgbSdkProvisioning {
         }catch(Exception e) when(e is IOException or BadImageFormatException or UnauthorizedAccessException or System.Security.SecurityException){return "unavailable";}
     }
     public static RgbSdkReport[] Report()=>Packages.Select(p=>new RgbSdkReport(p.Key,p.Version,Inspect(p))).ToArray();
+    // The pinned Logitech wrapper imports the x64 Visual C++ 2013 runtime.
+    // Report the missing prerequisite without loading native code in Service/Updater.
+    public static string RuntimeHint(string key)=>key=="ghub"&&OperatingSystem.IsWindows()&&
+        !File.Exists(Path.Combine(Environment.SystemDirectory,"MSVCR120.dll"))
+        ?" В System32 нет MSVCR120.dll. Проверьте Microsoft Visual C++ 2013 Redistributable (x64).":string.Empty;
     public static string Summary()=>string.Join(" · ",Report().Select(r=>
         (r.Key=="ghub"?"Logitech LED":"Mystic Light")+" "+(r.State switch{
-            "installed"=>r.Version+" в Program Files, SHA-256 совпадает",
+            "installed"=>r.Version+" в Program Files, SHA-256 совпадает"+RuntimeHint(r.Key),
             "manual"=>"локальная DLL отличается от профиля "+r.Version,
-            "cached"=>r.Version+" в кэше, SHA-256 совпадает",
+            "cached"=>r.Version+" в кэше, SHA-256 совпадает"+RuntimeHint(r.Key),
             "missing"=>r.Version+" ожидает загрузки",
             "damaged"=>"нужна повторная загрузка",
             _=>"DLL недоступна или несовместима, проверьте локальный импорт"
@@ -109,12 +114,12 @@ public static class RgbSdkProvisioning {
         var p=Packages.Single(x=>x.Key==key);
         if(!permitted())throw new OperationCanceledException();
         if(ManualPath(p.Name)!=null)return Inspect(p) switch{
-            "installed"=>"Локальная библиотека соответствует профилю "+p.Version+".",
+            "installed"=>"Локальная библиотека соответствует профилю "+p.Version+"."+RuntimeHint(p.Key),
             "manual"=>"Локальная DLL имеет приоритет. Автоматическая замена отключена.",
             _=>throw new IOException("Локальная DLL недоступна или несовместима. Проверьте разрядность и права чтения.")
         };
         await Ensure(p.Name,permitted,true,ct);
-        return "Архив и x64 DLL сверены с профилем "+p.Version+". Цвет не изменялся.";
+        return "Архив и x64 DLL сверены с профилем "+p.Version+". Цвет не изменялся."+RuntimeHint(p.Key);
     }
     public static IntPtr Load(string name){
         var p=Spec(name);
@@ -143,7 +148,7 @@ public static class RgbSdkProvisioning {
                 var state=await install(p);
                 if(state is not ("installed" or "manual"))failed=true;
                 notes.Add(title+": "+(state switch{
-                    "installed"=>p.Version+", SHA-256 совпадает",
+                    "installed"=>p.Version+", SHA-256 совпадает."+RuntimeHint(p.Key),
                     "manual"=>"оставлена локальная DLL",
                     _=>"проверьте доступ и разрядность DLL"
                 }));
