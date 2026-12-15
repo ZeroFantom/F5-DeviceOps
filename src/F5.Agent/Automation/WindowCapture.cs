@@ -10,6 +10,7 @@ namespace F5.AgentInternal.Automation;
 
 internal static partial class Program {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr handle,out uint pid);
 
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder name,int max);
@@ -20,16 +21,23 @@ internal static partial class Program {
         foreach(var folder in new[]{Environment.SpecialFolder.DesktopDirectory,Environment.SpecialFolder.CommonDesktopDirectory}){
             var root=Environment.GetFolderPath(folder);
             if(string.IsNullOrEmpty(root)||root.StartsWith(@"\\"))continue;
-            if(File.Exists(Path.Combine(root,name.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)?name:name+".lnk")))return true;
+            foreach(var extension in new[]{".lnk",".url"}){
+                var file=Path.Combine(root,name.EndsWith(extension,StringComparison.OrdinalIgnoreCase)?name:name+extension);
+                if(File.Exists(file))return true;
+            }
         }
         return false;
     }
 
-    // Event subscriptions are attached to a chosen window, never to the desktop.
+    // Attach to one foreground HWND only, never the UIA desktop root.
     // UIA is confined to the separate, visible recording process.
-    sealed class WindowCapture(string target,Process process,IntPtr chosen,string? hash){
-        readonly int pid=process.Id;
-        readonly DateTime started=process.StartTime.ToUniversalTime();
+    sealed class WindowCapture(string target,Process? process,IntPtr chosen,string? hash){
+        readonly int pid=process?.Id??0;
+        readonly DateTime started=process?.StartTime.ToUniversalTime()??default;
+        readonly Dictionary<string,Dictionary<(int Owner,IntPtr Hwnd),int>> windows=new(StringComparer.OrdinalIgnoreCase);
+        int generation;
+        volatile string? currentApplication;
+        public string? CurrentApplication=>paused||stopped?null:currentApplication;
         readonly object gate=new();
         readonly List<RecordingStep> steps=[];
         readonly Stopwatch time=Stopwatch.StartNew();
@@ -41,7 +49,14 @@ internal static partial class Program {
         public string? Problem=>problem;
         public bool Stalled=>Environment.TickCount64-Interlocked.Read(ref lastPulse)>12_000;
         public RecordingStep[] Snapshot(){lock(gate)return steps.ToArray();}
-        public void Pause(bool value)=>paused=value;
+        public void Pause(bool value){
+            lock(gate){
+                if(paused==value)return;
+                paused=value;
+                Interlocked.Increment(ref generation);
+                currentApplication=null;
+            }
+        }
         public void Stop()=>stopped=true;
 
         static bool Foreground(IntPtr hwnd,int pid)=>GetForegroundWindow()==hwnd&&
@@ -49,39 +64,119 @@ internal static partial class Program {
 
         // Only event sender metadata is used. Values, editable text, keystrokes, positions
         // and arbitrary window titles are outside the protocol.
-        internal RecordingStep? Describe(AutomationElement element,int owner,string title,bool tab){
-            bool shortcut=tab&&element.ControlType==ControlType.ListItem&&target=="application"&&
-                process.ProcessName.Equals("explorer",StringComparison.OrdinalIgnoreCase)&&DesktopLink(chosen,element.Name);
-            if(element.Properties.ProcessId.ValueOrDefault!=owner||
-               !shortcut&&element.ControlType!=(tab?ControlType.TabItem:ControlType.Button)||
-               element.Properties.IsPassword.ValueOrDefault)return null;
-            string type=shortcut?"shortcut":tab?"tab":"button";
+        internal RecordingStep? Describe(AutomationElement element,int owner,string title,bool tab,string? application=null,IntPtr hwnd=default){
+            if(element.Properties.ProcessId.ValueOrDefault!=owner||element.Properties.IsPassword.ValueOrDefault)return null;
+            var control=element.ControlType;
+            bool listItem=tab&&control==ControlType.ListItem&&(target is "application" or "free")&&
+                string.Equals(application??process?.ProcessName,"explorer",StringComparison.OrdinalIgnoreCase);
+            if(!listItem&&control!=(tab?ControlType.TabItem:ControlType.Button))return null;
+            string type=listItem?"shortcut":tab?"tab":"button";
             var name=element.Name;
+            if(listItem&&!DesktopLink(target=="free"?hwnd:chosen,name))return null;
+            if(target=="free"&&(FreeWindowPolicy.Sensitive(name)||name?.IndexOfAny(['\\','/','@'])>=0))return null;
             if(hash==null)name=name?.Trim();
             if(GuestScenarioCatalog.Find(target)!=null)name=GuestScenarioCatalog.Canonical(target,type,name);
             if(string.IsNullOrWhiteSpace(name))return null;
             var step=new RecordingStep((int)time.ElapsedMilliseconds,type,name,
-                hash==null?"":title,hash==null?"":UiaSupport.OptionalId(element));
+                hash==null?"":title,hash==null?"":UiaSupport.OptionalId(element),application);
             return RecordingProtocol.ValidStep(target,hash,step)?step:null;
+        }
+        // Caller holds gate. Window ordinals are local to each application;
+        // neither the process id nor the native window handle leaves this helper.
+        void Append(RecordingStep step,int owner=0,IntPtr hwnd=default){
+            if(paused||stopped||steps.Count>=RecordingProtocol.Limit||steps.Count>0&&step.AtMs<steps[^1].AtMs)return;
+            if(target=="free"){
+                if(step.Application is not {} app||owner<=0||hwnd==IntPtr.Zero)return;
+                if(!windows.TryGetValue(app,out var ids))windows[app]=ids=[];
+                if(!ids.TryGetValue((owner,hwnd),out var index))ids[(owner,hwnd)]=index=ids.Count+1;
+                step=step with{WindowIndex=index};
+            }
+            if(steps.Count!=0){
+                var last=steps[^1];
+                if(step.AtMs-last.AtMs<120&&last with{AtMs=step.AtMs}==step)return;
+            }
+            steps.Add(step);
         }
         void Received(AutomationElement element,IntPtr hwnd,int owner,string title,bool tab){
             try{
                 if(paused||stopped||!Foreground(hwnd,owner)||!DesktopReady())return;
                 var step=Describe(element,owner,title,tab);
                 if(step==null||!Foreground(hwnd,owner))return;
-                lock(gate){
-                    if(paused||stopped||steps.Count>=RecordingProtocol.Limit)return;
-                    if(steps.Count!=0){
-                        var last=steps[^1];
-                        if(step.AtMs<last.AtMs||step.AtMs-last.AtMs<120&&last with{AtMs=step.AtMs}==step)return;
-                    }
-                    steps.Add(step);
-                }
+                lock(gate)Append(step);
             }catch(Exception e) when(e is not OutOfMemoryException){state="missed";}
         }
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+        void FollowWindow(UIA3Automation automation,IntPtr hwnd,int owner){
+            var session=Volatile.Read(ref generation);
+            bool Active()=>session==Volatile.Read(ref generation)&&!paused&&!stopped&&Foreground(hwnd,owner)&&IsWindowVisible(hwnd);
+            using var candidate=Process.GetProcessById(owner);
+            if(!Active()||!FreeWindowPolicy.Allowed(candidate)||!Active())return;
+            var application=candidate.ProcessName;
+            var root=automation.FromHandle(hwnd);
+            bool Safe()=>Active()&&!candidate.HasExited&&DesktopReady()&&FreeWindowPolicy.SafeRoot(root,owner)&&Active();
+            if(!Safe()){Thread.Sleep(240);return;}
+            void Event(AutomationElement sender,bool tab){
+                try{
+                    if(!Safe())return;
+                    var step=Describe(sender,owner,"",tab,application,hwnd);
+                    if(step==null||!Active()||candidate.HasExited||!DesktopReady())return;
+                    lock(gate)if(Active())Append(step,owner,hwnd);
+                }catch(Exception e) when(e is not OutOfMemoryException){if(Active())state="missed";}
+            }
+            using var invoked=root.RegisterAutomationEvent(automation.EventLibrary.Invoke.InvokedEvent,TreeScope.Descendants,
+                (sender,_)=>Event(sender,false));
+            if(!Active())return;
+            using var selected=root.RegisterAutomationEvent(automation.EventLibrary.SelectionItem.ElementSelectedEvent,TreeScope.Descendants,
+                (sender,_)=>Event(sender,true));
+            if(!Active())return;
+            currentApplication=application;
+            state="listening";
+            var review=Environment.TickCount64;
+            try{
+                while(Active()&&!candidate.HasExited){
+                    Interlocked.Exchange(ref lastPulse,Environment.TickCount64);
+                    if(Environment.TickCount64-review>=1000){
+                        if(!Safe())return;
+                        review=Environment.TickCount64;
+                    }
+                    Thread.Sleep(80);
+                }
+            }finally{
+                // Invalidate queued callbacks before disposing the UIA subscriptions.
+                Interlocked.Increment(ref generation);
+                currentApplication=null;
+                state="focus";
+            }
+        }
+
+        void ListenFree(UIA3Automation automation){
+            if(process!=null||chosen!=IntPtr.Zero||hash!=null){problem="unavailable";return;}
+            while(!stopped){
+                Interlocked.Exchange(ref lastPulse,Environment.TickCount64);
+                if(!DesktopReady()){problem="unavailable";return;}
+                var hwnd=GetForegroundWindow();
+                state="focus";
+                try{
+                    if(!paused&&hwnd!=IntPtr.Zero&&hwnd!=GetDesktopWindow()&&
+                       GetWindowThreadProcessId(hwnd,out var owner)!=0&&owner!=Environment.ProcessId)
+                        FollowWindow(automation,hwnd,(int)owner);
+                }catch(Exception e) when(e is not OutOfMemoryException){
+                    // Window closed, moved to another process or does not provide UIA.
+                    // Never widen the scope to the desktop when this happens.
+                    state="missed";
+                }finally{
+                    Interlocked.Increment(ref generation);
+                    currentApplication=null;
+                }
+                Thread.Sleep(80);
+            }
+        }
+
         public void Listen(){
             try{
                 using var automation=new UIA3Automation();
+                if(target=="free"){ListenFree(automation);return;}
+                if(process==null){problem="unavailable";return;}
                 var tracked=new Dictionary<int,DateTime>{{pid,started}};
                 AutomationEventHandlerBase? invoked=null,selected=null;
                 IntPtr bound=IntPtr.Zero;

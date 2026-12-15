@@ -9,14 +9,15 @@ public record DesktopIcon(string Key,int X,int Y,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]bool? UseTargetIcon=null){
     [JsonIgnore]public bool Customized=>Target!=null||IconPng!=null||UseTargetIcon==true;
 }
-public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons);
+public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopProgram[]? Programs=null);
 public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null);
 public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null);
 public record DesktopRename(string From,string To);
 public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null,string? Target=null,byte[]? IconPng=null,bool? UseTargetIcon=null);
 public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons);
 public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null);
-public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false);
+public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null);
 public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false);
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
     public string TaskKind()=>QuarantineMissing?"repair":"repair-only";
@@ -27,7 +28,9 @@ public static class DesktopLayout {
     public static bool ValidKey(string? k)=>k is {Length:>0 and <=240}&&!k.Any(char.IsControl);
     public static bool Valid(DesktopGrid? g)=>g!=null&&g.Width is >=100 and <=32768&&g.Height is >=100 and <=32768&&g.StepX is >=16 and <=1024&&g.StepY is >=16 and <=1024&&g.Icons is {Length:<=500}&&g.Icons.All(i=>i!=null&&ValidKey(i.Key)&&i.X>=0&&i.Y>=0&&i.X<g.Width&&i.Y<g.Height)&&g.Icons.Select(i=>i.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count()==g.Icons.Length;
     static readonly StringComparer Names=StringComparer.OrdinalIgnoreCase;
-    public static bool ShortcutsOnly(DesktopGrid? grid)=>Valid(grid)&&grid!.Icons.All(i=>Shortcut(i.Key)&&
+    static bool ValidPrograms(DesktopProgram[]? programs)=>programs==null||programs.Length<=500&&
+        programs.All(DesktopAppearance.ValidProgram)&&programs.Select(p=>p.Target).Distinct(Names).Count()==programs.Length;
+    public static bool ShortcutsOnly(DesktopGrid? grid)=>Valid(grid)&&ValidPrograms(grid!.Programs)&&grid.Icons.All(i=>Shortcut(i.Key)&&
         (i.OriginalTarget==null||DesktopAppearance.ValidTarget(i.Key,i.OriginalTarget))&&
         (i.Target==null||DesktopAppearance.ValidTarget(i.Key,i.Target))&&
         (i.OriginalIconPng==null||DesktopAppearance.ValidIcon(i.OriginalIconPng))&&
@@ -41,7 +44,11 @@ public static class DesktopLayout {
         if(!Valid(profile.Grid))throw new InvalidDataException("Invalid desktop profile");
         var entries=profile.Content?.Entries??[];
         var nonLinks=entries.Where(e=>e!=null&&e.Kind!="shortcut").Select(e=>e.Path).ToHashSet(Names);
-        var icons=profile.Grid.Icons.Where(i=>Shortcut(i.Key)&&!nonLinks.Contains(i.Key)).ToArray();
+        var icons=profile.Grid.Icons.Where(i=>Shortcut(i.Key)&&!nonLinks.Contains(i.Key))
+            .Select(i=>i with{
+                OriginalTarget=DesktopAppearance.ValidTarget(i.Key,i.OriginalTarget)?i.OriginalTarget:null,
+                Target=DesktopAppearance.ValidTarget(i.Key,i.Target)?i.Target:null
+            }).ToArray();
         if(icons.Length==0)return null;
         var grid=profile.Grid with{Icons=icons};
         var keys=icons.Select(i=>i.Key).ToHashSet(Names);
@@ -50,6 +57,27 @@ public static class DesktopLayout {
         var links=profile.Content==null?null:new DesktopContent(entries.Where(e=>e!=null&&keys.Contains(e.Path)&&DesktopContentRules.Valid(new([e]))).ToArray());
         if(links!=null&&!DesktopContentRules.Valid(links))throw new InvalidDataException("Invalid shortcut entries");
         return profile with{Grid=grid,Content=links,ContentCount=links?.Entries.Length??0,Preview=null,Renames=aliases};
+    }
+    // Merge only the captured metadata. Positions, names and manual overrides belong to the editor.
+    // A renamed shortcut may still have its original name on the source until rollout.
+    public static DesktopLayoutProfile Refresh(DesktopLayoutProfile saved,DesktopGrid fresh,DesktopContent content){
+        if(!ShortcutsOnly(fresh)||!DesktopContentRules.Valid(content))throw new InvalidDataException();
+        var aliases=(saved.Renames??[]).ToDictionary(a=>a.From,a=>a.To,Names);
+        var found=fresh.Icons.ToLookup(i=>aliases.GetValueOrDefault(i.Key,i.Key),Names);
+        var links=content.Entries.ToDictionary(e=>e.Path,Names);
+        var entries=(saved.Content?.Entries??[]).ToDictionary(e=>e.Path,Names);
+        var icons=saved.Grid.Icons.Select(icon=>{
+            var matches=found[icon.Key].ToArray();
+            if(matches.Length!=1)return icon;
+            var now=matches[0];
+            if(links.TryGetValue(now.Key,out var link))entries[icon.Key]=link with{Path=icon.Key};
+            else entries.Remove(icon.Key);
+            return icon with{OriginalIconPng=now.OriginalIconPng??icon.OriginalIconPng,OriginalTarget=now.OriginalTarget};
+        }).ToArray();
+        var grid=saved.Grid with{Icons=icons,Programs=fresh.Programs??saved.Grid.Programs};
+        var updated=new DesktopContent(entries.Values.ToArray());
+        if(!ShortcutsOnly(grid)||!DesktopContentRules.Valid(updated))throw new InvalidDataException();
+        return saved with{Grid=grid,Content=updated,ContentCount=entries.Count,CapturedAt=DateTimeOffset.UtcNow};
     }
     public static bool ValidRenames(DesktopGrid grid,DesktopRename[]? renames){
         if(renames==null)return true;

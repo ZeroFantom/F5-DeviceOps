@@ -65,45 +65,64 @@ if($r.mode -eq 'refresh'){
 if($r.mode -ne 'install'){throw 'Invalid mode'}
 $p=$r.profile
 if($p.adminUser -cnotmatch '^[a-z0-9][a-z0-9_.-]{0,19}$' -or $p.publicKey -cnotmatch '^ssh-ed25519 [A-Za-z0-9+/]{68}$'){throw 'Invalid SSH profile'}
-$account=Get-LocalUser -Name $p.adminUser -ErrorAction SilentlyContinue
-if(-not $account.Enabled -or -not @(Get-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')) | Where-Object {$_.SID -eq $account.SID}).Count){exit 27}
+try{
+    $account=Get-LocalUser -Name $p.adminUser -ErrorAction Stop
+    if(-not $account.Enabled -or -not @(Get-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')) | Where-Object {$_.SID -eq $account.SID}).Count){exit 27}
+}catch{exit 27}
 if((Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $ssh) -or (Test-Path -LiteralPath $marker)){exit 28}
 foreach($n in @($rule,$guard,'OpenSSH-Server-In-TCP','sshd')){if(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue){exit 28}}
-Guard
+try{Guard}catch{exit 38}
+# Report only a bounded stage code to Setup. Never relay exception text or command output.
+$failure=31
 try{
     $bin=Join-Path $env:SystemRoot 'System32\OpenSSH'
     try{
         $result=Add-WindowsCapability -Online -Name $cap
-        if($result.RestartNeeded){throw 'Restart required'}
-        if((Get-WindowsCapability -Online -Name $cap).State -ne 'Installed'){throw 'Capability unavailable'}
+        if($result.RestartNeeded){$failure=32;throw 'Restart required'}
+        $state=(Get-WindowsCapability -Online -Name $cap).State
+        if($state -eq 'InstallPending'){$failure=32;throw 'Restart required'}
+        if($state -ne 'Installed'){throw 'Capability unavailable'}
     }catch{
+        if($failure -eq 32){throw}
         if(-not $p.allowPreviewMsi -or (Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $ssh) -or (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe'))){throw}
+        $failure=33
         $tmp=Join-Path $r.root ('openssh-'+[guid]::NewGuid().ToString('N')+'.msi')
         try{
             [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
             Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi' -OutFile $tmp -TimeoutSec 120
+            $failure=34
             if((Get-Item -LiteralPath $tmp).Length -ne 6889472 -or (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ine '788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9'){throw 'MSI digest mismatch'}
             $sig=Get-AuthenticodeSignature -LiteralPath $tmp
             if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)'){throw 'Microsoft signature not confirmed'}
+            $failure=35
             $proc=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList @('/i',('"'+$tmp+'"'),'ADDLOCAL=Server','/qn','/norestart') -Wait -PassThru
+            if($proc.ExitCode -in @(1641,3010)){$failure=32;throw 'Restart required'}
             if($proc.ExitCode -ne 0){throw 'MSI install not completed'}
         }finally{Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}
         $bin=Join-Path $env:ProgramFiles 'OpenSSH'
     }
+    $failure=36
     Set-Service sshd -StartupType Disabled
     Stop-Service sshd -ErrorAction SilentlyContinue
+    $failure=38
     DisableDefaults
+    $failure=37
     NoLink $bin
     if(-not (Test-Path -LiteralPath $ssh)){New-Item -ItemType Directory -Path $ssh | Out-Null}
     NoLink $ssh
     WriteConfig $p $ip $bin
+    $failure=38
     ScopeRule $ip
+    $failure=37
     [IO.File]::WriteAllText($marker,(@{schema=1;machine=$env:COMPUTERNAME;ip=$ip;profile=$p;bin=$bin}|ConvertTo-Json -Depth 4 -Compress));ProtectFile $marker
+    $failure=36
     Set-Service sshd -StartupType Automatic
     Start-Service sshd
-    if((Get-Service sshd).Status -ne 'Running'){throw 'SSHD not running'}
+    (Get-Service sshd -ErrorAction Stop).WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
+    $failure=38
     Remove-NetFirewallRule -Name $guard
 }catch{
-    if(Get-Service sshd -ErrorAction SilentlyContinue){Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue}
-    throw
+    try{if(Get-Service sshd -ErrorAction SilentlyContinue){Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue}}
+    catch{exit 36}
+    exit $failure
 }

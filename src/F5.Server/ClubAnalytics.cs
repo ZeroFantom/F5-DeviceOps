@@ -178,14 +178,35 @@ sealed partial class ClubAnalytics {
         return new(DateTimeOffset.FromUnixTimeSeconds(from*3600),now,ids.Length,offset,cells);
     }
     public sealed record PerformanceStation(string Id,string Name,long Samples,double? Fps,double? Low1Fps,double? Low01Fps,double? MeanFrameMs,double? MeanP99Ms,long RecentSamples,long BaselineSamples,double? RecentFps,double? BaselineFps,double? RecentLow1,double? BaselineLow1,double? FpsChangePercent,double? Low1ChangePercent,string Status);
-    public sealed record PerformanceComparison(DateTimeOffset From,DateTimeOffset RecentFrom,DateTimeOffset To,int MinimumSamples,PerformanceStation[] Stations);
+    public sealed record FrameGame(string Name,int Stations);
+    public sealed record PerformanceComparison(DateTimeOffset From,DateTimeOffset RecentFrom,DateTimeOffset To,int MinimumSamples,PerformanceStation[] Stations){
+        public FrameGame[] AvailableGames { get; init; }=[];
+    }
+
+    // One indexed existence check per game and allowed station, independent of the number of frames.
+    static FrameGame[] FrameGames(SqliteConnection c,string[] ids,DateTimeOffset from,DateTimeOffset now){
+        using var cmd=Database.Command(c,null,"""
+            SELECT game.value,COUNT(*) FROM json_each($games) game CROSS JOIN json_each($ids) pc
+            WHERE EXISTS (
+                SELECT 1 FROM analytics_frames f
+                WHERE f.id=pc.value AND f.app='game:'||game.value AND f.at BETWEEN $from AND $now
+            )
+            GROUP BY game.value ORDER BY COUNT(*) DESC,game.value
+            """,("$games",Database.Json(UsageCatalog.GameTitles.ToArray())),("$ids",Database.Json(ids)),
+            ("$from",Database.Time(from)),("$now",Database.Time(now)));
+        using var r=cmd.ExecuteReader();var games=new List<FrameGame>();
+        while(r.Read())games.Add(new(r.GetString(0),r.GetInt32(1)));
+        return games.ToArray();
+    }
     internal PerformanceComparison ComparePerformance(AgentView[] stations,string name,int hours,DateTimeOffset now){
         var period=Math.Clamp(hours,1,168);var from=now.AddHours(-period);var recent=now.AddHours(-period/4.0);
         const int minimum=5;
         var ids=stations.ToDictionary(a=>a.Id,a=>a.Name,StringComparer.Ordinal);
         var rows=new Dictionary<string,PerformanceStation>(StringComparer.Ordinal);
+        FrameGame[] games=[];
         if(ids.Count>0){
             using var c=db.Open();
+            games=FrameGames(c,ids.Keys.ToArray(),from,now);
             // The persisted contract uses PascalCase JSON. Use every eligible capture in the range,
             // not the latest-500 display sample. One capture has one vote in each mean.
             using var cmd=Database.Command(c,null,"""
@@ -218,7 +239,7 @@ sealed partial class ClubAnalytics {
         var result=ids.Select(x=>rows.GetValueOrDefault(x.Key)??new PerformanceStation(x.Key,x.Value,0,null,null,null,null,null,0,0,null,null,null,null,null,null,"no-data"))
             .OrderBy(x=>x.Status=="possible-drop"?0:x.Samples>=minimum?1:x.Samples>0?2:3)
             .ThenByDescending(x=>x.Fps).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray();
-        return new(from,recent,now,minimum,result);
+        return new(from,recent,now,minimum,result){AvailableGames=games};
     }
     static void WriteDota(SqliteConnection c,SqliteTransaction t,long day,string id,string match,DateTimeOffset first,DateTimeOffset last,long observed,long live)=>Database.Execute(c,t,"""
         INSERT INTO analytics_dota(day,id,match,first,last,observed,live) VALUES($day,$id,$m,$f,$l,$o,$v)
@@ -389,6 +410,11 @@ sealed partial class ClubAnalytics {
             var framePoints=a.ReadFrames([station],"Counter-Strike 2",24,frameAt.AddMinutes(1));
             if(framePoints.Length!=1||framePoints[0].Fps!=100||framePoints[0].Low01Fps!=10||
                 a.ReadFrames([],"Counter-Strike 2",24,frameAt.AddMinutes(1)).Length!=0)throw new Exception("Frame capture deduplication and filter");
+            var unmeasured=station with {Id=Guid.NewGuid().ToString("N")};
+            if(a.ComparePerformance([station,unmeasured],"Call of Duty",24,frameAt.AddMinutes(1)).AvailableGames is not [{Name:"Counter-Strike 2",Stations:1}]||
+               a.ComparePerformance([unmeasured],"Call of Duty",24,frameAt.AddMinutes(1)).AvailableGames.Length!=0||
+               a.ComparePerformance([station],"Call of Duty",1,frameAt.AddHours(2)).AvailableGames.Length!=0)
+                throw new Exception("Frame games station or interval filter");
             var heatNow=frameAt.AddMinutes(1);
             var heat=a.ReadHeatmap([station],"steam",false,7,180,heatNow);
             if(heat.Cells.Length!=2||heat.Cells.Sum(x=>x.ActiveSeconds)!=10||heat.Cells.Sum(x=>x.ObservedStarts)!=1||

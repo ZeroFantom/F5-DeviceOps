@@ -116,7 +116,8 @@ internal static class FirstRun {
             if(StationPreparation.ManualGuidance(preparation) is {} guidance)Console.WriteLine("После установки: "+guidance);
             if(preparation?.WindowsWakeAction=="configured-pending")Console.WriteLine("Magic Packet настроен в драйвере без перезапуска адаптера. Проверьте применение в окно обслуживания.");
             else if(preparation?.WindowsWakeAction=="uncertain")Console.WriteLine("Результат настройки Magic Packet не подтверждён. Автоматический повтор не выполняется.");
-            if(preparation?.SshPolicy=="failed")Console.Error.WriteLine("Подготовка OpenSSH не подтверждена. Проверьте отчёт станции в веб-панели.");
+            if(preparation?.SshPolicy=="failed"&&InstallationStatus.SshIssueText(preparation.SshSetupIssue) is {} issue&&issue!=InstallationStatus.Describe(p.ExitCode))
+                Console.Error.WriteLine(issue);
             return p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}
     }

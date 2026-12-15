@@ -1,6 +1,7 @@
 """React RC4: isolated API fixtures, strict CSP, navigation, NAS, mutations and SignalR."""
 import json
 import re
+from urllib.parse import urlparse, parse_qs
 import shutil
 import tempfile
 from pathlib import Path
@@ -42,11 +43,19 @@ with tempfile.TemporaryDirectory() as temp:
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
             station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.16','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station['firmwareRestartReady']=True
             station['automationStatus']='missing'
             station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.16','maintenanceAllowed':True,'devices':[],
-                                 'rgb':{'at':now,'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
+                                 'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
+            from copy import deepcopy
+            traffic2=deepcopy(traffic)
+            traffic2.update(id='d'*32,name='LAB-04')
+            traffic2['latest']['sample']['localIps']=['192.168.10.14']
+            for adapter in traffic2['latest']['sample']['stationNetwork']['adapters']:
+                adapter['id']='f'+adapter['id'][1:]
+            network_calls=[]
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
             fixtures = {
@@ -73,12 +82,12 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
-                'admin/agents/'+pcid+'/software':{'sample':{'at':now,'components':[{'key':'ghub','state':'installed','version':'2026.1.1','evidence':'Реестр Windows'}],'launchers':[{'key':'steam','state':'installed','version':'1234567890','installDrive':'C:','installPath':r'C:\Program Files (x86)\Steam\steam.exe'}],'additionalLaunchers':[{'key':'ea-app','state':'installed','version':'1.2.3'},{'key':'ubisoft','state':'unknown'},{'key':'gog','state':'not-detected'}],'antiCheats':[{'key':'vanguard-service','state':'registered'},{'key':'vanguard-driver','state':'unknown'},{'key':'eac-legacy','state':'not-detected'},{'key':'eac-eos','state':'not-detected'},{'key':'battleye-service','state':'not-detected'},{'key':'battleye-driver','state':'not-detected'},{'key':'ea-javelin-service','state':'not-detected'}],'games':[{'name':'Counter-Strike 2','launcher':'Steam','drive':'D:','productId':'730','buildVersion':'123456'},{'name':'Fortnite','launcher':'Epic Games','drive':'C:'}],'notes':['Тестовое наблюдение']},'assessments':[{'key':'ghub','state':'update','label':'Требуется обновление','available':'2026.2.1','source':'catalog','stale':False}],'repairGuides':[{'key':'steam','name':'Steam','steps':'Проверка файлов в Steam','sourceUrl':'https://help.steampowered.com/ru/faqs/view/0C48-FCBD-DA71-93EB'}],'repairPreconditions':'Свободная станция','repairCompletion':'Проверить итог в лаунчере','gameDiagnostics':[{'key':'fortnite','name':'Fortnite','state':'manifest','label':'Обнаружен локальный манифест','evidence':['Epic Games'],'next':'Проверить файлы штатно.'}]},
-                'admin/guest-support/'+pcid:{'enabled':False,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
+                'admin/agents/'+pcid+'/software':{'sample':{'at':now,'components':[{'key':'ghub','state':'installed','version':'2026.1.1','evidence':'Реестр Windows'}],'launchers':[{'key':'steam','state':'installed','version':'1234567890','installDrive':'D:','installPath':r'D:\Steam\steam.exe'}],'additionalLaunchers':[{'key':'ea-app','state':'installed','version':'1.2.3'},{'key':'ubisoft','state':'unknown'},{'key':'gog','state':'not-detected'}],'antiCheats':[{'key':'vanguard-service','state':'registered'},{'key':'vanguard-driver','state':'unknown'},{'key':'eac-legacy','state':'not-detected'},{'key':'eac-eos','state':'not-detected'},{'key':'battleye-service','state':'not-detected'},{'key':'battleye-driver','state':'not-detected'},{'key':'ea-javelin-service','state':'not-detected'}],'games':[{'name':'Counter-Strike 2','launcher':'Steam','drive':'D:','productId':'730','buildVersion':'123456'},{'name':'Fortnite','launcher':'Epic Games','drive':'C:'}],'notes':['Тестовое наблюдение']},'assessments':[{'key':'ghub','state':'update','label':'Требуется обновление','available':'2026.2.1','source':'catalog','stale':False}],'repairGuides':[{'key':'steam','name':'Steam','steps':'Проверка файлов в Steam','sourceUrl':'https://help.steampowered.com/ru/faqs/view/0C48-FCBD-DA71-93EB'}],'repairPreconditions':'Свободная станция','repairCompletion':'Проверить итог в лаунчере','gameDiagnostics':[{'key':'fortnite','name':'Fortnite','state':'manifest','label':'Обнаружен локальный манифест','evidence':['Epic Games'],'next':'Проверить файлы штатно.'}]},
+                'admin/guest-support/'+pcid:{'enabled':False,'desktopWidget':True,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
                 'admin/guest-support/'+pcid+'/browser-request':{'sessionId':None,'request':None},
                 'admin/guest-support/'+pcid+'/ai-profile':{'state':{'profile':{'key':'standard','model':'fixture','context':4096,'input':2048,'output':512},'automatic':True,'autoDownload':False},'recommendation':{'profile':None,'reason':'Нет свежих данных','samples':0},'runtime':None,'history':[]},
                 'admin/agents/'+pcid+'/ssh-candidate':{'state':'not-observed','ip':None,'machine':None,'fingerprint':None,'at':None,'probeState':None,'lastProbe':None,'autoPending':False,'probeOrigin':None},
-                'admin/agents/'+pcid+'/power-control':{'wolConfigured':False,'wolReady':False,'atxConfigured':False,'atxState':'not-configured','windowsOnline':True,'history':[]},
+                'admin/agents/'+pcid+'/power-control':{'wolConfigured':False,'wolReady':False,'atxConfigured':False,'atxState':'not-configured','windowsOnline':True,'firmwareReady':True,'history':[]},
                 'admin/agents/'+pcid+'/audio-status':{'enabled':True,'state':'observed','at':now,'output':{'muted':True,'volume':40},'microphone':{'muted':False,'volume':70}},
                 'admin/agents/'+pcid+'/peripheral-presence':{'at':now,'state':'observed','devices':[{'instance':'a'*64,'kind':'mouse','name':'PnP fixture mouse','errorCode':0}],'changes':[]},
                 'admin/peripheral-assets':[{'tag':'F5-M-001','kind':'mouse','model':'Test mouse','revision':1,'stationId':pcid,'updatedAt':now,'nominalPerSwitch':20000000,'nominalSource':'Fixture','history':[{'at':now,'fromStation':None,'toStation':pcid}],'wear':[{'control':'left','count':12000000,'source':'Fixture counter','at':now,'generation':0}],'maintenance':[{'at':now,'action':'reading','control':'left','previousCount':None,'count':12000000,'source':'Fixture counter','note':None,'generation':0}]}],
@@ -86,7 +95,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['manual.test'],'enabled':True,'agentIds':[pcid]}],
                     'feeds':[{'id':'casino','domains':['one.test','two.test'],'updated':now,'failed':True}]},
                 'admin/website-rules/status':[{'id':pcid,'name':'LAB-01','state':'conflict','revision':0,'reportedRevision':0,'serviceOnline':True,'reason':'external-policy','browser':'chrome','checkedAt':now,'receivedAt':now,'categoryCount':1,'domainCount':1,'domains':['example.org']}],
-                'admin/network-traffic':[traffic],
+                'admin/network-traffic':[traffic,traffic2],
                 'admin/network-traffic/'+pcid:traffic,
                 'admin/network-traffic/'+pcid+'/limit':{'available':False,'state':'unavailable','mbps':None,'target':None,'detail':'Fixture'},
                 'admin/analytics':{'days':7,'from':now,'to':now,'stations':1,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},
@@ -139,17 +148,29 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path.startswith('admin/network-traffic'):
+                    for pc in (traffic,traffic2):
+                        pc['latest']['at']=datetime.now(timezone.utc).isoformat()
+                        if method=='POST' and path=='admin/network-traffic/'+pc['id']+'/control':
+                            assert route.request.post_data_json=={'action':'limit','adapterId':None,'mbps':120,'confirm':True}
+                            network_calls.append(pc['id'])
+                            result={'id':'job-'+pc['id'],'success':True,'message':'Лимит установлен'}
+                            pc['latest']['sample']['stationNetwork'].update(result=result,uploadLimitMbps=120)
+                            return route.fulfill(json={'id':result['id'],'expires':expires})
                 if path in ['admin/agents/'+pcid+'/recording','admin/recordings'] and method=='POST':
                     req=route.request.post_data_json
-                    frame={'id':'e'*32,'phase':'stopped','application':'Example','steps':[{'kind':'tab','name':'Выбор','atMs':250},{'kind':'button','name':'Открыть','atMs':500}]}
+                    frame={'id':'e'*32,'phase':'stopped','application':'Несколько окон','steps':[
+                        dict(kind='tab',name='Выбор',atMs=250,application='Example',windowIndex=1),
+                        dict(kind='button',name='Открыть',atMs=500,application='Example',windowIndex=2)]}
                     if path=='admin/recordings':
                         assert req['order']==[1,0] and req['recordingId']==frame['id']
-                        saved={'key':req['key'],'revision':1,'name':req['name'],'application':'Example','target':'application','steps':frame['steps'][::-1],'updatedAt':now}
+                        saved={'key':req['key'],'revision':1,'name':req['name'],'application':frame['application'],'target':'free','steps':frame['steps'][::-1],'updatedAt':now}
                         fixtures['admin/recordings']=[saved]
                         return route.fulfill(json=saved)
                     if req['command']=='play':
                         assert req['key']==fixtures['admin/recordings'][0]['key'] and req['revision']==1
-                    return route.fulfill(json={'target':'application','command':req['command'],'frame':frame})
+                    if req['command']=='start': assert req['target']=='free'
+                    return route.fulfill(json={'target':'free','command':req['command'],'frame':frame})
                 if path == 'admin/agents/'+pcid+'/process-view' and method=='POST':
                     assert route.request.post_data_json['studioDialog']=='application'
                     if fixtures.get('studio-error'):
@@ -247,6 +268,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=plan)
                 if path == 'admin/agents/'+pcid+'/hardware/preparation-recheck' and method == 'POST':
                     assert route.request.post_data_json=={'confirm':True}
+                    station['jobs']=[dict(id='c'*32,kind='preparation-recheck',state='completed',created=now)]
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'c'*32}])
                 if path == 'admin/agents/'+pcid+'/jobs/'+'b'*32+'/cancel' and method == 'POST':
                     job=next(j for j in station['jobs'] if j['id']=='b'*32)
@@ -260,13 +282,18 @@ with tempfile.TemporaryDirectory() as temp:
                     assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
                     state['desktop_sent']=True
                     return route.fulfill(status=204)
+                if path == 'admin/desktop/capture' and method=='POST':
+                    assert route.request.post_data_json=={'sourceId':pcid,'includeContent':True,'confirm':True,'refreshMetadata':True,'capturedAt':now}
+                    state['desktop_refreshed']=True
+                    return route.fulfill(status=204)
                 if path == 'admin/desktop/edit' and method=='POST':
                     payload=route.request.post_data_json
-                    assert payload['sourceId']==pcid and payload['icons'][0]=={'key':'Steam.lnk','x':160,'y':80,'newKey':'Игры.lnk'}
+                    assert payload['sourceId']==pcid and payload['icons'][0]=={'key':'Steam.lnk','x':152,'y':100,'newKey':'Игры.lnk','target':r'D:\Launchers\EA\EA.exe'}
+                    assert payload['icons'][2]['target']=='steam://rungameid/730'
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','restart-firmware','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     if payload['kind']=='update-rgb-sdk': assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
@@ -276,14 +303,17 @@ with tempfile.TemporaryDirectory() as temp:
                         _,target,mode=payload['kind'].split('-')
                         station['browserModes']=[{**b,'state':('forced' if mode=='force' else 'normal') if target in ('all',b['key']) else b['state']} for b in station['browserModes']]
                     commands.append(payload)
-                    return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
-                permissions={'config':'enabled','network':'networkTools','ui-automation':'uiAutomation','display-changes':'displayChanges','peripheral-changes':'peripheralChanges','window-exploration':'windowExploration'}
+                    job='b'*32 if len(commands)==1 else f'{len(commands):032x}'
+                    if len(commands)>1:
+                        station['jobs']=[dict(id=job,kind=payload['kind'],state='completed',created=now)]
+                    return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
+                permissions={'config':'enabled','desktop-widget':'desktopWidget','network':'networkTools','ui-automation':'uiAutomation','display-changes':'displayChanges','peripheral-changes':'peripheralChanges','window-exploration':'windowExploration'}
                 if method=='POST' and path.startswith('admin/guest-support/') and path.split('/')[-1] in permissions:
                     enabled=route.request.post_data_json['enabled']
                     assert type(enabled) is bool and route.request.post_data_json == {'agentIds':[pcid],'enabled':enabled,'confirmed':True}
-                    assert enabled or path=='admin/guest-support/config'
+                    assert enabled or path in ('admin/guest-support/config','admin/guest-support/desktop-widget')
                     fixtures['admin/guest-support/'+pcid][permissions[path.split('/')[-1]]]=enabled
-                    fixtures['admin/guest-support/enabled-stations']=[{**station,**fixtures['admin/guest-support/'+pcid]}] if enabled else []
+                    fixtures['admin/guest-support/enabled-stations']=[{**station,**fixtures['admin/guest-support/'+pcid]}] if fixtures['admin/guest-support/'+pcid]['enabled'] else []
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/defaults' and method == 'POST':
                     payload = route.request.post_data_json
@@ -301,8 +331,23 @@ with tempfile.TemporaryDirectory() as temp:
                     assert route.request.post_data_json=={'id':'c'*32,'action':'restore','confirmed':True}
                     fixtures['admin/storage/trash']['entries']=[]
                     return route.fulfill(status=204)
+                if path=='admin/lan/label' and method=='POST':
+                    req=route.request.post_data_json
+                    assert req['ip']=='192.168.9.2' and req['label'] in ('Стойка 1','')
+                    fixtures['admin/lan']['hosts'][0]['label']=req['label']
+                    return route.fulfill(json={'ok':True})
+                if path=='admin/storage/files' and method=='GET':
+                    folder=parse_qs(urlparse(route.request.url).query).get('path',[''])[0]
+                    dirs={'':['Пакеты','F5-DeviceOps'],'Пакеты':['Steam']}.get(folder,[])
+                    rows=[dict(name=d,directory=True,bytes=None,modified=now) for d in dirs]
+                    if not folder:
+                        rows+=fixtures[path]['entries']
+                    return route.fulfill(json=dict(path=folder,entries=rows,truncated=False))
                 if path == 'admin/storage/file-action' and method == 'POST':
                     payload=route.request.post_data_json
+                    if payload['action']=='copy':
+                        assert payload['path']=='example.txt' and payload['destination']=='Пакеты/Steam/example.txt',payload
+                        return route.fulfill(status=204)
                     if payload['action']=='rename':
                         assert payload=={'path':'example.txt','action':'rename','destination':'renamed.txt','expectedModified':now,'directory':False,'confirmed':True},payload
                         fixtures['admin/storage/files']['entries'][0]['name']='renamed.txt'
@@ -414,6 +459,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Подсветка',exact=True).click()
             page.get_by_text('Logitech G HUB 2026.1.1 · установлен').wait_for()
             page.get_by_text('Профиль 9.00',exact=True).wait_for()
+            hub=page.locator('.hub-lighting-check')
+            expect(hub).to_contain_text('Игровая подсветка Да')
+            expect(hub).to_contain_text('Постоянный профиль Нет')
+            expect(hub).to_contain_text('Применено')
             page.get_by_text('Нужен Visual C++ 2013 x64.',exact=False).wait_for()
             page.get_by_text('Память остаётся под управлением FURY CTRL.',exact=False).wait_for()
             assert page.get_by_role('button',name='ПК · Mystic Light',exact=True).is_enabled()
@@ -440,23 +489,26 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Весь период',exact=True).click()
             page.get_by_role('button',name=re.compile('Входящий · пик 500')).click()
             assert '500' in timeline.get_attribute('aria-valuetext')
-            page.get_by_role('button',name='Приложения',exact=True).click()
             page.get_by_role('cell',name='steam',exact=True).wait_for()
-            assert page.locator('.trend-panel').count()==0
+            expect(page.locator('.trend-panel')).to_be_visible()
             page.get_by_role('button',name='Адаптеры',exact=True).click()
             page.get_by_text('fixnet-tun',exact=True).wait_for()
-            page.get_by_role('button',name='Лимит на ПК',exact=True).click()
-            page.get_by_role('button',name='Применить на ПК',exact=True).wait_for()
             assert page.get_by_role('button',name='Автосогласование',exact=True).is_disabled()
             assert page.get_by_role('button',name=re.compile('^100.*Мбит')).is_enabled()
+            page.get_by_role('button',name='Лимит на ПК',exact=True).click()
+            page.get_by_role('button',name='Применить на ПК',exact=True).wait_for()
             page.get_by_role('tab',name='Питание',exact=True).click()
-            page.get_by_role('heading',name='Аппаратное управление питанием').wait_for()
+            page.get_by_role('heading',name='Перезагрузка',exact=True).wait_for()
             page.get_by_text('LANGAME · работает',exact=True).wait_for()
             expect(page.get_by_text('Защита диска',exact=True)).to_have_count(0)
             expect(page.get_by_role('link',name='Инциденты ПК')).to_have_attribute('href','#incidents?pc='+pcid)
             expect(page.get_by_role('button',name='Объявить окно')).to_have_count(0)
-            page.get_by_text('WoL: Не настроен · ATX: Не настроен · Windows: На связи',exact=True).wait_for()
-            assert page.get_by_role('button',name='ATX · аппаратный Reset',exact=True).is_disabled()
+            expect(page.get_by_role('button',name=re.compile('ATX|PiKVM'))).to_have_count(0)
+            expect(page.get_by_role('button',name='Перезагрузить Windows',exact=True)).to_be_enabled()
+            page.get_by_role('button',name='Перезагрузить в BIOS',exact=True).click()
+            page.get_by_text('Перезагрузка в очереди',exact=True).wait_for()
+            bios=commands.pop()
+            assert bios['kind']=='restart-firmware' and bios['confirmRestart'] and not bios['urgentRestart'] and not bios['silentRestart']
             page.get_by_role('button',name='Закрыть',exact=True).click()
             assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
             assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
@@ -551,8 +603,13 @@ with tempfile.TemporaryDirectory() as temp:
             picker.get_by_role('button',name='Zapret и WARP',exact=True).click()
             page.get_by_role('combobox',name='Подключение',exact=True).click()
             page.get_by_role('option',name='Zapret → WARP',exact=True).click()
-            expect(page.get_by_text('Нет профиля Zapret или пакета клуба',exact=True).first).to_be_visible()
+            expect(page.get_by_role('region',name='Предварительная проверка команды').get_by_text('Нет профиля Zapret или пакета клуба',exact=True)).to_be_visible()
             expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_disabled()
+            fixtures['admin/agents']=[{**station,'apexNetworkReady':True,'warpFallbackReady':False,'networkIssues':{'warp':'mismatch'}}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.get_by_role('region',name='Предварительная проверка команды')).to_contain_text('WARP · версия клиента отличается от пакета клуба',timeout=8000)
+            expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_disabled()
+            fixtures['admin/agents']=[station]
             assert not page.get_by_role('combobox',name='Добавить ПК').count()
             picker.get_by_role('button',name='Рабочий стол',exact=True).click()
             picker.get_by_role('button',name='Открыть агент',exact=True).click()
@@ -575,13 +632,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
             assert len(commands)==1 and commands[0]['kind']=='agent-fullscreen'
             page.get_by_text('Ожидаем запись задания в истории',exact=True).wait_for()
+            expect(run_selected).to_be_disabled()
+            expect(preflight).to_contain_text('В очереди')
+            expect(page.get_by_text(re.compile('Недоступно среди выбранных'))).to_have_count(0)
             station['jobs']=[{'id':'b'*32,'kind':'agent-fullscreen','state':'queued','created':now}]
             page.get_by_role('button',name='Отменить задание',exact=True).click()
-            page.get_by_text('Исполнение: Отменено',exact=True).wait_for()
+            page.get_by_text('LAB-01 · Отменено',exact=True).wait_for()
             assert page.get_by_role('button',name='Отменить задание',exact=True).count()==0
-            # Independent terminal-result rendering fixture (not a transition from cancelled).
+            # A separate in-flight response must not be reported as a lost connection.
+            station['jobs']=[dict(id='b'*32,kind='agent-fullscreen',state='delivered',created=now)]
+            expect(preflight).to_contain_text('Выполняется',timeout=8000)
+            expect(run_selected).to_be_disabled()
+            expect(page.get_by_text(re.compile('Недоступно среди выбранных'))).to_have_count(0)
             station['jobs']=[{'id':'b'*32,'kind':'agent-fullscreen','state':'completed','created':now,'result':'Fixture terminal result'}]
-            page.get_by_text('Исполнение: Завершено',exact=True).wait_for()
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             page.get_by_text('Fixture terminal result',exact=True).wait_for()
             station['jobs']=[]
             station['remoteCommands']=True
@@ -591,7 +655,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
             assert page.get_by_role('textbox',name='HEX цвета').input_value()=='#38D6FF'
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
-            page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
             search=page.get_by_role('searchbox',name='Поиск команды')
             search.fill('bios ssh')
@@ -619,15 +683,53 @@ with tempfile.TemporaryDirectory() as temp:
                 page.get_by_role('combobox',name=name,exact=True).click()
                 page.get_by_role('option',name=mode,exact=True).click()
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
-            page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             assert commands[-1]['kind']=='browser-overrides'
             fleet_tabs.get_by_role('tab',name='Группы и зоны',exact=True).click()
             page.get_by_role('heading',name='Группы ПК',exact=True).wait_for()
+            profile=fixtures['admin/desktop/layouts']['profiles'][0]
+            png=page.evaluate('''() => {const canvas=document.createElement("canvas");canvas.width=canvas.height=32;
+              const ctx=canvas.getContext("2d");ctx.fillStyle="#3fb790";ctx.fillRect(0,0,32,32);return canvas.toDataURL().split(",")[1];}''')
+            profile['grid'].update(width=1920,height=1032,stepX=76,stepY=100,icons=[
+                {'key':'Steam.lnk','x':0,'y':0,'originalIconPng':png},
+                {'key':'Apex.lnk','x':76,'y':100},
+                {'key':'CS2.url','x':24*76,'y':900}],
+                programs=[{'name':'EA app','target':r'D:\Launchers\EA\EA.exe'}])
+            station.update(stationToolsReady=True,remoteCommands=True,desktopAppsReady=True)
+            station['snapshot']['agentVersion']=page.locator('html').get_attribute('data-release')
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             fleet_tabs.get_by_role('tab',name='Рабочий стол',exact=True).click()
             page.get_by_role('heading',name='Рабочий стол',exact=True).wait_for()
             expect(page.get_by_role('button',name='Содержимое и сетка',exact=True)).to_have_count(0)
             page.get_by_role('combobox',name='Эталон',exact=True).select_option(pcid)
+            capture=page.get_by_role('button',name='Обновить значки и пути')
+            expect(capture).to_be_enabled(timeout=9000)
+            capture.click()
+            page.get_by_text('Запрошены значки и пути',exact=False).wait_for()
+            assert state['desktop_refreshed']
+            for name in ('Ремонт','Сетка'):
+                control=page.get_by_role('switch',name=name,exact=True)
+                assert control.evaluate('''b=>{let track=b.getBoundingClientRect(),thumb=b.firstElementChild.getBoundingClientRect();
+                  return track.width===40&&track.height===24&&thumb.width===16&&thumb.left>track.left&&thumb.right<track.right}''')
             page.get_by_role('button',name='Редактировать сетку').click()
+            stage=page.locator('.desktop-scroll')
+            last=page.get_by_role('button',name='CS2.url',exact=True)
+            for width in (1440,1024,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                page.wait_for_function('''()=>{const el=document.querySelector('.desktop-scroll'),r=el.getBoundingClientRect();
+                    const icon=el.querySelector('[aria-label="CS2.url"]').getBoundingClientRect();
+                    return el.scrollWidth===el.clientWidth && el.scrollHeight===el.clientHeight &&
+                        icon.right<=r.right+0.5 && icon.bottom<=r.bottom+0.5 && r.right<=innerWidth;}''')
+            page.wait_for_function('''()=>document.querySelector('.desktop-icon canvas')?.width===32''')
+            last.click()
+            page.get_by_role('button',name='Увеличить',exact=True).click()
+            assert stage.evaluate('el=>el.scrollWidth>el.clientWidth && el.scrollLeft>0')
+            page.get_by_role('button',name='Уменьшить',exact=True).click()
+            page.get_by_role('button',name='Масштаб 100%',exact=True).click()
+            assert page.locator('.desktop-board').evaluate('el=>el.clientWidth===1920')
+            page.get_by_role('button',name='Вписать',exact=True).click()
+            page.get_by_role('button',name='Выбрать игру Steam',exact=True).click()
+            page.get_by_role('button',name=re.compile('Counter-Strike 2.*730')).click()
             icon=page.get_by_role('button',name='Steam.lnk',exact=True)
             icon.scroll_into_view_if_needed()
             box=icon.bounding_box()
@@ -635,6 +737,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.mouse.down()
             page.mouse.move(box['x']+box['width']*2+16,box['y']+box['height']+16,steps=6)
             page.mouse.up()
+            page.get_by_role('button',name='Выбрать программу',exact=True).click()
+            dialog=page.get_by_role('dialog',name='Программы · LAB-01')
+            dialog.get_by_role('button',name=re.compile('Steam.*steam.exe')).wait_for()
+            dialog.get_by_role('searchbox').fill('EA')
+            dialog.get_by_role('button',name=re.compile('EA app.*EA.exe')).click()
+            expect(page.get_by_role('textbox',name='Цель ярлыка')).to_have_value(r'D:\Launchers\EA\EA.exe')
             page.get_by_role('textbox',name='Имя ярлыка').fill('Игры')
             page.get_by_role('button',name='Сохранить сетку').click()
             page.get_by_text('Сетка сохранена.',exact=False).wait_for()
@@ -670,7 +778,8 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('button',name='Обслужить клиент · Steam',exact=True).is_disabled()
             inventory=page.locator('.software-inventory')
             inventory.get_by_role('button',name='Карточки',exact=True).click()
-            inventory.get_by_text(r'C:\Program Files (x86)\Steam\steam.exe',exact=True).wait_for()
+            inventory.get_by_text(r'D:\Steam\steam.exe',exact=True).wait_for()
+            expect(inventory.get_by_role('button',name='Обновить у издателя · Steam',exact=True)).to_be_enabled()
             inventory.get_by_role('button',name='Список',exact=True).click()
             software_tabs.get_by_role('button',name='Программы',exact=True).click()
             page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()
@@ -702,11 +811,18 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
             assert commands[-1]['kind']=='update-software-scan'
             page.get_by_role('tab',name='Гостевой AI',exact=True).click()
-            ai_switch=page.get_by_role('switch',name='AI-чат и виджет',exact=True)
+            ai_switch=page.get_by_role('switch',name='Гостевой AI',exact=True)
             ai_switch.wait_for()
             assert ai_switch.get_attribute('aria-checked')=='false'
             ai_switch.click()
-            page.get_by_role('switch',name='AI-чат и виджет',checked=True).wait_for()
+            page.get_by_role('switch',name='Гостевой AI',checked=True).wait_for()
+            widget=page.get_by_role('switch',name='Виджет на рабочем столе',exact=True)
+            expect(widget).to_be_checked()
+            widget.click()
+            expect(widget).not_to_be_checked()
+            expect(ai_switch).to_be_checked()
+            widget.click()
+            expect(widget).to_be_checked()
             expect(page.get_by_role('switch',name='Настройки экрана')).to_be_disabled()
             for title in ['Сетевая диагностика','Гостевые сценарии','Настройки экрана','Периферия','Структура окон']:
                 control=page.get_by_role('switch',name=title,exact=True)
@@ -714,6 +830,7 @@ with tempfile.TemporaryDirectory() as temp:
                 expect(control).to_be_checked()
             page.get_by_role('tab',name='Модель и ресурсы').click()
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
+            station['jobs']=[]
             nav.get_by_role('link',name='AI',exact=True).click()
             page.get_by_role('tab',name='Гостевой AI').click()
             assert page.locator('.page-content a:not(.destination)').count()==0
@@ -730,7 +847,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(toggle).to_be_checked()
             page.get_by_role('link',name='Настроить AI на LAB-01').click()
             expect(page.get_by_role('switch',name='Периферия')).to_be_checked()
-            expect(page.get_by_role('switch',name='AI-чат и виджет')).to_be_checked()
+            expect(page.get_by_role('switch',name='Гостевой AI')).to_be_checked()
             page.get_by_role('tab',name='История команд',exact=True).click()
             page.get_by_text('История команд пока пуста.').wait_for()
             page.get_by_role('button',name='Закрыть',exact=True).click()
@@ -769,6 +886,17 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Найден локальный IP: 192.168.9.252. TCP 445 доступен.').wait_for()
             page.get_by_role('button',name='Использовать серверный пароль').click()
             page.get_by_role('heading',name='Файлы NAS').wait_for()
+            tree=page.get_by_role('navigation',name='Папки NAS')
+            tree.get_by_role('button',name='Развернуть Пакеты',exact=True).click()
+            tree.get_by_role('button',name='Открыть Пакеты/Steam',exact=True).wait_for()
+            page.get_by_role('button',name='Копировать example.txt',exact=True).click()
+            copy_dialog=page.get_by_role('dialog',name='Копировать')
+            target=copy_dialog.get_by_role('navigation',name='Папка назначения')
+            expect(target.get_by_role('button',name='Выбрать папку F5-DeviceOps')).to_be_disabled()
+            target.get_by_role('button',name='Развернуть Пакеты',exact=True).click()
+            target.get_by_role('button',name='Выбрать папку Пакеты/Steam',exact=True).click()
+            copy_dialog.get_by_role('button',name='Копировать',exact=True).click()
+            copy_dialog.wait_for(state='hidden')
             page.get_by_role('button',name='Переименовать example.txt',exact=True).click()
             page.get_by_label('Новое имя',exact=True).fill('renamed.txt')
             page.get_by_role('button',name='Переименовать',exact=True).click()
@@ -794,6 +922,15 @@ with tempfile.TemporaryDirectory() as temp:
                 page.get_by_role('button',name='Выйти из полноэкранного режима').click()
                 page.get_by_role('button',name='На весь экран',exact=True).wait_for()
                 assert page.evaluate('document.fullscreenElement===null')
+            page.set_viewport_size({'width':1440,'height':850})
+            page.get_by_role('tab',name='Команды',exact=True).click()
+            grid=page.locator('.simple-shell .command-grid')
+            assert grid.evaluate("e=>getComputedStyle(e).overflowY==='auto'&&e.scrollHeight>e.clientHeight")
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':850})
+                command_bounds()
+                grid.evaluate('e=>e.scrollTop=e.scrollHeight')
+                assert grid.evaluate('e=>Math.abs(e.lastElementChild.getBoundingClientRect().bottom-e.getBoundingClientRect().bottom)<=2')
             page.set_viewport_size({'width':1440,'height':850})
             page.get_by_role('tab',name='Устройства',exact=True).click()
             page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
@@ -896,6 +1033,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('История обслуживания (1)',exact=True).wait_for()
             page.get_by_text('Мышь · PnP fixture mouse',exact=True).wait_for()
             page.get_by_text('Mute включён · 40%',exact=True).wait_for()
+            expect(page.get_by_role('switch',name='Мониторинг Mute')).to_be_checked()
             page.get_by_role('button',name='Проверки за сутки',exact=True).click()
             queue=page.locator('section').filter(has=page.get_by_role('heading',name='Проверка устройств за 24 часа'))
             queue.get_by_text('Проверьте F2',exact=True).wait_for()
@@ -913,12 +1051,19 @@ with tempfile.TemporaryDirectory() as temp:
             switcher.get_by_role('link').first.click()
             expect(nav.locator('a[href="#stations"]')).to_have_attribute('aria-current','page')
             expect(fleet_tabs.get_by_role('tab',name='Браузеры')).to_have_attribute('aria-selected','true')
-            expect(page.get_by_role('tab',name='Правила сайтов')).to_have_attribute('aria-selected','true')
-            page.get_by_role('tab',name='Режим браузеров').click()
-            page.locator('.browser-controls').wait_for()
-            page.get_by_role('tab',name='Правила сайтов').click()
+            expect(page.get_by_role('button',name='Правила сайтов',exact=True)).to_have_attribute('aria-expanded','true')
+            page.get_by_role('button',name='Режим браузеров',exact=True).click()
+            page.locator('.browser-modes').wait_for()
+            page.get_by_role('button',name='Правила сайтов',exact=True).click()
             page.get_by_role('button',name='Новая категория').wait_for()
             page.get_by_text('Загрузка не удалась. Сохранена предыдущая версия.',exact=True).wait_for()
+            settings=page.locator('.browser-settings')
+            def check_browser_width():
+                for width in (320,390,768,1024,1440):
+                    page.set_viewport_size({'width':width,'height':850})
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                    assert settings.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+            check_browser_width()
             page.get_by_text('Посмотреть домены из GitHub',exact=True).click()
             page.get_by_label('Найти в списке доменов').fill('two')
             expect(page.locator('.website-domain-list span')).to_have_text(['two.test'])
@@ -926,13 +1071,17 @@ with tempfile.TemporaryDirectory() as temp:
             checkbox=page.get_by_role('checkbox',name='Добавлять актуальные домены из GitHub')
             expect(checkbox).to_be_checked()
             checkbox.uncheck()
+            page.get_by_role('button',name='Проверка правил',exact=True).click()
+            page.get_by_role('button',name='Правила сайтов',exact=True).click()
+            expect(checkbox).not_to_be_checked()
             expect(page.locator('form.settings-form textarea')).to_have_value('manual.test')
             page.locator('form.settings-form').get_by_role('button',name='Отмена',exact=True).click()
-            page.get_by_role('tab',name='Читы в загрузках').click()
+            page.get_by_role('button',name='Читы в загрузках',exact=True).click()
             panel=page.locator('.download-policy')
             panel.get_by_text('Ошибка обновления. Сохранена предыдущая версия.').wait_for()
             panel.get_by_role('button',name='Обновить из GitHub').click()
             panel.get_by_text('Списки GitHub обновлены.').wait_for()
+            check_browser_width()
             panel.get_by_label('Название чита').fill('ClubTest')
             panel.get_by_role('button',name='Добавить').click()
             panel.get_by_role('button',name='Изменить ClubTest').click()
@@ -945,7 +1094,7 @@ with tempfile.TemporaryDirectory() as temp:
             panel.get_by_role('button',name='Удалить ClubTest2').click()
             panel.get_by_text('Название удалено.').wait_for()
             assert fixtures['admin/download-rules']['manual']==[]
-            page.get_by_role('tab',name='Проверка правил').click()
+            page.get_by_role('button',name='Проверка правил',exact=True).click()
             page.get_by_text('Обнаружена внешняя политика браузера. F5 не перезаписывает её. · Chrome',exact=True).wait_for()
             matcher=page.get_by_role('combobox',name='Компьютер',exact=True)
             matcher.click()
@@ -956,6 +1105,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_label('Домен или URL',exact=True).fill('notexample.org')
             page.get_by_text('Нет совпадения с назначенными правилами F5.',exact=True).wait_for()
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Игровые комнаты',exact=True).click()
+            games=page.get_by_role('group',name='Игра для комнаты')
+            expect(games.locator('svg.game-art')).to_have_count(3)
+            for title in ['Minecraft Java','Dota 2','Counter-Strike 2']:
+                card=games.get_by_role('button',name=title,exact=True)
+                card.click()
+                expect(card).to_have_attribute('aria-pressed','true')
+                expect(games.locator('[aria-pressed=true]')).to_have_count(1)
             page.get_by_role('button',name='Параметры игры',exact=True).click()
             page.get_by_role('checkbox',name='Мираж',exact=True).wait_for()
             assert page.get_by_role('combobox',name='Режим',exact=True).evaluate('n=>n.selectedOptions[0].textContent')=='Соревновательный'
@@ -1018,6 +1174,10 @@ with tempfile.TemporaryDirectory() as temp:
             graph.locator('.ribbon').first.wait_for()
             page.get_by_role('button',name='Весь период',exact=True).click()
             leaders=page.locator('.leaders')
+            leaders.get_by_role('button',name='Станции',exact=True).click()
+            ranked=leaders.locator('.leader').first
+            expect(ranked.locator('.station-model .case')).to_be_visible()
+            expect(ranked.locator('.case-face i').first).to_be_visible()
             leaders.get_by_role('button',name='Приложения',exact=True).click()
             expect(leaders.locator('.leader')).to_have_count(6)
             expect(leaders.get_by_role('button',name='Карточки')).to_have_count(0)
@@ -1038,12 +1198,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='15:00 · 30 мин',exact=True).wait_for()
             fixtures['admin/analytics/frames']=[]
             fixtures['admin/analytics/performance']={'minimumSamples':5,'stations':[{'id':pcid,'name':'LAB-01','fps':128,'low1Fps':100,'samples':16,'status':'no-drop-detected','baselineSamples':10,'recentSamples':6}]}
+            fixtures['admin/analytics/performance']['stations'].append(dict(id=peer['id'],name='LAB-02',fps=100,low1Fps=81,samples=14,status='no-drop-detected',baselineSamples=7,recentSamples=7))
             page.get_by_role('button',name='FPS',exact=True).click()
+            page.get_by_role('button',name='Поменять ПК местами').click()
+            expect(page.locator('.fps-metric').first.locator('strong')).to_have_text(['81','100'])
             row=page.locator('button.fps-station').filter(has_text='LAB-01')
             row.click()
             expect(row).to_have_attribute('aria-pressed','true')
             page.get_by_role('button',name='Показать замеры всех ПК').click()
             expect(row).to_have_attribute('aria-pressed','false')
+            fixtures['admin/lan']['hosts']=[
+                dict(ip='192.168.9.2',hostname=None,nameSource='none',deviceModel='MikroTik SwOS',deviceType='switch',
+                     typeSource='http-fingerprint',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now),
+                dict(ip='192.168.9.51',hostname=None,nameSource='none',deviceModel='Tiandy',deviceType='unknown',
+                     typeSource='neighbor',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now)]
             for link in ['Мониторинг','Сеть','Аналитика','Развёртывание F5','Сценарии','Гости','Telegram','Администраторы','Документация API']:
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
@@ -1056,9 +1224,41 @@ with tempfile.TemporaryDirectory() as temp:
                         item.click()
                         expect(item).to_have_attribute('aria-selected','true')
                 if link=='Сеть':
+                    page.get_by_role('tab',name='Локальная сеть',exact=True).click()
+                    lan=page.locator('.lan-overview')
+                    expect(lan).to_contain_text('MikroTik SwOS')
+                    expect(lan).not_to_contain_text('unknown')
+                    search=lan.get_by_role('searchbox',name='Поиск устройств')
+                    search.fill('tian')
+                    expect(lan.locator('tbody tr')).to_have_count(1)
+                    search.fill('')
+                    lan.get_by_role('button',name='Карточки',exact=True).click()
+                    edit=lan.get_by_role('button',name='Изменить подпись 192.168.9.2')
+                    edit.click()
+                    label=page.get_by_role('dialog',name='Подпись устройства')
+                    label.get_by_role('textbox',name='Подпись').fill('Стойка 1')
+                    label.get_by_role('button',name='Сохранить',exact=True).click()
+                    lan.get_by_text('Стойка 1',exact=True).wait_for()
+                    edit.click()
+                    label.get_by_role('button',name='Сбросить подпись').click()
+                    expect(lan.get_by_text('Стойка 1',exact=True)).to_have_count(0)
+                    lan.get_by_role('button',name='Список',exact=True).click()
                     page.get_by_role('tab',name='Трафик',exact=True).click()
-                    page.get_by_role('button',name='Все станции',exact=True).wait_for()
-                    expect(page.locator('.tool-state')).to_have_text(['Запущен','Выключен','Нет данных'])
+                    expect(page.locator('.tool-state')).to_have_text(['Запущен','Выключен','Нет данных']*2)
+                    page.get_by_role('checkbox',name='Выбрать LAB-01').check()
+                    page.get_by_role('checkbox',name='Выбрать LAB-04').check()
+                    page.get_by_role('combobox',name='Общий адаптер').click()
+                    page.get_by_role('option',name='Ethernet',exact=True).click()
+                    expect(page.get_by_role('button',name='Перезапустить',exact=True)).to_be_enabled()
+                    page.get_by_role('button',name='Открыть трафик LAB-01').click()
+                    page.get_by_role('cell',name='steam',exact=True).wait_for()
+                    page.get_by_role('button',name='К списку',exact=True).click()
+                    expect(page.get_by_role('checkbox',name='Выбрать доступные ПК')).to_be_checked()
+                    page.get_by_role('button',name='Лимит на ПК',exact=True).click()
+                    page.get_by_role('spinbutton',name='Отдача, Мбит/с').fill('120')
+                    page.get_by_role('button',name='Применить на ПК',exact=True).click()
+                    expect(page.locator('.traffic-feedback')).to_contain_text('2 из 2 успешно')
+                    assert sorted(network_calls)==[pcid,traffic2['id']]
                     expect(nav.locator('a[href="#network"]')).to_have_attribute('aria-current','page')
                 page.wait_for_timeout(350)
                 assert not errors, errors
@@ -1091,6 +1291,11 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/lan']['hosts']=[host,{**host,'ip':'10.0.0.11','hostname':'LAB-11','ports':[]},{**host,'ip':'10.0.0.12','hostname':'LAB-12','reachable':False}]
             page.get_by_role('tab',name='Удалённая установка').click()
             page.get_by_role('heading',name='Выберите компьютер',exact=True).wait_for()
+            page.get_by_role('button',name=re.compile('^Причины недоступности')).click()
+            page.get_by_role('button',name='Состояние LAB-11 · 10.0.0.11').click()
+            diag=page.get_by_role('region',name='Диагностика LAB-11 · 10.0.0.11')
+            expect(diag).to_contain_text('SSH · 22')
+            expect(diag).to_contain_text('WinRM HTTPS · 5986')
             page.get_by_role('combobox',name='ПК для установки').click()
             expect(page.get_by_role('option',name=re.compile('^LAB-11'))).to_have_attribute('aria-disabled','true')
             expect(page.get_by_role('option',name=re.compile('^LAB-12'))).to_have_count(0)
@@ -1101,18 +1306,22 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Сценарии',exact=True).click()
             fixtures['admin/agents']=[{**station,'automationStatus':'on-demand'}]
             page.get_by_role('button',name='Записать сценарий').click()
+            source=page.get_by_role('combobox',name='Источник',exact=True)
+            expect(source).to_have_value('application')
+            source.select_option('free')
             expect(page.get_by_role('button',name='Начать запись')).to_be_disabled()
             page.get_by_role('combobox',name='ПК для записи или запуска').click()
             page.get_by_role('option',name=re.compile('^LAB-01')).click()
             page.get_by_role('button',name='Начать запись').click()
-            expect(page.locator('.rec-chain button')).to_have_count(2)
+            expect(page.locator('.rec-chain button .rec-app')).to_have_text(['Example','Example · окно 2'])
             page.get_by_role('button',name='Ниже',exact=True).click()
             page.get_by_role('button',name='Сохранить',exact=True).click()
             page.get_by_text('Сценарий сохранён',exact=True).wait_for()
             page.get_by_role('button',name='Воспроизвести',exact=True).click()
             page.get_by_text('Воспроизведение завершено',exact=True).wait_for()
             page.get_by_role('button',name='К сценариям').click()
-            page.get_by_role('button',name='Example',exact=True).click()
+            page.get_by_role('button',name='Несколько окон',exact=True).click()
+            expect(page.locator('.rec-chain button .rec-app')).to_have_text(['Example · окно 2','Example'])
             expect(page.locator('.rec-chain button').first).to_contain_text('Открыть')
             page.get_by_role('button',name='К сценариям').click()
             fixtures['admin/agents']=[station]

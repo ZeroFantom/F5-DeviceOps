@@ -1,63 +1,182 @@
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Animation;
 
 namespace F5.AgentInternal;
 
-/// <summary>Visual feedback from the focused test only; no hooks, logging or transport.</summary>
+/// <summary>Visual feedback from the focused test only. The parent owns focus and input events.</summary>
 internal sealed class PeripheralInputVisual {
-    readonly Dictionary<string,(Border Box,TextBlock Text)> keys=new(StringComparer.Ordinal);
-    readonly IBrush idle=NeonUi.Raised,held=NeonUi.Violet,tested=Brush.Parse("#28534C"),attention=Brush.Parse("#81502D"),ink=NeonUi.Ink,dark=NeonUi.Canvas;
+    const double Unit=47,Gap=4;
+    static readonly IBrush Frame=Brush.Parse("#111217"),Idle=Brush.Parse("#30333E"),Modifier=Brush.Parse("#403A56"),
+        Held=Brush.Parse("#BDAAFF"),Tested=Brush.Parse("#215A4B"),Attention=Brush.Parse("#84512C"),
+        Ink=Brush.Parse("#F4F4F7"),Muted=Brush.Parse("#B3B7C7");
+    sealed record Cell(Border Box,TextBlock Text,TextBlock? Alternate,IBrush Background);
+    readonly Dictionary<string,Cell> keys=new(StringComparer.Ordinal);
+    readonly Viewbox keyboard=new(){Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly};
     readonly Border wheel;
-    readonly TextBlock wheelText,last=Label("Ожидаем нажатие");
+    readonly TextBlock wheelText,last=Label("Ожидаем нажатие",15);
     long wheelUntil;
+    KeyboardSize? layout;
     internal Control View {get;}
-    static TextBlock Label(string text,double size=11)=>new(){Text=text,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-    Border Key(string key,string label,double width=34,double height=31){
-        var text=Label(label);var b=new Border{Width=width,Height=height,CornerRadius=new CornerRadius(6),Background=idle,BorderBrush=Brush.Parse("#524A64"),BorderThickness=new Thickness(1),Child=text,
-            Transitions=new Transitions{new BrushTransition{Property=Border.BackgroundProperty,Duration=TimeSpan.FromMilliseconds(90)}}};
-        keys.Add(key,(b,text));return b;
-    }
-    StackPanel Row(string spec){
-        var panel=new StackPanel{Orientation=Orientation.Horizontal,Spacing=3};
-        foreach(var item in spec.Split(' ',StringSplitOptions.RemoveEmptyEntries)){
-            var parts=item.Split(':');panel.Children.Add(Key("Клавиша "+parts[0],parts.Length>1?parts[1]:parts[0],parts.Length>2?double.Parse(parts[2],System.Globalization.CultureInfo.InvariantCulture):34));
+
+    static TextBlock Label(string text,double size=14)=>new(){Text=text,FontSize=size,Foreground=Ink,LineHeight=Math.Ceiling(size*1.35),FontFamily=FontFamily.Default,
+        HorizontalAlignment=HorizontalAlignment.Stretch,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+    Border Key(string key,string label,double width,double height,string? alternate=null,bool modifier=false){
+        var text=Label(label,label.Length switch{1=>16,2=>15,3=>14,_=>12});
+        var idle=modifier?Modifier:Idle;
+        var box=new Border{Width=width,Height=height,CornerRadius=new CornerRadius(7),Background=idle,Child=text,
+            BorderBrush=Brush.Parse("#44000000"),BorderThickness=new Thickness(0,0,0,2),
+            Transitions=new Transitions{new BrushTransition{Property=Border.BackgroundProperty,Duration=TimeSpan.FromMilliseconds(75)}}};
+        TextBlock? second=null;
+        if(alternate!=null){
+            text.HorizontalAlignment=HorizontalAlignment.Left;text.VerticalAlignment=VerticalAlignment.Top;
+            second=Label(alternate,13);second.Foreground=Muted;
+            second.HorizontalAlignment=HorizontalAlignment.Right;second.VerticalAlignment=VerticalAlignment.Bottom;
+            box.Child=null;
+            box.Child=new Grid{Margin=new Thickness(7,3),Children={text,second}};
         }
-        return panel;
+        keys.Add(key,new(box,text,second,idle));
+        return box;
+    }
+    // Positions are physical switch pitches. A long key spans the gap inside its footprint.
+    internal void SetLayout(KeyboardSize size){
+        if(size==KeyboardSize.Unknown)size=KeyboardSize.Full;
+        if(size==layout)return;
+        layout=size;
+        foreach(var name in keys.Keys.Where(k=>k.StartsWith("Клавиша ",StringComparison.Ordinal)).ToArray())keys.Remove(name);
+        bool classic=size is KeyboardSize.Full or KeyboardSize.Tkl;
+        bool arrows=!classic&&size!=KeyboardSize.Compact60;
+        bool fnRow=size is not (KeyboardSize.Compact60 or KeyboardSize.Compact65);
+        double start=fnRow?1.26:0;
+        var width=size switch{KeyboardSize.Full=>22.7,KeyboardSize.Tkl=>18.35,KeyboardSize.Compact96=>19,
+            KeyboardSize.Compact60=>15,_=>16};
+        var board=new Canvas{Width=width*Unit-Gap,Height=(start+5)*Unit-Gap};
+        void Place(string name,string label,double x,double y,double w=1,double h=1,string? alt=null,bool mod=false){
+            var cell=Key("Клавиша "+name,label,w*Unit-Gap,h*Unit-Gap,alt,mod);
+            Canvas.SetLeft(cell,x*Unit);Canvas.SetTop(cell,y*Unit);board.Children.Add(cell);
+        }
+        void Letters(string english,string russian,double x,int row){
+            for(var i=0;i<english.Length;i++)Place(english[i].ToString(),english[i].ToString(),x+i,start+row,alt:russian[i].ToString());
+        }
+        if(fnRow){
+            Place("Escape","Esc",0,0,mod:true);
+            for(int i=0;i<12;i++){
+                var title="F"+(i+1);
+                Place(title,title,2+i+.5*(i/4),0,mod:i is >=4 and <8);
+            }
+            Place("OemTilde","~",0,start,alt:"Ё");
+        }else Place("Escape","Esc",0,0,alt:"~",mod:true);
+        for(int i=1;i<=10;i++)Place("D"+(i%10),(i%10).ToString(),i,start);
+        Place("OemMinus","−",11,start);Place("OemPlus","+",12,start);Place("Back","⌫",13,start,2,mod:true);
+
+        Place("Tab","Tab",0,start+1,1.5,mod:true);Letters("QWERTYUIOP","ЙЦУКЕНГШЩЗ",1.5,1);
+        Place("OemOpenBrackets","[",11.5,start+1,alt:"Х");Place("OemCloseBrackets","]",12.5,start+1,alt:"Ъ");
+        Place("OemPipe","\\",13.5,start+1,1.5);
+        Place("CapsLock","Caps",0,start+2,1.75,mod:true);Letters("ASDFGHJKL","ФЫВАПРОЛД",1.75,2);
+        Place("OemSemicolon",";",10.75,start+2,alt:"Ж");Place("OemQuotes","'",11.75,start+2,alt:"Э");
+        Place("Enter","Enter",12.75,start+2,2.25,mod:true);
+        Place("LeftShift","Shift",0,start+3,1.25,mod:true);Place("OemBackslash","<",1.25,start+3,alt:">");
+        Letters("ZXCVBNM","ЯЧСМИТЬ",2.25,3);
+        Place("OemComma",",",9.25,start+3,alt:"Б");Place("OemPeriod",".",10.25,start+3,alt:"Ю");
+        Place("OemQuestion","/",11.25,start+3,alt:"?");Place("RightShift","Shift",12.25,start+3,arrows?1.75:2.75,mod:true);
+        var bottom=start+4;
+        Place("LeftCtrl","Ctrl",0,bottom,1.25,mod:true);Place("LWin","Win",1.25,bottom,1.25,mod:true);
+        Place("LeftAlt","Alt",2.5,bottom,1.25,mod:true);Place("Space","Пробел",3.75,bottom,6.25);
+        Place("RightAlt","Alt",10,bottom,mod:true);Place("Fn","Fn",11,bottom,mod:true);
+        if(!arrows){Place("RWin","Win",12,bottom,mod:true);Place("Apps","≡",13,bottom,mod:true);}
+        Place("RightCtrl","Ctrl",arrows?12:14,bottom,mod:true);
+
+        if(classic){
+            Place("PrintScreen","PrtSc",15.35,0);Place("Scroll","ScrLk",16.35,0);Place("Pause","Pause",17.35,0);
+            Place("Insert","Ins",15.35,start);Place("Home","Home",16.35,start);Place("PageUp","PgUp",17.35,start);
+            Place("Delete","Del",15.35,start+1);Place("End","End",16.35,start+1);Place("PageDown","PgDn",17.35,start+1);
+        }else if(size==KeyboardSize.Compact96){
+            Place("Delete","Del",15,0);Place("Home","Home",16,0);Place("PageUp","PgUp",17,0);Place("PageDown","PgDn",18,0);
+        }else if(arrows){
+            if(fnRow)Place("Home","Home",15,0);
+            Place("Delete","Del",15,start);Place("PageUp","PgUp",15,start+1);Place("PageDown","PgDn",15,start+2);
+            Place("End","End",15,start+3);
+        }
+        if(classic||arrows){
+            var x=classic?15.35:13;
+            Place("Up","↑",x+1,bottom-1,mod:true);
+            Place("Left","←",x,bottom,mod:true);Place("Down","↓",x+1,bottom,mod:true);Place("Right","→",x+2,bottom,mod:true);
+        }
+        if(size is KeyboardSize.Full or KeyboardSize.Compact96){
+            var x=classic?18.7:15;
+            Place("NumLock","Num",x,start,mod:true);Place("Divide","/",x+1,start);Place("Multiply","×",x+2,start);
+            Place("Subtract","−",x+3,start);Place("Add","+",x+3,start+1,1,2);
+            for(int i=0;i<9;i++)Place("NumPad"+(i+1),(i+1).ToString(),x+i%3,start+3-i/3);
+            Place("NumPad0","0",x+(classic?0:1),bottom,classic?2:1);Place("Decimal",".",x+2,bottom);
+            Place("NumPadEnter","Enter",x+3,start+3,1,2,mod:true);
+        }
+        keyboard.Child=new Border{Child=board,Padding=new Thickness(11),CornerRadius=new CornerRadius(16),Background=Frame};
+    }
+    static Control Legend(string title,IBrush color){
+        var text=Label(title,13);text.Foreground=Muted;
+        return new StackPanel{Spacing=7,Orientation=Orientation.Horizontal,Margin=new Thickness(8,3),Children={
+            new Border{Background=color,Width=11,Height=11,CornerRadius=new CornerRadius(5.5)},text}};
     }
     internal PeripheralInputVisual(){
-        var keyboard=new StackPanel{Spacing=3};
-        keyboard.Children.Add(Row("Escape:Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12"));
-        keyboard.Children.Add(Row("OemTilde:~ D1:1 D2:2 D3:3 D4:4 D5:5 D6:6 D7:7 D8:8 D9:9 D0:0 OemMinus:− OemPlus:+ Back:⌫:62"));
-        keyboard.Children.Add(Row("Tab:Tab:48 Q W E R T Y U I O P OemOpenBrackets:[ OemCloseBrackets:] OemPipe:|:45"));
-        keyboard.Children.Add(Row("CapsLock:Caps:61 A S D F G H J K L OemSemicolon:; OemQuotes:' Enter:Enter:77"));
-        keyboard.Children.Add(Row("LeftShift:Shift:80 Z X C V B N M OemComma:, OemPeriod:. OemQuestion:/ RightShift:Shift:95"));
-        keyboard.Children.Add(Row("LeftCtrl:Ctrl:48 LWin:Win:40 LeftAlt:Alt:40 Space:Пробел:180 RightAlt:Alt:40 RWin:Win:40 Apps:≡ RightCtrl:Ctrl:48"));
-        keyboard.Children.Add(Row("Insert:Ins Home:Home:42 PageUp:Pg↑ Delete:Del End PageDown:Pg↓ Left:← Up:↑ Down:↓ Right:→"));
-        keyboard.Children.Add(Row("NumLock:Num Divide:/ Multiply:* Subtract:− Add:+ Decimal:. NumPad0:0 NumPad1:1 NumPad2:2 NumPad3:3 NumPad4:4 NumPad5:5 NumPad6:6 NumPad7:7 NumPad8:8 NumPad9:9"));
-        var mouse=new StackPanel{Spacing=5,HorizontalAlignment=HorizontalAlignment.Center};
-        var top=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4};
-        top.Children.Add(Key("Мышь: левая","ЛКМ",62,55));top.Children.Add(Key("Мышь: средняя","СКМ",42,55));top.Children.Add(Key("Мышь: правая","ПКМ",62,55));mouse.Children.Add(top);
-        wheelText=Label("Колесо ↑ ↓");wheel=new Border{Background=idle,CornerRadius=new CornerRadius(10),Height=28,Child=wheelText};mouse.Children.Add(wheel);
-        var side=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4};side.Children.Add(Key("Мышь: боковая 1","X1",83,33));side.Children.Add(Key("Мышь: боковая 2","X2",83,33));mouse.Children.Add(side);
-        var content=new StackPanel{Spacing=8,IsHitTestVisible=false};
-        content.Children.Add(Label("Клавиатура · расположение условное",13));
-        content.Children.Add(new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Child=keyboard});
-        content.Children.Add(new Border{Background=Brush.Parse("#1D1A2B"),CornerRadius=new CornerRadius(24),Padding=new Thickness(12),HorizontalAlignment=HorizontalAlignment.Center,Child=mouse});
-        content.Children.Add(last);content.Children.Add(Label("Фиолетовый — удерживается · зелёный — отпускание зарегистрировано · янтарный — быстрый повтор (не диагноз)",11));
-        View=content;
+        SetLayout(KeyboardSize.Full);
+        var left=Key("Мышь: левая","ЛКМ",51,79);left.CornerRadius=new CornerRadius(43,5,6,6);
+        var right=Key("Мышь: правая","ПКМ",51,79);right.CornerRadius=new CornerRadius(5,43,6,6);
+        var middle=Key("Мышь: средняя","СКМ",38,55);middle.CornerRadius=new CornerRadius(16);
+        wheelText=Label("↑ ↓",16);
+        wheel=new Border{Height=30,Background=Idle,CornerRadius=new CornerRadius(10),Child=wheelText};
+        var center=new StackPanel{Spacing=5,Children={middle,wheel}};
+        left.VerticalAlignment=right.VerticalAlignment=VerticalAlignment.Top;
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Top,Spacing=4,Children={left,center,right}};
+        var mouse=new Border{Background=Frame,CornerRadius=new CornerRadius(58,58,68,68),Height=205,Padding=new Thickness(7,9),Child=buttons};
+        var side=new StackPanel{Spacing=4,VerticalAlignment=VerticalAlignment.Center,Children={
+            Key("Мышь: боковая 2","X2",32,34),Key("Мышь: боковая 1","X1",32,34)}};
+        var pair=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4,VerticalAlignment=VerticalAlignment.Center,Children={side,mouse}};
+        var pointer=new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Child=pair,Width=154};
+        var legend=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center,Children={
+            Legend("Удержание",Held),Legend("Проверено",Tested),Legend("Быстрый повтор",Attention)}};
+        var footer=new StackPanel{Spacing=8,VerticalAlignment=VerticalAlignment.Center,Children={last,legend}};
+        var devices=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),RowDefinitions=new RowDefinitions("Auto,Auto"),
+            ColumnSpacing=15,RowSpacing=10,VerticalAlignment=VerticalAlignment.Center,MaxWidth=1260,
+            IsHitTestVisible=false,Children={keyboard,pointer,footer}};
+        Grid.SetColumn(pointer,1);Grid.SetRow(footer,1);Grid.SetColumnSpan(footer,2);
+        bool stacked=false;
+        devices.SizeChanged+=(_,_)=>{
+            bool compact=devices.Bounds.Width<885;
+            if(compact==stacked)return;
+            stacked=compact;
+            devices.ColumnDefinitions=new ColumnDefinitions(compact?"Auto,*":"*,Auto");
+            Grid.SetColumnSpan(keyboard,compact?2:1);
+            Grid.SetRow(pointer,compact?1:0);Grid.SetColumn(pointer,compact?0:1);
+            Grid.SetColumn(footer,compact?1:0);Grid.SetColumnSpan(footer,compact?1:2);
+            pointer.Width=compact?113:154;
+        };
+        View=devices;
     }
     internal void Update(PeripheralTestCounters counters,long now){
         foreach(var (key,cell) in keys){
-            var isHeld=counters.IsHeld(key);var seen=counters.Counts.TryGetValue(key,out var count)&&count.Releases>0;
-            var brush=isHeld?held:count?.RapidRepeats>0?attention:seen?tested:idle;if(!ReferenceEquals(cell.Box.Background,brush))cell.Box.Background=brush;
-            cell.Text.Foreground=isHeld?dark:ink;
+            var isHeld=counters.IsHeld(key);
+            counters.Counts.TryGetValue(key,out var count);
+            bool repeated=count?.RapidRepeats>0,seen=count?.Releases>0;
+            if(key=="Клавиша Escape"&&layout is KeyboardSize.Compact60 or KeyboardSize.Compact65){
+                // Compact boards share the Esc position with the backquote layer.
+                isHeld|=counters.IsHeld("Клавиша OemTilde");
+                if(counters.Counts.TryGetValue("Клавиша OemTilde",out var alternate)){
+                    repeated|=alternate.RapidRepeats>0;seen|=alternate.Releases>0;
+                }
+            }
+            var brush=isHeld?Held:repeated?Attention:seen?Tested:cell.Background;
+            if(!ReferenceEquals(cell.Box.Background,brush))cell.Box.Background=brush;
+            cell.Text.Foreground=isHeld?Frame:Ink;
+            if(cell.Alternate!=null)cell.Alternate.Foreground=isHeld?Frame:Muted;
         }
-        if(now>=wheelUntil){wheel.Background=idle;wheelText.Text="Колесо ↑ ↓";wheelText.Foreground=ink;}
+        if(now>=wheelUntil){wheel.Background=Idle;wheelText.Text="↑ ↓";wheelText.Foreground=Ink;}
     }
     internal void Reset(PeripheralTestCounters counters,long now){wheelUntil=0;last.Text="Ожидаем нажатие";Update(counters,now);}
-    internal void Event(string name,PeripheralTestCounters counters,long now){last.Text=name+(counters.IsHeld(name)?" · удерживается":" · отпущено");Update(counters,now);}
-    internal void Scroll(double x,double y,long now){wheelUntil=now+180;wheel.Background=held;wheelText.Foreground=dark;wheelText.Text=y>0?"↑":y<0?"↓":x>0?"→":"←";}
+    internal void Event(string name,PeripheralTestCounters counters,long now){
+        last.Text=KeyboardLegend.Caption(name)+(counters.IsHeld(name)?" · удерживается":" · отпущено");
+        Update(counters,now);
+    }
+    internal void Scroll(double x,double y,long now){wheelUntil=now+180;wheel.Background=Held;wheelText.Foreground=Frame;wheelText.Text=y>0?"↑":y<0?"↓":x>0?"→":"←";}
 }

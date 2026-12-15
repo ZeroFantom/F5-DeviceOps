@@ -4,11 +4,26 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 internal static class DesktopShortcutRepair {
-    internal static bool Local(string p)=>Path.IsPathFullyQualified(p)&&!p.StartsWith(@"\\",StringComparison.Ordinal)&&Path.GetPathRoot(p) is {} root&&root.Length==3&&DriveInfo.GetDrives().Any(d=>d.IsReady&&d.DriveType==DriveType.Fixed&&d.Name.Equals(root,StringComparison.OrdinalIgnoreCase));
-    internal static bool NoLinks(string p){try{for(string? q=p;q!=null;q=Path.GetDirectoryName(q))if((File.GetAttributes(q)&FileAttributes.ReparsePoint)!=0)return false;return true;}catch{return false;}}
+    internal static bool Local(string p){
+        try{
+            return p.Length>=3&&char.IsAsciiLetter(p[0])&&p[1]==':'&&p[2]=='\\'&&p.IndexOf(':',2)<0&&
+                string.Equals(Path.GetFullPath(p),p,StringComparison.OrdinalIgnoreCase)&&
+                new DriveInfo(p[..3]) is {DriveType:DriveType.Fixed,IsReady:true};
+        }catch(Exception e)when(e is IOException or ArgumentException or UnauthorizedAccessException){return false;}
+    }
+    internal static bool NoLinks(string p){
+        try{
+            // Check ancestors first. Opening a descendant through an unverified junction can touch a remote volume.
+            if(!Local(p))return false;
+            var chain=new Stack<string>();
+            for(string? q=p;q!=null;q=Path.GetDirectoryName(q))chain.Push(q);
+            while(chain.Count>0)if((File.GetAttributes(chain.Pop())&FileAttributes.ReparsePoint)!=0)return false;
+            return true;
+        }catch(Exception e)when(e is IOException or ArgumentException or UnauthorizedAccessException){return false;}
+    }
     static IEnumerable<string> Roots(){
         foreach(var p in new[]{Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs")})if(Directory.Exists(p))yield return p;
-        foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed&&d.IsReady))foreach(var name in new[]{"Games","SteamLibrary","Epic Games","Battle.net","Riot Games","Program Files","Program Files (x86)"}){var p=Path.Combine(d.RootDirectory.FullName,name);if(Directory.Exists(p))yield return p;}
+        foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed&&d.IsReady))foreach(var name in DesktopAppearance.ProgramRoots){var p=Path.Combine(d.RootDirectory.FullName,name);if(Directory.Exists(p))yield return p;}
     }
     static (string[] matches,bool complete) Find(string name){
         var stack=new Stack<string>(Roots().Distinct(StringComparer.OrdinalIgnoreCase));var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var matches=new HashSet<string>(StringComparer.OrdinalIgnoreCase);

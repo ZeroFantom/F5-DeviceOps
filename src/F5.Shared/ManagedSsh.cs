@@ -2,13 +2,15 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 namespace F5.Shared;
-public sealed class SshSetupException(int code):IOException(InstallationStatus.Describe(code)){
-    public int Code {get;}=code;
+public sealed class SshSetupException(int stage):IOException(InstallationStatus.SshIssueText(InstallationStatus.SshIssue(stage))){
+    public int Code {get;}=stage is InstallationStatus.SshAccount or InstallationStatus.SshConflict?stage:InstallationStatus.SshSetup;
+    public string Issue {get;}=InstallationStatus.SshIssue(stage);
 }
 public static class ManagedSsh {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public static async Task Run(string root,string mode,string? ip,SshProfile? profile,CancellationToken ct){
         if(!OperatingSystem.IsWindows()||mode is not ("install" or "refresh" or "disable")||(mode!="disable"&&!SshManagement.PrivateIp(ip)))throw new InvalidDataException("Invalid SSH operation");
+        if(mode=="install"&&profile==null)throw new InvalidDataException("Missing SSH policy");
         if(profile!=null)profile=SshManagement.Validate(profile);
         using var stream=typeof(ManagedSsh).Assembly.GetManifestResourceStream("F5.Shared.ManagedSsh.ps1")??throw new IOException("Missing SSH provisioning script");
         using var reader=new StreamReader(stream);var script=await reader.ReadToEndAsync(ct);
@@ -22,7 +24,7 @@ public static class ManagedSsh {
             await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new{mode,ip,profile,root,machine=Environment.MachineName}).AsMemory(),timeout.Token);process.StandardInput.Close();
             await process.WaitForExitAsync(timeout.Token);_ = await output;_=await errors;
             if(mode=="install"&&process.ExitCode!=0)
-                throw new SshSetupException(process.ExitCode is InstallationStatus.SshAccount or InstallationStatus.SshConflict?process.ExitCode:InstallationStatus.SshSetup);
+                throw new SshSetupException(process.ExitCode);
             if(process.ExitCode!=0)throw new IOException("OpenSSH: операция не подтверждена, код "+process.ExitCode);
         }catch{try{if(!process.HasExited)process.Kill(true);}catch{}throw;}
     }

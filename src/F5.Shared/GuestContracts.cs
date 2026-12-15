@@ -1,7 +1,7 @@
 namespace F5.Shared;
 
 public sealed record GuestNotice(string Id,string Kind,string Text,DateTimeOffset Expires);
-public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false,GuestStationTariff? Tariff=null,bool PoolEnabled=false,bool PoolHost=false,bool MinecraftHost=false);
+public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false,GuestStationTariff? Tariff=null,bool PoolEnabled=false,bool PoolHost=false,bool MinecraftHost=false,bool DesktopWidget=true);
 public sealed record GuestNoticeAck(string Id);
 public sealed record GuestTicketRequest(string Category,bool Confirmed);
 public sealed record GuestTicketState(string Id,string Category,string Status,DateTimeOffset Created,DateTimeOffset Updated);

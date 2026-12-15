@@ -1,0 +1,100 @@
+using F5.Shared;
+using System.Security.Cryptography;
+
+static partial class VendorUpdates {
+    // The global release notes list a minimum across platforms. The installed client knows
+    // whether Logitech has offered another build on this PC's channel.
+    static bool CheckGHubClient(Version? installed,Version? published)=>
+        installed!=null&&(published==null||installed>=published);
+
+    static Version? ClientVersion(string file){
+        LauncherWorkflow.RequireOrdinaryFile(file);
+        var version=ParseAppVersion(System.Diagnostics.FileVersionInfo.GetVersionInfo(file).ProductVersion);
+        // Some GUI executables advertise a renderer version instead of the Logitech release.
+        return version is {Major:>=2000 and <=2099,Minor:>=1 and <=12}?version:null;
+    }
+
+    static Version? InstalledGHub(string file,Version before,string digest){
+        var inventory=AppVersion(true);
+        if(inventory==null||inventory<before||!File.Exists(file))return null;
+        var client=ClientVersion(file);
+        if(client!=null&&client!=inventory)return null;
+        if(inventory==before)return inventory;
+        // A new uninstall record alone can appear during extraction. Verify that the program changed too.
+        using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        if(stream.Length is <=0 or >1024L*1024*1024)return null;
+        return Convert.ToHexString(SHA256.HashData(stream))==digest?null:inventory;
+    }
+
+    static async Task<string> NativeGHub(Job job,Version before,Version? published,Action<string> progress,Func<Task<string>> refresh){
+        var file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LGHUB","lghub.exe");
+        var info=published==null?"Публичный каталог недоступен":$"В каталоге {published}";
+        progress($"G HUB {before} · {info}. Проверяем обновление через приложение.");
+        if(!File.Exists(file))throw new IOException("G HUB найден в реестре, но файл приложения в Program Files не найден. Проверьте установку.");
+        LauncherWorkflow.RequireOrdinaryFile(file);
+        string digest;
+        await using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            if(stream.Length is <=0 or >1024L*1024*1024)throw new IOException("Не удалось проверить файл приложения G HUB.");
+            if(ClientVersion(file) is {} client&&before!=client)
+                throw new IOException("Версии файла и записи установки G HUB различаются. Дождитесь окончания обновления на станции.");
+            digest=Convert.ToHexString(await SHA256.HashDataAsync(stream));
+        }
+        using var worker=await WorkerLaunch.Prepare(job,progress);
+        var code=await InteractiveInstall.Run(job.Kind,job.Id,digest,progress,beforeVersion:before.ToString());
+        if(code=="current"){
+            if(InstalledGHub(file,before,digest)!=before)
+                throw new IOException("Состояние G HUB изменилось во время проверки. Обновите опись ПО.");
+            return $"Logitech G HUB {before}. Приложение сообщает, что обновлений нет.";
+        }
+        if(code is not ("download" or "install" or "uncertain"))throw new IOException(code switch{
+            "not-running" or "hidden"=>"Откройте G HUB на станции и повторите обновление. Окно приложения недоступно.",
+            "unverified"=>"Не удалось подтвердить подпись, путь или версию файла Logitech G HUB. Обновление не запущено.",
+            "blocked"=>"Рабочий стол занят или заблокирован. Завершите игру, откройте G HUB и повторите команду.",
+            _=>"Откройте G HUB → Настройки → Обновления на станции. Кнопка или состояние не распознаны. Актуальность не подтверждена."
+        });
+        progress(code switch{
+            "download"=>"G HUB · запрошена загрузка. Ждём установки и смены версии.",
+            "install"=>"G HUB · запрошена установка. Ждём смены версии.",
+            _=>"G HUB · результат действия неясен. Проверяем версию без повторного запуска."
+        });
+        try{
+            var after=await WaitForGHub(before,()=>InstalledGHub(file,before,digest),()=>Task.Delay(TimeSpan.FromSeconds(4)),150);
+            return $"Logitech G HUB обновлён через приложение. Версия {before} → {after}.";
+        }catch(IOException){
+            try{await refresh();}catch(Exception e) when(e is not OutOfMemoryException){}
+            throw;
+        }
+    }
+
+    static async Task<Version> WaitForGHub(Version before,Func<Version?> read,Func<Task> delay,int attempts){
+        Version? last=null;
+        for(var i=0;i<attempts;i++){
+            if(i!=0)await delay();
+            Version? value=null;
+            try{value=read();}
+            catch(Exception e) when(e is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){}
+            // Windows Installer can briefly remove or replace the uninstall key.
+            if(value>before&&value==last)return value;
+            last=value;
+        }
+        throw new IOException($"G HUB · новая версия не подтверждена. Исходная {before}, сейчас {last?.ToString()??"нет данных"}. Проверьте загрузку и кнопку установки в G HUB → Настройки → Обновления.");
+    }
+
+    static void GHubSelfTest(){
+        var v=new Version(2026,8,1032158,0);
+        var catalog=new Version(2026,8,1032158);
+        var next=new Version(2026,8,1032160,0);
+        var r=new InstallerRequest(Guid.NewGuid().ToString("N"),"update-ghub",new string('A',64),DateTimeOffset.UtcNow,null,v.ToString());
+        if(!CheckGHubClient(v,catalog)||!CheckGHubClient(v,null)||CheckGHubClient(v,next)||CheckGHubClient(null,catalog)||
+            !InstallerProtocol.Valid(r)||!InstallerProtocol.GHubClient(r)||InstallerProtocol.GHubClient(r with{BeforeVersion=null})||
+            InstallerProtocol.Valid(r with{Kind="update-nvidia-app"})||InstallerProtocol.Valid(r with{ProfileSha256=r.Sha256})||
+            InstallerProtocol.Valid(r with{BeforeVersion="unknown"})||InstallerProtocol.Valid(r with{Sha256=""})||
+            InstallerProtocol.GHubResult("ok"))throw new Exception("G HUB client request routing");
+        Version Observe(params Version?[] values){
+            int index=0;
+            return WaitForGHub(v,()=>values[index++],()=>Task.CompletedTask,values.Length).GetAwaiter().GetResult();
+        }
+        if(Observe(v,null,next,next)!=next)throw new Exception("G HUB version not confirmed");
+        try{Observe(next,null,v,catalog,v);throw new Exception("Unchanged G HUB version accepted");}catch(IOException){}
+    }
+}

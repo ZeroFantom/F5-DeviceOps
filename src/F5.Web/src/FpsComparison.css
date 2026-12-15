@@ -1,0 +1,105 @@
+.fps-compare {
+ --left:#c1afff; --right:#72dfc1;
+ container-type:inline-size;
+ display:grid;
+ grid-template-columns:minmax(0,1fr);
+ gap:14px;
+ font-variant-numeric:tabular-nums;
+ overflow-wrap:anywhere;
+}
+.fps-compare .fps-filter,.fps-compare .fps-tools,.fps-compare .fps-warning,.fps-compare .fps-outcome,.fps-compare .fps-empty {
+ display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;
+}
+.fps-compare .fps-filter>span {color:var(--muted);margin-right:8px}
+.fps-compare .fps-duet {
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;position:relative;
+}
+.fps-compare .fps-contender {
+ --tone:var(--left);
+ display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:12px 20px;align-items:center;align-content:start;
+ padding:14px 22px;
+ border:1px solid color-mix(in srgb,var(--tone) 24%,var(--inset));border-radius:13px;
+ background:linear-gradient(112deg,color-mix(in srgb,var(--tone) 10%,var(--inset)),var(--inset));
+}
+.fps-compare .fps-contender:last-child,.fps-compare .fps-side:last-child {--tone:var(--right)}
+.fps-compare .fps-swap {
+ position:absolute;place-self:center;z-index:1;width:36px;height:36px;min-height:36px;padding:0;
+ border:1px solid var(--line);border-radius:50%;box-shadow:0 0 0 4px var(--panel);
+}
+.fps-compare .ui-field-label {display:flex;align-items:center;gap:7px;color:var(--tone)}
+.fps-compare .ui-field-label::before {content:'';height:7px;width:7px;border-radius:50%;background:var(--tone)}
+.fps-compare .ui-select-trigger {min-height:36px;padding:7px 10px;font-size:15px}
+.fps-compare .ui-select-list {min-width:min(215px,80cqw)}
+.fps-compare .fps-sample {display:grid;justify-items:end;gap:4px;color:var(--muted);font-size:12px}
+.fps-compare .fps-sample strong {color:var(--tone);font-size:clamp(26px,4cqw,38px);letter-spacing:-.03em;line-height:1.04}
+.fps-compare .fps-tools {grid-column:1/-1;color:var(--muted);gap:8px 14px}
+.fps-compare .fps-tools .fps-warning {margin-left:auto;gap:4px}
+.fps-compare .fps-tools .fps-station {font-size:12px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.fps-compare .fps-contender .fps-station[aria-pressed=true] {
+ border-color:var(--tone);background:color-mix(in srgb,var(--tone) 13%,var(--inset));
+}
+.fps-compare .fps-contender .fps-station {background:var(--raised);border-color:var(--line);color:var(--fg)}
+.fps-compare .fps-contender .fps-station:hover {border-color:var(--tone);color:var(--tone)}
+.fps-compare .fps-outcome {background:var(--raised);padding:10px 14px;gap:6px 12px;border-radius:10px}
+.fps-compare .fps-outcome svg {color:var(--left)}
+.fps-compare .fps-outcome span {color:#ced2df}
+.fps-compare .fps-outcome strong+span {margin-left:auto}
+.fps-compare .fps-metrics {display:grid;gap:10px}
+.fps-compare .fps-metrics:empty {display:none}
+.fps-compare .fps-metric {display:grid;grid-template-columns:minmax(0,1fr) min(39%,215px) minmax(0,1fr);align-items:center;gap:10px;color:var(--muted);font-size:13px}
+.fps-compare .fps-metric>span {text-align:center}
+.fps-compare .fps-side {
+ --tone:var(--left);display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:10px;
+}
+.fps-compare .fps-side:last-child {grid-template-columns:minmax(0,1fr) 64px;text-align:right}
+.fps-compare .fps-side svg {display:block;border-radius:6px;background:#ffffff0b;fill:var(--tone);opacity:.78}
+.fps-compare .fps-side:first-child svg {transform:scaleX(-1)}
+.fps-compare .fps-side:last-child svg {grid-column:1;grid-row:1}
+.fps-compare .fps-side strong {font-weight:550;font-size:15px}
+.fps-compare .fps-side strong[data-leads=true] {color:var(--tone);font-weight:700}
+.fps-compare .fps-side strong[data-leads=true]+svg {opacity:1}
+.fps-compare .fps-breakdown {border-top:1px solid var(--line);padding-top:10px}
+.fps-compare .fps-breakdown>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:16px}
+.fps-compare details {font-size:13px}
+.fps-compare details summary {color:var(--muted)}
+.fps-compare details summary:hover {color:var(--fg)}
+.fps-compare .fps-history {display:grid;align-content:start;gap:5px;margin-top:8px}
+.fps-compare .fps-history span {display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;color:var(--muted)}
+.fps-compare .fps-history b {color:var(--fg)}
+.fps-compare .fps-empty {gap:12px;background:var(--inset);padding:16px;border-radius:12px}
+.fps-compare .fps-empty svg {color:var(--left)}
+.fps-compare .fps-empty>div {flex:1 1 190px}
+.fps-compare .fps-empty small {display:block;margin-top:2px;color:var(--muted);font-size:12px}
+.fps-compare .fps-empty button {font-size:13px;min-height:36px}
+.fps-compare .fps-single {display:flex;align-items:center;flex-wrap:wrap;font-size:13px}
+.fps-compare .fps-single .fps-sample {justify-items:start}
+.fps-compare .fps-single details[open] {flex-basis:100%}
+
+@container (max-width:680px) {
+ .fps-compare .fps-contender {grid-template-columns:minmax(0,1fr);padding:12px 16px;align-content:start;gap:10px}
+ .fps-compare .fps-sample {justify-items:start}
+ .fps-compare .fps-contender:last-child .ui-select-list {inset-inline:auto 0}
+ .fps-compare .fps-tools {gap:6px;font-size:12px}
+ .fps-compare .fps-tools .fps-warning {margin:0;font-size:12px}
+ .fps-compare .fps-outcome {display:grid;grid-template-columns:16px minmax(0,1fr)}
+ .fps-compare .fps-outcome span,.fps-compare .fps-outcome strong+span {grid-column:2;margin-left:0}
+ .fps-compare .fps-side,.fps-compare .fps-side:last-child {grid-template-columns:minmax(0,1fr);gap:4px}
+ .fps-compare .fps-side:last-child svg {grid-row:auto}
+ .fps-compare .fps-metric {font-size:12px}
+}
+@container (max-width:440px) {
+ .fps-compare .fps-filter>span {flex-basis:100%}
+ .fps-compare .fps-duet {gap:10px}
+ .fps-compare .fps-contender {padding:10px 8px;gap:9px}
+ .fps-compare .fps-swap {top:83px;min-height:32px;width:32px;height:32px;box-shadow:none}
+ .fps-compare .fps-sample {font-size:11px}
+ .fps-compare .fps-duet .fps-contender:last-child .fps-sample {justify-items:end}
+ .fps-compare .fps-tools {display:grid;justify-items:start}
+ .fps-compare .fps-tools .fps-station {font-size:11px;padding:5px 8px;gap:4px;flex-wrap:wrap;text-align:center}
+ .fps-compare .fps-tools .fps-station svg,.fps-compare .fps-warning svg {display:none}
+ .fps-compare .ui-select-trigger {padding:6px;gap:3px;font-size:13px}
+ .fps-compare .fps-empty {padding:12px}
+ .fps-compare .fps-empty svg {display:none}
+}
+.fps-chart {scroll-margin-top:70px}
+.fps-chart .fps-chart-header {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:8px}

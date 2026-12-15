@@ -1,112 +1,132 @@
-import {StationModel} from './StationModel';
-import {DataTable} from './DataTable';
-import {Sections} from './Timeline';
-import {SelectField} from './WorkspaceUi';
-import {stationFromHash} from './StationWorkspace';
 import {useEffect,useState} from 'react';
-import {writeAdmin,ApiError,messageOf} from './api';
-import {useResource,Metrics,Trend,number,date} from './TelemetryUi';
-import type {PageProps} from './TelemetryUi';
-interface AppTraffic {name:string;downloadMbps:number;uploadMbps:number;routing:boolean}
-interface Sample {tools?:{zapret:boolean;warp:boolean;fixnet:boolean}|null;traceState?:string;stationNetwork?:NetworkState;downloadMbps:number|null;uploadMbps:number|null;localIps:string[];publicIp:string|null;applications?:AppTraffic[];applicationState?:string}
-interface Traffic {id:string;name:string;fresh:boolean;latest:{at:string;observedIp:string|null;sample:Sample}|null;history:{at:string;downloadMbps:number|null;uploadMbps:number|null}[];country:string|null;region:string|null}
-interface Limit {available:boolean;state:string;mbps:number|null;target:string|null;detail:string}
-const speed=(n:number|null|undefined)=>number(n,' Мбит/с');
-export function TrafficPanel(props:PageProps&{stationId?:string}){
- const fleet=useResource<Traffic[]>(props.stationId?null:'/network-traffic',props,10000),[selection,setId]=useState(stationFromHash()),[rate,setRate]=useState(100),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const [query,setQuery]=useState('');
- const [tab,setTab]=useState(props.stationId||stationFromHash()?'График':'Все станции');
- const id=props.stationId||selection,rows=fleet.data||[];
- useEffect(()=>{if(!props.stationId&&!id&&fleet.data&&tab!=='Все станции')setId(fleet.data.find(x=>x.fresh)?.id||'');},[fleet.data,id,props.stationId,tab]);
- const path=id?'/network-traffic/'+encodeURIComponent(id):null;
- const detail=useResource<Traffic>(path,props,10000),limit=useResource<Limit>(path&&tab==='Маршрутизатор'?path+'/limit':null,props),l=limit.data,d=detail.data;
- useEffect(()=>{setRate(l?.mbps??100);setError('');},[id,l?.mbps]);
- const fresh=rows.filter(x=>x.fresh&&x.latest?.sample.downloadMbps!=null&&x.latest?.sample.uploadMbps!=null);
- const sum=(key:'downloadMbps'|'uploadMbps')=>fresh.length?fresh.reduce((n,x)=>n+(x.latest?.sample[key]||0),0):null;
- const available=!detail.error&&!fleet.error&&!!d?.fresh&&!!l?.available&&l.state!=='error'&&l.state!=='conflict';
- async function change(remove:boolean){if(!path||!available||busy||(!remove&&(!Number.isInteger(rate)||rate<1||rate>10000)))return;if(!window.confirm((remove?'Снять ограничение с ':'Установить '+rate+' Мбит/с в каждом направлении для ')+(d?.name||rows.find(x=>x.id===id)?.name||id)+'?'))return;
-  setBusy(true);setError('');try{await writeAdmin(path+'/limit',props.session,{mbps:remove?0:rate,confirm:true});limit.refresh();}
-  catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}finally{setBusy(false);}
- }
- const sample=d?.latest?.sample,apps=d?.fresh?sample?.applications||[]:[];
- return <div className="settings-stack"><Sections label="Трафик" value={tab} onChange={setTab} items={[...(props.stationId?[]:['Все станции']),'График','Приложения','Адаптеры','Лимит на ПК','Маршрутизатор']}/>
- {tab==='Все станции'&&<Metrics items={[{label:'Входящий',value:speed(sum('downloadMbps'))},{label:'Исходящий',value:speed(sum('uploadMbps'))},{label:'Свежие измерения',value:fresh.length+' / '+rows.length}]}/>}
- <section className={tab==='Все станции'?'panel':'traffic-bar'}>
- <div className="toolbar">
- {tab==='Все станции'?<input type="search" aria-label="Поиск станции" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя ПК или IP"/>:
- !props.stationId&&<SelectField label="Рабочая станция" value={id} disabled={busy||!!fleet.error} onChange={setId} options={rows.map(x=>({value:x.id,label:x.name,disabled:!x.fresh,detail:!x.fresh?'Нет свежих данных':undefined}))}/>}
- {d&&tab!=='Все станции'&&<details className="network-meta"><summary>{d.name} · {d.fresh?'Данные':'Нет связи'} · {date(d.latest?.at)}</summary><p>LAN · {sample?.localIps?.join(', ')||'—'} · IP соединения · {d.latest?.observedIp||'—'} · Внешний IP · {sample?.publicIp||'—'} · {[d.country,d.region].filter(Boolean).join(' / ')||'Регион не определён'}</p></details>}
- </div>
- {fleet.error&&<p role="alert">{fleet.error}</p>}{detail.error&&<p role="alert">{detail.error}</p>}
- {tab==='Все станции'&&(fleet.loading?<p>Загрузка…</p>:<DataTable listOnly key={query} columns={['Станция','Приём','Отдача','Zapret','WARP','Fixnet','Последний замер']}>
-  {rows.filter(x=>[x.name,...x.latest?.sample.localIps??[]].join(' ').toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true})).map(x=>
-   <tr key={x.id}>
-    <td><button className="traffic-pc" disabled={busy||!x.fresh||!!fleet.error} onClick={()=>{setId(x.id);setTab('График');}}><StationModel/><span><b>{x.name}</b><small>{x.latest?.sample.localIps?.[0]||'—'}</small></span></button></td>
-    <td>{speed(x.fresh?x.latest?.sample.downloadMbps:null)}</td><td>{speed(x.fresh?x.latest?.sample.uploadMbps:null)}</td>
-    {(['zapret','warp','fixnet'] as const).map(k=>{
-      const active=x.fresh?x.latest?.sample.tools?.[k]:null;
-      return <td key={k}><span title="Состояние процесса на ПК" className="tool-state" data-live={active}>{active==null?'Нет данных':active?'Запущен':'Выключен'}</span></td>;
-    })}
-    <td>{x.fresh?date(x.latest?.at):'Нет связи'}</td>
-   </tr>)}
- </DataTable>)}</section>
- {d&&tab!=='Все станции'&&<>
- {tab==='График'&&<Trend key={'traffic-'+id} title="История трафика, Мбит/с" points={d.history||[]} gapMs={45000} series={[{label:'Входящий',read:p=>p.downloadMbps},{label:'Исходящий',read:p=>p.uploadMbps}]}/>}
+import {ArrowDown,ArrowLeft,ArrowUp,Monitor,Search,X} from 'lucide-react';
+import {DataTable} from './DataTable';
+import {StationModel} from './StationModel';
+import {stationFromHash} from './StationWorkspace';
+import {useResource,Trend,number,date,type PageProps} from './TelemetryUi';
+import {TrafficActions,useTrafficActions} from './TrafficActions';
+import {type Traffic,current,speed,trafficPath} from './TrafficModel';
+import './traffic.css';
 
- {tab==='Приложения'&&<section className="panel"><h3>Скорость по приложениям</h3>
- {apps.length?<DataTable columns={["Процесс", "Приём", "Отдача", "Сумма"]}>
- {apps.map(a=><tr key={a.name}><td>{a.name}{a.routing?' · маршрутизация':''}</td><td>{speed(a.downloadMbps)}</td><td>{speed(a.uploadMbps)}</td><td>{speed(a.uploadMbps+a.downloadMbps)}</td></tr>)}</DataTable>:
- <p>{!d.fresh?'Нет свежей телеметрии.':sample?.applicationState==='estimated'?'За интервал нет событий сетевого обмена.':traceLabels[sample?.traceState||'']||'Служба не передаёт события ETW. Проверьте версию Service.'}</p>}
- <small>Оценка TCP и UDP по событиям Windows за последний интервал. Включает локальные соединения и туннели.</small></section>}
- <NetworkControls {...props} key={'control-'+id} pc={d} tab={tab} state={detail.error||fleet.error?undefined:sample?.stationNetwork} refresh={detail.refresh}/>
- </>}
-  {id&&tab==='Маршрутизатор'&&<section className="panel"><h3>Ограничение скорости через маршрутизатор</h3><p>{limit.loading?'Проверка…':l?.detail||limit.error||'Нет данных'}{l?.mbps!=null?' · '+speed(l.mbps):''}</p>{error&&<p role="alert">{error}</p>}<form className="toolbar" onSubmit={e=>{e.preventDefault();void change(false);}}><label>Мбит/с в каждом направлении<input type="number" min={1} max={10000} step={1} required value={Number.isFinite(rate)?rate:''} onChange={e=>setRate(e.target.valueAsNumber)} disabled={!available||busy}/></label><button disabled={!available||busy}>Применить</button><button type="button" className="secondary" disabled={!available||busy||l?.state==='none'} onClick={()=>void change(true)}>Снять</button></form></section>}</div>;
+const traceLabels:Record<string,string>={starting:'Сбор событий Windows запускается.',denied:'Windows отклонила доступ службы к событиям ETW.',busy:'Ресурсы ETW заняты. Служба повторит подключение.',failed:'Не удалось запустить ETW. Служба повторит подключение.'};
+
+function TrafficDetail({pc,live}:{pc:Traffic;live:boolean}){
+ const sample=pc.latest?.sample,apps=live?sample?.applications||[]:[];
+ const meta=[['LAN',sample?.localIps?.join(', ')],['IP соединения',pc.latest?.observedIp],['Внешний IP',sample?.publicIp],
+  ['Регион',[pc.country,pc.region].filter(Boolean).join(' / ')]];
+ return <>
+  <div className="traffic-summary">
+   <strong><StationModel/>{pc.name}</strong>
+   <span><ArrowDown size={16}/>Приём <b>{speed(live?sample?.downloadMbps:null)}</b></span>
+   <span><ArrowUp size={16}/>Отдача <b>{speed(live?sample?.uploadMbps:null)}</b></span>
+   <small>{!live?'Нет свежих данных · ':''}{date(pc.latest?.at)}</small>
+  </div>
+  <details className="traffic-details"><summary>Адреса и регион · {sample?.localIps?.[0]||'—'}</summary>
+   <dl>{meta.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'—'}</dd></div>)}</dl>
+  </details>
+  <div className="traffic-charts">
+   <Trend key={pc.id} title="История трафика, Мбит/с" points={pc.history||[]} gapMs={45000}
+    series={[{label:'Входящий',read:p=>p.downloadMbps},{label:'Исходящий',read:p=>p.uploadMbps}]}/>
+   <section className="panel traffic-apps"><h3>Скорость по приложениям</h3>
+    {apps.length?<DataTable listOnly columns={['Процесс','Приём','Отдача','Сумма']}>
+     {apps.map((a,i)=><tr key={a.name+i}><td>{a.name}{a.routing&&<small>Маршрутизация</small>}</td>
+      <td>{number(a.downloadMbps)}</td><td>{number(a.uploadMbps)}</td><td>{number(a.uploadMbps+a.downloadMbps)}</td>
+     </tr>)}
+    </DataTable>:<p>{!live?'Нет свежих измерений.':sample?.applicationState==='estimated'?'За интервал не зафиксирован обмен данными.':
+     traceLabels[sample?.traceState||'']||'Служба не передаёт события ETW. Проверьте версию службы.'}</p>}
+    <small>Мбит/с · оценка TCP и UDP, включая локальную сеть и туннели</small>
+   </section>
+  </div>
+ </>;
 }
-interface Adapter {id:string;name:string;description:string;enabled:boolean;connected:boolean;linkMbps?:number|null;linkOptions?:number[]|null}
-interface NetworkState {adapters:Adapter[];uploadLimitMbps:number|null;result?:{id:string;success:boolean;message:string}}
-const traceLabels:Record<string,string>={starting:'Сбор событий ETW запускается.',denied:'Windows отклонила доступ Service к ETW.',busy:'Ресурсы ETW заняты. Служба повторит подключение.',failed:'Не удалось запустить ETW. Служба повторит подключение.'};
-function NetworkControls({pc,tab,state,refresh,session,onExpire}:PageProps&{pc:Traffic;tab:string;state?:NetworkState;refresh:()=>void}){
- const [rate,setRate]=useState(100),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [pending,setPending]=useState<{id:string;expires:string}>();
+
+export function TrafficPanel(props:PageProps&{stationId?:string}){
+ const [query,setQuery]=useState(''),[selected,setSelected]=useState<string[]>([]),[focus,setFocus]=useState(stationFromHash);
+ const [now,setNow]=useState(Date.now);
+ const id=props.stationId||focus;
+ const fleet=useResource<Traffic[]>(props.stationId?null:'/network-traffic',props,10000);
+ const detail=useResource<Traffic>(id?trafficPath(id):null,props,10000);
+ const d=detail.data?.id===id?detail.data:null;
+ const rows=fleet.data||[];
+ const {busy,send,feedback,revision}=useTrafficActions(props,d?[d,...rows.filter(x=>x.id!==d.id)]:rows,now,()=>{detail.refresh();fleet.refresh();});
  useEffect(()=>{
-  if(!pending)return;
-  if(state?.result?.id===pending.id){setPending(undefined);return;}
-  const timer=setTimeout(()=>{setPending(undefined);setError('Результат не получен. Проверьте состояние ПК.');refresh();},Math.max(0,Date.parse(pending.expires)-Date.now()+15000));
-  return ()=>clearTimeout(timer);
- },[pending,state,refresh]);
- if(tab!=='Адаптеры'&&tab!=='Лимит на ПК')return null;
- const blocked=busy||!!pending||!pc.fresh||!state;
- async function send(action:string,title:string,adapter?:Adapter,mbps=0){
-  if(blocked||!window.confirm(pc.name+' · '+title+(adapter?' · '+adapter.name:'')+'?'+(action==='link'?' Адаптер переподключится, режим изменится и для локальной сети. При потере связи служба попытается вернуть прежний режим.':adapter&&adapter.enabled?' При потере связи служба попытается включить адаптер обратно.':'')))return;
-  setBusy(true);setError('');
-  try{
-   setPending(await writeAdmin<{id:string;expires:string}>('/network-traffic/'+pc.id+'/control',session,{action,adapterId:adapter?.id??null,mbps,confirm:true}));
-  }catch(e){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}
-  finally{setBusy(false);}
- }
- return <section className="panel settings-form">
- {error&&<p role="alert">{error}</p>}
- {pending?<p role="status">Ожидаем подтверждения от службы…</p>:state?.result&&<p role={state.result.success?'status':'alert'}>{state.result.message}</p>}
- {!state||!pc.fresh?<p>Для управления нужен свежий отчёт обновлённой службы Windows.</p>:tab==='Адаптеры'?<>
- <h3>Сетевые подключения Windows</h3>
- {state.adapters.length===0&&<p>Адаптеры не обнаружены.</p>}
- {state.adapters.map(a=><div key={a.id} className="feature-card"><div className="feature-text"><strong>{a.name}</strong><p>{a.description} · {a.connected?'Подключён':a.enabled?'Без связи':'Отключён'}</p></div>
- <div className="toolbar">{a.enabled&&<button className="secondary" disabled={blocked} onClick={()=>void send('restart','Перезапустить',a)}>Перезапустить</button>}
- <button className="secondary" disabled={blocked} onClick={()=>void send(a.enabled?'disable':'enable',a.enabled?'Отключить':'Включить',a)}>{a.enabled?'Отключить':'Включить'}</button></div></div>)}
- </>:<>
- <h3>Исходящий трафик · Windows QoS</h3>
- <p>{state.uploadLimitMbps===null?'Компонент QoS недоступен.':state.uploadLimitMbps?'Действующая политика F5 · '+speed(state.uploadLimitMbps):'Лимит F5 снят.'} Лимит действует на каждый исходящий поток. Суммарная скорость нескольких соединений может быть выше.</p>
- <form className="toolbar" onSubmit={e=>{e.preventDefault();void send('limit','Ограничить отдачу до '+speed(rate),undefined,rate);}}><label>Отдача, Мбит/с<input type="number" min={1} max={10000} required value={Number.isFinite(rate)?rate:''} onChange={e=>setRate(e.target.valueAsNumber)}/></label>
- <button disabled={blocked||state.uploadLimitMbps===null}>Применить на ПК</button><button type="button" className="secondary" disabled={blocked||!state.uploadLimitMbps} onClick={()=>void send('limit','Снять лимит')}>Снять</button></form>
- <h3>Приём и отдача · Ethernet</h3>
- <p>Режим порта ограничивает всю проводную сеть, включая LAN. Выберите режим, совместимый с коммутатором. Автосогласование возвращает обычную работу порта.</p>
- {state.adapters.some(a=>a.enabled&&a.linkOptions?.length)?state.adapters.filter(a=>a.enabled&&a.linkOptions?.length).map(a=>
-  <div className="feature-card" key={a.id}><div className="feature-text"><strong>{a.name}</strong><p>{a.description}</p></div>
-   <div className="toolbar">{a.linkOptions!.map(m=>{
-    const label=m?speed(m):'Автосогласование';
-    return <button key={m} aria-pressed={a.linkMbps===m} disabled={blocked||a.linkMbps===m} className={a.linkMbps===m?'':'secondary'} onClick={()=>void send('link','Изменить режим порта на '+label,a,m)}>{label}</button>;
-   })}</div>
-  </div>):<p>Драйверы активных адаптеров не сообщили доступные режимы Ethernet.</p>}
- </>}
- </section>;
+  const tick=()=>setNow(Date.now());
+  const timer=window.setInterval(tick,2500);
+  document.addEventListener('visibilitychange',tick);
+  return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',tick);};
+ },[]);
+ useEffect(()=>{
+  if(props.stationId)return;
+  function follow(){setFocus(stationFromHash());}
+  window.addEventListener('hashchange',follow);
+  return ()=>window.removeEventListener('hashchange',follow);
+ },[props.stationId]);
+
+ const active=rows.filter(pc=>!fleet.error&&current(pc,now)),fresh=active.filter(pc=>pc.latest?.sample.downloadMbps!=null&&pc.latest?.sample.uploadMbps!=null);
+ const sum=(key:'downloadMbps'|'uploadMbps')=>fresh.length?fresh.reduce((n,x)=>n+(x.latest?.sample[key]||0),0):null;
+ const ordered=rows.filter(pc=>[pc.name,...pc.latest?.sample.localIps??[]].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  .sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
+ const selectable=ordered.filter(pc=>active.includes(pc));
+ const all=selectable.length>0&&selectable.every(x=>selected.includes(x.id));
+ const targets=id?(d?[d]:[]):rows.filter(pc=>selected.includes(pc.id));
+ const blocked=id?!!detail.error||!d||!current(d,now):!!fleet.error||targets.length!==selected.length||targets.some(pc=>!current(pc,now));
+ const toggle=(ids:string[],remove:boolean)=>setSelected(previous=>remove?previous.filter(x=>!ids.includes(x)):[...new Set([...previous,...ids])]);
+ const composer=targets.length>0&&!blocked?<TrafficActions key={JSON.stringify([id,...targets.map(x=>x.id).sort()])} {...props} pcs={targets} busy={busy} send={send} revision={revision}/>:null;
+ if(id)return <div className="traffic-workspace">
+  {!props.stationId&&<button type="button" className="secondary traffic-back" onClick={()=>{location.hash='traffic';}}><ArrowLeft size={16}/>К списку</button>}
+  {detail.error&&<p role="alert">{detail.error}</p>}
+  {feedback}
+  {d?<><TrafficDetail pc={d} live={!blocked}/>{composer}
+   {d.latest?.sample.stationNetwork?.result&&!feedback&&<small>Последнее действие · {d.latest.sample.stationNetwork.result.message}</small>}
+  </>:!detail.error&&<small>{detail.loading?'Загрузка…':'Станция недоступна'}</small>}
+ </div>;
+
+ return <div className="traffic-workspace">
+  <div className="traffic-summary">
+   <span><Monitor size={16}/>В сети <b>{active.length} / {rows.length}</b></span>
+   <span><ArrowDown size={16}/>Приём <b>{speed(sum('downloadMbps'))}</b></span>
+   <span><ArrowUp size={16}/>Отдача <b>{speed(sum('uploadMbps'))}</b></span>
+   <label className="traffic-search"><Search size={16} aria-hidden/><input type="search" aria-label="Поиск станции" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя ПК или IP"/></label>
+  </div>
+  {feedback}
+  {fleet.error&&<p role="alert">{fleet.error}</p>}
+  <section className="panel traffic-list">
+   <div className="traffic-select">
+    <label><input type="checkbox" aria-label="Выбрать доступные ПК" disabled={!selectable.length||busy} checked={all}
+     onChange={()=>toggle(selectable.map(x=>x.id),all)}/>Доступные ПК · {selectable.length}</label>
+    {selected.length>0&&<>
+     <button type="button" className="secondary" disabled={busy} onClick={()=>setSelected([])}>Снять выбор</button>
+     <div className="traffic-targets">
+      {selected.map(value=>{
+       const pc=rows.find(x=>x.id===value),label=pc?.name||'Недоступный ПК';
+       return <button type="button" key={value} className="secondary" disabled={busy} aria-label={'Убрать '+label}
+        data-invalid={!pc||!active.includes(pc)} onClick={()=>toggle([value],true)}>{label}<X size={12}/></button>;
+      })}
+     </div>
+    </>}
+   </div>
+   {selected.length>0&&blocked&&<small className="traffic-warning">У отмеченных ПК нет свежих данных. Дождитесь связи или снимите с них выбор.</small>}
+   {composer}
+   {fleet.loading&&!fleet.data?<p>Загрузка…</p>:ordered.length?<DataTable listOnly key={query} columns={['Станция','Приём','Отдача','Zapret','WARP','Fixnet','Последний замер']}>
+    {ordered.map(x=>{
+     const live=active.includes(x),checked=selected.includes(x.id);
+     return <tr key={x.id} data-selected={checked}>
+      <td><div className="traffic-first">
+       <input type="checkbox" checked={checked} disabled={busy||!live&&!checked} aria-label={'Выбрать '+x.name} onChange={()=>toggle([x.id],checked)}/>
+       <button className="traffic-pc" type="button" aria-label={'Открыть трафик '+x.name} disabled={busy}
+        onClick={()=>{location.hash='traffic?pc='+encodeURIComponent(x.id);}}>
+        <StationModel/><span><b>{x.name}</b><small>{x.latest?.sample.localIps?.[0]||'—'}</small></span>
+       </button>
+      </div></td>
+      <td data-field="Приём">{speed(live?x.latest?.sample.downloadMbps:null)}</td><td data-field="Отдача">{speed(live?x.latest?.sample.uploadMbps:null)}</td>
+      {(['zapret','warp','fixnet'] as const).map((k,i)=>{
+       const running=live?x.latest?.sample.tools?.[k]:null;
+       return <td key={k} data-field={['Zapret','WARP','Fixnet'][i]}><span title="Состояние процесса на ПК" className="tool-state" data-live={running}>{running==null?'Нет данных':running?'Запущен':'Выключен'}</span></td>;
+      })}
+      <td>{live?date(x.latest?.at):'Нет связи'}</td>
+     </tr>;
+    })}
+   </DataTable>:<small>Нет совпадений</small>}
+  </section>
+ </div>;
 }

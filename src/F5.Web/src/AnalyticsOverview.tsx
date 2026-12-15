@@ -1,5 +1,5 @@
 import {useMemo,useState} from 'react';
-import {ArrowDownToLine,ArrowUpFromLine,Gamepad2,AppWindow,ChevronRight,Monitor,Activity} from 'lucide-react';
+import {ArrowDown,ArrowDownToLine,ArrowUpFromLine,Gamepad2,AppWindow,ChevronRight,Monitor,Activity} from 'lucide-react';
 import {Trend,number,bytes} from './TelemetryUi';
 import {SelectField} from './WorkspaceUi';
 import {Sections} from './Timeline';
@@ -98,6 +98,8 @@ function Leaders({data,inspect}:{data:Report;inspect:(name:string)=>void}){
  const order=sort<fields.length?sort:0;
  items.sort((a,b)=>(b.values[order]??-1)-(a.values[order]??-1)||a.name.localeCompare(b.name,'ru',{numeric:true}));
  const max=items[0]?.values[order]||1;
+ const columns=[order,...fields.map((_,i)=>i).filter(i=>i!==order)];
+ const subject=byPc||distribution?'Станция':isGame?'Игра':'Приложение';
  const last=Math.max(0,Math.ceil(items.length/size)-1),current=Math.min(page,last);
  return <section className="panel leaders">
   <div className="section-heading"><h3><Icon size={18}/>Рейтинг</h3>
@@ -105,22 +107,36 @@ function Leaders({data,inspect}:{data:Report;inspect:(name:string)=>void}){
    {distribution&&<SelectField label="Игра" value={chosen} onChange={v=>{setGame(v);setPage(0);}} disabled={!games.length} options={games.map(x=>({value:x,label:x}))}/>}
    <SelectField label="Сортировка" value={String(order)} onChange={v=>{setSort(Number(v));setPage(0);}} options={fields.map(([label],i)=>({label,value:String(i)}))}/>
   </div>
-  {!items.length?<p>Нет наблюдений за период.</p>:<div className="leader-grid as-list">
-   {items.slice(current*size,(current+1)*size).map((r,i)=>{
-    const main=r.values[order],title=<>{r.name}{isGame&&<ChevronRight size={15}/>}</>;
-    return <article className="leader" key={r.id||r.name}>
-     <div className="leader-name"><small>{current*size+i+1}</small>
-      {r.id?<StationModel/>:<Icon size={19}/>}
-      {r.id?<a className="action destination" href={'#stations?pc='+encodeURIComponent(r.id)}>{r.name}<ChevronRight size={15}/></a>:
-       isGame&&data.daily?.some(p=>p.game&&p.name===r.name)?<button type="button" className="secondary" onClick={()=>inspect(r.name)}>{title}</button>:<b>{r.name}</b>}
-     </div>
-     <div className="leader-main"><span>{fields[order][0]}</span><b>{main==null?'—':fields[order][1](main)}</b>
-      <Bar ratio={(main??0)/max} color={colors[Number(group==='Приложения')]}/></div>
-     <div className="leader-rest">{fields.map(([label,format],j)=>j!==order&&<div key={label}><span>{label}</span>
-      <b>{r.values[j]==null?'—':format(r.values[j]!)}</b></div>)}</div>
-    </article>;
-   })}
-  </div>}
+  {!items.length?<p>Нет наблюдений за период.</p>:<table className="leader-grid as-list" data-fields={fields.length} aria-label={'Рейтинг · '+group}>
+   <thead><tr>
+    <th scope="col"><span className="leader-place">№</span>{subject}</th>
+    {columns.map(j=><th key={j} scope="col" aria-sort={j===order?'descending':undefined} className={j===order?'leader-main':fields[j]===peak?'leader-peak':undefined}>
+     {fields[j][0]}{j===order&&<ArrowDown aria-hidden="true" size={14}/>}
+    </th>)}
+   </tr></thead>
+   <tbody>{items.slice(current*size,(current+1)*size).map((r,i)=>{
+    const place=current*size+i+1;
+    return <tr className="leader" key={r.id||r.name}>
+     <td><div className="leader-name">
+      <small className="leader-place" data-top={place<=3}>{place}</small>
+      {r.id?<a className="leader-link" href={'#stations?pc='+encodeURIComponent(r.id)}>
+       <StationModel/><b>{r.name}</b><ChevronRight aria-hidden="true" size={15}/>
+      </a>:isGame&&data.daily?.some(p=>p.game&&p.name===r.name)?
+       <button className="leader-link" type="button" onClick={()=>inspect(r.name)}>
+        <Icon size={19} aria-hidden="true"/><b>{r.name}</b><ChevronRight aria-hidden="true" size={15}/>
+       </button>:<><Icon size={19} aria-hidden="true"/><b>{r.name}</b></>}
+     </div></td>
+     {columns.map(j=>{
+      const [label,format]=fields[j],value=r.values[j];
+      return <td key={j} className={j===order?'leader-main':undefined}>
+       <span className="leader-label" aria-hidden="true">{label}</span>
+       <b>{value==null?'—':format(value)}</b>
+       {j===order&&<Bar ratio={(value??0)/max} color={colors[Number(group==='Приложения')]}/>}
+      </td>;
+     })}
+    </tr>;
+   })}</tbody>
+  </table>}
   {items.length>0&&<Pagination label="Страницы рейтинга" total={items.length} size={size} page={current}
    onPage={setPage} onSize={v=>{setSize(v);setPage(0);}} sizes={[6,12,24,48]}/>}
  </section>;

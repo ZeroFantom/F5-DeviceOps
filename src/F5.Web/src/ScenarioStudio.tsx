@@ -1,8 +1,8 @@
 import {RecordingPanel,type SavedRecording} from './RecordingPanel';
-import {ArrowUpRight,ArrowLeft,ChevronRight,Workflow,CircleDot} from 'lucide-react';
+import {ArrowUpRight,ArrowLeft,ChevronRight,Workflow,CircleDot,ChevronDown,Search,Plus,Library,AppWindow,GitBranch,ScanSearch,FileCheck2,Package,type LucideIcon} from 'lucide-react';
 import {DataTable} from './DataTable';
 import {AssetsPanel} from './AssetsPanel';
-import {useState,useRef,useEffect} from 'react';
+import {useState,useRef,useEffect,useId} from 'react';
 import {writeAdmin,messageOf,ApiError} from './api';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
@@ -199,6 +199,64 @@ function SignedLibrary(props:PageProps){
  {assignment&&<div className="settings-card"><h3>Назначение · {assignment.row.name}</h3><StationPicker stations={fleet.data||[]} available={s=>s.online} selected={assignment.ids} onChange={ids=>setAssignment({...assignment,ids})} disabled={m.busy}/><div className="toolbar"><button disabled={m.busy||!!fleet.error||assignment.ids.length>100||assignment.ids.some(id=>!assignment.row.agentIds.includes(id)&&!fleet.data?.some(s=>s.online&&s.id===id))} onClick={()=>{if(window.confirm('Сохранить назначение на '+assignment.ids.length+' ПК?'))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(assignment.row.id)+'/assign',props.session,{confirmed:true,agentIds:assignment.ids,expected:assignment.row.agentIds});setAssignment(null);refresh();m.setNotice('Назначение сохранено.');});}}>Сохранить</button><button className="secondary" disabled={m.busy} onClick={()=>setAssignment(null)}>Отмена</button></div></div>}<Feedback error={linear.error||graphs.error||fleet.error||m.error} notice={m.notice}/></section>;
 }
 type Page={kind:'flow';draft?:SavedRecording}|{kind:'linear';draft?:SavedLinear}|{kind:'graph';draft?:SavedGraph}|{kind:'signed'|'app'|'installer'};
+const createOptions:[string,LucideIcon,Page][]=[
+ ['Системное окно',AppWindow,{kind:'linear'}],
+ ['С условиями',GitBranch,{kind:'graph'}],
+ ['Получить элементы окна',ScanSearch,{kind:'app'}]
+];
+const publicationOptions:[string,LucideIcon,Page][]=[
+ ['Подписанные сценарии',FileCheck2,{kind:'signed'}],
+ ['Установщики',Package,{kind:'installer'}]
+];
+
+function StudioMenu({title,icon:Icon,options,open}:{title:string;icon:LucideIcon;options:typeof createOptions;open:(page:Page)=>void}){
+ const id=useId(),root=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null);
+ const [side,setSide]=useState<'above'|'below'|null>(null);
+ const items=()=>root.current?.querySelectorAll<HTMLButtonElement>('[role=group] button');
+ function show(){
+  toggle.current?.focus({preventScroll:true});
+  const button=toggle.current?.getBoundingClientRect();
+  setSide(button&&window.innerHeight-button.bottom<180&&button.top>window.innerHeight-button.bottom?'above':'below');
+ }
+ useEffect(()=>{
+  if(!side)return;
+  function outside(e:Event){if(root.current&&!e.composedPath().includes(root.current))setSide(null);}
+  document.addEventListener('pointerdown',outside);
+  document.addEventListener('focusin',outside);
+  return ()=>{
+   document.removeEventListener('pointerdown',outside);
+   document.removeEventListener('focusin',outside);
+  };
+ },[side]);
+ return <div ref={root} className="studio-menu" onKeyDown={event=>{
+  if(event.key==='Escape'&&side){
+   event.preventDefault();event.stopPropagation();setSide(null);toggle.current?.focus();return;
+  }
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+  if(!side&&(event.key==='ArrowDown'||event.key==='ArrowUp')){
+   event.preventDefault();show();
+   const target=event.key==='ArrowDown'?0:options.length-1;
+   requestAnimationFrame(()=>items()?.[target]?.focus());return;
+  }
+  const buttons=items();
+  if(!buttons?.length)return;
+  event.preventDefault();
+  const index=Array.from(buttons).findIndex(button=>button===event.target);
+  const target=event.key==='Home'?0:event.key==='End'?buttons.length-1:
+   event.key==='ArrowDown'?(index+1)%buttons.length:index<=0?buttons.length-1:index-1;
+  buttons[target].focus();
+ }}>
+  <button type="button" ref={toggle} aria-controls={side?id:undefined} aria-expanded={!!side} className="secondary studio-menu-trigger"
+   onClick={()=>side?setSide(null):show()}>
+   <Icon size={16} aria-hidden="true"/>{title}<ChevronDown size={15} aria-hidden="true"/>
+  </button>
+  {side&&<div id={id} role="group" aria-label={title} className="studio-menu-items" data-side={side}>
+   {options.map(([name,ItemIcon,page])=><button type="button" key={name} onClick={()=>open(page)}>
+    <ItemIcon size={17} aria-hidden="true"/>{name}
+   </button>)}
+  </div>}
+ </div>;
+}
 export function ScenarioStudio(props:PageProps){
  const [page,open]=useState<Page|null>(null),[filter,setFilter]=useState('');
  const catalog=useResource<Catalog>('/guest-scenario-catalog',props);
@@ -214,7 +272,7 @@ export function ScenarioStudio(props:PageProps){
  </section>;
  const dialog=(id:string)=>catalog.data?.dialogs.find(d=>d.id===id)?.name||id;
  const rows=[
-  ...(recorded.data||[]).map(d=>({key:d.key,name:d.name,app:d.application||dialog(d.target),steps:d.steps.length,type:d.sha256?'Установщик':'Запись',updated:d.updatedAt,show:()=>open({kind:'flow',draft:d})})),
+  ...(recorded.data||[]).map(d=>({key:d.key,name:d.name,app:d.application||(d.target==='free'?'Несколько окон':dialog(d.target)),steps:d.steps.length,type:d.sha256?'Установщик':d.target==='free'?'Свободный режим':'Запись',updated:d.updatedAt,show:()=>open({kind:'flow',draft:d})})),
   ...(linear.data||[]).map(d=>({key:d.key,name:d.name,app:dialog(d.dialog),steps:d.steps.length,type:'Системное окно',updated:d.updatedAt,show:()=>open({kind:'linear',draft:d})})),
   ...(graphs.data||[]).map(d=>({key:d.key,name:d.name,app:dialog(d.dialog),steps:d.nodes.length,type:'С условиями',updated:d.updatedAt,show:()=>open({kind:'graph',draft:d})}))
  ].filter(x=>(x.name+' '+x.app).toLowerCase().includes(filter.trim().toLowerCase())).sort((a,b)=>b.updated.localeCompare(a.updated));
@@ -222,17 +280,12 @@ export function ScenarioStudio(props:PageProps){
  return <section className="panel studio-catalog">
   <div className="section-heading"><h2>Студия сценариев</h2>
    <button onClick={()=>open({kind:'flow'})}><CircleDot size={17}/>Записать сценарий</button></div>
-  <div className="toolbar">
-   <input type="search" aria-label="Поиск сценария" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Название или приложение"/>
-   <details><summary>Создать вручную</summary><div className="toolbar">
-    <button className="secondary" onClick={()=>open({kind:'linear'})}>Системное окно</button>
-    <button className="secondary" onClick={()=>open({kind:'graph'})}>С условиями</button>
-    <button className="secondary" onClick={()=>open({kind:'app'})}>Получить элементы окна</button>
-   </div></details>
-   <details><summary>Публикации</summary><div className="toolbar">
-    <button className="secondary" onClick={()=>open({kind:'signed'})}>Подписанные сценарии</button>
-    <button className="secondary" onClick={()=>open({kind:'installer'})}>Установщики</button>
-   </div></details>
+  <div className="studio-tools">
+   <label className="studio-search"><Search size={16} aria-hidden="true"/>
+    <input type="search" aria-label="Поиск сценария" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Название или приложение"/>
+   </label>
+   <StudioMenu title="Создать вручную" icon={Plus} options={createOptions} open={open}/>
+   <StudioMenu title="Публикации" icon={Library} options={publicationOptions} open={open}/>
   </div>
   <Feedback error={error}/>
   <DataTable key={filter} listOnly columns={['Сценарий','Приложение','Тип','Шаги','Изменён']}>

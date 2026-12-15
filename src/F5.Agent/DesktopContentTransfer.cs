@@ -63,32 +63,49 @@ internal static class DesktopContentTransfer {
             throw new DesktopReadError("Неоднозначный или недоступный ярлык.");
         return matches[0];
     }
-    static string? SteamUrl(string path){
-        if(new FileInfo(path).Length>16384)return null;
-        var urls=File.ReadLines(path).Where(x=>x.StartsWith("URL=",StringComparison.OrdinalIgnoreCase)).ToArray();
-        return urls.Length==1&&DesktopAppearance.ValidTarget("game.url",urls[0][4..])?urls[0][4..]:null;
+    static (string? Target,string? Location) UrlFields(string[] lines){
+        string? Value(string key){
+            var matches=lines.Where(l=>l.StartsWith(key+"=",StringComparison.OrdinalIgnoreCase)).ToArray();
+            return matches.Length==1?matches[0][(key.Length+1)..].Trim():null;
+        }
+        var target=Value("URL");
+        var file=Value("IconFile");
+        int.TryParse(Value("IconIndex"),out var index);
+        // Even a web shortcut can have a local icon. Never send its address unless it's a Steam game.
+        return (DesktopAppearance.ValidTarget("game.url",target)?target:null,file==null?null:file+","+index);
     }
+    static (string? Target,string? Location) ReadUrl(string path)=>
+        new FileInfo(path).Length<=16384?UrlFields(File.ReadAllLines(path)):default;
     [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
     static extern uint ExtractIconEx(string file,int index,out IntPtr large,IntPtr small,uint count);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr hIcon);
-    static byte[]? ReadIcon(string? location,string? target){
+    static (string Path,int Index) IconSource(string? location){
         var path=(location??"").Trim();
         int index=0;
         var comma=path.LastIndexOf(',');
         if(comma>=0&&int.TryParse(path[(comma+1)..],out index))path=path[..comma];
-        path=Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
-        if(path.Length==0){path=target??"";index=0;}
-        if(!DesktopShortcutRepair.Local(path)||Path.GetExtension(path).ToLowerInvariant() is not (".ico" or ".exe" or ".dll")||
-            !File.Exists(path)||!Safe(path))return null;
-        if(ExtractIconEx(path,index,out var h,IntPtr.Zero,1)!=1||h==IntPtr.Zero)return null;
-        try{
-            using var icon=Icon.FromHandle(h);
-            using var bitmap=icon.ToBitmap();
-            using var stream=new MemoryStream();
-            bitmap.Save(stream,ImageFormat.Png);
-            var png=stream.ToArray();
-            return DesktopAppearance.ValidIcon(png)?png:null;
-        }finally{DestroyIcon(h);}
+        return (Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')),index);
+    }
+    static byte[]? ReadIcon(string? location,string? target){
+        // Read image resources from ordinary local files only. Resolving a .lnk/.url through
+        // ShellExecute or a shell extension can follow remote targets or run arbitrary handlers.
+        var custom=IconSource(location);
+        foreach(var (path,index) in new[]{custom,(custom.Path,0),(target??"",0)}.Distinct()){
+            if(path.Length is 0 or >1024||Path.GetExtension(path).ToLowerInvariant() is not (".ico" or ".exe" or ".dll"))continue;
+            IntPtr h=IntPtr.Zero;
+            try{
+                if(!Safe(path)||ExtractIconEx(path,index,out h,IntPtr.Zero,1)!=1||h==IntPtr.Zero)continue;
+                using var icon=Icon.FromHandle(h);
+                using var bitmap=icon.ToBitmap();
+                using var stream=new MemoryStream();
+                bitmap.Save(stream,ImageFormat.Png);
+                var png=stream.ToArray();
+                if(DesktopAppearance.ValidIcon(png))return png;
+            }catch(Exception e)when(e is IOException or UnauthorizedAccessException or ExternalException or ArgumentException){
+                // The icon resource may have moved during a launcher update. Try the EXE itself.
+            }finally{if(h!=IntPtr.Zero)DestroyIcon(h);}
+        }
+        return null;
     }
     static T Retry<T>(Func<T> read,Action delay){
         for(int attempt=0;;attempt++){
@@ -103,6 +120,17 @@ internal static class DesktopContentTransfer {
         if(DesktopLayout.Shortcut("photo.jpg")||DesktopLayout.Shortcut(@"folder\game.lnk")||
             !DesktopLayout.Shortcut("game.lnk")||!DesktopLayout.Shortcut("game.URL"))
             throw new Exception("Desktop shortcut scope");
+        var web=UrlFields(["URL=https://example.com","IconFile=\"D:\\Games\\Example, Inc\\game.exe\"","IconIndex=-42"]);
+        if(web.Target!=null||IconSource(web.Location)!=(@"D:\Games\Example, Inc\game.exe",-42)||
+           UrlFields(["URL=steam://rungameid/730"]).Target!="steam://rungameid/730"||
+           UrlFields(["URL=steam://rungameid/730","URL=steam://rungameid/730"]).Target!=null)
+            throw new Exception("Shortcut icon and URL separation");
+        if(OperatingSystem.IsWindows()){
+            var exe=Environment.ProcessPath!;
+            if(!DesktopAppearance.ValidIcon(ReadIcon(",0",exe))||
+               !DesktopAppearance.ValidIcon(ReadIcon(@"C:\missing-f5-icon-62b2f6d2.ico,0",exe))||
+               ReadIcon(@"\\server\icon.ico",null)!=null)throw new Exception("Local shortcut icon fallback");
+        }
     }
     // Inputs are the top-level shortcut names supplied by Explorer. Never enumerate subdirectories.
     internal static (DesktopGrid Grid,DesktopContent Links) Capture(DesktopGrid grid){
@@ -116,20 +144,20 @@ internal static class DesktopContentTransfer {
                 string? path;
                 try{path=LocalLink(icon.Key);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){continue;}
                 if(path==null)continue;
-                string? target=null,location=null;
+                string? target=null,location=null,iconFallback=null;
                 byte[]? png=null;
                 try{
                     Retry(()=>{
                         if(!Safe(path))throw new DesktopReadError("Ярлык недоступен.");
                         if(path.EndsWith(".url",StringComparison.OrdinalIgnoreCase)){
-                            target=SteamUrl(path);
-                            if(target!=null)location=File.ReadLines(path).FirstOrDefault(l=>l.StartsWith("IconFile=",StringComparison.OrdinalIgnoreCase))?[9..];
+                            (target,location)=ReadUrl(path);
                         }else{
                             shell??=Shell();
                             object item=((dynamic)shell).CreateShortcut(path);
                             try{
                                 dynamic link=item;
-                                string full=Environment.ExpandEnvironmentVariables((string)link.TargetPath);
+                                string full=Environment.ExpandEnvironmentVariables((string?)link.TargetPath??"").Trim().Trim('"');
+                                iconFallback=full;
                                 location=link.IconLocation;
                                 // A target with arguments cannot be safely recreated as a plain shortcut.
                                 if(DesktopAppearance.ValidTarget(icon.Key,full)&&DesktopShortcutRepair.Local(full)&&string.IsNullOrWhiteSpace((string)link.Arguments)){
@@ -140,17 +168,18 @@ internal static class DesktopContentTransfer {
                         }
                         return true;
                     },()=>{Thread.Sleep(160);ClearSession();});
-                    if(available>0&&ReadIcon(location,target) is {} image&&image.Length<=available){png=image;available-=image.Length;}
                 }catch(Exception e)when(e is IOException or UnauthorizedAccessException or ExternalException or ArgumentException){ }
+                // An EXE with arguments is still a valid *icon* source, never a transferable command.
+                if(available>0&&ReadIcon(location,iconFallback) is {} image&&image.Length<=available){png=image;available-=image.Length;}
                 icons.Add(icon with{OriginalTarget=target,OriginalIconPng=png});
             }
             if(icons.Count==0)throw new DesktopReadError("Не нашлось доступных ярлыков .lnk или .url. Проверьте показ значков в Проводнике.");
-            return(grid with{Icons=icons.ToArray()},new(entries.ToArray()));
+            return(grid with{Icons=icons.ToArray(),Programs=DesktopPrograms.Collect()},new(entries.ToArray()));
         }finally{Release(shell);}
     }
     static bool UsableTarget(string key,string target)=>DesktopAppearance.ValidTarget(key,target)&&
         (key.EndsWith(".url",StringComparison.OrdinalIgnoreCase)||DesktopShortcutRepair.Local(target)&&
-        string.Equals(Path.GetFullPath(target),target,StringComparison.OrdinalIgnoreCase)&&File.Exists(target)&&DesktopShortcutRepair.NoLinks(target));
+        string.Equals(Path.GetFullPath(target),target,StringComparison.OrdinalIgnoreCase)&&DesktopShortcutRepair.NoLinks(target)&&File.Exists(target));
 
     internal static string Apply(DesktopTask job,string folder){
         var grid=job.Grid!;
@@ -192,7 +221,7 @@ internal static class DesktopContentTransfer {
                     if(file!=null)File.Copy(file,temp);
                     var iconPath=icon.IconPng==null?null:DesktopImages.Save(icon.IconPng,folder,true);
                     if(url){
-                        var current=file==null?null:SteamUrl(file);
+                        var current=file==null?null:ReadUrl(file).Target;
                         if(file!=null&&current==null){skipped++;continue;}
                         var image=iconPath==null?"":"\r\nIconIndex=0\r\nIconFile="+iconPath;
                         File.WriteAllText(temp,"[InternetShortcut]\r\nURL="+(target??current)+image+"\r\n",Encoding.Unicode);

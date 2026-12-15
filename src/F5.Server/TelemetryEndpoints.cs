@@ -8,28 +8,30 @@ internal static class TelemetryEndpoints
     internal static void MapNetwork(RouteGroupBuilder admin,Store store,ClubAnalytics analytics,
         NetworkTrafficStore traffic,RouterTrafficLimits trafficLimits,EventStore events)
     {
+        // Game titles are canonical display names (e.g. PUBG: BATTLEGROUNDS), not process names.
+        static bool ValidSubject(string name,bool game)=>UsageCatalog.ValidName(name)||game&&UsageCatalog.GameTitles.Contains(name,StringComparer.Ordinal);
         admin.MapGet("/analytics",(string? id,int? days)=>{var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();return Results.Ok(analytics.Read(id==null?all:all.Where(a=>a.Id==id).ToArray(),days??7,DateTimeOffset.UtcNow));});
         admin.MapGet("/analytics/hourly",(string name,bool game,string? id,int? hours)=>{
-            if(!UsageCatalog.ValidName(name)||hours is <1 or >168)return Results.BadRequest();
+            if(!ValidSubject(name,game)||hours is <1 or >168)return Results.BadRequest();
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
             return Results.Ok(analytics.ReadHourly(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game,hours??24,DateTimeOffset.UtcNow));
         });
         admin.MapGet("/analytics/sessions",(string name,bool game,string? id,int? days,int? page)=>{
-            if(!UsageCatalog.ValidName(name)||days is <1 or >90||page is <0 or >99)return Results.BadRequest();
+            if(!ValidSubject(name,game)||days is <1 or >90||page is <0 or >99)return Results.BadRequest();
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
             return Results.Ok(analytics.ReadSessions(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game,days??7,page??0,DateTimeOffset.UtcNow));
         });
         admin.MapGet("/analytics/frames",(string name,string? id,int? hours)=>{
-            if(!UsageCatalog.ValidName(name)||hours is <1 or >168)return Results.BadRequest();
+            if(!ValidSubject(name,true)||hours is <1 or >168)return Results.BadRequest();
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
             return Results.Ok(analytics.ReadFrames(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,hours??24,DateTimeOffset.UtcNow));
         });
         admin.MapGet("/analytics/performance",(string name,int? hours)=>{
-            if(!UsageCatalog.ValidName(name)||hours is <1 or >168)return Results.BadRequest();
+            if(!ValidSubject(name,true)||hours is <1 or >168)return Results.BadRequest();
             return Results.Ok(analytics.ComparePerformance(store.Views(),name,hours??24,DateTimeOffset.UtcNow));
         });
         admin.MapGet("/analytics/heatmap",(string? name,bool? game,string? id,int? days,int? offset)=>{
-            if(name!=null&&!UsageCatalog.ValidName(name)||days is <1 or >30||offset is < -720 or >840||offset.HasValue&&offset.Value%60!=0)return Results.BadRequest();
+            if(name!=null&&!ValidSubject(name,game??true)||days is <1 or >30||offset is < -720 or >840||offset.HasValue&&offset.Value%60!=0)return Results.BadRequest();
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
             return Results.Ok(analytics.ReadHeatmap(id==null?all:all.Where(a=>a.Id==id).ToArray(),name,game??true,days??7,offset??0,DateTimeOffset.UtcNow));
         });

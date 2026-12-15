@@ -103,7 +103,7 @@ internal static partial class Program {
         var (client,before)=Locate(key);
         if(client==null)return "missing";
         if(!DesktopApps.Upgrade(job.Kind))return OpenClient(client,product.Publishers,guard);
-        if(before.InstallDrive!="C:")return "missing";
+        if(!LauncherLocation.Supported(before.InstallDrive))return "missing";
         bool Updated(){
             CheckApp(guard);
             var (path,after)=Locate(key);

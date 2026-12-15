@@ -48,8 +48,12 @@ internal sealed class StationNetworkControl {
                 [pscustomobject]@{current=$current;options=$options}
             }
         }
+        function Get-F5Adapters {
+            $candidate=[guid]::Empty
+            Get-NetAdapter | Where-Object { [guid]::TryParse([string]$_.InterfaceGuid,[ref]$candidate) -and $candidate -ne [guid]::Empty }
+        }
         if ($env:F5_ACTION -eq 'read') {
-            $list=@(Get-NetAdapter | Where-Object { $_.InterfaceGuid } | Select-Object -First 128 | ForEach-Object {
+            $list=@(Get-F5Adapters | Select-Object -First 128 | ForEach-Object {
                 $nic=$_
                 try { $link=Read-F5Link $nic } catch { $link=$null }
                 [pscustomobject]@{linkMbps=$link.current;linkOptions=$link.options;id=([guid]$_.InterfaceGuid).ToString(); name=$_.Name; description=[string]$_.InterfaceDescription; enabled=($_.Status -ne 'Disabled'); connected=($_.Status -eq 'Up')}
@@ -70,7 +74,7 @@ internal sealed class StationNetworkControl {
         } else {
             $id=[guid]$env:F5_ADAPTER
             function Find-F5Adapter {
-                $items=@(Get-NetAdapter | Where-Object { $_.InterfaceGuid -and ([guid]$_.InterfaceGuid -eq $id) })
+                $items=@(Get-F5Adapters | Where-Object { [guid]$_.InterfaceGuid -eq $id })
                 if ($items.Count -ne 1) { throw 'Adapter unavailable' }
                 return $items[0]
             }
@@ -153,7 +157,7 @@ internal sealed class StationNetworkControl {
            cmd.Expires<=DateTimeOffset.UtcNow||cmd.Expires>DateTimeOffset.UtcNow.AddMinutes(2))return;
         var action=cmd.Request;
         try{
-            if(File.Exists(Path.Combine(Operations.Root,"migration.json")))throw new IOException();
+            if(snapshot?.Supports(action)!=true||File.Exists(Path.Combine(Operations.Root,"migration.json")))throw new IOException();
             int? previous=null;
             if(action.Action is "disable" or "restart" or "link"){
                 var adapter=snapshot?.Adapters.FirstOrDefault(a=>a.Id==action.AdapterId&&a.Enabled)??throw new IOException();

@@ -1,0 +1,7 @@
+.station-picker .station-option[data-available][data-job=queued] small,
+.batch-preflight [data-job=queued],.batch-result[data-state=queued]>p:first-child{color:#f5c980}
+.station-picker .station-option[data-available][data-job=delivered] small,
+.batch-preflight [data-job=delivered],.batch-result[data-state=delivered]>p:first-child{color:#c1afff}
+.station-picker .station-option[data-job][data-selected=false] label{cursor:not-allowed}
+.batch-preflight .command-wait{color:var(--muted);font-size:13px;line-height:1.45}
+.batch-results .batch-result>p:first-child{font-weight:600;overflow-wrap:anywhere}

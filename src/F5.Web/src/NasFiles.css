@@ -1,0 +1,109 @@
+.panel.nas-files,.panel.nas-connection{padding:14px 16px;min-width:0}
+.panel.nas-files{container:nas / inline-size}
+.panel.nas-connection{padding-block:10px}
+.nas-head,.nas-actions,.nas-controls,.nas-selection,.nas-dialog-head,.nas-crumb,.nas-crumb>span,.nas-note,.nas-destination{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.nas-head,.nas-dialog-head{justify-content:space-between}
+.nas-files .nas-head{margin:0 0 12px}
+.nas-head h2,.nas-dialog h3,.nas-bin h3{margin:0;display:flex;align-items:center;gap:10px;overflow-wrap:anywhere;min-width:0}
+.nas-connection .nas-head h2{color:var(--muted);font-size:14px;letter-spacing:0;font-weight:550}
+.nas-connection .nas-head h2 svg{color:var(--accent);flex:none}
+.nas-files button,.nas-connection button,.nas-files select,.nas-files input:not([type=checkbox]){min-height:34px;padding:6px 11px;font-size:12px}
+.nas-files button,.nas-files input,.nas-files select{min-width:0}
+.nas-files button svg{flex:none}
+.nas-files .nas-mobile,.nas-files .nas-more,.nas-files .nas-meta,.nas-commands span,.nas-files input[hidden]{display:none}
+.nas-files .nas-link,.nas-files .nas-icon{color:var(--fg);border:1px solid transparent;background:transparent;box-shadow:none;padding:3px 6px;min-height:30px;font-weight:500;gap:6px}
+.nas-files .nas-icon{width:29px;height:29px;min-height:29px;color:var(--muted);padding:0;flex:none;border-radius:7px}
+.nas-files .nas-link:hover:not(:disabled),.nas-files .nas-icon:hover:not(:disabled){color:var(--accent);background:var(--raised);border-color:var(--line);translate:0;box-shadow:none}
+.nas-files .nas-commands button:last-child:hover:not(:disabled){color:var(--danger)}
+.nas-layout{display:grid;grid-template-columns:clamp(194px,20%,265px) minmax(0,1fr);background:var(--inset);border:1px solid var(--line);border-radius:12px;min-width:0}
+.nas-rail{min-width:0;border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:10px}
+.nas-rail h3{font-weight:550;font-size:12px;color:var(--muted);margin:7px 8px}
+.nas-tree{overflow:auto;max-height:clamp(290px,60dvh,740px);min-height:0;scrollbar-width:thin}
+.nas-tree ul,.nas-tree li{list-style:none;padding:0;margin:0}
+.nas-tree ul ul{margin-left:11px;padding-left:4px;border-left:1px solid var(--line)}
+.nas-branch{display:flex;align-items:center;min-width:135px;border-radius:8px}
+.nas-branch:hover{background:var(--raised)}
+.nas-branch[data-current=true]{background:color-mix(in srgb,var(--accent) 15%,transparent)}
+.nas-branch .nas-link{display:flex;justify-content:flex-start;flex:1;min-width:0;min-height:34px;padding:5px 6px 5px 1px;gap:8px}
+.nas-branch .nas-link span,.nas-name span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nas-branch svg{color:#c6a575}
+.nas-branch svg:last-child{color:var(--muted)}
+.nas-branch[data-current=true] svg,.nas-branch[data-current=true] .nas-link{color:var(--accent)}
+.nas-branch .nas-fold,.nas-placeholder{width:21px;flex:none}
+.nas-branch button[aria-expanded=true] svg{transform:rotate(90deg)}
+.nas-branch-note{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.nas-browser{min-width:0;background:var(--panel);border-radius:0 12px 12px 0}
+.nas-controls,.nas-selection{padding:10px 12px;border-bottom:1px solid var(--line)}
+.nas-crumb{flex:1 1 176px;gap:3px}
+.nas-crumb>span{gap:2px;max-width:100%}
+.nas-crumb>span button{max-width:100%;overflow-wrap:anywhere}
+.nas-crumb svg{color:var(--muted)}
+.nas-crumb>:last-child,.nas-crumb>span:last-child .nas-link{color:var(--accent)}
+.nas-search{position:relative;display:flex;align-items:center;min-width:0}
+.nas-search>svg{position:absolute;left:10px;color:var(--muted)}
+.nas-search input[type=search]{width:100%;padding-left:32px}
+.nas-selection{font-size:12px;background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.nas-selection strong{margin-right:auto}
+.nas-browser>.pagination{padding:8px 12px;margin:0;border-top:1px solid var(--line)}
+.nas-list{overflow:auto;max-height:clamp(248px,62dvh,680px);scrollbar-width:thin}
+.nas-list table{table-layout:fixed;border-spacing:0;border-collapse:separate;width:100%;min-width:0}
+.nas-list :is(td,th){font-size:12px;padding:5px 7px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--line);text-transform:none;letter-spacing:0;color:var(--muted)}
+.nas-list th{font-weight:550;position:sticky;top:0;z-index:1;background:var(--inset);padding-block:7px}
+.nas-list :is(td,th):first-child{width:36px;padding:6px 3px 6px 12px}
+.nas-list :is(td,th):nth-child(3){width:86px;text-align:right}
+.nas-list :is(td,th):nth-child(4){width:132px;text-align:right}
+.nas-list :is(td,th):last-child{width:202px;text-align:right;padding-right:12px}
+.nas-list [type=checkbox]{display:grid;margin:0 auto}
+.nas-list tr[data-selected=true]{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.nas-files .nas-name{display:flex;gap:9px;justify-content:flex-start;width:100%;min-height:32px;padding:4px 2px;font-size:13px;font-weight:550}
+.nas-name .nas-dir{color:#e6bc7e;fill:#d7ad7433}
+.nas-name .nas-fileicon{color:#91befd}
+.nas-line,.nas-commands{display:flex;align-items:center;justify-content:flex-end;gap:1px}
+.nas-empty,.nas-note,.nas-browser>p{margin:12px;overflow-wrap:anywhere}
+.nas-empty{display:grid;place-items:center;align-content:center;gap:12px;min-height:180px;color:var(--muted)}
+.nas-files .nas-bin,.nas-files .nas-batch-results,.nas-files .nas-preview{padding:12px;margin:10px 0;max-height:40dvh;overflow:auto;overflow-wrap:anywhere;background:var(--inset);border:1px solid var(--line);border-radius:10px}
+.nas-files .nas-preview canvas{max-width:100%;height:auto}
+.nas-dialog{background:var(--panel);color:var(--fg);padding:18px;border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 72px #0007;width:min(480px,95vw);max-height:92dvh;overflow:auto}
+.nas-dialog::backdrop{background:#04060dbd}
+.nas-dialog form{display:grid;gap:12px;grid-template-columns:minmax(0,1fr);font-size:13px;overflow-wrap:anywhere}
+.nas-dialog form>strong{font-size:13px;font-weight:550}
+.nas-dialog label:not(.check-label){display:grid;gap:6px}
+.nas-dialog .nas-tree{border:1px solid var(--line);border-radius:10px;background:var(--inset);padding:6px;max-height:32dvh;min-height:100px}
+.nas-dialog .nas-actions{justify-content:flex-end}
+.nas-dialog .nas-destination{color:var(--accent)}
+.nas-dialog p{margin:0}
+.nas-dialog [role=alert],.nas-files [role=alert]{color:var(--danger)}
+@container nas (max-width:990px){
+ .nas-list :is(td,th):nth-child(4){display:none}
+ .nas-commands,.nas-line{gap:0}
+ .nas-list :is(td,th):last-child{width:188px}
+}
+@container nas (max-width:830px){
+ .nas-layout{grid-template-columns:minmax(0,1fr)}
+ .nas-files .nas-mobile{display:inline-flex;margin:8px 10px;justify-self:start}
+ .nas-rail{border-right:none}
+ .nas-rail[data-open=false],.nas-rail h3{display:none}
+ .nas-rail .nas-tree{max-height:30dvh}
+ .nas-browser{border-radius:0 0 12px 12px}
+}
+@container nas (max-width:600px){
+ .nas-files .nas-more{display:inline-flex}
+ .nas-files .nas-meta{display:block;color:var(--muted);font-size:11px;white-space:normal}
+ .nas-list :is(td,th):nth-child(3),.nas-line .nas-commands{display:none}
+ .nas-list :is(td,th):last-child{width:104px}
+ .nas-list tr[data-open=true] .nas-commands{display:flex;flex-wrap:wrap;position:absolute;inset:auto 0 0 0;justify-content:center;gap:2px;padding:3px}
+ .nas-list tr[data-open=true]{position:relative}
+ .nas-list tr[data-open=true] td{padding-bottom:43px}
+ .nas-list .nas-commands .nas-icon{background:var(--raised);width:38px;height:34px}
+ .nas-search{flex:1 1 140px}
+ .nas-crumb{flex-basis:100%}
+ .nas-files .nas-actions{gap:5px}
+ .nas-files button.secondary,.nas-files .nas-actions button{padding-inline:7px}
+ .nas-browser>.pagination{flex-wrap:wrap}
+ .nas-commands button svg{width:18px;height:18px}
+ .nas-list .nas-name span{white-space:normal;overflow-wrap:anywhere;text-align:left}
+ .nas-list .nas-name{gap:5px}
+ .nas-list .nas-name svg{width:15px}
+ .nas-list :is(td,th):first-child{width:32px;padding-left:7px}
+ .nas-list :is(td,th):last-child{width:96px;padding-right:4px}
+}

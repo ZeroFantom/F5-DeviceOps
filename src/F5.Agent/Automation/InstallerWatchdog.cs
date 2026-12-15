@@ -14,11 +14,12 @@ internal static partial class Program
 
     /// <summary>Запускает один изолированный исполнитель для уже захваченного задания.</summary>
     /// <remarks>Не повторяет установку. При отказе внешний claim сохраняется; дерево установщика не завершается.</remarks>
-    private static bool IsolatedInstall(string id, Action<string> progress) =>
-        RunInstallerChild(id, progress, InstallerBudget, TimeSpan.FromSeconds(80), InstallerSilence).GetAwaiter().GetResult();
+    private static bool IsolatedInstall(string id, Action<string> progress, Action<string>? nativeResult) =>
+        RunInstallerChild(id, progress, nativeResult==null ? InstallerBudget : TimeSpan.FromSeconds(90),
+            TimeSpan.FromSeconds(80), nativeResult==null ? InstallerSilence : TimeSpan.FromSeconds(85),nativeResult).GetAwaiter().GetResult();
 
     private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
-        TimeSpan startup, TimeSpan silence)
+        TimeSpan startup, TimeSpan silence, Action<string>? nativeResult=null)
     {
         if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported"))
             throw new InvalidDataException("Invalid worker job");
@@ -57,6 +58,10 @@ internal static partial class Program
                 await child.WaitForExitAsync(read.Token).ConfigureAwait(false);
                 if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
                     throw new UiaSupport.UnsupportedOperation();
+                if(nativeResult!=null){
+                    if(child.ExitCode!=0||!message.Finished||!InstallerProtocol.GHubResult(message.Text))return false;
+                    nativeResult(message.Text!);
+                }
                 return child.ExitCode == 0 && message.Finished;
             }
         }
@@ -107,6 +112,14 @@ internal static partial class Program
                 // Do not allow a second child for the same claimed ID, even after the first child exits.
                 using(var mark=new FileStream(Path.Combine(Queue,id+".execution.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 {JsonSerializer.Serialize(mark,new{Id=id,Started=DateTimeOffset.UtcNow});mark.Flush(true);}
+                if(InstallerProtocol.GHubClient(r)){
+                    Progress("G HUB · проверка подписи приложения и раздела «Обновления»");
+                    watchdog.Change(TimeSpan.FromSeconds(85),Timeout.InfiniteTimeSpan);
+                    using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(75));
+                    var code=GHubSettings.StartUpdateAsync(r.Sha256,limit.Token).GetAwaiter().GetResult();
+                    Send(new("result",code,InstallerProtocol.GHubResult(code)));
+                    return 0;
+                }
                 if(LauncherWorkflow.FromKind(r.Kind)!=null){
                     Pulse();var done=RunLauncherClient(r,Progress,Pulse);
                     Send(new("result",Finished:done));return 0;

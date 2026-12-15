@@ -1,0 +1,75 @@
+.lan-overview.panel{display:grid;gap:14px;min-width:0;container:lan / inline-size}
+.lan-overview :is(h2,p,dl,dd){margin:0}
+.lan-header,.lan-counts,.lan-scan,.lan-filters,.lan-actions,.lan-identity,.lan-connection,.lan-editor form>div{display:flex;align-items:center;gap:10px}
+.lan-header{justify-content:space-between;flex-wrap:wrap}
+.lan-header>div{min-width:0}
+.lan-scan{margin-top:5px;font-size:12px;color:var(--muted);gap:6px 12px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.lan-scan code{background:var(--inset);padding:2px 6px;border-radius:6px;color:var(--fg)}
+.lan-counts{flex-wrap:wrap;gap:14px}
+.lan-counts>div{padding-inline-start:14px;border-inline-start:1px solid var(--line)}
+.lan-counts dt,.lan-overview td small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.lan-counts dd{font-weight:650;font-size:19px;font-variant-numeric:tabular-nums}
+.lan-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,25%);align-items:end}
+.lan-filters label,.lan-editor label{display:grid;gap:6px;min-width:0}
+.lan-search{position:relative}
+.lan-search svg{position:absolute;inset:50% auto auto 12px;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.lan-search input[type=search]{padding-inline-start:36px;width:100%;height:42px}
+.lan-overview .records{margin:0}
+.lan-overview .records-head{margin:0}
+.lan-overview .records-head b,.lan-editor strong{color:var(--fg)}
+.lan-overview .record-table.table-scroll:not(.record-grid) tbody tr td{padding:10px 12px;white-space:normal;overflow-wrap:normal}
+@container lan (min-width:921px){.lan-overview .record-table.table-scroll:not(.record-grid) tbody tr td:first-child{min-width:190px;width:26%}}
+.lan-overview .record-table.table-scroll:not(.record-grid) tbody tr td:last-child,.lan-overview .record-table th:last-child{text-align:right}
+.lan-identity{min-width:0}
+.lan-identity>span{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--inset))}
+.lan-identity>div{min-width:0;overflow-wrap:anywhere}
+.lan-identity b{font-weight:630}
+.lan-ip,.lan-connection{font-variant-numeric:tabular-nums;white-space:nowrap}
+.lan-connection{gap:7px}
+.lan-connection::before{content:'';border-radius:50%;width:7px;height:7px;background:currentColor}
+.lan-actions{gap:6px;justify-content:end}
+.lan-actions .action{min-height:34px;padding:6px 10px;font-size:12px;white-space:nowrap;flex:none}
+.lan-actions button.lan-edit{width:34px;min-height:34px;padding:0;flex:none;color:var(--muted)}
+.lan-actions button.lan-edit:hover{color:var(--fg)}
+.lan-overview .record-grid tbody tr{grid-template-rows:auto auto auto auto auto 1fr auto;margin-top:8px}
+.lan-overview .record-grid td:first-child .record-label,.lan-overview .record-grid .lan-commands .record-label{display:none}
+.lan-overview .record-grid tbody tr td.lan-commands{order:1;justify-content:end;align-items:end}
+.lan-overview .record-grid tbody tr td:not(:first-child) .record-value{text-align:right}
+.lan-overview .record-grid .lan-connection{justify-content:end}
+.lan-empty{display:grid;gap:10px;padding:22px;justify-items:center;color:var(--muted);text-align:center}
+.lan-editor{width:min(470px,94vw);padding:20px;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 64px #0008}
+.lan-editor::backdrop{background:#080b14af}
+.lan-editor form{display:grid;gap:14px}
+.lan-editor form>p:not(.feedback){font-size:13px;color:var(--muted)}
+.lan-editor form>div{flex-wrap:wrap;justify-content:end;gap:8px}
+.lan-editor form>div button:first-child:nth-last-child(3){margin-inline-end:auto}
+@container lan (max-width:920px){
+ .lan-overview .record-table:not(.record-grid) table{display:block}
+ .lan-overview .record-table:not(.record-grid) thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ .lan-overview .record-table:not(.record-grid) tbody{display:grid;gap:8px;margin-top:8px}
+ .lan-overview .record-table:not(.record-grid) tbody tr{
+  display:grid;grid-template-columns:1fr 1fr auto;grid-template-areas:"name type actions" "ip source reach";
+  align-items:center;gap:8px 14px;padding:12px;border:1px solid var(--line);border-radius:12px;
+  background:linear-gradient(100deg,#b89aff0a,transparent 58%),var(--inset)
+ }
+ .lan-overview .record-table.table-scroll:not(.record-grid) tbody tr td{
+  display:block;padding:0;min-width:0;width:auto;border:0;background:none
+ }
+ .lan-overview .record-table:not(.record-grid) td:first-child{grid-area:name}
+ .lan-overview .record-table:not(.record-grid) td:nth-child(2){grid-area:ip}
+ .lan-overview .record-table:not(.record-grid) td:nth-child(3){grid-area:type}
+ .lan-overview .record-table:not(.record-grid) td:nth-child(4){grid-area:source;font-size:12px;color:var(--muted)}
+ .lan-overview .record-table:not(.record-grid) td:nth-child(5){grid-area:reach;text-align:right}
+ .lan-overview .record-table:not(.record-grid) .lan-connection{justify-content:end}
+ .lan-overview .record-table:not(.record-grid) .lan-commands{grid-area:actions}
+}
+@container lan (max-width:640px){
+ .lan-counts{gap:10px}
+ .lan-counts>div:first-child{border:0;padding:0}
+ .lan-counts>div{padding-inline-start:10px}
+ .lan-filters{grid-template-columns:1fr}
+ .lan-overview .record-table:not(.record-grid) tbody tr{
+  grid-template-columns:1fr auto;grid-template-areas:"name name" "ip source" "type reach" "actions actions"
+ }
+ .lan-overview .record-table:not(.record-grid) td:nth-child(4){text-align:right}
+}

@@ -1,0 +1,30 @@
+.preparation-overview{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;container:prep / inline-size;overflow-wrap:anywhere}
+.preparation-overview :is(header,.prep-access-bar,.prep-links,.prep-adapter){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px}
+.preparation-overview :is(header>div,.prep-access-bar>div:first-child,.prep-access,.prep-report,.prep-adapter strong){display:grid;gap:4px;min-width:0}
+.preparation-overview :is(p,dd,dl){margin:0}
+.preparation-overview :is(button,dt){display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:normal}
+.preparation-overview :is(button,.action){font-size:13px;min-height:36px;padding:8px 11px}
+.preparation-overview svg{flex:none}
+.prep-summary{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);border:1px solid var(--line);border-radius:12px;background:var(--inset)}
+.prep-summary>div{display:grid;align-content:start;gap:4px;padding:11px 15px}
+.prep-summary>div:nth-child(even){border-left:1px solid var(--line)}
+.prep-summary>div:nth-child(n+3){border-top:1px solid var(--line)}
+.preparation-overview .prep-summary dt{font-size:12px;color:var(--muted);justify-content:start}
+.prep-summary dt svg{color:var(--accent)}
+.prep-summary dd{font-weight:620;font-size:15px}
+.prep-summary dd[data-tone=ok]{color:var(--good)}
+.prep-summary dd[data-tone=warn],.preparation-overview .prep-warning{color:#ffcb8b}
+.preparation-overview .prep-warning{font-size:13px;padding:8px 12px;background:#eca9470d;border-radius:8px;border-left:3px solid #f6b865}
+.preparation-overview .prep-links{justify-content:start}
+.preparation-overview details{border-top:1px solid var(--line);padding-top:8px;font-size:13px}
+.preparation-overview summary{cursor:pointer;font-size:14px;font-weight:600}
+.preparation-overview details>:not(summary){margin-block:8px}
+.preparation-overview .prep-report,.preparation-overview .prep-adapter{padding:10px 12px;background:var(--inset);border-radius:10px}
+.preparation-overview .prep-access details{margin-top:8px}
+.preparation-overview code{overflow-wrap:anywhere}
+@container prep (max-width:530px){
+ .prep-summary{grid-template-columns:minmax(0,1fr)}
+ .prep-summary>div:nth-child(even){border-left:0;border-top:1px solid var(--line)}
+ .prep-summary>div{padding:9px 12px}
+ .preparation-overview :is(button,.action,.prep-links){width:100%}
+}

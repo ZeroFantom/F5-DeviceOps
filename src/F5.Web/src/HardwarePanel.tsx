@@ -1,9 +1,10 @@
 import {EventTime,EventType,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
-import {ArrowLeft,ChevronRight,Cpu,GitCompareArrows} from 'lucide-react';
+import {ArrowLeft,ChevronRight,Cpu,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
 import {Pagination} from './Pagination';
 import {StationModel} from './StationModel';
 import './monitor.css';
+import './station-preparation.css';
 import {ActionLink} from './PanelCard';
 import {ChartDeck,Sections} from './Timeline';
 import {DeviceCarePanel} from './DeviceCarePanel';
@@ -14,20 +15,21 @@ import {writeAdmin,ApiError,messageOf} from './api';
 import {PeripheralAssetsPanel} from './PeripheralAssetsPanel';
 import {PeripheralPresencePanel} from './PeripheralPresencePanel';
 import {AudioStatusPanel} from './AudioStatusPanel';
+import {Diagnostics,Components,Storage,Peripherals} from './HardwareDetails';
 
 import {useResource,Metrics,Trend,number,bytes,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 interface Gpu {name:string;driver:string;temperature:number|null;load:number|null;usedMiB:number|null;totalMiB:number|null}
 interface Disk {name:string;health:string;temperature:number|null;wear:number|null;powerOnHours?:number|null}
 interface Parts {processors?:{model:string;cores:number|null;threads:number|null}[]|null;memory?:{slot:string|null;manufacturer:string|null;partNumber:string|null;capacity:number|null;configuredSpeed:number|null}[]|null;storage?:{model:string;bus:string|null;media:string|null;capacity:number|null}[]|null;network?:{model:string}[]|null}
-interface Preparation {schema:number;stationId:string;at:string;sshPolicy:string;sshService:string;board:string|null;bios:string|null;firmwareProfile:string;wakeOnLan:string;windowsWakeAction?:string|null;windowsWakeAdapters?:{name:string;description:string;magicPacket:string;wakePattern:string}[]|null}
-interface Sample {preparation?:Preparation|null;preparationRecheck?:Preparation|null;preparationSupported?:boolean|null;manageability?:{meiDetected:boolean|null;lmsState:'unknown'|'not-detected'|'running'|'stopped'|'other'}|null;wiredAdapters?:{name:string;mac:string}[]|null;configuration?:{powerScheme:string|null;powerSchemeName:string|null;displayDrivers:{model:string;version:string}[]|null}|null;uptimeSeconds?:number|null;parts?:Parts|null;detailedAt?:string|null;freshDetail?:boolean|null;cpu:string|null;cpuLoad:number|null;cpuTemperature:number|null;ramTotal:number|null;ramFree:number|null;board:string|null;bios:string|null;windows:string|null;gpus:Gpu[];disks:Disk[];volumes:{name:string;total:number;free:number}[];warnings:string[];software?:{name:string;version:string|null}[];processes?:{name:string;count:number}[];monitors?:{model:string;code:string}[];eventHealth?:{at:string;groups:{key:string;count24h:number|null;count7d:number|null;latest:string|null;capped:boolean}[];restartEvents?:unknown[]|null;restartEventsCapped?:boolean|null}}
+interface Preparation {schema:number;stationId:string;at:string;sshPolicy:string;sshSetupIssue?:string|null;sshService:string;board:string|null;bios:string|null;firmwareProfile:string;wakeOnLan:string;windowsWakeAction?:string|null;windowsWakeAdapters?:{name:string;description:string;magicPacket:string;wakePattern:string}[]|null}
+export interface Sample {preparation?:Preparation|null;preparationRecheck?:Preparation|null;preparationSupported?:boolean|null;manageability?:{meiDetected:boolean|null;lmsState:'unknown'|'not-detected'|'running'|'stopped'|'other'}|null;wiredAdapters?:{name:string;mac:string}[]|null;configuration?:{powerScheme:string|null;powerSchemeName:string|null;displayDrivers:{model:string;version:string}[]|null}|null;uptimeSeconds?:number|null;parts?:Parts|null;detailedAt?:string|null;freshDetail?:boolean|null;cpu:string|null;cpuLoad:number|null;cpuTemperature:number|null;ramTotal:number|null;ramFree:number|null;board:string|null;bios:string|null;windows:string|null;gpus:Gpu[];disks:Disk[];volumes:{name:string;total:number;free:number}[];warnings:string[];software?:{name:string;version:string|null}[];processes?:{name:string;count:number}[];monitors?:{model:string;code:string}[];eventHealth?:{at:string;groups:{key:string;count24h:number|null;count7d:number|null;latest:string|null;capped:boolean}[];restartEvents?:unknown[]|null;restartEventsCapped?:boolean|null}}
 interface Point {at:string;cpuLoad:number|null;cpuTemperature:number|null;ramLoad:number|null;gpuLoad:number|null;gpuTemperature:number|null;healthScore:number|null;healthCoverage:number|null;healthRevision:number|null}
 interface Model {class:string;name:string}
 interface EquipmentUsage {firstAt:string;lastAt:string;observedSeconds:number;cpuMeasuredSeconds:number;cpuHighSeconds:number;gpuMeasuredSeconds:number;gpuHighSeconds:number;cpuPeakTemperature:number|null;gpuPeakTemperature:number|null;lastUptimeSeconds:number|null;observations:number}
 interface MaintenanceDay {at:string;cpuTemperature:number|null;cpuSamples:number;gpuTemperature:number|null;gpuSamples:number}
 interface MaintenanceReport {evaluatedAt:string;days:MaintenanceDay[];signals:{code:string;severity:string;evidence:string;action:string;at:string}[]}
-interface Hardware {restartHistory?:RestartDetail[];maintenance?:MaintenanceReport|null;usage?:EquipmentUsage|null;latest:{at:string;sample:Sample}|null;history:Point[];health?:{score:number|null;coverage:number;state:string;factors:{key:string;label:string;score:number|null;coverage:number;detail:string}[]};inventory?:{at:string|null;online:boolean;error:string|null;devices:{class:string;name:string;status?:string}[];displays:{name:string;width:number;height:number;hertz:number|null;primary:boolean}[]};peripheralBaseline?:{state:string;expected:Model[];missing:Model[];added:Model[]};componentBaseline?:{state:string;categories:{key:string;state:string;expected:string[];current:string[]}[]};equipmentHistory?:{at:string;scope:string;kind:string;details:string[]}[]}
+export interface Hardware {restartHistory?:RestartDetail[];maintenance?:MaintenanceReport|null;usage?:EquipmentUsage|null;latest:{at:string;sample:Sample}|null;history:Point[];health?:{score:number|null;coverage:number;state:string;factors:{key:string;label:string;score:number|null;coverage:number;detail:string}[]};inventory?:{at:string|null;online:boolean;error:string|null;devices:{class:string;name:string;status?:string}[];displays:{name:string;width:number;height:number;hertz:number|null;primary:boolean}[]};peripheralBaseline?:{state:string;expected:Model[];missing:Model[];added:Model[]};componentBaseline?:{state:string;categories:{key:string;state:string;expected:string[];current:string[]}[]};equipmentHistory?:{at:string;scope:string;kind:string;details:string[]}[]}
 const msiManuals:Record<string,string>={
  'msi-b450-tomahawk':'https://download-2.msi.com/archive/mnu_exe/mb/E7C02v1.4.pdf#page=45',
  'msi-b450m-bazooka-v2':'https://download.msi.com/manual/mb/B450MBAZOOKAV2.pdf#page=44',
@@ -54,16 +56,119 @@ const clubIntelBoards:Record<string,string>={
  'msi-pro-z690-p-ddr4':'https://www.msi.com/Motherboard/PRO-Z690-P-DDR4/support',
  'msi-pro-z690-p-wifi':'https://www.msi.com/Motherboard/PRO-Z690-P-WIFI/support'
 };
-function MsiPreparation({report:r}:{report:Preparation}){
- const manual=Object.prototype.hasOwnProperty.call(msiManuals,r.firmwareProfile)?msiManuals[r.firmwareProfile]:null;
+function BoardGuide({report:r}:{report:Preparation}){
+ const dell=r.firmwareProfile==='dell-optiplex-wol';
+ if(dell||r.wakeOnLan==='manual-required')return <details>
+  <summary>Подробнее · {dell?'Dell OptiPlex':'Lenovo ThinkCentre'}</summary>
+  {r.wakeOnLan==='manual-required'&&<p>В окно обслуживания проверьте {dell?
+   'Power / Power Management → Wake on LAN → LAN Only, если доступно. Не включайте PXE Boot.':
+   'Power → Automatic Power On → Wake on LAN → Enabled.'}</p>}
+  {dell&&<div className="prep-links">Источник данных — Dell Command | Monitor.
+   <ActionLink href="https://www.dell.com/support/kbdoc/en-us/000175490/dell-command-powershell-provider-wakeon-lan-wlan" target="_blank" rel="noopener noreferrer">Документация Dell</ActionLink>
+  </div>}
+ </details>;
+ const manual=Object.hasOwn(msiManuals,r.firmwareProfile)?msiManuals[r.firmwareProfile]:null;
  if(r.wakeOnLan!=='manual-review'||!manual)return null;
- const clubIntel=Object.prototype.hasOwnProperty.call(clubIntelBoards,r.firmwareProfile)?clubIntelBoards[r.firmwareProfile]:null;
- return <details><summary>MSI · проверка настроек в окно обслуживания</summary><p>Модель найдена в документации. Текущие значения UEFI не прочитаны. Настройки изменяйте только при необходимости и наличии соответствующего пункта.</p><ol>{clubIntel&&<li>В окно обслуживания войдите в BIOS клавишей Delete, перейдите в Advanced Mode (F7).</li>}<li>Advanced (в некоторых версиях Settings → Advanced) → Power Management Setup → ErP Ready = Disabled.</li><li>Wake Up Event Setup → Wake Up Event By = BIOS, если требуется для доступа к параметрам.</li><li>Resume By PCI-E / PCI / Networking Device = Enabled для используемого Ethernet-контроллера (название зависит от BIOS). Если пункт отсутствует, пропустите его; не изменяйте остальные настройки.</li>{clubIntel&&<li>Если есть отдельный Resume By Intel Onboard LAN, проверьте Enabled для встроенного проводного Intel LAN. Не включайте отдельное пробуждение Wi-Fi, USB или RTC ради WoL.</li>}<li>Сохраните изменения только если они нужны; проверьте Wake-on-LAN на свободном ПК.</li></ol><p><ActionLink href={manual} target="_blank" rel="noopener noreferrer">Руководство MSI для модели или серии</ActionLink>{clubIntel&&<> · <ActionLink href={clubIntel} target="_blank" rel="noopener noreferrer">Поддержка конкретной модели</ActionLink></>} · <ActionLink href="https://ru.msi.com/support/technical_details/MB_Wake_On_LAN" target="_blank" rel="noopener noreferrer">Инструкция MSI по WoL и Windows</ActionLink></p><p>Повторный опрос из Windows не доказывает применение параметров UEFI.</p></details>;
+ const clubIntel=Object.hasOwn(clubIntelBoards,r.firmwareProfile)?clubIntelBoards[r.firmwareProfile]:null;
+ return <details>
+  <summary>Подробнее · настройка Wake-on-LAN на MSI</summary>
+  <p>Проверяйте настройки в окно обслуживания. Пропускайте отсутствующие пункты.</p>
+  <ol>
+   {clubIntel&&<li>Откройте BIOS клавишей Delete, затем Advanced Mode (F7).</li>}
+   <li>В Advanced или Settings → Advanced откройте Power Management Setup → ErP Ready → Disabled.</li>
+   <li>В Wake Up Event Setup выберите Wake Up Event By → BIOS, если требуется для доступа к параметрам.</li>
+   <li>Для Ethernet проверьте Resume By PCI-E / PCI / Networking Device → Enabled.</li>
+   {clubIntel&&<li>Для встроенного Intel LAN проверьте Resume By Intel Onboard LAN → Enabled. Оставьте Wi-Fi, USB и RTC без изменений.</li>}
+   <li>Сохраните только нужные изменения. Проверьте пробуждение на свободном ПК.</li>
+  </ol>
+  <div className="prep-links">
+   <ActionLink href={manual} target="_blank" rel="noopener noreferrer">Руководство MSI</ActionLink>
+   {clubIntel&&<ActionLink href={clubIntel} target="_blank" rel="noopener noreferrer">Поддержка модели</ActionLink>}
+   <ActionLink href="https://ru.msi.com/support/technical_details/MB_Wake_On_LAN" target="_blank" rel="noopener noreferrer">Wake-on-LAN в Windows</ActionLink>
+  </div>
+ </details>;
 }
-function WindowsWakePreparation({report:r}:{report:Preparation}){
- const label=(v:string)=>({enabled:'Включено',disabled:'Отключено',unsupported:'Не поддерживается драйвером',unknown:'Не определено'} as Record<string,string>)[v]||'Не определено';
+
+const serviceLabels:Record<string,string>={running:'Работает',stopped:'Остановлена','not-detected':'Не обнаружена',other:'Другое состояние'};
+const policyLabels:Record<string,string>={configured:'Применена','not-requested':'Не запрашивалась'};
+const setupIssues:Record<string,string>={
+ account:'Не подтверждён локальный администратор',conflict:'Конфликт настроек SSH или порта 22',capability:'Установка OpenSSH Server не подтверждена',
+ restart:'Windows запросила перезагрузку',download:'Ошибка загрузки OpenSSH',verification:'Не удалось проверить пакет OpenSSH',
+ msi:'Сбой Windows Installer',service:'Состояние службы не подтверждено',config:'Сбой настройки OpenSSH или ключей',
+ firewall:'Правила брандмауэра не подтверждены',timeout:'Истекло время установки',setup:'Ошибка установки'
+};
+const wakeLabels:Record<string,string>={enabled:'Включён','manual-required':'Отключён','manual-review':'Проверить вручную'};
+const nicLabels:Record<string,string>={enabled:'Включён',disabled:'Отключён',unsupported:'Не поддерживается'};
+const actionLabels:Record<string,string>={'already-enabled':'Уже включён','configured-pending':'Включён без перезапуска, требуется проверка',skipped:'Настройка пропущена',uncertain:'Результат не подтверждён'};
+function magicSummary(r:Preparation){
  const rows=r.windowsWakeAdapters;
- return <details><summary>Windows · Wake-on-LAN сетевых адаптеров</summary>{r.windowsWakeAction&&<p>Подготовка при установке: {({'already-enabled':'Уже включено','configured-pending':'Значение драйвера включено; без перезапуска, требуется проверка','skipped':'Автоматическая запись пропущена','uncertain':'Результат не подтверждён; автоматического повтора нет'} as Record<string,string>)[r.windowsWakeAction]||'Неизвестно'}.</p>}{rows==null?<p>Нет подтверждённых данных драйвера.</p>:rows.length===0?<p>Не обнаружены адаптеры с явно указанным физическим Ethernet (802.3). Это не доказательство отсутствия WoL.</p>:rows.map(n=><div key={n.name}><strong>{n.name} · {n.description}</strong><p>Magic Packet: {label(n.magicPacket)} · Wake Pattern: {label(n.wakePattern)}.</p>{n.magicPacket==='disabled'&&<p>Для используемого проводного адаптера проверьте Wake on Magic Packet в свойствах драйвера в окно обслуживания. Перепроверка только читает параметры; автоматическая запись возможна лишь при первичной установке.</p>}</div>)}<p>Это состояние драйвера на дату снимка, а не значения BIOS или доказательство пробуждения из S5. Wi-Fi и виртуальные интерфейсы не опрашиваются. Wake Pattern не требуется включать для Magic Packet.</p></details>;
+ if(!rows)return 'Нет данных';
+ if(!rows.length)return 'Ethernet не найден';
+ const first=rows[0].magicPacket;
+ if(rows.every(n=>n.magicPacket===first))return nicLabels[first]||'Нет данных';
+ return 'Включён на '+rows.filter(n=>n.magicPacket==='enabled').length+' из '+rows.length;
+}
+function PreparationOverview({sample,id,canRecheck,onRecheck,notice,...props}:PageProps&{
+ sample?:Sample;id:string;canRecheck:boolean;onRecheck:()=>void;notice:string;
+}){
+ const reports=[sample?.preparationRecheck,sample?.preparation].filter((r):r is Preparation=>r?.stationId===id)
+  .sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+ const latest=reports[0];
+ const missing=latest?.sshService==='not-detected';
+ const stopped=latest?.sshService==='stopped';
+ const original=sample?.preparation?.stationId===id?sample.preparation:null;
+ const policyFailed=original?.sshPolicy==='failed';
+ const policyText=policyFailed?setupIssues[original.sshSetupIssue||'']||'Ошибка применения · причина неизвестна':
+  policyLabels[original?.sshPolicy||'']||'Нет данных';
+ return <section className="panel preparation-overview">
+  <header>
+   <div><h3>Подготовка станции</h3>{latest&&<small>Последняя проверка · {date(latest.at)}</small>}</div>
+   <button className="secondary" disabled={!canRecheck} onClick={onRecheck}><ScanLine size={17} aria-hidden="true"/>Перепроверить конфигурацию</button>
+  </header>
+  {notice&&<p role="status">{notice}</p>}
+  {!canRecheck&&!notice&&<small>Для проверки нужна служба F5 с поддержкой опроса и свежей телеметрией.</small>}
+  {!latest?<p>Нет отчёта подготовки. Можно запросить проверку без переустановки.</p>:<>
+   <dl className="prep-summary">
+    <div><dt><Cpu size={16}/>Материнская плата</dt><dd>{latest.board?.replace(/^Micro-Star International Co\., Ltd\.\s*/i,'MSI ')||'Нет данных'}</dd></div>
+    <div><dt>Версия BIOS</dt><dd>{latest.bios||'Нет данных'}</dd></div>
+    <div><dt><Network size={16}/>Wake-on-LAN · BIOS</dt><dd data-tone={latest.wakeOnLan==='enabled'?'ok':latest.wakeOnLan==='manual-required'?'warn':''}>{wakeLabels[latest.wakeOnLan]||'Нет данных'}</dd></div>
+    <div><dt>Magic Packet · Windows</dt><dd data-tone={latest.windowsWakeAdapters?.length&&latest.windowsWakeAdapters.every(n=>n.magicPacket==='enabled')?'ok':latest.windowsWakeAdapters?.some(n=>n.magicPacket==='disabled')?'warn':''}>{magicSummary(latest)}</dd></div>
+    <div><dt><KeyRound size={16}/>Служба SSH · sshd</dt><dd data-tone={missing||stopped?'warn':latest.sshService==='running'?'ok':''}>{serviceLabels[latest.sshService]||'Нет данных'}</dd></div>
+    <div><dt>Политика SSH при установке</dt><dd data-tone={policyFailed?'warn':''}>{policyText}</dd></div>
+   </dl>
+   {(missing||stopped||policyFailed&&latest===original)&&<p className="prep-warning">{missing?
+    'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
+    stopped?'Проверьте запуск службы OpenSSH Server в Windows.':'Проверьте применение политики OpenSSH при установке и результат входа.'}</p>}
+  </>}
+  <SshCandidatePanel key={id} {...props} stationId={id}/>
+  {latest&&<>
+   <details>
+    <summary>Подробнее · Ethernet и пробуждение</summary>
+    {latest.windowsWakeAdapters?.length?<>{latest.windowsWakeAdapters.map(n=><div key={n.name} className="prep-adapter">
+     <strong>{n.name}<small>{n.description}</small></strong>
+     <span>Magic Packet · {nicLabels[n.magicPacket]||'Нет данных'}</span>
+     <span>Wake Pattern · {nicLabels[n.wakePattern]||'Нет данных'}</span>
+    </div>)}
+    {latest.windowsWakeAdapters.some(n=>n.magicPacket==='disabled')&&<p>В окно обслуживания проверьте Wake on Magic Packet в свойствах драйвера Ethernet.</p>}</>:
+     <p>{latest.windowsWakeAdapters?'Проводные адаптеры 802.3 не найдены.':'Драйвер не передал данные.'}</p>}
+    <p>Проверяются физические Ethernet-адаптеры. Для Magic Packet можно оставить Wake Pattern выключенным. Пробуждение из выключенного состояния проверяется отдельно.</p>
+   </details>
+   <BoardGuide report={latest}/>
+   <details>
+    <summary>История проверок · {reports.length}</summary>
+    {reports.map(r=><div key={r===sample?.preparation?'initial':'recheck'} className="prep-report">
+     <strong>{r===sample?.preparation?'При установке':'Ручная перепроверка'} · {date(r.at)}</strong>
+     <span>{r.board||'Плата не определена'} · BIOS {r.bios||'—'}</span>
+     <span>Служба SSH · {serviceLabels[r.sshService]||'Нет данных'} · WoL в BIOS · {wakeLabels[r.wakeOnLan]||'Нет данных'} · Magic Packet · {magicSummary(r)}</span>
+     {r.windowsWakeAction&&<small>Настройка Magic Packet при установке · {actionLabels[r.windowsWakeAction]||'Нет данных'}</small>}
+     {r!==latest&&r.windowsWakeAdapters?.map(n=><small key={n.name}>{n.name} · {n.description} · Magic Packet · {nicLabels[n.magicPacket]||'Нет данных'} · Wake Pattern · {nicLabels[n.wakePattern]||'Нет данных'}</small>)}
+     {r!==latest&&r.firmwareProfile!==latest.firmwareProfile&&<BoardGuide report={r}/>}
+    </div>)}
+    {!original&&<small>Нет исходного отчёта установки.</small>}
+    <small>Повторная проверка читает настройки без изменения BIOS и драйвера.</small>
+   </details>
+  </>}
+ </section>;
 }
 const maximum=(values:(number|null)[])=>{const n=values.filter((x):x is number=>x!=null&&Number.isFinite(x));return n.length?Math.max(...n):null;};
 interface CatalogStation {id:string;name:string;quantity:number;fresh:boolean;at:string|null}
@@ -118,15 +223,39 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
   setBusy(true);setError('');try{await writeAdmin(path+'/recover',props.session,{confirm:true,previousFingerprint:r.fingerprint,newFingerprint:observed.fingerprint,observedAt:observed.at});}catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}finally{result.refresh();setBusy(false);}
  }
  const status=(v:string|null)=>({'checking':'Проверяется','verified':'Вход, GUID и права администратора подтверждены','read-only':'Вход без прав администратора','windows-server':'Это Windows Server, не игровая станция','trust-review':'Требуется проверка существующего доверия','unsupported':'SSH-клиент или ключ недоступен','denied':'Вход или идентичность не подтверждены','invalidated':'Результат отклонён: изменились условия проверки','unconfirmed':'Свежий отчёт не подтверждает SSH; требуется перепроверка станции'} as Record<string,string>)[v||'']||'Не проверено';
- return <section className="panel"><h3>SSH · привязка ключа станции</h3>{result.error?<p>{result.error}</p>:!r?<p>Загрузка…</p>:r.state==='not-observed'?<p>Нет подтверждённого отчёта управляемого OpenSSH через локальный HTTPS. Для существующей установки используйте перепроверку.</p>:<><p>{r.state==='conflict'?'Конфликт ключа или адреса. Исходная привязка сохранена; требуется проверка администратором.':'Кандидат получен через службу F5.'}</p><p>{r.machine} · {r.ip} · {r.at?date(r.at):'—'}</p><p>Отпечаток сохранённой привязки: <code>{r.fingerprint}</code></p>{r.conflictObservation&&<div><p>Последнее конфликтное наблюдение: {r.conflictObservation.machine} · {r.conflictObservation.ip} · {date(r.conflictObservation.at)}</p><p>Наблюдаемый отпечаток: <code>{r.conflictObservation.fingerprint}</code></p><p>Это наблюдение, не подтверждение нового доверия. Развёртывание по нему недоступно.</p><button className="secondary" disabled={busy||!canRecover} onClick={()=>void recover()}>Подтвердить и проверить замену привязки</button>{r.recoveryOutcome&&<p>Последняя попытка восстановления: {status(r.recoveryOutcome)}{r.recoveryAttempt?' · '+date(r.recoveryAttempt):''}</p>}</div>}<p>Последняя проверка входа: {r.probeState==='checking'&&r.lastProbe&&Date.now()-Date.parse(r.lastProbe)>60000?'Результат не получен; автоматический повтор запрещён':status(r.probeState)}{r.lastProbe?' · '+date(r.lastProbe):''}{r.probeOrigin==='initial'?' · при установке':r.probeOrigin==='manual'?' · вручную':''}. Исторический результат не гарантирует текущую доступность.</p>{r.probeState==='unconfirmed'&&<p role="status">Прежний ключ сохранён, но вход и восстановление по нему заблокированы до нового подтверждённого отчёта подготовки.</p>}{r.autoPending&&<p>Ожидается однократная автоматическая проверка после установки при доступной службе и политике SSH.</p>}<button className="secondary" disabled={busy||!canCheck} onClick={()=>void check()}>{busy?'Проверка…':'Проверить SSH-подключение'}</button><button className="secondary" disabled={busy||!canDiagnose} onClick={()=>void diagnose()}>SSH-диагностика компонентов</button>{!canDiagnose&&<p>Для диагностики необходима свежая подтверждённая привязка SSH.</p>}{diagnostic&&canDiagnose&&r.fingerprint===diagnostic.fingerprint&&r.ip===diagnostic.ip&&<div><p>Снимок диагностики · {date(diagnostic.checkedAt)}</p><p>Интерактивные входы Windows: {({present:'Обнаружены', 'not-observed':'Не обнаружены',unknown:'Не удалось определить'} as Record<string,string>)[diagnostic.interactiveLogons||'unknown']||'Не удалось определить'}. Отсутствие наблюдений не доказывает простой ПК и не разрешает восстановление.</p><p>Служба F5: {({running:'Работает',stopped:'Остановлена',missing:'Не найдена',other:'Переходное или другое состояние'} as Record<string,string>)[diagnostic.service]||'Не определено'}</p><p>Каталог Agent: {({present:'Найден',missing:'Не найден',unsafe:'Небезопасный путь'} as Record<string,string>)[diagnostic.agentFiles]||'Не определено'}</p><p>Каталог Service: {({present:'Найден',missing:'Не найден',unsafe:'Небезопасный путь'} as Record<string,string>)[diagnostic.serviceFiles]||'Не определено'}</p><details><summary>SHA-256 исполняемых файлов</summary>{([['Agent',diagnostic.agentSha256],['Service',diagnostic.serviceSha256],['Updater',diagnostic.updaterSha256]] as const).map(([name,value])=><p key={name}>{name}: <code style={{overflowWrap:'anywhere'}}>{value==='missing'?'Файл отсутствует':value==='unsafe'?'Небезопасный путь или размер':value==='unavailable'?'Не удалось прочитать':value||'Нет данных'}</code></p>)}<p>Сверка с подписанным выпуском (только EXE):</p>{([['Agent',diagnostic.agentIntegrity,diagnostic.agentReferenceVersion],['Service',diagnostic.serviceIntegrity,diagnostic.serviceReferenceVersion],['Updater',diagnostic.updaterIntegrity,diagnostic.updaterReferenceVersion]] as const).map(([name,value,version])=><p key={name}>{name}{version?' · '+version:''}: {({match:'Хеш совпадает',mismatch:'Хеш отличается',unknown:'Нет подтверждённого эталона',missing:'Файл отсутствует',unsafe:'Небезопасный путь',unavailable:'Не удалось прочитать'} as Record<string,string>)[value||'unknown']||'Не определено'}</p>)}<p>Версии Agent и Service берутся из актуальной телеметрии; совпадение EXE не подтверждает целостность остальных файлов. Версия Updater читается из метаданных DLL; отдельный подписанный эталон EXE обязателен. Наблюдаемая версия: {diagnostic.updaterObservedVersion||'не определена'}.</p></details><p>Наличие каталога не подтверждает целостность файлов. Это исторический снимок, не разрешение на восстановление.</p></div>}{error&&<p role="alert">{error}</p>}</>}<p>Не используется для развёртывания; known_hosts не изменяется.</p></section>;
+ const delayed=r?.probeState==='checking'&&r.lastProbe&&Date.now()-Date.parse(r.lastProbe)>60000;
+ return <div className="prep-access">
+  <div className="prep-access-bar">
+   <div><strong>Вход по SSH</strong>
+    {result.error?<p role="alert">{result.error}</p>:!r?<small>Получаем данные…</small>:r.state==='not-observed'?<small>Нет подтверждённой привязки ключа станции.</small>:
+     <small>{r.state==='conflict'?'Конфликт ключа или адреса. Сверьте отпечатки перед заменой.':delayed?'Ответ не получен. Автоповтор отключён.':status(r.probeState)}{r.lastProbe?' · '+date(r.lastProbe):''}</small>}
+   </div>
+   {r&&!result.error&&r.state!=='not-observed'&&<div className="prep-links">
+    <button className="secondary" disabled={busy||!canCheck} onClick={()=>void check()}>{busy?'Проверка…':'Проверить SSH-подключение'}</button>
+    <button className="secondary" disabled={busy||!canDiagnose} onClick={()=>void diagnose()}>SSH-диагностика компонентов</button>
+   </div>}
+  </div>
+  {r&&!result.error&&r.state!=='not-observed'&&<>
+   {r.autoPending&&<small>Ожидается автоматическая проверка входа.</small>}
+   {r.probeState==='unconfirmed'&&<p role="status">Ключ сохранён. Для входа и восстановления нужен новый подтверждённый отчёт.</p>}
+   <details>
+    <summary>Подробнее · привязка ключа SSH</summary>
+    <p>{r.machine} · {r.ip} · {r.at?date(r.at):'—'}</p><p>Отпечаток сохранённой привязки: <code>{r.fingerprint}</code></p>{r.conflictObservation&&<div><p>Последнее конфликтное наблюдение: {r.conflictObservation.machine} · {r.conflictObservation.ip} · {date(r.conflictObservation.at)}</p><p>Наблюдаемый отпечаток: <code>{r.conflictObservation.fingerprint}</code></p><p>Это наблюдение, не подтверждение нового доверия. Развёртывание по нему недоступно.</p><button className="secondary" disabled={busy||!canRecover} onClick={()=>void recover()}>Подтвердить и проверить замену привязки</button>{r.recoveryOutcome&&<p>Последняя попытка восстановления: {status(r.recoveryOutcome)}{r.recoveryAttempt?' · '+date(r.recoveryAttempt):''}</p>}</div>}
+    <p>Последняя проверка · {status(r.probeState)}{r.probeOrigin==='initial'?' · при установке':r.probeOrigin==='manual'?' · вручную':''}</p>
+    <p>Для диагностики нужен свежий подтверждённый вход. Привязка не используется для развёртывания. Файл known_hosts остаётся без изменений.</p>
+   </details>
+   {diagnostic&&canDiagnose&&r.fingerprint===diagnostic.fingerprint&&r.ip===diagnostic.ip&&<div><p>Снимок диагностики · {date(diagnostic.checkedAt)}</p><p>Интерактивные входы Windows: {({present:'Обнаружены', 'not-observed':'Не обнаружены',unknown:'Не удалось определить'} as Record<string,string>)[diagnostic.interactiveLogons||'unknown']||'Не удалось определить'}. Отсутствие наблюдений не доказывает простой ПК и не разрешает восстановление.</p><p>Служба F5: {({running:'Работает',stopped:'Остановлена',missing:'Не найдена',other:'Переходное или другое состояние'} as Record<string,string>)[diagnostic.service]||'Не определено'}</p><p>Каталог Agent: {({present:'Найден',missing:'Не найден',unsafe:'Небезопасный путь'} as Record<string,string>)[diagnostic.agentFiles]||'Не определено'}</p><p>Каталог Service: {({present:'Найден',missing:'Не найден',unsafe:'Небезопасный путь'} as Record<string,string>)[diagnostic.serviceFiles]||'Не определено'}</p><details><summary>SHA-256 исполняемых файлов</summary>{([['Agent',diagnostic.agentSha256],['Service',diagnostic.serviceSha256],['Updater',diagnostic.updaterSha256]] as const).map(([name,value])=><p key={name}>{name}: <code>{value==='missing'?'Файл отсутствует':value==='unsafe'?'Небезопасный путь или размер':value==='unavailable'?'Не удалось прочитать':value||'Нет данных'}</code></p>)}<p>Сверка с подписанным выпуском (только EXE):</p>{([['Agent',diagnostic.agentIntegrity,diagnostic.agentReferenceVersion],['Service',diagnostic.serviceIntegrity,diagnostic.serviceReferenceVersion],['Updater',diagnostic.updaterIntegrity,diagnostic.updaterReferenceVersion]] as const).map(([name,value,version])=><p key={name}>{name}{version?' · '+version:''}: {({match:'Хеш совпадает',mismatch:'Хеш отличается',unknown:'Нет подтверждённого эталона',missing:'Файл отсутствует',unsafe:'Небезопасный путь',unavailable:'Не удалось прочитать'} as Record<string,string>)[value||'unknown']||'Не определено'}</p>)}<p>Версии Agent и Service берутся из актуальной телеметрии; совпадение EXE не подтверждает целостность остальных файлов. Версия Updater читается из метаданных DLL; отдельный подписанный эталон EXE обязателен. Наблюдаемая версия: {diagnostic.updaterObservedVersion||'не определена'}.</p></details><p>Наличие каталога не подтверждает целостность файлов. Это исторический снимок, не разрешение на восстановление.</p></div>}
+  </>}
+  {error&&<p role="alert">{error}</p>}
+ </div>;
 }
-type InitialHardware='Комплектующие'|'Диски';
+type InitialHardware='Комплектующие'|'Диски'|'Подготовка';
 function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:string;initial?:InitialHardware}){
  const [section,setSection]=useState<string>(initial||'Показатели');
  const monitoring=['Показатели','Диагностика','Комплектующие','Диски','Периферия','Подготовка','События'];
  const fleet=useResource<Station[]>('/agents',props,15000),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const stations=fleet.data||[];
- const detail=useResource<Hardware>(id?'/agents/'+encodeURIComponent(id)+'/hardware':null,props,15000),d=detail.data,s=d?.latest?.sample,h=d?.health,inv=d?.inventory;
+ const detail=useResource<Hardware>(id?'/agents/'+encodeURIComponent(id)+'/hardware':null,props,15000),d=detail.data,s=d?.latest?.sample,h=d?.health;
  const [preparationNotice,setPreparationNotice]=useState('');
  useEffect(()=>{setPreparationNotice('');},[id]);
  const canRecheck=!busy&&!fleet.error&&!detail.error&&stations.some(x=>x.id===id&&x.serviceOnline)&&s?.preparationSupported&&d?.latest&&Date.now()-Date.parse(d.latest.at)<=180000;
@@ -134,31 +263,23 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
   if(!canRecheck||!window.confirm('Перепроверить SSH и BIOS выбранной станции? Только чтение, без перезагрузки.'))return;
   setBusy(true);setError('');setPreparationNotice('');
   try{const r=await writeAdmin<{status:string;jobId:string|null}[]>('/agents/'+encodeURIComponent(id)+'/hardware/preparation-recheck',props.session,{confirm:true});
-   setPreparationNotice(r[0]?.status==='queued'?'Задание поставлено в очередь. Новый снимок появится после выполнения и доставки телеметрии.':'Задание не поставлено: '+(r[0]?.status||'нет ответа'));detail.refresh();
+   setPreparationNotice(r[0]?.status==='queued'?'Проверка поставлена в очередь.':'Проверку не удалось запустить · '+(r[0]?.status||'нет ответа'));detail.refresh();
   }catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}finally{setBusy(false);}
  }
  const ram=s&&s.ramTotal&&s.ramFree!=null?100*(s.ramTotal-s.ramFree)/s.ramTotal:null;
  return <div className="monitor-stack">
  <Sections label="Оборудование ПК" items={monitoring} value={section} onChange={setSection}/>
  {fleet.error&&<p role="alert">{fleet.error}</p>}{detail.error&&<p role="alert">{detail.error}</p>}{error&&<p role="alert">{error}</p>}
- {detail.loading&&!d?<p role="status">Загрузка мониторинга…</p>:d&&<small>{d.latest?((Date.now()-Date.parse(d.latest.at)>180000?'Устаревшие данные · ':'Последнее измерение · ')+date(d.latest.at)):'Нет телеметрии службы.'}</small>}
+ {detail.loading&&!d?<p role="status">Загрузка мониторинга…</p>:d&&(section!=='Подготовка'||!d.latest||Date.now()-Date.parse(d.latest.at)>180000)&&<small>{d.latest?((Date.now()-Date.parse(d.latest.at)>180000?'Устаревшие данные · ':'Последнее измерение · ')+date(d.latest.at)):'Нет телеметрии службы.'}</small>}
  {d&&<>{section==='Показатели'&&<Metrics items={[{label:'Состояние',value:number(h?.score,'%'),detail:'Полнота '+number(h?.coverage,'%')},{label:'CPU',value:number(s?.cpuLoad,'%'),detail:number(s?.cpuTemperature,' °C')},{label:'RAM',value:number(ram,'%'),detail:bytes(s?.ramTotal)},{label:'GPU',value:number(maximum(s?.gpus.map(g=>g.load)||[]),'%'),detail:number(maximum(s?.gpus.map(g=>g.temperature)||[]),' °C')}]}/>}
  {section==='Показатели'&&<> <ChartDeck key={id}><Trend title="Загрузка CPU / RAM / GPU" points={d.history} max={100} series={[{label:'CPU',read:p=>p.cpuLoad},{label:'RAM',read:p=>p.ramLoad},{label:'GPU',read:p=>p.gpuLoad}]}/><Trend title="Температуры, °C" points={d.history} series={[{label:'CPU',read:p=>p.cpuTemperature},{label:'GPU',read:p=>p.gpuTemperature}]}/>
  <Trend title="Состояние и полнота диагностики" points={d.history.filter(p=>p.healthRevision===2)} max={100} series={[{label:'Состояние',read:p=>p.healthScore},{label:'Полнота',read:p=>p.healthCoverage}]}/></ChartDeck></>}
- {section==='Диагностика'&&<> <section className="panel"><h3>Наработка и нагрузка оборудования</h3><p>Накопление с первого принятого замера. Время без измерений исключено.</p>{d.usage?<><p>Период наблюдений: {date(d.usage.firstAt)} — {date(d.usage.lastAt)} · замеров: {number(d.usage.observations)}</p><Metrics items={[{label:'Наблюдаемая работа ПК',value:number(d.usage.observedSeconds/3600,' ч')},{label:'Uptime Windows (последний)',value:number(d.usage.lastUptimeSeconds==null?null:d.usage.lastUptimeSeconds/3600,' ч')},{label:'CPU ≥80%',value:number(d.usage.cpuHighSeconds/3600,' ч'),detail:'Из '+number(d.usage.cpuMeasuredSeconds/3600,' ч с данными')},{label:'GPU ≥80%',value:number(d.usage.gpuHighSeconds/3600,' ч'),detail:'Из '+number(d.usage.gpuMeasuredSeconds/3600,' ч с данными')},{label:'Пик CPU',value:number(d.usage.cpuPeakTemperature,' °C')},{label:'Пик GPU',value:number(d.usage.gpuPeakTemperature,' °C')}]}/><p>Для видеокарты показан максимум среди доступных GPU.</p></>:<p>Пока нет накопленных данных.</p>}</section>
- <section className="panel"><h3>Профилактическая диагностика</h3><p>Сравниваем температуры похожих моделей при нагрузке от 80%.</p>{d.maintenance?<><p>Оценка: {date(d.maintenance.evaluatedAt)} · дней с сохранёнными наблюдениями: {d.maintenance.days.length}</p>{d.maintenance.signals.map(x=><div key={x.code+':'+x.evidence} className="diagnostic-row"><strong>{x.severity==='error'?'Требует срочной проверки':x.severity==='warning'?'Требует внимания':'Недостаточно данных'}</strong><p>{x.evidence}</p><p>{x.action}</p><small>{date(x.at)}</small></div>)}{d.maintenance.signals.length===0&&<p>По имеющимся измерениям признаки не выявлены. Это не подтверждает полную исправность.</p>}<Trend title="Температура при высокой нагрузке, среднее за день" points={d.maintenance.days} gapMs={86400001} series={[{label:'CPU',read:x=>x.cpuTemperature},{label:'GPU',read:x=>x.gpuTemperature}]}/><details><summary>Количество наблюдений по дням (UTC)</summary><DataTable listOnly columns={["Дата UTC", "CPU °C / замеры", "GPU °C / замеры"]}>{d.maintenance.days.map(x=><tr key={x.at}><td>{x.at.slice(0,10)}</td><td>{number(x.cpuTemperature)} / {x.cpuSamples}</td><td>{number(x.gpuTemperature)} / {x.gpuSamples}</td></tr>)}</DataTable></details></>:<p>Нет данных нового формата.</p>}</section>
- <section className="panel"><h3>Факторы состояния</h3>{h?.factors.map(f=><div className="diagnostic-row" key={f.key}><strong>{f.label}</strong><span>{number(f.score,'%')} · полнота {f.coverage}%</span><p>{f.detail}</p></div>)}{!h?.factors.length&&<p>Нет диагностических данных.</p>}</section></>}
- {section==='Комплектующие'&&s&&<section className="panel"><h3>Автоматический паспорт ПК</h3><p>Подробный снимок: {date(s.detailedAt)}. Устаревшие сведения не подтверждают текущую комплектацию.</p><p>{s.cpu||'CPU не определён'}</p><p>{s.board||'Плата не определена'} · BIOS {s.bios||'—'}</p><p>{s.windows||'ОС не определена'}</p><p>План электропитания: {s.configuration?.powerSchemeName||s.configuration?.powerScheme||'Не определён'}</p>{s.gpus.map((g,i)=><p key={i}>{g.name} · драйвер {g.driver} · VRAM {number(g.usedMiB)} / {number(g.totalMiB)} МиБ</p>)}<h4>Процессоры</h4>{s.parts?.processors?.map((x,i)=><p key={i}>{x.model} · ядер {number(x.cores)} · потоков {number(x.threads)}</p>)}{!s.parts?.processors?.length&&<p>Нет подробных сведений.</p>}
- <h4>Модули оперативной памяти</h4>{s.parts?.memory?.map((x,i)=><p key={i}>{x.slot||'Слот неизвестен'} · {x.manufacturer||'—'} {x.partNumber||'—'} · {bytes(x.capacity)} · {number(x.configuredSpeed,' MT/s')}</p>)}{!s.parts?.memory?.length&&<p>Модули не определены.</p>}
- <details><summary>Ethernet · кандидаты для Wake-on-LAN</summary><p>Инвентаризация: {date(s.detailedAt)}. Сверьте физический сетевой адаптер и настройки UEFI; MAC сам по себе не подтверждает WoL или AMT.</p>{s.wiredAdapters?.length?s.wiredAdapters.map((nic,i)=><p key={i}>{nic.name} · {nic.mac}</p>):<p>Нет подтверждённых сведений о физических Ethernet-адаптерах.</p>}</details><details><summary>Intel AMT / vPro · признаки совместимости</summary><p>Инвентаризация: {date(s.detailedAt)}. {s.detailedAt&&Date.now()-Date.parse(s.detailedAt)>900000?'Исторические данные. ':''}Поддержка и активация AMT не подтверждены.</p><p>Intel MEI (по имени устройства): {s.manageability?.meiDetected===true?'Обнаружен':s.manageability?.meiDetected===false?'Не обнаружен':'Неизвестно'}</p><p>Служба LMS: {({'running':'Запущена','stopped':'Остановлена','not-detected':'Не обнаружена','other':'Другое состояние','unknown':'Неизвестно'} as Record<string,string>)[s.manageability?.lmsState||'unknown']||'Неизвестно'}</p><p>Отсутствие признаков не исключает AMT. Сверьте модель ПК, прошивку и состояние provisioning по документации производителя. Управление AMT пока недоступно.</p></details><h4>Сетевые адаптеры</h4>{s.parts?.network?.map((x,i)=><p key={i}>{x.model}</p>)}{!s.parts?.network?.length&&<p>Нет подробных сведений.</p>}
- </section>}
- {section==='Диски'&&s&&<section className="panel"><h3>Накопители</h3>{s.parts?.storage?.map((x,i)=><p key={"part"+i}>{x.model} · {x.bus||"—"} · {x.media||"—"} · {bytes(x.capacity)}</p>)}{s.disks.map((x,i)=><p key={i}>{x.name} · {x.health} · {number(x.temperature,' °C')} · износ {number(x.wear,'%')} · наработка диска {number(x.powerOnHours,' ч')}</p>)}{s.volumes.map((x,i)=><div className="rank-row" key={i}><div><strong>{x.name}</strong><span>{bytes(x.free)} свободно из {bytes(x.total)}</span></div>{x.total>0&&<progress value={Math.max(0,Math.min(x.total,x.total-x.free))} max={x.total}/>}</div>)}{s.warnings.map((w,i)=><p role="status" key={i}>{w}</p>)}</section>}
- {section==='Периферия'&&<> <div className="settings-columns"><section className="panel"><h3>Мониторы и периферия</h3><p>Инвентаризация: {date(inv?.at)} · {inv?.online?'агент онлайн':'нет свежей связи'}</p>{inv?.error&&<p role="alert">{inv.error}</p>}{inv?.displays.map((x,i)=><p key={i}>{x.name} · {x.width}×{x.height} · {number(x.hertz,' Гц')}{x.primary?' · основной':''}</p>)}{s?.monitors?.map((x,i)=><p key={i}>EDID · {x.model} · {x.code}</p>)}{inv?.devices.length?<DataTable listOnly columns={['Модель','Тип','Состояние']}>{inv.devices.map((x,i)=><tr key={i}><td>{x.name}</td><td>{x.class}</td><td>{x.status||'—'}</td></tr>)}</DataTable>:null}</section><section className="panel"><h3>Автоматический эталон комплектации</h3><p>Первый доступный полный снимок сохраняется автоматически. Изменения не перезаписывают эталон. Данные прежнего эталона сохраняются.</p><p>Компоненты: {d.componentBaseline?.state||'—'}</p>{d.componentBaseline?.categories.map(x=><div className="diagnostic-row" key={x.key}><strong>{x.key} · {x.state}</strong><p>Эталон: {x.expected.join(', ')||'—'}</p><p>Сейчас: {x.current.join(', ')||'—'}</p></div>)}<p>Периферия: {d.peripheralBaseline?.state==='unknown'?'Нет подтверждения / ожидается повторная проверка':d.peripheralBaseline?.state==='changed'?'Подтверждённое отличие от эталона':d.peripheralBaseline?.state==='match'?'Соответствует эталону':'Ожидается первичная инвентаризация'}</p><p>Отличия подтверждаются двумя отдельными успешными снимками. Это изменение видимых Windows моделей, а не доказательство физического снятия устройства.</p>{d.peripheralBaseline?.missing.map((x,i)=><p key={'m'+i}>Отсутствует: {x.name}</p>)}{d.peripheralBaseline?.added.map((x,i)=><p key={'a'+i}>Добавлено: {x.name}</p>)}</section></div></>}
- {section==='Подготовка'&&<> <section className="panel"><h3>Первичная подготовка станции</h3>{s?.preparation&&s.preparation.stationId===id?<p>Первичная проверка: {date(s.preparation.at)} · исходный отчёт сохранён.</p>:<p>Нет отчёта первоначальной установки. Не требуется переустановка.</p>}
- {([s?.preparation,s?.preparationRecheck] as (Preparation|null|undefined)[]).map((r,i)=>r&&r.stationId===id&&<div className="diagnostic-row" key={i}><strong>{i===0?'При установке':'Ручная перепроверка'} · {date(r.at)}</strong><p>Политика SSH (при установке): {({'configured':'Применена','failed':'Ошибка подготовки','not-requested':'Не передана / существующий канал'} as Record<string,string>)[r.sshPolicy]||'Неизвестно'} · служба: {({'running':'Работала','stopped':'Остановлена','not-detected':'Не обнаружена','other':'Другое состояние'} as Record<string,string>)[r.sshService]||'Неизвестно'}. Доверие к host key и реальный вход SSH отдельно не подтверждены.</p><p>Плата: {r.board||'—'} · BIOS {r.bios||'—'}</p><p>Wake-on-LAN: {r.wakeOnLan==='enabled'?'Включён в BIOS (физическое пробуждение не проверено)':r.wakeOnLan==='manual-required'?(i===0&&s?.preparationRecheck?.stationId===id?'При установке был отключён; сверяйтесь с последней перепроверкой.':(r.firmwareProfile==='dell-optiplex-wol'?'Требуется вручную: Dell OptiPlex → Power / Power Management → Wake on LAN; LAN Only, если доступно. Только в окно обслуживания, без PXE Boot.':'Требуется вручную: Lenovo ThinkCentre → Power → Automatic Power On → Wake on LAN = Enabled. Только в окно обслуживания.')):r.wakeOnLan==='manual-review'?'Документированная модель MSI, текущие значения не подтверждены.':'Поддержка или значение не определены; обязательных действий нет.'}</p>{!(i===0&&s?.preparationRecheck?.stationId===id)&&<MsiPreparation report={r}/>}{r.firmwareProfile==='dell-optiplex-wol'&&<p>Источник: установленный Dell Command | Monitor. <ActionLink href="https://www.dell.com/support/kbdoc/en-us/000175490/dell-command-powershell-provider-wakeon-lan-wlan" target="_blank" rel="noopener noreferrer">Документация Dell</ActionLink>. Физическое пробуждение не проверено.</p>}<WindowsWakePreparation report={r}/></div>)}
- <button className="secondary" disabled={!canRecheck} onClick={()=>void recheckPreparation()}>Перепроверить конфигурацию</button>{preparationNotice&&<p role="status">{preparationNotice}</p>}<p>Только чтение. Автоматические изменения BIOS не выполняются. Исторический снимок не заменяет свежую проверку.</p></section>
- {id&&<SshCandidatePanel key={id} {...props} stationId={id}/>}</>}
+ {section==='Диагностика'&&<Diagnostics hardware={d}/>}
+ {section==='Комплектующие'&&s&&<Components sample={s}/>}
+ {section==='Диски'&&s&&<Storage sample={s}/>}
+ {section==='Подготовка'&&<PreparationOverview key={id} {...props} id={id} sample={s} canRecheck={!!canRecheck} onRecheck={()=>void recheckPreparation()} notice={preparationNotice}/>}
  {section==='Периферия'&&<> <AudioStatusPanel {...props} stationId={id}/>
+ <Peripherals hardware={d}/>
  <PeripheralPresencePanel {...props} stationId={id}/>
  <PeripheralAssetsPanel {...props} stationId={id} stations={stations}/></>}
  {section==='События'&&<> <section className="panel incident-results">
@@ -184,7 +305,8 @@ function ComputerName({name,open}:{name:string;open:()=>void}){
 }
 
 function MaintenanceCard({id,back,compare,fromModel,...props}:PageProps&{id:string;back:()=>void;compare?:()=>void;fromModel:boolean}){
- const [view,setView]=useState('Обслуживание');
+ const preparation=new URLSearchParams(location.hash.split('?')[1]).get('section')==='preparation';
+ const [view,setView]=useState(preparation?'Оборудование и графики':'Обслуживание');
  const report=useResource<MaintenancePage>('/diagnostics/maintenance?stationId='+encodeURIComponent(id),props,15000);
  const hardware=useResource<Hardware>(view==='Обслуживание'?'/agents/'+encodeURIComponent(id)+'/hardware':null,props,15000);
  const pc=report.data?.rows.find(x=>x.id===id);
@@ -224,7 +346,7 @@ function MaintenanceCard({id,back,compare,fromModel,...props}:PageProps&{id:stri
     </section>
    </div>
   </>}
-  {view==='Оборудование и графики'&&<StationHardware {...props} stationId={id}/>}
+  {view==='Оборудование и графики'&&<StationHardware {...props} stationId={id} initial={preparation?'Подготовка':undefined}/>}
   {view==='Проверки за сутки'&&<DeviceCarePanel {...props} stationId={id}/>}
   {view==='Конфигурация'&&<Configuration {...props} id={id}/>}
  </div>;

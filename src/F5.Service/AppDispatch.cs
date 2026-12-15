@@ -30,7 +30,7 @@ internal static class AppDispatch {
 
     static bool Confirmed(InstalledComponent before,InstalledComponent after)=>
         before.Key==after.Key&&LauncherLocation.Candidate(before)&&LauncherLocation.Candidate(after)&&
-        string.Equals(before.InstallPath,after.InstallPath,StringComparison.OrdinalIgnoreCase)&&
+        before.InstallDrive==after.InstallDrive&&string.Equals(before.InstallPath,after.InstallPath,StringComparison.OrdinalIgnoreCase)&&
         LauncherWorkflow.Increased(before.Key,before.Version!,after.Version!);
 
     internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh){
@@ -65,7 +65,10 @@ internal static class AppDispatch {
     internal static async Task SelfTest(){
         var before=new InstalledComponent("steam","installed","1760000000",null,null,"Steam client manifest","C:",@"C:\Steam\steam.exe");
         var newer=before with{Version="1760000001"};
-        if(!Confirmed(before,newer)||Confirmed(newer,before)||Confirmed(before,before)||
+        var onD=before with{InstallDrive="D:",InstallPath=@"D:\Games\Steam\steam.exe"};
+        if(!Confirmed(onD,onD with{Version=newer.Version})||
+            Confirmed(before with{InstallPath=null},newer with{InstallDrive="D:",InstallPath=null})||
+            !Confirmed(before,newer)||Confirmed(newer,before)||Confirmed(before,before)||
             Confirmed(before,newer with{InstallPath=@"C:\Other\steam.exe"})||Confirmed(before,newer with{InstallDrive="ambiguous"}))
             throw new Exception("Launcher receipt verification");
         if(DesktopApps.Kinds.Distinct().Count()!=27||DesktopApps.Valid("app-open-../steam")||

@@ -93,7 +93,7 @@ internal sealed partial class LocalWindow {
         var repairButtons=new WrapPanel{Orientation=Orientation.Horizontal};
         foreach(var guide in GameRepairCatalog.Read())repairButtons.Children.Add(Btn("Проверка: "+guide.Name,()=>{RequirePin();Open(guide.SourceUrl);journal.Add("local-repair-guide-opened");return Task.CompletedTask;},true));
         apps.Children.Add(repairButtons);
-        apps.Children.Add(Label("Игры на диске D: регулярно обновляет сервер клуба. Проверка и ремонт игры доступны по запросу. Обновления лаунчеров на C: выполняются отдельно.",13,Muted));
+        apps.Children.Add(Label("Игры и лаунчеры на C: и D: можно обслуживать по запросу.",13,Muted));
     }
 
     void BuildProcesses(){

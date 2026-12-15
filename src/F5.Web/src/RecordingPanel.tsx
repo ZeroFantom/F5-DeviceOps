@@ -1,17 +1,17 @@
 import {useEffect,useRef,useState} from 'react';
-import {ArrowDown,ArrowUp,ArrowLeft,Check,Save,AppWindow,CircleDot,Download,Monitor,MousePointer2,Pause,Play,Square,Trash2} from 'lucide-react';
+import {ArrowDown,ArrowUp,ArrowLeft,Check,Save,AppWindow,CircleDot,Download,Monitor,MousePointer2,PanelsTopLeft,Pause,Play,Square,Trash2} from 'lucide-react';
 import {ApiError,deleteAdmin,messageOf,writeAdmin} from './api';
 import {StationSelect,useResource,type PageProps,type Station} from './TelemetryUi';
 import {WorkerStatus} from './StationReadiness';
 import './recording.css';
 
-type Step={atMs:number;kind:'button'|'tab'|'shortcut';name:string;window:string;automationId:string};
+type Step={atMs:number;kind:'button'|'tab'|'shortcut';name:string;window:string;automationId:string;application?:string|null;windowIndex?:number|null};
 type Frame={id:string;phase:string;steps:Step[];sha256?:string;application?:string;error?:string;hint?:string};
 type Report={target:string;command:string;frame:Frame;completed?:number};
 type Lease={path:string;leaseId:string;play:boolean};
 const targets=[
+ ['application','Окно приложения'],['free','Свободный режим'],['mouse','Мышь'],['sound','Звук'],
  ['update-ghub','Logitech G HUB'],['update-nvidia-app','NVIDIA App'],['update-nvidia-driver','Драйвер NVIDIA'],
- ['application','Окно приложения'],['mouse','Мышь'],['sound','Звук'],
  ...[['steam','Steam'],['epic','Epic Games Launcher'],['riot','Riot Client'],['battlenet','Battle.net'],['tlauncher','TLauncher'],['ea-app','EA app'],['ubisoft','Ubisoft Connect'],['gog','GOG GALAXY']].map(([key,title])=>['update-launcher-'+key,'Установщик · '+title])
 ];
 const phases:Record<string,string>={requested:'Подключение',waiting:'Выбор окна на ПК',playing:'Выполняется',recording:'Идёт запись',paused:'Пауза',stopped:'Запись завершена',failed:'Запись прервана'};
@@ -23,6 +23,23 @@ const timestamp=(ms:number)=>[Math.floor(ms/60000),Math.floor(ms/1000)%60].map(n
 
 export type SavedRecording={key:string;revision:number;name:string;target:string;steps:Step[];updatedAt:string;application?:string;sha256?:string};
 const stepLabels={tab:'Выбрать вкладку',button:'Нажать кнопку',shortcut:'Выделить ярлык'};
+function stepApp(s:Step){
+ const app=s.application?.trim()||(s.kind==='shortcut'?'Рабочий стол':'Приложение не определено');
+ return s.windowIndex&&s.windowIndex>1?app+' · окно '+s.windowIndex:app;
+}
+function recordingHint(frame:Frame|undefined,free:boolean,play:boolean,steps:Step[],completed:number){
+ if(play){
+  if(frame?.phase!=='playing')return 'Подтвердите запуск на выбранной станции.';
+  const next=steps[completed];
+  return 'Выполнено · '+completed+' из '+steps.length+(free&&next?' · Перейдите в окно «'+stepApp(next)+'» на ПК.':'');
+ }
+ if(frame?.phase==='requested')return 'Ожидаем Agent. Проверьте запрос Windows на ПК.';
+ if(frame?.phase==='paused')return frame.hint==='local-pause'?'Продолжите запись на ПК.':'Запись приостановлена.';
+ if(frame?.phase==='waiting')return free?'Подтвердите запись на выбранной станции.':'На ПК выберите окно для записи.';
+ if(frame?.hint==='missed')return hints.missed;
+ if(free)return 'Переключайте окна на ПК вручную. Записываются кнопки, вкладки и выбор ярлыков.';
+ return hints[frame?.hint||'']||'Перейдите в выбранное окно на ПК.';
+}
 const eligible=(s:Station)=>s.online&&s.serviceOnline&&s.automationStatus==='on-demand';
 export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedRecording;back:()=>void}){
  const {session,onExpire}=props;
@@ -35,12 +52,12 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
  const current=useRef<Lease|undefined>(undefined),sequence=useRef(0);
  const station=fleet.data?.find(s=>s.id===pc);
  const frame=report?.frame,running=!!lease,pending=report?.command==='stop'&&running;
- const installer=target.startsWith('update-'),launcher=target.startsWith('update-launcher-'),dialog=target==='mouse'||target==='sound';
+ const free=target==='free',installer=target.startsWith('update-'),launcher=target.startsWith('update-launcher-'),dialog=target==='mouse'||target==='sound';
  const locked=busy||running,available=station&&eligible(station)&&!fleet.error&&!locked;
  const origin=source?.steps||saved?.steps||[],steps=order.map(i=>origin[i]);
  const live=running&&!lease.play;
  const displayed=live?frame?.steps||[]:steps;
- const application=(live?frame?.application:source?.application||saved?.application);
+ const application=free?'Несколько окон':live?frame?.application:source?.application||saved?.application;
  const sha256=source?.sha256||saved?.sha256;
  const dirty=!!source||title!==(saved?.name||'')||order.length!==origin.length||order.some((n,i)=>n!==i);
  const canSave=!locked&&dirty&&steps.length>0&&!!title.trim();
@@ -59,7 +76,7 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
   }else if(ticket.play)setNotice('Воспроизведение завершено');
   else if(frame.steps.length){
    setSource(frame);setOrder(frame.steps.map((_,i)=>i));pick(0);
-   setTitle(old=>old||frame.application||'Новая запись');
+   setTitle(old=>old||frame.application||(free?'Несколько окон':'Новая запись'));
    setNotice('Проверьте порядок и сохраните запись в течение 15 минут.');
   }else setError('Действий не получено. Проверьте активное окно и повторите запись.');
  }
@@ -160,7 +177,16 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
   }catch(e){failure(e);}finally{setBusy(false);}
  }
  const recording=frame?.phase==='recording',paused=frame?.phase==='paused';
- const currentStep=lease?.play?report?.completed||0:selected;
+ const currentStep=lease?.play?report?.completed||0:live?displayed.length-1:selected;
+ const chain=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+  const panel=chain.current;
+  const row=panel?.querySelector('button[aria-pressed=true]');
+  if(!panel||!row)return;
+  const area=panel.getBoundingClientRect(),step=row.getBoundingClientRect();
+  if(step.bottom>area.bottom)panel.scrollTop+=step.bottom-area.bottom+10;
+  else if(step.top<area.top)panel.scrollTop-=area.top-step.top+10;
+ },[currentStep,displayed.length]);
  return <section className="studio-flow">
   <div className="section-heading">
    <button className="secondary" disabled={busy} onClick={()=>{if(!dirty&&!running||window.confirm('Выйти без сохранения и завершить сеанс?'))back();}}><ArrowLeft size={16}/>К сценариям</button>
@@ -170,18 +196,21 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
     <button disabled={!canSave} onClick={()=>void save()}><Save size={16}/>Сохранить</button>
    </div>
   </div>
-  {(error||fleet.error)&&<p role="alert">{error||fleet.error}</p>}
-  {notice&&<p role="status">{notice}</p>}
+  {(error||fleet.error)&&<p className="rec-notice" role="alert">{error||fleet.error}</p>}
+  {notice&&<p className="rec-notice" role="status">{notice}</p>}
   <div className="recorder">
    <article className="panel rec-board">
     <div className="section-heading"><input aria-label="Название сценария" placeholder="Название сценария" value={title} maxLength={80} disabled={locked} onChange={e=>{setTitle(e.target.value);setNotice('');}}/><small>Шаги · {displayed.length} / 40</small></div>
-    <div className="rec-chain" aria-label="Блок-схема">
-     <strong><AppWindow size={16}/>{application||'Начало'}</strong>
-     {!displayed.length&&<div className="rec-empty"><MousePointer2 size={26}/><b>{running?'Ожидаем первое действие':'Запишите действия на ПК'}</b><span>Выберите станцию и приложение. Здесь появятся шаги.</span></div>}
+    <div className="rec-chain" ref={chain} aria-label="Блок-схема">
+     <strong>{free?<PanelsTopLeft size={16}/>:<AppWindow size={16}/>}{application||'Начало'}</strong>
+     {!displayed.length&&<div className="rec-empty"><MousePointer2 size={26}/><b>{running?'Ожидаем первое действие':'Запишите действия на ПК'}</b><span>{free?'Нажимайте кнопки, выбирайте вкладки и ярлыки.':'Выберите станцию и приложение. Здесь появятся шаги.'}</span></div>}
      {displayed.map((s,i)=><div key={i}>
       <ArrowDown size={16}/>
       <button aria-pressed={i===currentStep} disabled={running} onClick={()=>pick(i)}>
-       <span className="rec-number">{i+1}</span><span><small>{stepLabels[s.kind]}</small>{s.name}</span><small>{timestamp(s.atMs)}</small>
+       <span className="rec-number">{i+1}</span><span>
+        {free&&<small className="rec-app">{stepApp(s)}</small>}
+        <small>{stepLabels[s.kind]}</small>{s.name}
+       </span><small>{timestamp(s.atMs)}</small>
       </button>
      </div>)}
      <ArrowDown size={16}/><strong><Check size={16}/>Готово</strong>
@@ -189,24 +218,26 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
    </article>
    <aside>
     <section className="panel">
-     <div className="section-heading"><h3><Monitor size={18}/>Станция</h3>{running&&<span className="rec-phase" data-phase={frame?.phase}>{pending?'Завершаем…':frame&&phases[frame.phase]}</span>}</div>
+     <div className="section-heading"><h3><Monitor size={18}/>Станция</h3>{running&&<span className="rec-phase" data-phase={frame?.phase}>{pending?'Завершаем…':frame?.phase==='waiting'&&(free||lease.play)?'Подтверждение':frame&&phases[frame.phase]}</span>}</div>
      <StationSelect label="ПК для записи или запуска" value={pc} onChange={setPc} stations={fleet.data||[]} available={eligible} disabled={locked}/>
-     {!saved&&!source&&<label>Источник<select value={target} onChange={e=>setTarget(e.target.value)} disabled={locked}>
+     {!saved&&!source&&<label className="rec-source">Источник<select value={target} onChange={e=>setTarget(e.target.value)} disabled={locked}>
       {targets.map(([key,label])=><option key={key} value={key}>{label}</option>)}
      </select></label>}
+     {free&&(saved||source)&&<small className="rec-mode"><PanelsTopLeft size={15}/>Свободный режим</small>}
      {station&&!running&&!eligible(station)&&<WorkerStatus pc={station}/>}
      {!running?<><button className={saved?'secondary':''} disabled={!available} onClick={()=>void control('start')}><CircleDot size={17}/>{steps.length?'Перезаписать':'Начать запись'}</button>
       {steps.length>0&&!installer&&<button disabled={!available||dirty||!saved} onClick={()=>void control('play')}><Play size={16}/>Воспроизвести</button>}
-      <small>{installer?'Подтвердите запуск установщика на ПК. Установка реальная.':dirty&&steps.length?'Сохраните изменения перед запуском.':'На ПК подтвердите запрос и перейдите в нужное окно.'}</small>
+      <small>{installer?'Подтвердите запуск установщика на ПК. Установка реальная.':dirty&&steps.length?'Сохраните изменения перед запуском.':free?'Подтвердите запрос на ПК. Во время записи и запуска переключайте окна вручную.':'На ПК подтвердите запрос и перейдите в нужное окно.'}</small>
      </>:<>
-      <p>{lease.play?frame?.phase==='playing'?'Выполнено · '+(report?.completed||0)+' из '+steps.length:'Подтвердите запуск на выбранной станции.':frame?.phase==='requested'?'Ожидаем Agent. Проверьте запрос Windows на ПК.':frame?.phase==='waiting'?'На ПК выберите окно для записи.':paused?'При локальной паузе продолжите запись на ПК.':hints[frame?.hint||'']}</p>
+      <p role="status">{recordingHint(frame,free,lease.play,steps,report?.completed||0)}</p>
       {(recording||paused)&&<button className="secondary" disabled={busy||pending||frame?.hint==='local-pause'} onClick={()=>void control(paused?'resume':'pause')}>{paused?<Play size={16}/>:<Pause size={16}/>}{paused?'Продолжить':'Пауза'}</button>}
       <button className="rec-stop" disabled={busy||pending} onClick={()=>void control('stop')}><Square size={15}/>Остановить</button>
      </>}
-     <details><summary>Как это работает</summary><p>До 40 действий за 15 минут. Кнопки и вкладки одного окна, выбор ярлыков на рабочем столе. Доступность зависит от поддержки UI Automation. Текст полей и ввод с клавиатуры не сохраняются.</p></details>
+     <details><summary>Как это работает</summary><p>До 40 действий за 15 минут. {free?'Кнопки и вкладки разных приложений, выбор ярлыков на рабочем столе. Панель записи остаётся на экране ПК.':'Кнопки и вкладки одного окна, выбор ярлыков на рабочем столе.'} Доступность зависит от поддержки UI Automation. Текст полей и ввод с клавиатуры не сохраняются.</p></details>
     </section>
     {!running&&steps[selected]&&<section className="panel">
      <h3>Шаг {selected+1} · {stepLabels[steps[selected].kind]}</h3>
+     {free&&<small className="rec-app">{stepApp(steps[selected])}</small>}
      <b>{steps[selected].name}</b>
      {steps[selected].window&&<small>{steps[selected].window}</small>}
      <div className="rec-tools">

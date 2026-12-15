@@ -5,6 +5,26 @@ public static class InstallationStatus {
     public const int Heartbeat=20, ManagementAddress=21, SshSetup=22, UpdaterSetup=23,
         StationExists=24, SshEvidence=25, AgentSetup=26, SshAccount=27, SshConflict=28;
 
+    // ManagedSsh.ps1 stage codes are private to the installer. Preserve its public exit codes.
+    internal static string SshIssue(int stage)=>stage switch {
+        SshAccount=>"account",SshConflict=>"conflict",31=>"capability",32=>"restart",
+        33=>"download",34=>"verification",35=>"msi",36=>"service",37=>"config",38=>"firewall",
+        _=>"setup"
+    };
+    public static string? SshIssueText(string? issue)=>issue switch {
+        "account"=>Describe(SshAccount),"conflict"=>Describe(SshConflict),
+        "capability"=>"Windows не подтвердила установку компонента OpenSSH Server.",
+        "restart"=>"Для завершения установки OpenSSH Windows запросила перезагрузку.",
+        "download"=>"Не удалось скачать резервный пакет OpenSSH.",
+        "verification"=>"Не удалось подтвердить размер, хеш или подпись пакета OpenSSH.",
+        "msi"=>"Установка пакета OpenSSH через Windows Installer не завершена.",
+        "service"=>"Не удалось подтвердить состояние службы sshd после установки.",
+        "config"=>"Не удалось подготовить конфигурацию или ключи OpenSSH.",
+        "firewall"=>"Не удалось подтвердить правила брандмауэра для OpenSSH.",
+        "timeout"=>"Истекло время подготовки OpenSSH.",
+        "setup"=>Describe(SshSetup),_=>null
+    };
+
     public static string Describe(int code)=>code switch {
         Heartbeat=>"Служба установлена, но свежий heartbeat не получен. Проверьте службу, HTTPS и время станции.",
         ManagementAddress=>"Не подтверждён локальный HTTPS-адрес для SSH. Проверьте DNS, подсеть и сертификат до установки.",
@@ -13,7 +33,7 @@ public static class InstallationStatus {
         StationExists=>"Найдена существующая установка. Используйте диагностику или восстановление в Setup.",
         SshEvidence=>"OpenSSH настроен, но нет подтверждения службы и ключа хоста. Проверьте подготовку станции и отпечаток в Local.",
         AgentSetup=>"Не удалось подготовить автозапуск Agent. Проверьте локального пользователя и задачу F5DeviceOpsAgent.",
-        SshAccount=>"Нужна включённая локальная учётная запись администратора из политики SSH. Проверьте имя и права.",
+        SshAccount=>"Не удалось подтвердить активную локальную учётную запись администратора из политики SSH. Проверьте имя и права.",
         SshConflict=>"Обнаружены существующие настройки OpenSSH или правила порта 22. Они сохранены. Нужна ручная проверка.",
         _=>"Установка не подтверждена (код "+code+"). Проверьте журнал Windows и состояние станции в Setup."
     };

@@ -10,6 +10,17 @@ static partial class SoftwareInventory {
     static bool Running(params string[] names){foreach(var n in names){var ps=Process.GetProcessesByName(n);try{if(ps.Length>0)return true;}finally{foreach(var p in ps)p.Dispose();}}return false;}
     static InstalledComponent Component(App[] apps,string key,string[] names,string[] files,string? activity=null){var a=apps.FirstOrDefault(x=>names.Any(n=>SoftwareStatus.MatchesRegistryName(x.Name,n)));var f=files.FirstOrDefault(File.Exists);return new(key,a!=null||f!=null?"installed":"not-detected",a?.Version??(f==null?null:FileVersion(f)),null,activity,a!=null?"Реестр Windows":f!=null?"Исполняемый файл":"Стандартные места установки");}
     internal static void SelfTest(){
+        const string libraries="""
+            "libraryfolders" {
+                "0" { "path" "C:\\Program Files (x86)\\Steam" }
+                "1" { "path" "D:\\Игры\\MyLibrary" }
+                "2" { "path" "\\\\nas\\network" }
+                "3" { "path" "D:\\Games\\..\\Users" }
+                "4" { "path" "D:relative" }
+            }
+            """;
+        if(!LibraryPaths(libraries).SequenceEqual([@"C:\Program Files (x86)\Steam",@"D:\Игры\MyLibrary"]))
+            throw new InvalidOperationException("Steam library path discovery");
         var root=Path.Combine(Path.GetTempPath(),"f5-inventory-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try{

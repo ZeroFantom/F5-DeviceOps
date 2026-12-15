@@ -1,3 +1,4 @@
+import {RoomChoice} from './RoomArtwork';
 import {Sections} from './Timeline';
 import {gameLabel} from './GameLabels';
 import {useState} from 'react';
@@ -86,7 +87,10 @@ export function GameRoomsPanel(props:PageProps){
  </div>
  <Feedback error={control.error||m.error} notice={m.notice}/>
  {part==='Создать комнату'&&<form className="panel settings-form" onSubmit={e=>{e.preventDefault();void prepare();}} onInvalid={e=>{if((e.target as HTMLElement).closest('.room-base'))setStage('Основное');else setStage('Параметры игры');}}>
- <div className="room-game-cards">{(Object.keys(games) as Game[]).map(g=><button type="button" className="studio-template" aria-pressed={game===g} key={g} onClick={()=>changeGame(g)}><strong>{games[g]}</strong><small>{g==='cs2'?'Карты, раунды, деньги и боты':g==='minecraft'?'Мир, режим и сложность':'Лобби, режим и боты'}</small></button>)}</div>
+ <div className="room-choices" role="group" aria-label="Игра для комнаты">
+  {(Object.keys(games) as Game[]).map(g=><RoomChoice key={g} game={g} name={games[g]} active={game===g}
+   mode={g==='cs2'?cs.mode:g==='minecraft'?mc.mode:dota.mode} select={()=>{if(g!==game)changeGame(g);}}/>)}
+ </div>
  <Sections label="Настройка комнаты" items={['Основное','Параметры игры','Участники','Пресеты']} value={stage} onChange={setStage}/>
  <div hidden={stage!=='Пресеты'}> <section className="settings-card"><h3>Мои игровые пресеты</h3><p>Настройки хранятся на сервере и доступны после перезапуска, без привязки к конкретному ПК.</p>{library.error&&<p role="status">{library.error}</p>}<div className="toolbar"><input aria-label="Название пресета" maxLength={48} value={presetName} onChange={e=>setPresetName(e.target.value)} placeholder="Название пресета"/><button type="button" className="secondary" disabled={busy||!!library.error||!presetName.trim()} onClick={()=>void savePreset()}>Сохранить текущие настройки</button></div><div className="room-saved-presets">{(library.data||[]).map(p=><article key={p.id}><div><strong>{p.name}</strong><small>{games[p.game]} · {p.durationMinutes} мин</small></div><button type="button" className="secondary" disabled={m.busy} onClick={()=>loadPreset(p)}>Применить</button><button type="button" className="secondary" aria-label={'Удалить пресет '+p.name} disabled={busy} onClick={()=>void deletePreset(p)}>Удалить</button></article>)}</div></section></div>
  <div className="room-base" hidden={stage!=='Основное'}> <label>Хост<select aria-label="Хост комнаты" required value={host} onChange={e=>{setHost(e.target.value);setTargets([]);setAssignments({});}}><option value="">Выберите компьютер</option>{stations.map(s=><option key={s.id} value={s.id} disabled={rooms.some(r=>r.hostId===s.id)||plans.some(p=>p.plan.hostId===s.id&&p.state==='pending')}>{s.guest?s.guest.nick+' · '+s.name:s.name}</option>)}</select></label>

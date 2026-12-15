@@ -54,6 +54,9 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
 
         var componentLogging=ServiceBackgroundTasks.FlushComponentLogs(cfg.Id,Post,journal,stoppingToken);
 
+        Task<(F5.Network.NetworkSetup.Readiness Zapret,F5.Network.NetworkSetup.Readiness Warp)>? profileCheck=null;
+        F5.Network.NetworkSetup.Readiness zapret=new(false,"checking"),warp=new(false,"checking");
+        long nextProfiles=0;
         var sshRefresh=ServiceBackgroundTasks.RefreshSsh(u,cfg,log,stoppingToken);
         WebsitePolicyReport? webReport=null;DateTimeOffset webChecked=DateTimeOffset.MinValue;
         Task<StationCompatibilityObservation>? compatibilityProbe=null;StationCompatibilityObservation? compatibility=null;long nextCompatibility=0;
@@ -85,9 +88,18 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     compatibilityProbe=null;
                 }
                 if(compatibilityProbe==null&&Environment.TickCount64>=nextCompatibility){nextCompatibility=Environment.TickCount64+60000;compatibilityProbe=Task.Run(()=>ClubSoftwareProbe.Read(cfg.Id));}
+                if(profileCheck is {IsCompleted:true}){
+                    if(profileCheck.IsCompletedSuccessfully)(zapret,warp)=profileCheck.Result;
+                    else{_=profileCheck.Exception;zapret=warp=new(false,"blocked");}
+                    profileCheck=null;
+                }
+                if(profileCheck==null&&Environment.TickCount64>=nextProfiles){
+                    nextProfiles=Environment.TickCount64+30000;
+                    profileCheck=Task.Run(()=>F5.Network.NetworkSetup.Preview(central.CanFetchNetwork&&!cfg.AllowInsecureLab,stoppingToken));
+                }
                 heartbeatPending=true;
                 var automationStatus=migrationPaused?"paused":WorkerLaunch.Status();
-                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:F5.Network.NetworkSetup.Ready(false,central.CanFetchNetwork&&!cfg.AllowInsecureLab),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:F5.Network.NetworkSetup.Ready(true,central.CanFetchNetwork&&!cfg.AllowInsecureLab),WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
+                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:zapret.CanPrepare,NetworkProbe:new(zapret.Evidence,warp.Evidence),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:warp.CanPrepare,WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
                 heartbeatPending=false;failedHeartbeats=0;connectionRetry.Reset();
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
                 // Includes first enrollment and signed updates performed by an older Updater.

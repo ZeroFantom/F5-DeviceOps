@@ -46,7 +46,11 @@ function Assert-Publisher([string]$Path){
     $name=$sig.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)
     if($product.Signers -notcontains $name){throw 'Unexpected signer. Review the vendor certificate before changing the allowlist.'}
 }
-if($ClientPath -notmatch '^C:\\' -or [IO.Path]::GetFileName($ClientPath) -ine $product.Exe){throw 'Use the actual launcher executable on C:.'}
+if($ClientPath -notmatch '^[CD]:\\' -or $ClientPath.Length -gt 260 -or $ClientPath.Substring(3) -match '[:/]' -or
+   [IO.Path]::GetFileName($ClientPath) -ine $product.Exe -or
+   [IO.DriveInfo]::new($ClientPath.Substring(0,3)).DriveType -ne [IO.DriveType]::Fixed){
+    throw 'Select the installed launcher executable on a fixed C: or D: volume.'
+}
 if(-not ($AllowCli -or $AllowFlaUI -or $AllowReinstall)){throw 'Enable at least one approved method.'}
 if($AllowCli -and (-not $product.Cli -or $TargetPackageVersion -notmatch '^[A-Za-z0-9_.+\-]{1,64}$')){throw 'WinGet requires a known package ID and reviewed target package version.'}
 if($AllowFlaUI -and -not $UpdateButton){throw 'Specify a verified client-specific button; generic Update and login buttons are not allowed.'}

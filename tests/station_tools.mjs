@@ -23,6 +23,22 @@ try{
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
  const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.16',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
+ // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
+ const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
+ await serviceState({...network,networkProbe:{zapret:'local',warp:'blocked'}});
+ const blocked=await station(d);
+ assert.equal(blocked.apexNetworkReady,true);
+ assert.equal(blocked.warpFallbackReady,false);
+ assert.equal(blocked.networkIssues.warp,'local');
+ assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind:'fix-apex-warp',confirmNetwork:true}))[0].status,'warp-profile-not-ready');
+ const digest='CABD'.repeat(16);
+ await serviceState({...network,networkProbe:{zapret:'absent',warp:digest},warpFallbackReady:false});
+ assert.equal((await station(d)).networkIssues.warp,'signature');
+ assert.equal(JSON.stringify(await station(d)).includes(digest),false);
+ await serviceState({...network,networkProbe:{zapret:'absent',warp:digest},networkIssues:{warp:'spoofed'}});
+ const supported=await station(d);
+ assert.equal(supported.warpFallbackReady,true);
+ assert.equal(supported.networkIssues??null,null);
  const update=async()=>(await call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind:'update-ghub',confirmInstallation:true}))[0];
  await serviceState({automationReady:true});
  assert.equal((await station(d)).automationReady,true);
@@ -141,6 +157,7 @@ try{
  await exchange('waiting',[],{id:general.frame.id});
  await exchange('recording',[{...tab,kind:'edit'}],{id:general.frame.id},400);
  await exchange('recording',[tab],{id:general.frame.id,application:'C:/Private.exe'},400);
+ await exchange('recording',[{...tab,application:'Test',windowIndex:1}],{id:general.frame.id,application:'Test'},400);
  await exchange('stopped',[tab],{id:general.frame.id,application:'Test'});
  const save={key:randomBytes(16).toString('hex'),revision:0,name:'UI test',recordingId:general.frame.id,order:[0]};
  const list='admin/recordings';
@@ -180,6 +197,35 @@ try{
  await call(list+'/'+save.key+'?revision=0','DELETE',key,undefined,409);
  await call(list+'/'+save.key+'?revision=1','DELETE',key,undefined,204);
  await call(list+'/'+save.key+'?revision=1','DELETE',key,undefined,404);
+ await serviceState({automationStatus:'on-demand'});
+ const free=(await control('start',200,{target:'free'})).frame.id;
+ assert.equal((await agentPoll()).recording.target,'free');
+ await exchange('waiting',[],{id:free});
+ const apps={id:free,application:'Несколько окон'};
+ const first={atMs:10,kind:'shortcut',name:'Steam',application:'explorer',windowIndex:1};
+ const second={atMs:20,kind:'tab',name:'Library',application:'Example',windowIndex:1};
+ const third={...second,atMs:30,kind:'button',windowIndex:2,name:'Help'};
+ for(const change of [{application:'Consent'},{application:'F5.Agent'},{application:'C:/App'},
+  {application:'KeePassXC'},{kind:'edit'},{name:'D:/Private'},{window:'Hidden title'},{automationId:'raw'},
+  {windowIndex:0},{windowIndex:41},{windowIndex:null},{application:null},{kind:'shortcut'}])
+  await exchange('recording',[{...second,...change}],apps,400);
+ await exchange('recording',[first],{...apps,application:'explorer'},400);
+ await exchange('recording',[first,second],apps);
+ await exchange('recording',[first,{...second,application:'Other'}],apps,400);
+ await exchange('stopped',[first,second,third],apps);
+ const mixed={...save,name:'Several windows',key:randomBytes(16).toString('hex'),recordingId:free,order:[0,1,2]};
+ const flow=await call(list,'POST',key,mixed);
+ assert.equal(flow.target,'free');
+ assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.16',automationStatus:'on-demand'});
+ const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
+ const multiPlay=state=>({id:multi.frame.id,state,completed:0});
+ assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
+ await call(rxPlay,'POST',receiver.token,multiPlay('playing'));
+ await call(target,'POST',key,{leaseId:lease,command:'stop'});
+ await call(rxPlay,'POST',receiver.token,multiPlay('playing'),409);
+ await call(list+'/'+mixed.key+'?revision=1','DELETE',key,undefined,204);
+ console.log('PASS: free recorder, application/window identity, shortcut scope, immutable history, credential and non-control exclusions, cross-station stop');
  console.log('PASS: recording library, revision checks, station-bound playback, progress and terminal state');
  console.log('PASS: visible recording contract, exclusive lease, pause, resume, immutable steps, trusted targets and station isolation');
  }
@@ -212,6 +258,12 @@ try{
  await reportSdk([sdks[0],{...sdks[1],state:'unknown'}],400);
  await reportSdk([sdks[0],{...sdks[1],version:'incorrect'}],400);
  await reportSdk(sdks);assert.deepEqual((await station(a)).snapshot.rgb.sdks,sdks);
+ const hubSettings=(state,at=rgbAt,code=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,sdks,ghubSettings:{state,at}}},adminSession:a.session,pinProtection:true,stationTools:true},code);
+ await hubSettings('invalid',rgbAt,400);
+ await hubSettings('ready',new Date(Date.now()+3600000).toISOString(),400);
+ await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
+ await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
+ console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
  const recovery={persistent:false,controller:'openrgb',state:'armed',attempts:0,at:rgbAt};await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery:{...recovery,attempts:3}}},adminSession:a.session,pinProtection:true,stationTools:true},400);await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery}},adminSession:a.session,pinProtection:true,stationTools:true});
  const sdkView=(await call(view)).rgbRecommendations;assert.equal(Date.parse(sdkView.recovery.at),Date.parse(recovery.at));assert.deepEqual({...sdkView.recovery,at:recovery.at},recovery);assert.deepEqual(sdkView.openRgb,sdkDevices.map(d=>({...d,target:null})));assert(sdkView.controllers.find(x=>x.key==='openrgb').recommendation.includes('SDK'));
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,at:new Date(Date.now()-120000).toISOString()}},adminSession:a.session,pinProtection:true,stationTools:true});
@@ -302,6 +354,38 @@ try{
   await result(b,{id:pending.id,success:true,summary:'ok'});
  }
  await work(b,204);
+ const captureUrl='admin/desktop/capture';
+ const refresh={sourceId:a.id,includeContent:true,confirm:true,refreshMetadata:true,capturedAt:secondEdit.capturedAt};
+ await call(captureUrl,'POST',key,{...refresh,capturedAt:source.capturedAt},409);
+ await call(captureUrl,'POST',key,{...refresh,confirm:false},400);
+ await call(captureUrl,'POST',key,refresh,204);
+ const rescan=await work(a);
+ assert.equal(rescan.kind,'capture-content');
+ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+ const launch={name:'Steam',target:'D:\\Steam\\steam.exe'};
+ const reportIcons=programs=>({id:rescan.id,success:true,summary:'ok',grid:{...grid,width:2560,programs,icons:[
+  {...grid.icons[0],originalTarget:launch.target,originalIconPng:png},
+  {key:'Extra.lnk',x:200,y:40}]},content:{entries:[{path:'Steam.lnk',kind:'shortcut',exe:'steam.exe',parent:'Steam'}]}});
+ for(const programs of [[null],[launch,launch],[{...launch,target:'D:\\Users\\Guest\\x.exe'}],[{...launch,target:'\\\\host\\share\\app.exe'}]])
+  await result(a,reportIcons(programs),400);
+ await result(a,reportIcons([launch]));
+ const refreshed=(await call('admin/desktop/layouts?detail='+a.id)).profiles[0];
+ assert.deepEqual(refreshed.grid.programs,[launch]);
+ assert.equal(refreshed.grid.width,grid.width);
+ assert.deepEqual(refreshed.grid.icons,[{key:'Steam Club.lnk',x:80,y:160,originalTarget:launch.target,originalIconPng:png},grid.icons[1]]);
+ const brief=(await call('admin/desktop/layouts')).profiles.find(p=>p.sourceId===a.id).grid;
+ assert.equal(brief.programs,undefined);assert.equal(brief.icons[0].originalIconPng,undefined);
+ const newTarget='D:\\Клуб\\Steam\\steam.exe';
+ const mapped=await call(editUrl,'POST',key,{sourceId:a.id,capturedAt:refreshed.capturedAt,
+   icons:[{...refreshed.grid.icons[0],target:newTarget},grid.icons[1]]});
+ await rollout({...layout,capturedAt:mapped.capturedAt});
+ const targetEdit=await work(b);
+ assert.equal(targetEdit.grid.programs,undefined);
+ assert.equal(targetEdit.grid.icons[0].originalTarget,undefined);
+ assert.equal(targetEdit.grid.icons[0].target,newTarget);assert.equal(targetEdit.grid.icons[0].iconPng,png);
+ assert.equal(targetEdit.content,null);
+ await result(b,{id:targetEdit.id,success:true,summary:'ok'});
+ console.log('PASS: icon refresh preserves grid and aliases, private program catalogue, D: target and original icon');
  await call('admin/desktop/capture','POST',key,{sourceId:a.id,includeContent:true,confirm:true},204);
  const snapshotId=(await work(a)).id;
  const returnContent=(entries,code)=>result(a,{id:snapshotId,success:true,summary:'test',grid,content:{entries}},code);

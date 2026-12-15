@@ -11,6 +11,8 @@ sealed class GuestSupport {
     readonly HashSet<string> uiAutomation,displayChanges,peripheralChanges,windowExploration;
     readonly HashSet<string> networkTools;
     readonly HashSet<string> enabled;
+    readonly string hiddenWidgetsPath;
+    readonly HashSet<string> hiddenWidgets;
     readonly Dictionary<string,List<GuestNotice>> queues=new();
     readonly Dictionary<string,DateTimeOffset> centerSent=new();
     readonly SemaphoreSlim refreshing=new(1,1);
@@ -18,10 +20,14 @@ sealed class GuestSupport {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(20)};
     record Config(string[] AgentIds,bool Enabled,bool Confirmed);
+    record WidgetConfig(string[] AgentIds,bool? Enabled,bool Confirmed);
     record NoticeRequest(string[] AgentIds,string Kind,string Text,bool Confirmed);
     public GuestSupport(string root){
         configPath=Path.Combine(root,"guest-support.json");knowledgePath=Path.Combine(root,"guest-knowledge.json");networkPath=Path.Combine(root,"guest-network-tools.json");networkTools=new HashSet<string>(Read<string[]>(networkPath)??[],StringComparer.Ordinal);
         enabled=new HashSet<string>(Read<string[]>(configPath)??[],StringComparer.Ordinal);
+        // Store opt-outs so existing installations keep their desktop button after upgrade.
+        hiddenWidgetsPath=Path.Combine(root,"guest-hidden-widgets.json");
+        hiddenWidgets=new HashSet<string>(Read<string[]>(hiddenWidgetsPath)??[],StringComparer.Ordinal);
         automationPath=Path.Combine(root,"guest-ui-automation.json");uiAutomation=new HashSet<string>(Read<string[]>(automationPath)??[],StringComparer.Ordinal);
         displayPath=Path.Combine(root,"guest-display-changes.json");displayChanges=new HashSet<string>(Read<string[]>(displayPath)??[],StringComparer.Ordinal);
         peripheralPath=Path.Combine(root,"guest-peripheral-changes.json");peripheralChanges=new HashSet<string>(Read<string[]>(peripheralPath)??[],StringComparer.Ordinal);
@@ -32,7 +38,17 @@ sealed class GuestSupport {
     static void Save<T>(string path,T value){var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(value,Json));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
     internal bool Enabled(string id){lock(gate)return enabled.Contains(id);}
     void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in queues.Keys.ToArray()){queues[id].RemoveAll(n=>n.Expires<=now);if(queues[id].Count==0)queues.Remove(id);}foreach(var id in centerSent.Where(x=>now-x.Value>TimeSpan.FromMinutes(2)).Select(x=>x.Key).ToArray())centerSent.Remove(id);}
-    public GuestState State(string id){lock(gate){Prune();return new(enabled.Contains(id),queues.TryGetValue(id,out var q)?q.ToArray():[],enabled.Contains(id)&&networkTools.Contains(id),UiAutomation:enabled.Contains(id)&&uiAutomation.Contains(id),DisplayChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&displayChanges.Contains(id),PeripheralChanges:enabled.Contains(id)&&uiAutomation.Contains(id)&&peripheralChanges.Contains(id),WindowExploration:enabled.Contains(id)&&uiAutomation.Contains(id)&&windowExploration.Contains(id));}}
+    public GuestState State(string id){
+        lock(gate){
+            Prune();
+            var active=enabled.Contains(id);
+            var automation=active&&uiAutomation.Contains(id);
+            return new(active,queues.TryGetValue(id,out var q)?q.ToArray():[],active&&networkTools.Contains(id),
+                UiAutomation:automation,DisplayChanges:automation&&displayChanges.Contains(id),
+                PeripheralChanges:automation&&peripheralChanges.Contains(id),WindowExploration:automation&&windowExploration.Contains(id),
+                DesktopWidget:active&&!hiddenWidgets.Contains(id));
+        }
+    }
     void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
     public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer,GuestAccounts accounts){
@@ -41,13 +57,18 @@ sealed class GuestSupport {
             // Never project notices, guest sessions or the knowledge base into the fleet view.
             var stations=store.Views();
             lock(gate)return Results.Ok(stations.Where(pc=>enabled.Contains(pc.Id)).Select(pc=>new{
-                pc.Id,pc.Name,pc.Club,pc.Online,networkTools=networkTools.Contains(pc.Id),uiAutomation=uiAutomation.Contains(pc.Id),
+                pc.Id,pc.Name,pc.Club,pc.Online,desktopWidget=!hiddenWidgets.Contains(pc.Id),networkTools=networkTools.Contains(pc.Id),uiAutomation=uiAutomation.Contains(pc.Id),
                 displayChanges=uiAutomation.Contains(pc.Id)&&displayChanges.Contains(pc.Id),
                 peripheralChanges=uiAutomation.Contains(pc.Id)&&peripheralChanges.Contains(pc.Id),
                 windowExploration=uiAutomation.Contains(pc.Id)&&windowExploration.Contains(pc.Id)
             }).ToArray());
         });
-        admin.MapGet("/guest-support/{id}",(string id)=>store.Exists(id)?Results.Ok(new{enabled=Enabled(id),networkTools=State(id).NetworkTools,uiAutomation=State(id).UiAutomation,displayChanges=State(id).DisplayChanges,peripheralChanges=State(id).PeripheralChanges,windowExploration=State(id).WindowExploration,sources=Sources()}):Results.NotFound());
+        admin.MapGet("/guest-support/{id}",(string id)=>{
+            if(!store.Exists(id))return Results.NotFound();
+            var state=State(id);
+            return Results.Ok(new{state.Enabled,state.DesktopWidget,state.NetworkTools,state.UiAutomation,
+                state.DisplayChanges,state.PeripheralChanges,state.WindowExploration,sources=Sources()});
+        });
         admin.MapPost("/guest-support/config",(HttpContext ctx,Config req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
@@ -58,6 +79,24 @@ sealed class GuestSupport {
                 });
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
+        admin.MapPost("/guest-support/desktop-widget",(HttpContext ctx,WidgetConfig req)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            if(!req.Confirmed||req.Enabled is not bool show)return Results.BadRequest(new{error="Укажите и подтвердите видимость виджета."});
+            string[] ids;
+            try{ids=Targets(req.AgentIds,store);}
+            catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+            lock(gate){
+                if(ids.Any(id=>!enabled.Contains(id)))return Results.BadRequest(new{error="Сначала включите гостевой AI на выбранных ПК."});
+                var next=new HashSet<string>(hiddenWidgets,StringComparer.Ordinal);
+                if(show)next.ExceptWith(ids);else next.UnionWith(ids);
+                Save(hiddenWidgetsPath,next.ToArray());
+                hiddenWidgets.Clear();
+                hiddenWidgets.UnionWith(next);
+            }
+            // Only refresh the UI. Do not revoke the guest session or change model and tool permissions.
+            foreach(var id in ids)signals.Wake(id,false);
+            return Results.NoContent();
         });
         admin.MapPost("/guest-support/network",(Config req)=>{
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Требуется подтверждение."});

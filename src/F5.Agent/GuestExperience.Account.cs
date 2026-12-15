@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.Threading;
+using Portal=F5.AgentInternal.GuestPortalUi;
 using Avalonia.Media;
 using System.Net.Http.Json;
 using F5.Shared;
@@ -8,16 +11,17 @@ using F5.Shared;
 namespace F5.AgentInternal;
 internal sealed partial class GuestExperience {
     GuestAccountGrant? guestAccount;
-    Window? accountWindow;
+    Control? accountPage;
+    Action? clearCredentials,refreshAccount;
     DateTimeOffset nextAccountRenew;
     bool accountBusy;
     int accountEpoch;
     bool GuestSignedIn=>guestAccount is {} current&&current.Expires>DateTimeOffset.UtcNow;
-    bool openLanAfterLogin;
-    string AccountLabel()=>!GuestSignedIn?"Гость · войти или зарегистрироваться":guestAccount!.Profile.Nick+" · мой профиль";
+    string AccountLabel()=>GuestSignedIn?guestAccount!.Profile.Nick:"Гость";
     void CheckGuestAccount(){
+        refreshAccount?.Invoke();
         if(guestAccount is not {} grant)return;
-        if(grant.Expires<=DateTimeOffset.UtcNow){ClearGuestAccount();return;}
+        if(grant.Expires<=DateTimeOffset.UtcNow){ExpireAccount();return;}
         if(accountBusy||DateTimeOffset.UtcNow<nextAccountRenew||!GuestLeaseAvailable)return;
         nextAccountRenew=DateTimeOffset.UtcNow.AddSeconds(25);_=RenewGuestAccount(grant);
     }
@@ -29,12 +33,17 @@ internal sealed partial class GuestExperience {
             if(response.IsSuccessStatusCode){
                 var value=await response.Content.ReadFromJsonAsync<AccountExpiry>();
                 if(value!=null&&value.Expires>DateTimeOffset.UtcNow&&ReferenceEquals(guestAccount,grant))guestAccount=grant with{Expires=value.Expires};
-            }else if((int)response.StatusCode==401)ClearGuestAccount();
-        }catch{}finally{accountBusy=false;if(guestAccount?.Expires<=DateTimeOffset.UtcNow)ClearGuestAccount();}
+            }else if((int)response.StatusCode==401)ExpireAccount();
+        }catch{}finally{accountBusy=false;if(guestAccount?.Expires<=DateTimeOffset.UtcNow)ExpireAccount();}
     }
     sealed record AccountExpiry(DateTimeOffset Expires);
+    void ExpireAccount(){
+        bool wasVisible=GuestHost.IsVisible;
+        ClearGuestAccount();
+        if(wasVisible&&GuestEntryAvailable)ShowAccount(Destination.Profile);
+    }
     void ClearGuestAccount(){
-        accountEpoch++;guestAccount=null;CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
+        guestAccount=null;CloseGuestPages();CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
         lastUiResult=null;lastUiResultAt=default;if(history!=null)history.Text="";if(question!=null)question.Text="";
         animationEpoch++;chatAnimating=false;if(widget!=null){Render(false);PlaceChat();}
         _=Suspend();
@@ -48,7 +57,7 @@ internal sealed partial class GuestExperience {
         adminMode=value;
         if(value){
             // Temporary technician overlay: preserve the existing guest grant, room and timer.
-            accountEpoch++;accountWindow?.Close();openLanAfterLogin=false;CloseLanSurfaces();
+            CloseGuestPages();CloseLanSurfaces();
             PauseGuestActions();animationEpoch++;chatAnimating=false;expanded=false;widget?.Hide();
         }
     }
@@ -65,53 +74,149 @@ internal sealed partial class GuestExperience {
         _=Suspend();
     }
     internal void RevokeGuestAccess(){
-        accountWindow?.Close();openLanAfterLogin=false;_ = LeaveGuestAccount();
+        _ = LeaveGuestAccount();
         animationEpoch++;chatAnimating=false;expanded=false;widget?.Hide();
     }
-    void OpenGuestAccount()=>ShowGuestAccount(false);
-    internal void ShowGuestAccount(bool enterLan){
-        if(!GuestEntryAvailable)return;
-        openLanAfterLogin|=enterLan;
-        if(accountWindow is {} existing){existing.Activate();return;}
-        var w=new Window{Title="F5 · Профиль гостя",Width=430,Height=410,MinWidth=360,MinHeight=350,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brush.Parse("#171622")};
-        accountWindow=w;
-        var panel=new StackPanel{Spacing=12,Margin=new Thickness(22)};
-        var heading=Text("Профиль гостя",26);var state=Text(AccountLabel(),14);var status=Text("",13);status.Foreground=Violet;
-        var nick=new TextBox{Watermark="Ник",MaxLength=24};var password=new TextBox{Watermark="Пароль",MaxLength=128,PasswordChar='●'};
-        var enter=new Button{Content="Войти",CornerRadius=new CornerRadius(14),Padding=new Thickness(14,10)};
-        var register=new Button{Content="Создать профиль",CornerRadius=new CornerRadius(14),Padding=new Thickness(14,10)};
-        var logout=new Button{Content="Выйти из профиля",CornerRadius=new CornerRadius(14),Padding=new Thickness(14,10)};
-        var fields=new StackPanel{Spacing=10,Children={Text("Войдите, чтобы пользоваться гостевыми функциями. Нужны только ник и пароль.",13),nick,password,new WrapPanel{Children={enter,register}}}};
-        void Refresh(){
-            state.Text=AccountLabel();fields.IsVisible=!GuestSignedIn;logout.IsVisible=GuestSignedIn;
-            enter.IsEnabled=register.IsEnabled=logout.IsEnabled=!accountBusy&&GuestEntryAvailable;
+    void OpenGuestAccount()=>OpenProfile();
+
+    void CloseAccount(){
+        clearCredentials?.Invoke();clearCredentials=null;refreshAccount=null;
+        if(accountPage!=null)GuestHost.Children.Remove(accountPage);
+        accountPage=null;afterLogin=Destination.Profile;requestedInvite=null;requestedLaunch=false;
+    }
+
+    void ShowAccount(Destination destination,string? invitation=null,bool launch=false){
+        CloseTools();
+        if(accountPage==null){
+            accountPage=GuestSignedIn?BuildProfile():BuildSignIn();
+            GuestHost.Children.Add(accountPage);
         }
-        async Task Submit(bool create){
-            if(accountBusy||!GuestEntryAvailable)return;
-            var secret=password.Text??"";password.Text="";
+        afterLogin=destination;requestedInvite=invitation;requestedLaunch=launch;
+        UpdateGuestHost();refreshAccount?.Invoke();
+    }
+
+    Control BuildProfile(){
+        var heading=Portal.Text(AccountLabel(),25,strong:true);
+        var account=new StackPanel{Spacing=3,Children={Portal.Text("Мой профиль",13,Portal.Muted),heading}};
+        var rooms=Portal.Button("Игровые комнаты",primary:true);
+        var hub=Portal.Button("Game Hub");
+        var assistant=Portal.Button("ИИ-помощник");
+        var logout=Portal.Button("Выйти из профиля",quiet:true);
+        rooms.Click+=(_,_)=>OpenLan();
+        hub.Click+=async(_,_)=>{if(TopLevel.GetTopLevel(hub) is Window window)await OpenGameHub(window);};
+        assistant.Click+=(_,_)=>OpenAssistant();
+        logout.Click+=async(_,_)=>{
+            if(accountBusy)return;
+            accountBusy=true;
+            var logoutTask=LeaveGuestAccount();
+            if(GuestEntryAvailable)ShowAccount(Destination.Profile);
+            try{await logoutTask;}finally{accountBusy=false;refreshAccount?.Invoke();}
+        };
+        var actions=new StackPanel{Spacing=9,Children={rooms,hub,assistant}};
+        var page=Portal.Center(new(){Spacing=19,Children={account,actions,logout}},compact=>{
+            actions.Spacing=compact?5:9;
+            rooms.MinHeight=hub.MinHeight=assistant.MinHeight=compact?36:44;
+        });
+        refreshAccount=()=>{
+            actions.IsEnabled=LanAvailable;
+            logout.IsEnabled=!accountBusy;
+        };
+        return page;
+    }
+
+    Control BuildSignIn(){
+        bool creating=false;
+        var title=Portal.Text("Вход в профиль",25,strong:true);
+        var nick=new TextBox{Watermark="Ваш ник",MaxLength=24};
+        var password=new TextBox{Watermark="Пароль",MaxLength=128,PasswordChar='●'};
+        var enter=Portal.Button("Войти",primary:true);
+        var toggle=Portal.Button("Создать профиль",quiet:true);
+        var error=Portal.Text("",13,Brush.Parse("#FFABB3"));error.IsVisible=false;
+        var choices=new Grid{ColumnDefinitions=new("*,*,*,*"),ColumnSpacing=4};
+        (Destination Target,string Label)[] destinations=[(Destination.Profile,"Профиль"),(Destination.Rooms,"Комнаты"),(Destination.GameHub,"Game Hub"),(Destination.Assistant,"ИИ-чат")];
+        foreach(var (target,label) in destinations){
+            var button=Portal.Button(label,quiet:true);button.FontSize=13;button.Padding=new(4,5);
+            button.Click+=(_,_)=>{
+                afterLogin=target;
+                if(target!=Destination.Rooms){requestedInvite=null;requestedLaunch=false;}
+                refreshAccount?.Invoke();
+            };
+            Grid.SetColumn(button,choices.Children.Count);choices.Children.Add(button);
+        }
+        var buttons=new Grid{ColumnSpacing=9,Children={enter,toggle}};
+        var userField=Portal.Input("Ник",nick);var secretField=Portal.Input("Пароль",password);
+        var fields=new Grid{ColumnSpacing=10,Children={userField,secretField}};
+        void Arrange(Grid grid,bool compact,double space){
+            grid.ColumnDefinitions=new(compact?"*,*":"*");
+            grid.RowDefinitions=new(compact?"Auto":"Auto,Auto");grid.RowSpacing=space;
+            Grid.SetColumn(grid.Children[1],compact?1:0);Grid.SetRow(grid.Children[1],compact?0:1);
+        }
+        var page=Portal.Center(new(){Spacing=17,Children={title,choices,fields,error,buttons}},compact=>{
+            Arrange(buttons,compact,6);Arrange(fields,compact,14);
+            title.FontSize=compact?21:25;
+        });
+        clearCredentials=()=>{password.Text="";nick.Text="";};
+        void Error(string text){error.Text=text;error.IsVisible=text.Length>0;}
+        refreshAccount=()=>{
+            title.Text=creating?"Новый профиль":"Вход в F5";
+            choices.IsEnabled=fields.IsEnabled=buttons.IsEnabled=!accountBusy&&GuestEntryAvailable;
+            for(int i=0;i<destinations.Length;i++){
+                var button=(Button)choices.Children[i];
+                bool selected=destinations[i].Target==afterLogin;
+                button.Background=selected?Portal.Field:Brushes.Transparent;
+                button.Foreground=selected?Portal.Accent:Portal.Muted;
+            }
+            enter.Content=accountBusy?"Подождите…":creating?"Создать":afterLogin switch{
+                Destination.GameHub=>"Войти в Game Hub",Destination.Rooms=>"Войти в комнаты",Destination.Assistant=>"Войти в ИИ-чат",_=>"Войти"
+            };
+            toggle.Content=creating?"У меня есть профиль":"Создать профиль";
+        };
+        async Task Submit(){
+            if(accountBusy||!GuestEntryAvailable||GuestSignedIn||!ReferenceEquals(accountPage,page))return;
             var value=(nick.Text??"").Trim();
-            if(value.Length<2||secret.Length<4){status.Text="Введите ник и пароль (не менее 4 символов).";return;}
-            var epoch=accountEpoch;accountBusy=true;Refresh();
+            var secret=password.Text??"";password.Text="";
+            if(value.Length is <2 or >24||!value.All(c=>char.IsLetterOrDigit(c)||c is '-' or '_' or '.')){
+                Error("Ник — от 2 до 24 букв, цифр или знаков . - _");nick.Focus();return;
+            }
+            if(secret.Length is <4 or >128||secret.Any(char.IsControl)){
+                Error("Пароль должен содержать от 4 до 128 символов.");password.Focus();return;
+            }
+            var epoch=accountEpoch;accountBusy=true;Error("");refreshAccount?.Invoke();
             try{
-                using var response=await send(HttpMethod.Post,create?"guest-account/register":"guest-account/login",new GuestAccountCredentials(value,secret));
-                if(!response.IsSuccessStatusCode){status.Text=(int)response.StatusCode switch{409=>"Ник уже занят. Войдите или выберите другой.",401=>"Неверный ник или пароль.",429=>"Слишком много попыток. Попробуйте позже.",_=>"Проверьте ник и пароль."};return;}
-                var grant=await response.Content.ReadFromJsonAsync<GuestAccountGrant>();
-                if(grant==null){status.Text="Вход не подтверждён.";return;}
-                if(epoch!=accountEpoch||!ReferenceEquals(accountWindow,w)||!GuestEntryAvailable){
-                    // A late response must not recreate a guest lease after a role switch.
-                    try{using var revoked=await send(HttpMethod.Post,"guest-account/logout",new GuestAccountSession(grant.Token));}catch{}
-                    status.Text="Вход отменён: режим станции изменился.";return;
+                using var response=await send(HttpMethod.Post,creating?"guest-account/register":"guest-account/login",new GuestAccountCredentials(value,secret));
+                if(!response.IsSuccessStatusCode){
+                    Error((int)response.StatusCode switch{409=>"Ник уже занят. Войдите или выберите другой.",401=>"Неверный ник или пароль.",429=>"Слишком много попыток. Попробуйте позже.",_=>"Проверьте ник и пароль."});
+                    return;
                 }
-                guestAccount=grant;nextAccountRenew=DateTimeOffset.UtcNow.AddSeconds(25);status.Text=create?"Профиль создан.":"Вы вошли в профиль.";
-                if(openLanAfterLogin){openLanAfterLogin=false;w.Close();OpenLan();}
-            }catch{status.Text="Сервер недоступен. Повторите попытку.";}
-            finally{accountBusy=false;Refresh();}
+                var grant=await response.Content.ReadFromJsonAsync<GuestAccountGrant>();
+                if(grant?.Profile==null||string.IsNullOrWhiteSpace(grant.Profile.Nick)||grant.Token is not {Length:64}||
+                    !grant.Token.All(Uri.IsHexDigit)||grant.Expires<=DateTimeOffset.UtcNow){Error("Сервер не подтвердил вход.");return;}
+                if(epoch!=accountEpoch||!ReferenceEquals(accountPage,page)||!GuestEntryAvailable){
+                    // An old response must not recreate a guest lease after a role or session switch.
+                    try{using var revoked=await send(HttpMethod.Post,"guest-account/logout",new GuestAccountSession(grant.Token));}catch{}
+                    Error("Вход отменён. Попробуйте ещё раз.");return;
+                }
+                guestAccount=grant;nextAccountRenew=DateTimeOffset.UtcNow.AddSeconds(25);
+                var target=afterLogin;var invite=requestedInvite;var launch=requestedLaunch;
+                CloseAccount();ShowAccount(Destination.Profile);
+                switch(target){
+                    case Destination.Rooms:OpenLan(invite,launch);break;
+                    case Destination.GameHub:if(TopLevel.GetTopLevel(GuestHost) is Window owner)await OpenGameHub(owner);break;
+                    case Destination.Assistant:OpenAssistant();break;
+                }
+            }catch{Error("Сервер недоступен. Повторите попытку.");}
+            finally{accountBusy=false;refreshAccount?.Invoke();}
         }
-        enter.Click+=async(_,_)=>await Submit(false);
-        register.Click+=async(_,_)=>await Submit(true);
-        logout.Click+=async(_,_)=>{if(accountBusy)return;accountBusy=true;Refresh();try{await LeaveGuestAccount();status.Text="Вы вышли из профиля.";}finally{accountBusy=false;Refresh();}};
-        panel.Children.Add(Text("F5 / GUEST ACCOUNT",12));panel.Children.Add(heading);panel.Children.Add(state);panel.Children.Add(fields);panel.Children.Add(logout);panel.Children.Add(status);panel.Children.Add(Text("Используйте тот же ник и пароль на другом ПК. Перед уходом выйдите из профиля.",12));
-        var refreshTimer=new Avalonia.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};refreshTimer.Tick+=(_,_)=>Refresh();
-        w.Content=Card(panel,20);w.Closed+=(_,_)=>{refreshTimer.Stop();password.Text="";openLanAfterLogin=false;if(ReferenceEquals(accountWindow,w))accountWindow=null;};Refresh();w.Show();w.Activate();refreshTimer.Start();
+        enter.Click+=async(_,_)=>await Submit();
+        nick.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;password.Focus();}};
+        password.KeyDown+=async(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;await Submit();}};
+        toggle.Click+=(_,_)=>{
+            creating=!creating;password.Text="";Error("");
+            nick.Watermark=creating?"От 2 до 24 символов":"Ваш ник";
+            password.Watermark=creating?"Минимум 4 символа":"Пароль";
+            refreshAccount?.Invoke();nick.Focus();
+        };
+        Dispatcher.UIThread.Post(()=>{if(page.IsEffectivelyVisible&&ReferenceEquals(page,accountPage))nick.Focus();});
+        return page;
     }
 }

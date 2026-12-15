@@ -19,8 +19,10 @@ sealed partial class SetupForm {
             var latest=check!=null&&(initial==null||check.At>=initial.At)?check:initial;
             if(latest==null)Say("SSH · нет корректного отчёта. Запросите проверку подготовки в веб-панели.");
             else{
-                var policy=latest.SshPolicy switch{"configured"=>"настроен","not-requested"=>"не запрашивался","failed"=>"ошибка установки",_=>"неизвестно"};
-                Say($"SSH · {policy} · {latest.At.ToLocalTime():dd.MM HH:mm} · sshd: {latest.SshService}");
+                var policy=initial?.SshPolicy switch{"configured"=>"настроен","not-requested"=>"не запрашивался","failed"=>"ошибка установки",_=>"неизвестно"};
+                Say($"SSH при установке · {policy}");
+                if(InstallationStatus.SshIssueText(initial?.SshSetupIssue) is {} issue)Say(issue);
+                Say($"Служба sshd · {latest.SshService} · {latest.At.ToLocalTime():dd.MM HH:mm}");
                 Say(latest.SshHost==null?"Ключ хоста не подтверждён в отчёте.":"Ключ хоста в отчёте. Удалённую проверку смотрите на сервере.");
                 if(StationPreparation.ManualGuidance(latest) is {} note)Say(note);
             }

@@ -10,6 +10,7 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using F5.Shared;
+using Portal=F5.AgentInternal.GuestPortalUi;
 using Button = Avalonia.Controls.Button;
 using TextBox = Avalonia.Controls.TextBox;
 using ComboBox = Avalonia.Controls.ComboBox;
@@ -77,47 +78,74 @@ internal sealed partial class LocalWindow : Window {
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
-        this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1030;Height=690;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
+        this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1180;Height=758;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
-        guest.OpenAdministrator=Reveal;
-        var root=new Grid{RowDefinitions=new RowDefinitions("44,*,Auto")};shell=new Border{Background=Canvas,CornerRadius=new CornerRadius(18),BorderBrush=Line,BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
+        var root=new Grid{RowDefinitions=new RowDefinitions("50,*,Auto")};shell=new Border{Background=Portal.Background,CornerRadius=new CornerRadius(18),BorderBrush=Brush.Parse("#292A32"),BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),Margin=new Thickness(10,0,10,0),Background=Brushes.Transparent};
-        var dragRegion=new Border{Background=Brushes.Transparent,Padding=new Thickness(12,0),Child=Label("F5   /   AGENT     ·     " + Environment.MachineName,14,Violet)};
-        if(dragRegion.Child is TextBlock title){title.VerticalAlignment=VerticalAlignment.Center;title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;}
+        var badge=Portal.Text("F5",14,Portal.Background,true);badge.HorizontalAlignment=HorizontalAlignment.Center;badge.VerticalAlignment=VerticalAlignment.Center;
+        var logo=new Border{Width=28,Height=28,CornerRadius=new CornerRadius(9),Background=Portal.Accent,Child=badge};
+        var agentName=Portal.Text("Agent",15,strong:true);agentName.VerticalAlignment=VerticalAlignment.Center;
+        var host=Portal.Text(Environment.MachineName,13,Portal.Muted);host.VerticalAlignment=VerticalAlignment.Center;
+        ToolTip.SetTip(logo,"F5 Agent · "+ReleaseVersion.Current);
+        var dragRegion=new Border{Background=Brushes.Transparent,Padding=new Thickness(9,0),ClipToBounds=true,Child=new StackPanel{
+            Orientation=Orientation.Horizontal,Spacing=10,VerticalAlignment=VerticalAlignment.Center,Children={logo,agentName,host}}};
         dragRegion.PointerPressed+=(_,e)=>{if(!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed||WindowState==WindowState.FullScreen)return;if(e.ClickCount==2){WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;e.Handled=true;return;}BeginMoveDrag(e);e.Handled=true;};
         head.Children.Add(dragRegion);
-        Button Caption(string glyph,string tip,Action action){var b=new Button{Content=glyph,Width=32,Height=28,MinWidth=0,MinHeight=0,Padding=new Thickness(0),CornerRadius=new CornerRadius(8),FontSize=14,Background=Surface,Foreground=Ink,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};ToolTip.SetTip(b,tip);b.Click+=(_,_)=>action();return b;}
+        Button Caption(string glyph,string tip,Action action){var b=new Button{Content=glyph,Width=32,Height=28,MinWidth=0,MinHeight=0,Padding=new Thickness(0),CornerRadius=new CornerRadius(8),FontSize=17,Background=Brushes.Transparent,Foreground=Portal.Muted,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};ToolTip.SetTip(b,tip);b.Click+=(_,_)=>action();return b;}
         var chrome=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,VerticalAlignment=VerticalAlignment.Center};
-        chrome.Children.Add(Caption("🔒","Выйти из режима администратора и вернуться к гостю",()=>{LockAdmin();if(guest.HasGuestSession&&guest.GuestEntryAvailable)guest.OpenLan();}));chrome.Children.Add(Caption("−","Свернуть",MinimizeToTray));
+        var role=Portal.Button("Гостевой режим",quiet:true);
+        role.FontSize=13;role.Margin=new Thickness(0,0,9,0);
+        chrome.Children.Add(role);chrome.Children.Add(Caption("─","Свернуть",MinimizeToTray));
         var maximize=Caption("□","Развернуть или восстановить",()=>{WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;});chrome.Children.Add(maximize);
         var close=Caption("×","Закрыть в трей",MinimizeToTray);close.Foreground=Brush.Parse("#FF9EAC");chrome.Children.Add(close);
         PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty)maximize.Content=WindowState==WindowState.Maximized?"❐":"□";};
         Grid.SetColumn(chrome,1);head.Children.Add(chrome);root.Children.Add(head);
         var body=new Grid{ColumnDefinitions=new ColumnDefinitions("192,*")};adminBody=body;Grid.SetRow(body,1);root.Children.Add(body);var left=new StackPanel{Margin=new Thickness(10),Spacing=10};left.Children.Add(Label("УПРАВЛЕНИЕ ПК",10,Muted));left.Children.Add(Label(Environment.MachineName,17,Ink));left.Children.Add(nav);body.Children.Add(new Border{Background=Surface,CornerRadius=new CornerRadius(16),Margin=new Thickness(10,4,0,4),Child=new ScrollViewer{Content=left,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled}});pageScroll=new ScrollViewer{Content=page,Margin=new Thickness(20,12,20,10),HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};Grid.SetColumn(pageScroll,1);body.Children.Add(pageScroll);
         var footer=new StackPanel{Spacing=5,Margin=new Thickness(18,8,18,10),MinHeight=38};var labels=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};stage.TextAlignment=TextAlignment.Right;stage.MaxLines=2;stage.TextTrimming=TextTrimming.CharacterEllipsis;status.MaxLines=2;status.TextTrimming=TextTrimming.CharacterEllipsis;labels.Children.Add(status);Grid.SetColumn(stage,1);labels.Children.Add(stage);footer.Children.Add(labels);footer.Children.Add(progress);Grid.SetRow(footer,2);root.Children.Add(footer);
-        var pinPanel=new StackPanel{Spacing=10,MaxWidth=390};
-        var brandMark=new Border{Width=46,Height=46,CornerRadius=new CornerRadius(14),Background=Accent,HorizontalAlignment=HorizontalAlignment.Left,Child=new TextBlock{Text="F5",FontSize=21,FontWeight=FontWeight.Bold,Foreground=Canvas,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
-        var pinTitle=Label("Администратор",20,Ink);pinTitle.FontWeight=FontWeight.SemiBold;pinPanel.Children.Add(pinTitle);
-
-        pinPanel.Children.Add(new Border{Background=Brush.Parse("#101522"),Padding=new Thickness(10,8),CornerRadius=new CornerRadius(10),Child=pinConnection});
-        pinPanel.Children.Add(Label("PIN-код станции",12,Muted));
-        pinBox.MinHeight=40;pinBox.CornerRadius=new CornerRadius(10);pinPanel.Children.Add(pinBox);
-        var unlockButton=Btn("Войти как администратор",Unlock,true,guard:false);unlockButton.HorizontalAlignment=HorizontalAlignment.Stretch;unlockButton.HorizontalContentAlignment=HorizontalAlignment.Center;unlockButton.Margin=new Thickness(0);pinPanel.Children.Add(unlockButton);
-        pinPanel.Children.Add(pinHint);
-        var guestPanel=new StackPanel{Spacing=10};
-        guestPanel.Children.Add(brandMark);useNotice.IsVisible=false;guestPanel.Children.Add(useNotice);
-        guestPanel.Children.Add(Label("F5 проверяет названия файлов в «Загрузках» на признаки читов. При совпадении администратор получает уведомление.",12,Muted));
-        guestPanel.Children.Add(Label(Environment.MachineName,20,Ink));
-        guestPanel.Children.Add(Label("F5 Agent  ·  v"+ReleaseVersion.Current,12,Violet));
-        var guestButton=Btn("Гостевой вход и профиль",async()=>{if(!guest.GuestEntryAvailable){pinHint.Text="Гостевой режим отключён или нет связи.";return;}LockAdmin();guest.OpenLan();await Task.CompletedTask;},guard:false);guestButton.HorizontalAlignment=HorizontalAlignment.Stretch;guestButton.HorizontalContentAlignment=HorizontalAlignment.Center;guestButton.Margin=new Thickness(0);guestPanel.Children.Add(guestButton);
-        guestPanel.Children.Add(Label("Вход администратора сохранит гостевой сеанс.",12,Muted));
-        var hubButton=Btn("Открыть Game Hub",async()=>{LockAdmin();if(!guest.LanAvailable){if(guest.GuestEntryAvailable)guest.OpenLan();else pinHint.Text="Гостевой режим отключён или нет связи.";return;}await guest.OpenGameHub(this);},guard:false);hubButton.HorizontalAlignment=HorizontalAlignment.Stretch;hubButton.HorizontalContentAlignment=HorizontalAlignment.Center;hubButton.Margin=new Thickness(0);guestPanel.Children.Add(hubButton);
+        var unlockButton=Portal.Button("Войти",primary:true);
+        unlockButton.Click+=async(_,_)=>await Unlock();
         pinBox.KeyDown+=async(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;await Unlock();}};
-        var access=new Grid{ColumnDefinitions=new ColumnDefinitions("*,1.2*")};
-        access.Children.Add(new Border{Background=Brush.Parse("#211F39"),Padding=new Thickness(20),Child=guestPanel});
-        pinPanel.Margin=new Thickness(20);Grid.SetColumn(pinPanel,1);access.Children.Add(pinPanel);
-        var pinCard=new Border{Width=570,Margin=new Thickness(12),ClipToBounds=true,BorderThickness=new Thickness(1),BorderBrush=Line,CornerRadius=new CornerRadius(20),Background=Surface,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Child=access};
-        pinOverlay=new Border{Background=new LinearGradientBrush{StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),EndPoint=new RelativePoint(1,1,RelativeUnit.Relative),GradientStops=new GradientStops{new GradientStop(Color.Parse("#201A37"),0),new GradientStop(Color.Parse("#0B0E16"),.6),new GradientStop(Color.Parse("#10212A"),1)}},Child=new ScrollViewer{Content=pinCard,VerticalAlignment=VerticalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center}};
+        pinHint.Foreground=Portal.Muted;pinConnection.VerticalAlignment=VerticalAlignment.Center;
+        var pinCard=Portal.Center(new(){Spacing=17,Children={
+            Portal.Text("Администратор",25,strong:true),pinConnection,Portal.Input("PIN-код станции",pinBox),pinHint,unlockButton}});
+        var notice=Portal.Text("F5 сообщает администратору о названиях файлов в «Загрузках», похожих на читы.",12,Portal.Muted);
+        useNotice.IsVisible=false;useNotice.Foreground=Portal.Muted;notice.TextAlignment=useNotice.TextAlignment=TextAlignment.Center;
+        var notices=new StackPanel{Spacing=3,Margin=new(22,4,22,18),MaxWidth=820,Children={notice,useNotice}};
+        Grid.SetRow(notices,1);
+        var access=new Grid{RowDefinitions=new("*,Auto"),Children={pinCard,guest.GuestHost,notices}};
+        pinOverlay=new Border{Background=Portal.Background,Child=access};
+        bool preferPin=false;
+        void SyncAccess(){
+            bool guestPage=guest.GuestHost.IsVisible;
+            pinCard.IsVisible=pinCard.IsEnabled=!guestPage;
+            if(guestPage)pinBox.Text="";
+            notices.IsVisible=!guestPage||guest.IsAccountPage;
+            role.Content=Unlocked?"Завершить администрирование":guestPage?"Администратор":"Гостевой режим";
+            role.IsVisible=!remotePanel.IsVisible&&(Unlocked||guestPage||guest.GuestEntryAvailable);
+        }
+        void DefaultGuest(){
+            if(!preferPin&&IsVisible&&WindowState!=WindowState.Minimized&&!guest.GuestHost.IsVisible&&
+                guest.GuestEntryAvailable&&!remotePanel.IsVisible&&!checkingPin&&string.IsNullOrEmpty(pinBox.Text))
+                guest.OpenProfile(reveal:false);
+            SyncAccess();
+        }
+        void ShowAdministrator(){
+            if(exiting||!desktopAvailable||remotePanel.IsVisible)return;
+            preferPin=true;guest.CloseGuestPages();Reveal();
+            if(!Unlocked)pinBox.Focus();
+        }
+        role.Click+=(_,_)=>{
+            if(guest.GuestHost.IsVisible){ShowAdministrator();return;}
+            // Invalidate any outstanding PIN request before making a guest page interactive.
+            preferPin=false;LockAdmin();DefaultGuest();
+        };
+        guest.OpenAdministrator=ShowAdministrator;
+        guest.RevealGuest=()=>{preferPin=false;pinBox.Text="";Reveal();};
+        guest.GuestViewChanged=SyncAccess;guest.GuestPolicyApplied=DefaultGuest;
+        pinOverlay.PropertyChanged+=(_,e)=>{if(e.Property==IsVisibleProperty)SyncAccess();};
+        remotePanel.PropertyChanged+=(_,e)=>{if(e.Property==IsVisibleProperty)SyncAccess();};
+        Activated+=(_,_)=>DefaultGuest();
+        SyncAccess();
         Grid.SetRow(pinOverlay,1);Grid.SetRowSpan(pinOverlay,2);root.Children.Add(pinOverlay);
         Grid.SetRow(remotePanel,1);Grid.SetRowSpan(remotePanel,2);root.Children.Add(remotePanel);
         var overview=New("Обзор");
@@ -190,7 +218,8 @@ internal sealed partial class LocalWindow : Window {
         sessionBoundary=new WindowsSessionBoundary(available=>Dispatcher.UIThread.Post(()=>{if(exiting)return;desktopAvailable=available;LockAdmin();guest.SetDesktopSessionAvailable(available);if(!available)MinimizeToTray();}));
         if(!sessionBoundary.Start())WriteLog("Windows session notifications unavailable; club session state remains unverified.");
         timer.Tick+=async(_,_)=>{if(!Unlocked&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
-        Deactivated+=(_,_)=>Dispatcher.UIThread.Post(()=>{if(!IsActive&&recoveryDialog?.IsActive!=true&&(adminSession!=null||checkingPin))LockAdmin();});PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible)LockAdmin();};RefreshActivity();
+        Deactivated+=(_,_)=>Dispatcher.UIThread.Post(HandleFocusLoss);
+        PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){preferPin=false;guest.CloseGuestPages();LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible){preferPin=false;guest.CloseGuestPages();LockAdmin();}};RefreshActivity();
     }
     static Border OverviewCard(string title,params Control[] content){
         var stack=new StackPanel{Spacing=5};stack.Children.Add(NeonUi.IconLabel(title,Label(title,12,Muted)));foreach(var child in content)stack.Children.Add(child);

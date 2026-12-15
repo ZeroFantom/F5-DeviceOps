@@ -38,8 +38,8 @@ internal static class WarpFallback {
             }
         }catch{return false;}
     }
-    static void Verify(){
-        var expected=Approval();
+    static void Verify(string? verifiedCli){
+        var expected=verifiedCli??Approval();
         using var file=File.OpenRead(Exe);var actual=Convert.ToHexString(SHA256.HashData(file));
         if(!ApexNetworkPolicy.Matches(expected,actual))throw new InvalidOperationException("Версия WARP изменилась. Требуется повторное утверждение техником.");
     }
@@ -60,13 +60,13 @@ internal static class WarpFallback {
         _=await Task.Run(()=>ApexNetwork.Run(false,ct),ct);
         return await ConnectPrepared(ct);
     }
-    internal static async Task<string> ConnectPrepared(CancellationToken ct){
-        Verify();
+    internal static async Task<string> ConnectPrepared(CancellationToken ct,string? verifiedCli=null){
+        Verify(verifiedCli);
         if(!WarpConnectionPolicy.TunnelMode(await Call("settings",ct)))throw new InvalidOperationException("WARP не находится в подтверждаемом туннельном режиме. Режим не изменён; обратитесь к администратору.");
         var state=WarpConnectionPolicy.State(await Call("status",ct));
         if(state=="connected")return "WARP уже подключён в туннельном режиме. Вход в Apex не проверен.";
         if(state!="disconnected")throw new InvalidOperationException("Состояние WARP не позволяет безопасно начать подключение. Повторите после проверки администратором.");
-        ct.ThrowIfCancellationRequested();Verify();_ = await Call("connect",ct);
+        ct.ThrowIfCancellationRequested();Verify(verifiedCli);_ = await Call("connect",ct);
         for(var i=0;i<6;i++){
             await Task.Delay(TimeSpan.FromSeconds(2),ct);
             if(WarpConnectionPolicy.State(await Call("status",ct))=="connected"){

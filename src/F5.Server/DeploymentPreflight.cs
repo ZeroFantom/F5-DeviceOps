@@ -13,6 +13,13 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&Regex.IsMatch(host,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}(?:\.[A-Za-z0-9-]+)*\z");
     internal void Map(RouteGroupBuilder admin)=>admin.MapPost("/deployment/preflight",(HttpContext ctx,PreflightRequest r)=>Check(ctx,r));
+    Task<string> SshState(PreflightRequest r,string[] ports,CancellationToken ct){
+        var policy=bootstrap.RemoteDefaults();
+        if(!ports.Contains("SSH"))return Task.FromResult("not-observed");
+        if(!SshDeployment.Trusted(r.Ip))return Task.FromResult("untrusted-key");
+        if(policy==null)return Task.FromResult("key-pinned");
+        return SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,ct);
+    }
     async Task<IResult> Check(HttpContext ctx,PreflightRequest r){
         if(!AdminSessions.SameOrigin(ctx)||(!ctx.Request.IsHttps&&!(bootstrap.NetworkOrigin!=null&&ctx.Connection.RemoteIpAddress is {} local&&IPAddress.IsLoopback(local)))||!r.Confirmed||!SshManagement.PrivateIp(r.Ip)||!HostValid(r.Hostname))return Results.BadRequest(new{error="Требуются сетевой HTTPS, проверенное DNS-имя, локальный IPv4 и явное подтверждение."});
         if(!OperatingSystem.IsWindows())return Results.Conflict(new{error="Проверка Windows-каналов доступна на Windows-сервере."});
@@ -22,9 +29,7 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);timeout.CancelAfter(TimeSpan.FromSeconds(80));
             if(host.NameSource!="dns"){
-                var policy=bootstrap.RemoteDefaults();
-                var ssh=host.Ports.Contains("SSH")&&SshDeployment.Trusted(r.Ip)&&policy!=null?
-                    await SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,timeout.Token):"untrusted-key";
+                var ssh=await SshState(r,host.Ports,timeout.Token);
                 return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,"identity-required",ssh,"identity-required","identity-required",ssh=="windows-server"?"windows-server":ssh is "verified" or "read-only"?"windows-workstation":host.DeviceType));
             }
             var ips=(await Dns.GetHostAddressesAsync(r.Hostname,timeout.Token)).Where(a=>a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork).ToArray();
@@ -42,7 +47,7 @@ sealed class DeploymentPreflight(LanDiscovery discovery,BootstrapEnrollment boot
                 using var doc=JsonDocument.Parse(raw);var j=doc.RootElement;
                 string State(string name)=>j.GetProperty(name).GetString() switch{"verified"=>"verified","read-only"=>"read-only","denied"=>"denied","not-observed"=>"not-observed","unsupported"=>"unsupported","identity-required"=>"identity-required","existing-session"=>"existing-session",_=>"unknown"};
                 var type=j.GetProperty("deviceType").GetString() switch{"windows-workstation"=>"windows-workstation","windows-server"=>"windows-server",_=>"unknown"};
-                var policy=bootstrap.RemoteDefaults();var ssh=!ports.Contains("SSH")?"not-observed":!SshDeployment.Trusted(r.Ip)?"untrusted-key":policy==null?"key-pinned":await SshDeployment.Probe(dataDir,r.Ip,r.Hostname.Split('.')[0],policy.Ssh.AdminUser,timeout.Token);
+                var ssh=await SshState(r,ports,timeout.Token);
                 if(ssh=="windows-server")type="windows-server";else if(type=="unknown"&&(ssh is "verified" or "read-only"))type="windows-workstation";
                 discovery.RecordType(r.Ip,r.Hostname,type);
                 return Results.Ok(new PreflightResult(r.Ip,r.Hostname,DateTimeOffset.UtcNow,State("winrm"),ssh,State("wmi"),State("smb"),type));

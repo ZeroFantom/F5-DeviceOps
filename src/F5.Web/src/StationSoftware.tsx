@@ -1,5 +1,5 @@
 import {appHelp,appCommands} from './DesktopApps';
-import {Play,Globe,Download} from 'lucide-react';
+import {Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
 import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
 import {Sections} from './Timeline';
@@ -9,6 +9,8 @@ import {useResource,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,Pagination} from './AdminUi';
 import {writeAdmin} from './api';
+import {SelectField} from './WorkspaceUi';
+import './StationSoftware.css';
 
 interface Component {key:string;state:string;version?:string|null;activity?:string|null;evidence?:string|null;installDrive?:string|null;installPath?:string|null}
 interface Assessment {key:string;state:string;label:string;available?:string|null;source?:string|null;sourceUrl?:string|null;stale:boolean}
@@ -19,26 +21,117 @@ interface GameMaintenance {mode:string;windowUntil?:string|null;activity:string;
 interface RecoveryReview {outcome:string;note:string;actor:string;at:string}
 interface RecoveryJob {id:string;kind:string;state:string;created:string;updated?:string|null;result?:string|null;gameMaintenanceWindowId?:string|null;gameDeliveredAt?:string|null;gameReview?:RecoveryReview|null}
 const recoveryGames:Record<string,string>={'game-update-pubg':'PUBG: BATTLEGROUNDS · обновление','game-update-phasmophobia':'Phasmophobia · обновление','game-recovery-pubg':'PUBG: BATTLEGROUNDS','game-recovery-phasmophobia':'Phasmophobia','game-recovery-warzone':'Warzone','game-recovery-fortnite':'Fortnite','game-recovery-roblox':'Roblox'};
-const commandStates:Record<string,string>={queued:'В очереди',delivered:'Выдано агенту; получение не подтверждено',completed:'Агент завершил команду',failed:'Ошибка команды',declined:'Команда отклонена',expired:'Срок команды истёк'};
-const outcomeNames:Record<string,string>={'verified-working':'Проверено сотрудником: игра запускается','verified-failed':'Проверено сотрудником: проблема осталась','stopped-unverified':'Операция завершена/остановлена; итог не подтверждён'};
+const commandStates:Record<string,string>={queued:'В очереди',delivered:'Передано агенту, ждём ответ',completed:'Команда завершена',failed:'Ошибка команды',declined:'Команда отклонена',expired:'Срок команды истёк'};
+const outcomeNames:Record<string,string>={'verified-working':'Игра запускается','verified-failed':'Проблема осталась','stopped-unverified':'Итог не подтверждён'};
 function needsReview(j:RecoveryJob){return !j.gameReview&&(!!j.gameDeliveredAt||!!j.gameMaintenanceWindowId&&['delivered','completed','failed','expired'].includes(j.state));}
-function RecoveryEvidenceCard({job,busy,onReview}:{job:RecoveryJob;busy:boolean;onReview:(job:string,outcome:string,note:string)=>void}){
+function RecoveryEvidence({job,busy,onReview}:{job:RecoveryJob;busy:boolean;onReview:(job:string,outcome:string,note:string)=>void}){
  const [note,setNote]=useState(''),[outcome,setOutcome]=useState(''),[confirmed,setConfirmed]=useState(false);
  const pending=needsReview(job),canReview=pending&&['completed','failed','declined','expired'].includes(job.state);
- return <article className="settings-card"><h4>{recoveryGames[job.kind]||job.kind}</h4>
- <p>{date(job.created)} · {commandStates[job.state]||job.state}</p>{job.result&&<p>{job.result}</p>}
- <p>{job.gameReview?outcomeNames[job.gameReview.outcome]||'Зафиксирован итог сотрудника':pending?'Фактический результат не подтверждён':'Нет подтверждённого запуска проверки'}</p>
- {job.state==='delivered'&&<p>Задание выдано однократно. При потере ответа дождитесь истечения срока и проверьте фактическое состояние лаунчера; повторной выдачи не будет.</p>}
- {job.gameReview&&<p>{job.gameReview.note} · {date(job.gameReview.at)} · {job.gameReview.actor}</p>}
- {canReview&&<div className="settings-stack"><label>Результат проверки<select value={outcome} onChange={e=>{setOutcome(e.target.value);setConfirmed(false);}}><option value="">Выберите итог</option>{Object.entries(outcomeNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
- <label>Примечание сотрудника<textarea value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></label>
- <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Проверил выбранную игру и убедился, что операция лаунчера больше не выполняется; для успешного исхода проверил запуск игры.</label>
- <button type="button" disabled={busy||!confirmed||!outcome||!note.trim()} onClick={()=>onReview(job.id,outcome,note.trim())}>Зафиксировать итог</button></div>}
- </article>;
+ return <details className="repair-job" open={pending||undefined}>
+  <summary>
+   <strong>{recoveryGames[job.kind]||job.kind}</strong>
+   <span>{commandStates[job.state]||job.state}</span>
+   <time dateTime={job.created}>{date(job.created)}</time>
+  </summary>
+  <div className="repair-result">
+   {job.result&&<p>{job.result}</p>}
+   <strong>{job.gameReview?outcomeNames[job.gameReview.outcome]||'Итог сохранён':pending?'Фактический результат не подтверждён':'Запуск не подтверждён'}</strong>
+   {job.state==='delivered'&&<small>При потере связи дождитесь истечения срока и проверьте лаунчер. Повторной выдачи не будет.</small>}
+   {job.gameReview&&<p>{job.gameReview.note} · {date(job.gameReview.at)} · {job.gameReview.actor}</p>}
+   {canReview&&<div className="repair-review">
+    <label>Результат проверки
+     <select value={outcome} disabled={busy} onChange={e=>{setOutcome(e.target.value);setConfirmed(false);}}>
+      <option value="">Выберите итог</option>
+      {Object.entries(outcomeNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+     </select>
+    </label>
+    <label>Примечание сотрудника<textarea rows={1} value={note} maxLength={500} disabled={busy} onChange={e=>setNote(e.target.value)}/></label>
+    <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>
+     Проверил игру и завершение операции. Для успешного итога проверил запуск.
+    </label>
+    <button type="button" disabled={busy||!confirmed||!outcome||!note.trim()} onClick={()=>onReview(job.id,outcome,note.trim())}>Зафиксировать итог</button>
+   </div>}
+  </div>
+ </details>;
+}
+function RecoveryHistory({jobs,busy,onReview}:{jobs:RecoveryJob[];busy:boolean;onReview:(job:string,outcome:string,note:string)=>void}){
+ const [page,setPage]=useState(0);
+ const ordered=[...jobs].sort((a,b)=>Number(needsReview(b))-Number(needsReview(a))||Date.parse(b.created)-Date.parse(a.created));
+ const size=5,current=Math.min(page,Math.max(0,Math.ceil(jobs.length/size)-1));
+ return <>
+  {ordered.slice(current*size,(current+1)*size).map(job=><RecoveryEvidence key={job.id} job={job} busy={busy} onReview={onReview}/>)}
+  {jobs.length>size&&<Pagination total={jobs.length} page={current} size={size} onPage={setPage} label="Страницы истории восстановления"/>}
+ </>;
 }
 interface RepairGuide {key:string;name:string;steps:string;sourceUrl:string}
 interface SoftwareView {sample:{at:string;components:Component[];launchers?:Component[]|null;additionalLaunchers?:Component[]|null;antiCheats?:AntiCheat[]|null;games:Game[];notes:string[]}|null;assessments:Assessment[];gameDiagnostics:GameDiagnostic[];repairGuides?:RepairGuide[];repairPreconditions?:string;repairCompletion?:string}
+
+function RepairInstructions({view,installed}:{view:SoftwareView;installed:Component[]}){
+ const [choice,choose]=useState('');
+ const guides=view.repairGuides||[];
+ const guide=guides.find(g=>g.key===choice)??guides.find(g=>installed.some(x=>x.key===g.key&&x.state==='installed'))??guides[0];
+ if(!guide)return <small>Инструкции недоступны на этой версии сервера.</small>;
+ return <section className="repair-guide">
+  <SelectField label="Инструкция для лаунчера" value={guide.key} onChange={choose}
+   options={guides.map(g=>({value:g.key,label:g.name}))}/>
+  <div aria-live="polite">
+   <h4><BookOpen size={16} aria-hidden="true"/>Проверка: {guide.name}</h4>
+   <p>{guide.steps}</p>
+  </div>
+  <ActionLink href={guide.sourceUrl} target="_blank" rel="noopener noreferrer">Официальная инструкция</ActionLink>
+  {(view.repairPreconditions||view.repairCompletion)&&<details>
+   <summary>Перед проверкой и после неё</summary>
+   {view.repairPreconditions&&<p>{view.repairPreconditions}</p>}
+   {view.repairCompletion&&<p>{view.repairCompletion}</p>}
+  </details>}
+ </section>;
+}
+const steamGames=[
+ {key:'pubg',name:'PUBG: BATTLEGROUNDS',app:'578080'},
+ {key:'phasmophobia',name:'Phasmophobia',app:'739630'}
+];
+const diagnosticStates:Record<string,string>={manifest:'Найдена',candidate:'Уточнить', 'not-detected':'Не найдена',unknown:'Нет данных'};
+function GameChecks({view,fresh,stamp,ready,run}:{
+ view:SoftwareView;fresh:boolean;stamp:number;ready:boolean;run:(key:string,name:string,action:'repair'|'update')=>void;
+}){
+ const games=view.sample?.games||[];
+ const details=new Map(view.gameDiagnostics.map(item=>[item.key,item]));
+ // The catalog can be partial during migration. Only enable known actions on positive evidence.
+ const rows=[...steamGames,...view.gameDiagnostics.filter(item=>!steamGames.some(g=>g.key===item.key))];
+ return <div className="repair-games">
+  {rows.map(g=>{
+   const info=details.get(g.key),state=fresh&&info?info.state:'unknown';
+   const steam=steamGames.find(x=>x.key===g.key);
+   const sources=fresh&&info?Array.from(new Set(info.evidence.map(e=>e.split(' · ').slice(1).join(' · ')||e))):[];
+   const canCheck=state==='manifest'&&info?.evidence.some(e=>e.split(' · ')[1]==='Steam');
+   const hasVersion=steam&&games.filter(x=>x.launcher==='Steam'&&x.productId===steam.app&&!!x.buildVersion).length===1;
+   const outdated=!fresh||Date.now()-stamp>180000;
+   return <div key={g.key} className="repair-row">
+    <details>
+     <summary>
+      <strong>{g.name}</strong>
+      <small>{sources.length===1?sources[0]:sources.length>1?'Источников · '+sources.length:'—'}</small>
+      <span className="repair-state" data-state={state}>{diagnosticStates[state]||'Нет данных'}</span>
+     </summary>
+     <div className="repair-info">
+      {fresh&&info?<><b>{info.label}</b>{info.evidence.map((e,i)=><span key={i}>{e}</span>)}<span>{info.next}</span></>:<span>Запросите свежий отчёт через «Проверить ПО».</span>}
+      {steam&&(!canCheck||outdated||!hasVersion)&&<span>{!canCheck?'Для проверки нужен отчёт об установке в Steam.':outdated?'Для обновления нужен отчёт за последние 3 минуты.':'Нужна одна подтверждённая версия игры в Steam.'}</span>}
+     </div>
+    </details>
+    {steam?<div className="repair-actions">
+     <button type="button" className="secondary" aria-label={'Запросить проверку: '+g.name} disabled={!ready||!canCheck} onClick={()=>run(g.key,g.name,'repair')}>
+      <FileCheck2 size={15} aria-hidden="true"/>Проверить
+     </button>
+     <button type="button" className="secondary" aria-label={'Запросить обновление: '+g.name} disabled={!ready||outdated||!hasVersion} onClick={()=>run(g.key,g.name,'update')}>
+      <Download size={15} aria-hidden="true"/>Обновить
+     </button>
+    </div>:<small>Ручная проверка</small>}
+   </div>;
+  })}
+ </div>;
+}
 const names:Record<string,string>={nvidia:'NVIDIA Driver', 'nvidia-app':'NVIDIA App',ghub:'Logitech G HUB',msi:'MSI Center',warp:'Cloudflare WARP',zapret:'Zapret',fixnet:'Fixnet',signalrgb:'SignalRGB','fury-ctrl':'Kingston FURY CTRL',openrgb:'OpenRGB',steam:'Steam',epic:'Epic Games Launcher',riot:'Riot Client',battlenet:'Battle.net',tlauncher:'TLauncher','ea-app':'EA app',ubisoft:'Ubisoft Connect',gog:'GOG GALAXY'};
+export {names as softwareNames};
 const antiCheatNames:Record<string,string>={'vanguard-service':'Riot Vanguard · служба','vanguard-driver':'Riot Vanguard · драйвер','eac-legacy':'Easy Anti-Cheat','eac-eos':'Easy Anti-Cheat EOS','battleye-service':'BattlEye · служба','battleye-driver':'BattlEye · драйвер','ea-javelin-service':'EA Javelin · служба'};
 const antiCheatStates:Record<string,string>={registered:'Запись регистрации обнаружена','not-detected':'Известная запись не обнаружена',unknown:'Не удалось проверить регистрацию'};
 const states:Record<string,string>={installed:'Обнаружено', 'not-detected':'Не обнаружено',unknown:'Не определено'};
@@ -56,14 +149,14 @@ function ManualLauncherMaintenance({pc,launcher,...props}:PageProps&{pc:Station;
   await m.run(async()=>{await writeAdmin(path+'/'+action,props.session,{confirm:true,note:note.trim()||null});setNote('');resource.refresh();m.setNotice('Запись обслуживания сохранена.');});
  }
  return <div className="settings-card"><h4>{names[launcher]||launcher} · ручная сверка</h4>
- <p>Резервный ручной цикл: фиксирует исходную версию и итог после новой описи. Используйте при отсутствии подтверждённого автоматического метода или для разбора ошибки.</p>
+ <p>Сравните версии до и после ручного обновления.</p>
  
  <Feedback error={resource.error||m.error} notice={m.notice}/>
  {entry&&<><p>{labels[entry.state]||'Неизвестный результат'} · {date(entry.started)} · {entry.actor}</p><p>Версия до: {entry.beforeVersion} · после: {entry.afterVersion||'не подтверждена'}</p>{entry.finished&&<p>{date(entry.finished)} · {entry.finishedBy}{entry.note?' · '+entry.note:''}</p>}</>}
- {active&&<><p>Выполните обслуживание вручную, затем нажмите «Проверить ПО» в карточке ПК. Дождитесь нового отчёта, после чего завершите операцию.</p><label>Примечание<textarea maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></label></>}
+ {active&&<><p>После обслуживания нажмите «Проверить ПО» и дождитесь отчёта.</p><label>Примечание<textarea maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></label></>}
  <div className="toolbar"><button type="button" disabled={m.busy||!!resource.error||!resource.data||active||!pc.serviceOnline} onClick={()=>void change('start')}>Зафиксировать исходную версию</button>
  <button type="button" disabled={m.busy||!active||!!resource.error} onClick={()=>void change('finish')}>Сверить итоговую версию</button><button type="button" className="secondary" disabled={m.busy||!active||!note.trim()||!!resource.error} onClick={()=>void change('cancel')}>Завершить без подтверждения</button></div>
- <p>Хранится последняя операция; её запись не резервирует ПК и не останавливает другие задачи. Не возвращайте ПК гостям до ручной проверки.</p>
+ <p>Сохраняется только последняя сверка. ПК остаётся доступным для других задач. Проверьте запуск до возвращения гостей.</p>
  </div>;
 }
 export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
@@ -79,7 +172,8 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
  const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
- function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&fresh&&Date.now()-stamp<=180000&&c.state==='installed'&&c.installDrive==='C:'&&!!c.version;}
+ function clientLocated(c:Component){return fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');}
+ function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&Date.now()-stamp<=180000&&clientLocated(c)&&!!c.version;}
  async function updateLauncher(c:Component){
   if(!canUpdate(c)||m.busy||!window.confirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.'))return;
   await m.run(async()=>{
@@ -98,7 +192,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   });
  }
  async function recovery(game:string,name:string,action:'repair'|'update'='repair'){
-  if(!readiness?.ready||m.busy||!window.confirm('Выполнить на '+pc.name+' для '+name+' действие «'+(action==='update'?'целевое обновление игры':'проверка и ремонт')+'»? Действие выполняет техник на станции.'))return;
+  if(!readiness?.ready||readiness.reviewPending||m.busy||!window.confirm('Выполнить на '+pc.name+' для '+name+' действие «'+(action==='update'?'целевое обновление игры':'проверка и ремонт')+'»? Действие выполняет техник на станции.'))return;
   await m.run(async()=>{const job=await writeAdmin<{id:string;state:string}>('/agents/'+encodeURIComponent(pc.id)+'/game-recovery/'+encodeURIComponent(game),props.session,action==='update'?{confirm:true,action}:{confirm:true});
    if(job.state!=='queued'){m.setError('Задание не подтверждено сервером.');return;}
    m.setNotice('Задание поставлено в очередь: '+job.id+'. Проверьте журнал и фактический итог в лаунчере.');maintenance.refresh();recoveryJobs.refresh();
@@ -121,12 +215,12 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  }
  function launcherControls(c:Component){
   const enabled=pc.desktopAppsReady&&pc.online&&pc.serviceOnline&&!m.busy;
-  const located=fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');
+  const located=clientLocated(c);
   const native=c.key==='riot'||c.key==='tlauncher';
   const client=names[c.key]||c.key;
   return <div className="toolbar app-actions">
     <button type="button" aria-label={'Открыть '+client} disabled={!enabled||!located} onClick={()=>void desktopApp('app-open-'+c.key)}><Play size={15}/>Открыть</button>
-    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!located||c.installDrive!=='C:'||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{c.key==='tlauncher'?'Инструкция':'Обновить'}</button>
+    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!located||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{c.key==='tlauncher'?'Инструкция':'Обновить'}</button>
     <button type="button" className="secondary" aria-label={'Сайт издателя · '+client} disabled={!enabled} onClick={()=>void desktopApp('app-site-'+c.key)}><Globe size={15}/>Сайт</button>
   </div>;
  }
@@ -164,7 +258,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   <details><summary>Условия обслуживания</summary>
    <WorkerStatus pc={pc}/>
    <p>{pc.desktopAppsReady?'Открытие приложений доступно.':'Для запуска нужен свободный сеанс Windows и связь с Agent и Service.'}</p>
-   <p>Для обслуживания нужен клиент на диске C с известной версией. Сервер проверит доступ станции к пилотной программе. Игры на диске D останутся без изменений.</p>
+   <p>Для профиля клуба нужны одна копия клиента на C: или D:, известная версия и допуск станции.</p>
   </details>
  <details><summary>Ручная сверка обслуживания лаунчера</summary><label>Лаунчер<select value={manualLauncher} onChange={e=>setManualLauncher(e.target.value)}><option value="">Выберите лаунчер</option>{launchers.map(x=><option key={x.key} value={x.key}>{names[x.key]||x.key}</option>)}</select></label>{manualLauncher&&<ManualLauncherMaintenance key={pc.id+":"+manualLauncher} launcher={manualLauncher} pc={pc} {...props}/>}</details>
  </>}
@@ -174,18 +268,26 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
    {sample.antiCheats.map(c=><tr key={c.key}><td><h4>{antiCheatNames[c.key]||'Неизвестный компонент'}</h4></td><td>{fresh?(antiCheatStates[c.state]||'Нет данных'):'Отчёт устарел'}</td></tr>)}
   </DataTable>:<p>Служба ещё не передала отчёт об античитах.</p>}
  </>}
- {section==='Восстановление'&&<>
- <h3>Диагностика известных игр</h3><div className="settings-columns">{view.gameDiagnostics.map(g=><article className="settings-card" key={g.key}><h4>{g.name}</h4><p>{fresh?g.label:'Нужен свежий отчёт'}</p>{fresh&&g.evidence.map((e,i)=><small key={i}>{e}</small>)}<p>{g.next}</p></article>)}</div>
- <h3>Готовность к обслуживанию игр</h3>
- <p role="status">{maintenance.error||(!readiness?'Проверяем станцию…':readiness.ready?'Можно запускать проверку':readiness.activity==='game-observed'?'На ПК запущена игра':readiness.reviewPending?'Ожидает подтверждения предыдущей операции':readiness.activity==='unknown'?'Нет свежих данных от агента':'Нужен свободный ПК без гостя и две минуты бездействия.')}</p>
- <div className="toolbar">{[{key:'pubg',name:'PUBG: BATTLEGROUNDS'},{key:'phasmophobia',name:'Phasmophobia'}].map(g=><button type="button" key={g.key} disabled={!readiness?.ready||m.busy||!fresh||!view.gameDiagnostics.some(d=>d.key===g.key&&d.state==='manifest'&&d.evidence.some(e=>e.split(' · ')[1]==='Steam'))} onClick={()=>void recovery(g.key,g.name)}>Запросить проверку: {g.name}</button>)}{[{key:'pubg',name:'PUBG: BATTLEGROUNDS',app:'578080'},{key:'phasmophobia',name:'Phasmophobia',app:'739630'}].map(g=><button type="button" key={'update-'+g.key} disabled={!readiness?.ready||m.busy||!fresh||Date.now()-stamp>180000||games.filter(x=>x.launcher==='Steam'&&x.productId===g.app&&!!x.buildVersion).length!==1} onClick={()=>void recovery(g.key,g.name,'update')}>Запросить обновление: {g.name}</button>)}</div><p>Обновление игры — отдельный запрос сотрудника. Доступно только на настроенном пилотном ПК; фонового поиска обновлений игр нет.</p>
- <small>Проверку файлов Steam нужно подтвердить на станции.</small>
- <h3>История восстановления и подтверждение результата</h3>
- {readiness?.reviewPending&&<p role="status">Новые восстановления заблокированы до проверки результата предыдущего задания.</p>}
- {recoveryJobs.error?<p role="status">История восстановления недоступна: {recoveryJobs.error}</p>:recoveryJobs.loading&&!recoveryJobs.data?<p>Получаем историю…</p>:!recoveryJobs.data?.length?<p>Нет заданий восстановления.</p>:<div className="settings-columns">{recoveryJobs.data.map(j=><RecoveryEvidenceCard key={pc.id+':'+j.id} job={j} busy={m.busy} onReview={(id,outcome,note)=>void review(id,outcome,note)}/>)}</div>}
- <h3>Штатная проверка и восстановление</h3>
- {view.repairGuides?.length?<><p>{view.repairPreconditions}</p><p>Инструкции для сотрудника; открытие справки не отправляет команду на ПК.</p><div className="settings-columns">{view.repairGuides.map(g=><article className="settings-card" key={g.key}><h4>Проверка: {g.name}</h4><p>{g.steps}</p><ActionLink href={g.sourceUrl} target="_blank" rel="noopener noreferrer">Официальная инструкция</ActionLink></article>)}</div><p>{view.repairCompletion}</p></>:<p>Каталог процедур недоступен на этой версии сервера.</p>}
- </>}
+ {section==='Восстановление'&&<div className="software-recovery">
+  <header>
+   <h3><Gamepad2 size={18} aria-hidden="true"/>Проверка игр</h3>
+   <span className="repair-state" role="status" data-state={readiness?.ready?'ready':'waiting'}>
+    {maintenance.error||(!readiness?'Проверяем станцию…':readiness.ready?'Можно запускать проверку':readiness.activity==='game-observed'?'На ПК запущена игра':readiness.reviewPending?'Ожидает подтверждения':readiness.activity==='unknown'?'Нет свежих данных от агента':'Нужен свободный ПК без гостя и две минуты бездействия')}
+   </span>
+  </header>
+  {readiness?.reviewPending&&<small role="status">Новые восстановления заблокированы до проверки результата предыдущего задания.</small>}
+  <GameChecks view={view} fresh={fresh} stamp={stamp} ready={!!readiness?.ready&&!readiness.reviewPending&&!m.busy}
+   run={(key,name,action)=>void recovery(key,name,action)}/>
+  <small>Закройте игру. Подтвердите проверку на ПК. Steam может заменить файлы. Обновление доступно на пилотных ПК.</small>
+  <section className="repair-history">
+   <header><h4><History size={16} aria-hidden="true"/>История восстановления</h4>
+    <small>{recoveryJobs.error?'Ошибка загрузки':recoveryJobs.loading&&!recoveryJobs.data?'Загрузка…':recoveryJobs.data?.length||'Заданий пока нет'}</small>
+   </header>
+   {recoveryJobs.error?<p role="status">{recoveryJobs.error}</p>:<RecoveryHistory key={pc.id} jobs={recoveryJobs.data||[]} busy={m.busy}
+    onReview={(id,outcome,note)=>void review(id,outcome,note)}/>}
+  </section>
+  <RepairInstructions view={view} installed={fresh?launchers:[]}/>
+ </div>}
  {section==='Игры'&&<>
  <h3>Каталог обнаруженных игр</h3><div className="toolbar"><input aria-label="Поиск игры" placeholder="Название игры" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/><label>Источник<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="all">Все источники</option>{[...new Set(games.map(g=>g.launcher))].sort().map(l=><option key={l}>{l}</option>)}</select></label></div>
  {!filtered.length?<p>Нет подходящих записей.</p>:<DataTable paged columns={["Игра", "Источник обнаружения", "Диск", "ID лаунчера", "Локальная сборка"]}>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td><td>{g.productId||'—'}</td><td>{g.buildVersion||'Не определена'}</td></tr>)}</DataTable>}

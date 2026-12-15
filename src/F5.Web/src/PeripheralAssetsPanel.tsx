@@ -1,4 +1,6 @@
 import {useState,useEffect} from 'react';
+import {Tags} from 'lucide-react';
+import {DataTable} from './DataTable';
 import {writeAdmin,ApiError,messageOf} from './api';
 import {useResource,date,number} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
@@ -45,9 +47,18 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
   }catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));found.refresh();}
   finally{setBusy(false);}
  }
- return <section className="panel"><h3>Паспорта физической периферии</h3><p>Ручная привязка по инвентарной наклейке F5. Это назначение, а не доказательство текущего USB-подключения. Одинаковые модели не объединяются.</p>
- {list.error&&<p role="alert">{list.error}</p>}{list.data?.map(x=><div className="diagnostic-row" key={x.tag}><strong>{x.tag} · {labels[x.kind]} · {x.model}</strong><p>Обновлён: {date(x.updatedAt)} · ресурс свитча: {number(x.nominalPerSwitch)} · свитчей с внесённым показанием: {x.wear?.filter(w=>w.count!==null).length||0}</p>{x.instance&&<p>Ручная связь с экземпляром Windows: {x.instance.slice(0,12)} · {fresh?(observation.data?.devices.some(d=>d.instance===x.instance)?'экземпляр наблюдается':'экземпляр не наблюдается'):'нет свежего наблюдения'}</p>}<button className="secondary" disabled={busy} onClick={()=>{setTag(x.tag);setLookup(x.tag);}}>Открыть паспорт</button></div>)}
- {!list.loading&&!list.data?.length&&<p>Нет назначенных паспортов.</p>}
+ return <section className="panel hw-panel">
+ <header className="hw-heading"><h3><Tags size={18} aria-hidden/>Паспорта периферии</h3><small>Назначаются вручную по наклейке F5</small></header>
+ {list.error&&<p role="alert">{list.error}</p>}
+ {!!list.data?.length&&<DataTable listOnly columns={['Устройство','Связь с Windows','Паспорт']}>
+  {list.data.map(x=><tr key={x.tag}>
+   <td><strong>{x.tag} · {labels[x.kind]} · {x.model}</strong><small>{date(x.updatedAt)}</small>
+    {x.nominalPerSwitch!=null&&<small>Ресурс свитча {number(x.nominalPerSwitch)} · с показаниями {x.wear?.filter(w=>w.count!==null).length||0}</small>}
+   </td>
+   <td>{x.instance?<>{fresh?(observation.data?.devices.some(d=>d.instance===x.instance)?'Наблюдается':'Не найдено'):'Нет данных'}<small>{x.instance.slice(0,12)}</small></>:'—'}</td>
+   <td><button className="secondary" disabled={busy} onClick={()=>{setTag(x.tag);setLookup(x.tag);}}>Открыть паспорт</button></td>
+  </tr>)}
+ </DataTable>}
  <div className="toolbar"><label>Инвентарный ID <input value={tag} maxLength={48} onChange={e=>setTag(e.target.value)}/></label><button className="secondary" disabled={busy||!/^[A-Z0-9][A-Z0-9_-]{0,47}$/.test(tag.trim().toUpperCase())} onClick={()=>{const k=tag.trim().toUpperCase();if(k===lookup)found.refresh();else setLookup(k);}}>Найти / зарегистрировать</button></div>
  {found.error&&<p role="alert">{found.error}</p>}{error&&<p role="alert">{error}</p>}
  {ready&&<><p>{asset?'Текущее назначение: '+station(asset.stationId):'Новый физический паспорт'}</p>

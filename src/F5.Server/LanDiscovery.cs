@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using F5.Shared;
 
 // Only directly attached private IPv4 networks. No remote login, credentials, or execution.
-sealed record LanHost(string Ip, string? Hostname, DateTimeOffset LastSeen, DateTimeOffset CheckedAt, bool Reachable, string[] Ports, string DeviceType="unknown", string NameSource="none", DateTimeOffset? TypeVerifiedAt=null, string? DeviceModel=null, string? TypeSource=null);
+sealed record LanHost(string Ip, string? Hostname, DateTimeOffset LastSeen, DateTimeOffset CheckedAt, bool Reachable, string[] Ports, string DeviceType="unknown", string NameSource="none", DateTimeOffset? TypeVerifiedAt=null, string? DeviceModel=null, string? TypeSource=null, string? Label=null, string? StationName=null, string? StationId=null);
 sealed record DeploymentApproval(string Id, string Ip, string Machine, string Club, string Channel, DateTimeOffset ApprovedAt, DateTimeOffset ExpiresAt, string State, string? AgentId = null, string? Detail = null);
 sealed record ApproveHost(string Ip,string Machine,string Club,string Channel);
 sealed record ApproveHostBatch(ApproveHost[] Hosts,bool Confirmed);
@@ -61,7 +61,12 @@ sealed class LanDiscovery : BackgroundService {
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){return null;}
     }
     internal string[] SshCandidates()=>hosts.Values.Where(h=>IsPc(h)&&h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)&&h.Ports.Contains("SSH")).Select(h=>h.Ip).ToArray();
-    public object View(){lock(gate){var now=DateTimeOffset.UtcNow;return new {enabled,state,networks,lastCycle,hosts=hosts.Values.OrderBy(x=>Number(IPAddress.Parse(x.Ip))).Select(x=>x with{Reachable=x.Reachable&&now-x.CheckedAt<TimeSpan.FromMinutes(2)}).ToArray(),approvals=approvals.Select(x=>x.State=="approved"&&x.ExpiresAt<=now?x with{State="expired"}:x).ToArray()};}}
+    internal bool Observed(string ip)=>enabled&&hosts.ContainsKey(ip);
+    public object View(Dictionary<string,string> labels,Dictionary<string,LanLabels.Station> stations){lock(gate){var now=DateTimeOffset.UtcNow;return new {enabled,state,networks,lastCycle,hosts=hosts.Values.OrderBy(x=>Number(IPAddress.Parse(x.Ip))).Select(x=>{
+        bool live=x.Reachable&&now-x.CheckedAt<TimeSpan.FromMinutes(2);
+        var station=live?stations.GetValueOrDefault(x.Ip):null;
+        return x with{Reachable=live,Label=labels.GetValueOrDefault(x.Ip),StationName=station?.Name,StationId=station?.Id};
+    }).ToArray(),approvals=approvals.Select(x=>x.State=="approved"&&x.ExpiresAt<=now?x with{State="expired"}:x).ToArray()};}}
     void Save(){var tmp=approvalFile+".tmp";File.WriteAllText(tmp,JsonSerializer.Serialize(approvals));File.Move(tmp,approvalFile,true);}
     public DeploymentApproval Approve(ApproveHost req)=>ApproveCore(req,true);
     DeploymentApproval ApproveCore(ApproveHost req,bool persist){lock(gate){var now=DateTimeOffset.UtcNow;if(req==null||req.Ip==null||!hosts.TryGetValue(req.Ip,out var h)||!h.Reachable||now-h.CheckedAt>TimeSpan.FromMinutes(2))throw new InvalidDataException("ПК не подтверждён свежим сетевым наблюдением.");if(!IsPc(h))throw new InvalidDataException("Устройство не распознано как кандидат Windows.");if(req.Machine==null||!Regex.IsMatch(req.Machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z")||string.IsNullOrWhiteSpace(req.Club)||req.Club.Length>80||req.Channel is not ("WinRM HTTPS" or "SSH" or "SMB" or "GPO / MDM"))throw new InvalidDataException("Проверьте имя Windows, клуб и способ управления.");if(req.Channel!="GPO / MDM"&&!h.Ports.Contains(req.Channel))throw new InvalidDataException("Порт выбранного канала не обнаружен.");if(approvals.Any(x=>x.Ip==req.Ip&&(x.State=="running"||x.State=="review"||(x.State=="approved"&&x.ExpiresAt>now))))throw new InvalidDataException("Уже есть действующее одобрение.");approvals.RemoveAll(x=>x.State!="running"&&x.State!="review"&&x.ExpiresAt<now.AddDays(-30));if(approvals.Count>=1000)throw new InvalidDataException("Журнал одобрений заполнен.");var a=new DeploymentApproval(Guid.NewGuid().ToString("N"),req.Ip,req.Machine,req.Club.Trim(),req.Channel,now,now.AddHours(1),"approved");approvals.Add(a);if(persist){try{Save();}catch{approvals.Remove(a);throw;}}return a;}}

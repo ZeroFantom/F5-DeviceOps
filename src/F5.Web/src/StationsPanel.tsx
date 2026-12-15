@@ -1,6 +1,6 @@
 import {appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
-import {SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
-import type {SdkReport} from './StationReadiness';
+import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
+import type {LightingCheck,SdkReport} from './StationReadiness';
 import {DataTable,ViewSwitch,useListView} from './DataTable';
 import {StationModel} from './StationModel';
 import {MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity} from 'lucide-react';
@@ -8,17 +8,18 @@ import {WebsitePanel} from './WebsitePanel';
 import {HardwarePanel} from './HardwarePanel';
 import {TrafficPanel} from './TrafficPanel';
 import {DeviceCarePanel} from './DeviceCarePanel';
-import {SelectField,choices,WorkspaceTabs,WorkspaceTabPanel,NavAction} from './WorkspaceUi';
+import {FeatureSwitch,SelectField,choices,WorkspaceTabs,WorkspaceTabPanel,NavAction} from './WorkspaceUi';
 import {StationSoftware} from './StationSoftware';
 import {DesktopPanel} from './DesktopPanel';
 
 import {PeripheralFindings} from './PeripheralFindings';
-import {PowerPanel} from './PowerPanel';
+import {PowerPanel,restartIssue,restartModes,restartWarning} from './PowerPanel';
 import {ClubCompatibilityPanel} from './ClubCompatibilityPanel';
 import {StationOverview,StationFeatures,stationFromHash} from './StationWorkspace';
 import {CommandPicker,CommandColorPicker,commandDescription} from './CommandPicker';
 import {useState,useRef,useEffect} from 'react';
-import * as Switch from '@radix-ui/react-switch';
+import {BrowserSection} from './BrowserSection';
+import {AppWindow,Download} from 'lucide-react';
 import {GroupsPanel} from './GroupsPanel';
 import type {Groups} from './GroupsPanel';
 import {ProcessesPanel} from './ProcessesPanel';
@@ -29,7 +30,7 @@ import {useResource,date,number,StationSelect,stationAvailable} from './Telemetr
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
 interface Job {cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {apexNetworkReady?:boolean;warpFallbackReady?:boolean;remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Pc extends Station {firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const commands=[
  ...appCommands,
@@ -50,8 +51,9 @@ const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
 names.set('update-rgb-sdk','Библиотеки подсветки');
 const browsers=[['all','Все браузеры'],['edge','Microsoft Edge'],['yandex','Яндекс Браузер'],['firefox','Firefox'],['chrome','Google Chrome']] as const;
 for(const [key,label] of browsers){names.set('browser-'+key+'-force',label+' · принудительное инкогнито');names.set('browser-'+key+'-normal',label+' · обычный режим');}
-const jobStates:Record<string,string>={queued:'В очереди',delivered:'Передано',completed:'Завершено',failed:'Ошибка',declined:'Отклонено',expired:'Истекло',cancelled:'Отменено',busy:'Занят',offline:'Не в сети','service-offline':'Служба не в сети','old-service':'Требуется совместимая служба','old-agent':'Обновите агент','automation-not-ready':'FlaUI не готов','not-ready':'Обслуживание недоступно','firmware-unavailable':'Вход в UEFI не подтверждён','network-profile-not-ready':'Нет проверенного профиля Zapret на ПК или пакета клуба на сервере','warp-profile-not-ready':'Проверьте пакеты Zapret и WARP в network-profiles на сервере','not-found':'ПК не найден','admin-required':'Нужен администратор'};
-const active=(pc:Pc)=>pc.jobs.some(j=>j.state==='queued'||j.state==='delivered');
+const jobStates:Record<string,string>={queued:'В очереди',delivered:'Выполняется',unknown:'Задание отсутствует в истории',completed:'Завершено',failed:'Ошибка',declined:'Отклонено',expired:'Истекло',cancelled:'Отменено',busy:'Занят',offline:'Не в сети','service-offline':'Служба не в сети','old-service':'Требуется совместимая служба','old-agent':'Обновите агент','automation-not-ready':'FlaUI не готов','not-ready':'Обслуживание недоступно','firmware-unavailable':'Вход в UEFI не подтверждён','network-profile-not-ready':'Нет проверенного профиля Zapret на ПК или пакета клуба на сервере','warp-profile-not-ready':'Проверьте пакеты Zapret и WARP в network-profiles на сервере','not-found':'ПК не найден','admin-required':'Нужен администратор'};
+const activeState=(pc:Pc):'queued'|'delivered'|undefined=>pc.jobs.some(j=>j.state==='delivered')?'delivered':pc.jobs.some(j=>j.state==='queued')?'queued':undefined;
+const active=(pc:Pc)=>!!activeState(pc);
 const versionMismatch=(p:Pc)=>!!p.serviceVersion&&!!p.snapshot?.agentVersion&&p.serviceVersion!==p.snapshot.agentVersion;
 const modeLabels:Record<string,string>={forced:'Инкогнито',normal:'Обычный',disabled:'Без инкогнито',inherit:'Вернуть политику клуба',unknown:'Нет данных'};
 const modeOptions=[{label:'Не менять',value:'skip'},...['forced','normal','disabled','inherit'].map(value=>({value,label:modeLabels[value]}))];
@@ -96,12 +98,12 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  function policyFromHash(){
   const [page,query]=location.hash.split('?');
   const sub=new URLSearchParams(query).get('policy');
-  return page==='#webrules'||sub==='sites'?'sites':sub==='check'?'check':sub==='downloads'?'downloads':'mode';
+  return page==='#webrules'||sub==='sites'?'sites':sub==='check'?'check':sub==='downloads'?'downloads':sub==='overview'?'overview':'mode';
  }
  const [policy,setPolicy]=useState(policyFromHash);
  const [cards,changeView]=useListView('f5.fleet.layout');
  const fleet=useResource<Pc[]>('/agents',props,3000),m=useMutation(props),groups=useResource<Groups>('/station-groups',props,15000);
- const [selected,setSelected]=useState<string[]>([]),[detailId,setDetailId]=useState(stationFromHash),[view,setView]=useState<FleetView>(()=>fleetLocation(simple)),[detailTab,setDetailTab]=useState<'overview'|'features'|'software'|'tools'|'processes'|'jobs'|'network'|'equipment'|'power'|'desktop'|'rgb'>('overview'),[page,setPage]=useState(0),[size,setSize]=useState(12),[jobPage,setJobPage]=useState(0),[kind,setKind]=useState<string>('agent-fullscreen'),[color,setColor]=useState('#ff7867'),[filter,setFilter]=useState('all'),[result,setResult]=useState<BatchResult[]>([]),[pinOpen,setPinOpen]=useState(false),[groupId,setGroupId]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('name');
+ const [selected,setSelected]=useState<string[]>([]),[detailId,setDetailId]=useState(stationFromHash),[view,setView]=useState<FleetView>(()=>fleetLocation(simple)),[detailTab,setDetailTab]=useState<'overview'|'features'|'software'|'tools'|'processes'|'jobs'|'network'|'equipment'|'power'|'desktop'|'rgb'>('overview'),[page,setPage]=useState(0),[size,setSize]=useState(12),[jobPage,setJobPage]=useState(0),[kind,setKind]=useState<string>('agent-fullscreen'),[color,setColor]=useState('#ff7867'),[filter,setFilter]=useState('all'),[result,setBatchResult]=useState<BatchResult[]>([]),[pinOpen,setPinOpen]=useState(false),[groupId,setGroupId]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('name');
  const pin=useRef<HTMLInputElement>(null),rows=fleet.data||[],ids=selected.filter(id=>rows.some(p=>p.id===id)),pc=rows.find(p=>p.id===detailId);
  const targets=rows.filter(p=>ids.includes(p.id)),single=kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const visible=rows.filter(p=>(filter==='all'||filter==='mismatch'&&versionMismatch(p)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&(p.online||p.serviceOnline)||filter==='full'&&p.online&&p.serviceOnline||filter==='agent-only'&&p.online&&!p.serviceOnline||filter==='offline'&&!p.online&&!p.serviceOnline||filter==='agent-offline'&&!p.online&&p.serviceOnline||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline)&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
@@ -117,17 +119,71 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const launcherOrigin=clubLauncher?'club':'vendor';
  function networkIssue(p:Pc){
    if(!networkFix.has(kind))return null;
-   if(!p.apexNetworkReady)return 'Нет профиля Zapret или пакета клуба';
-   if(kind==='fix-apex-warp'&&!p.warpFallbackReady)return 'Нет подтверждённого WARP или пакета клуба';
+   function reason(name:'Zapret'|'WARP',code?:string|null){
+     switch(code){
+      case 'checking': return name+' · идёт проверка на ПК';
+      case 'mismatch': return name==='WARP'?'WARP · версия клиента отличается от пакета клуба':'Zapret · путь или параметры службы отличаются от профиля клуба';
+      case 'signature': return 'WARP · не подтверждена подпись или версия клиента Cloudflare';
+      case 'package': return name+' · проверьте установщик и описание пакета на сервере';
+      case 'local': return name+' · проверьте локальное утверждение и установленную версию на ПК';
+      default:return name==='WARP'?'Нет подтверждённого WARP или пакета клуба':'Нет профиля Zapret или пакета клуба';
+     }
+   }
+   if(!p.apexNetworkReady)return reason('Zapret',p.networkIssues?.zapret);
+   if(kind==='fix-apex-warp'&&!p.warpFallbackReady)return reason('WARP',p.networkIssues?.warp);
    return null;
  }
- const channelIssue=(p:Pc)=>kind.startsWith('app-')&&(!p.online||!p.serviceOnline||!p.desktopAppsReady)?'Проверьте сеанс Windows и обновите Agent и Service':serviceCommand?(!p.serviceOnline?'Служба не в сети':networkFix.has(kind)?networkIssue(p):clubLauncher&&!p.launcherWorkflowReady?'Нет доступа к профилю клуба':needsWorker?workerReason(p):privacy&&!p.browserModes?.some(b=>b.clubState)?'Обновите службу':privacy&&browserChanges.some(c=>!browserReady(p,c.key))?'Проверьте политику браузера':null):!p.online?'Агент не в сети':kind.startsWith('rgb-')&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true?'Обновите Agent для удалённого RGB':null;
+ // A successful POST can complete before the next fleet update. Keep each
+ // accepted job reserved until that exact ID appears, even across other batches.
+ const [awaiting,setAwaiting]=useState<Record<string,string>>({});
+ function setResult(next:BatchResult[]){
+  const accepted=next.filter(r=>r.status==='queued');
+  if(accepted.some(r=>typeof r.jobId!=='string'||!r.jobId)){
+   fleet.refresh();
+   throw Error('Нет номера задания. Проверьте историю команд перед повтором.');
+  }
+  if(accepted.length)setAwaiting(previous=>({...previous,...Object.fromEntries(accepted.map(r=>[r.id,r.jobId!]))}));
+  setBatchResult(next);
+ }
+ useEffect(()=>{
+  if(!fleet.data||!Object.keys(awaiting).length)return;
+  const seen=fleet.data.filter(pc=>awaiting[pc.id]&&pc.jobs.some(j=>j.id===awaiting[pc.id]));
+  if(seen.length)setAwaiting(previous=>{
+   const next={...previous};
+   for(const pc of seen)if(next[pc.id]===awaiting[pc.id])delete next[pc.id];
+   return next;
+  });
+ },[fleet.data,awaiting]);
+ function commandState(p:Pc){
+  return activeState(p)??(awaiting[p.id]&&!p.jobs.some(j=>j.id===awaiting[p.id])?'queued':undefined);
+ }
+ const [restartMode,setRestartMode]=useState('ask');
+ function channelIssue(p:Pc){
+  if(!stationAvailable(p))return 'Нет связи';
+  if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
+  if((!serviceCommand||kind.startsWith('app-'))&&!p.online)return 'Агент не в сети';
+  if(kind.startsWith('restart-'))return restartIssue(p,kind==='restart-firmware',restartMode);
+  if(kind.startsWith('app-')&&!p.desktopAppsReady)return 'Проверьте сеанс Windows и обновите Agent и Service';
+  if(networkFix.has(kind))return networkIssue(p);
+  if(clubLauncher&&!p.launcherWorkflowReady)return 'Нет доступа к профилю клуба';
+  if(needsWorker)return workerReason(p);
+  if(privacy&&!p.browserModes?.some(b=>b.clubState))return 'Обновите службу';
+  if(privacy&&!commandState(p)&&browserChanges.some(c=>!browserReady(p,c.key)))return 'Проверьте политику браузера';
+  if(kind.startsWith('rgb-')&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true)return 'Обновите Agent для удалённого RGB';
+  return null;
+ }
  const availableTargets=targets.filter(p=>!channelIssue(p));
- const idleTargets=availableTargets.filter(p=>!active(p));
+ const idleTargets=availableTargets.filter(p=>!commandState(p));
+ const busyTargets=targets.filter(p=>commandState(p));
+ const blockedTargets=targets.filter(p=>!commandState(p)&&channelIssue(p));
  const allReady=idleTargets.length===selected.length&&selected.length>0;
  // An expired selection must never silently turn a batch into a different job.
  const missing=selected.length-ids.length;
- const resultRows=result.map(r=>{const station=rows.find(p=>p.id===r.id);const job=r.jobId?station?.jobs.find(j=>j.id===r.jobId):undefined;return {r,station,job};});
+ const resultRows=result.map(r=>{
+  const station=rows.find(p=>p.id===r.id),job=r.jobId?station?.jobs.find(j=>j.id===r.jobId):undefined;
+  const state=job?.state||(r.status==='queued'&&!awaiting[r.id]?'unknown':r.status);
+  return {r,station,job,state};
+ });
  useEffect(()=>{setPage(0);},[filter,groupId,search,size,sort]);
  useEffect(()=>{setJobPage(0);},[detailId]);
  useEffect(()=>{
@@ -140,7 +196,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   return()=>window.removeEventListener('hashchange',update);
  },[simple]);
  function openView(next:FleetView,id=detailId,sub='mode'){
-  setPolicy(sub==='sites'||sub==='check'||sub==='downloads'?sub:'mode');
+  setPolicy(sub==='sites'||sub==='check'||sub==='downloads'||sub==='overview'?sub:'mode');
   if(next==='detail'&&!id)next='fleet';
   setView(next);setDetailId(id);
   const query=new URLSearchParams();if(id)query.set('pc',id);
@@ -156,7 +212,6 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const counts={full:rows.filter(p=>connection(p)==='full').length,service:rows.filter(p=>connection(p)==='service').length,agent:rows.filter(p=>connection(p)==='agent').length,offline:rows.filter(p=>connection(p)==='offline').length};
  const fresh=!fleet.error&&fleet.data!=null;
  const summaries=[{key:'all',label:'Все станции',value:rows.length},{key:'full',label:'Полностью в сети',value:counts.full},{key:'agent-offline',label:'Только Service',value:counts.service},{key:'agent-only',label:'Только Agent',value:counts.agent},{key:'offline',label:'Офлайн',value:counts.offline},{key:'busy',label:'Активные задания',value:rows.filter(active).length}];
- const [restartMode,setRestartMode]=useState('ask');
  function chooseKind(next:string){setKind(next);setRestartMode('ask');}
  async function batch(){
   const urgent=kind.startsWith('restart-')&&restartMode==='urgent';
@@ -175,19 +230,19 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    });
    return;
   }
-  const special=kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Для выхода из UEFI нужен физический доступ или подключённая аппаратная консоль.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
+  const special=kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?window.prompt('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.')?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
-  if(!window.confirm('Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(silent?'\nБез уведомления гостя. Несохранённая работа может быть потеряна.':urgent?'\nСрочная перезагрузка без согласия гостя. Убедитесь в необходимости; старая служба может не показать предупреждение.':kind.startsWith('restart-')?'\nНа ПК с вошедшим пользователем будет запрошено согласие. Без ответа запрос отменится.':needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special))return;
+  if(!window.confirm('Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special))return;
   await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind),confirmServicing:servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
       r.some(x=>!x||!ids.includes(x.id)||typeof x.status!=='string'))
     throw new Error('Ответ неполный. Проверьте историю заданий перед повтором.');
-   setResult(r);fleet.refresh();const queued=r.filter(x=>x.status==='queued').length;if(queued)m.setNotice('Поставлено в очередь: '+queued+' из '+r.length+'. Доставка и результат появятся в заданиях ПК.');else m.setError('Ни одна команда не поставлена в очередь. Причины указаны по каждому ПК.');});
+   setResult(r);fleet.refresh();if(!r.some(x=>x.status==='queued'))m.setError('Ни одна команда не поставлена в очередь. Причины указаны по каждому ПК.');});
  }
  async function browserMode(key:string,force:boolean){
-  if(!fresh||missing||!targets.length||targets.some(p=>!browserReady(p,key)))return;
+  if(!fresh||missing||!targets.length||targets.some(p=>commandState(p)||!browserReady(p,key)))return;
   const command='browser-'+key+(force?'-force':'-normal');
   if(!window.confirm(names.get(command)+' · '+targets.map(p=>p.name).join(', ')+'? Браузеры не закрываются принудительно.'))return;
   await m.run(async()=>{const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind:command,color:null});setResult(r);fleet.refresh();m.setNotice('В очереди: '+r.filter(x=>x.status==='queued').length+' из '+r.length+'. Состояние обновится после чтения политики службой.');});
@@ -220,13 +275,13 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {view==='groups'&&<GroupsPanel {...props} stations={rows} selected={ids} state={groups}
   canSelect={(id,rgb)=>fresh&&rows.some(p=>p.id===id&&selectable(p)&&(!rgb||p.online&&(p.remoteCommands||p.snapshot?.maintenanceAllowed===true)))}
   onSelect={(next,command)=>{setSelected(next);setGroupId('');setFilter('all');setSearch('');if(command){setKind(command);openView('commands');}else openView('fleet');}}/>}
- {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2><p>Выберите действие и проверьте параметры перед запуском.</p></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>!channelIssue(p)&&!active(p)}/></details><div className="operations-workbench">
+ {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2><p>Выберите действие и проверьте параметры перед запуском.</p></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>!channelIssue(p)} busyState={commandState} blockedReason={p=>'Команда · '+channelIssue(p)}/></details><div className="operations-workbench">
 <CommandPicker showAll={simple} entries={commandCards} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection"><small>Выбранное действие</small><strong>{names.get(kind)||kind}</strong><p>{commandDescription(kind)}</p></div>
 {groupTitles[group]&&<SelectField label={networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
  {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
   options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}
   onChange={value=>chooseKind((value==='club'?'update-launcher-':'app-refresh-')+launcherSelection)}/>}
-{networkFix.has(kind)&&targets.some(p=>p.serviceOnline&&networkIssue(p))&&<p className="command-help">Проверьте HTTPS и версию Service. Если в клубе используется свой профиль, проверьте его MSI и JSON.</p>}
+{kind==='update-ghub'&&<small>Откройте G HUB на станции. Если версия совпадает с каталогом, F5 проверит обновления в самом приложении.</small>}
 {needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
 {privacy&&<div className="browser-exceptions">
  <p>Выберите режимы для нужных браузеров. Остальные настройки останутся прежними.</p>
@@ -239,17 +294,74 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  })}
  <p>«Обычный» разрешает приватные окна. «Без инкогнито» запрещает их. После изменения перезапустите браузер.</p>
 </div>}
-{kind.startsWith('rgb-')&&<p className="command-help">Agent применит цвет в фоне. Результат SDK смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={choices([['ask','Запросить согласие'],['urgent','Предупредить'],['silent','Без уведомления']])}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}<section className="batch-preflight" aria-label="Предварительная проверка команды"><strong>Предварительная проверка</strong><p className="command-channel">Канал: {serviceCommand?'служба Windows':'настольный агент'} · {fresh?'доступно '+availableTargets.length+' из '+targets.length:'нет свежего состояния'}. Допуск проверяет сервер.</p>{targets.length>0&&<DataTable listOnly columns={["ПК", "Канал и разрешение", "Очередь"]}>{targets.map(p=><tr key={p.id}><td>{p.name}</td><td>{!fresh?'Неизвестно':channelIssue(p)||'Доступен по каналу'}</td><td>{!fresh?'—':active(p)?'Есть активное задание':'Нет активных заданий'}</td></tr>)}</DataTable>}{fresh&&!allReady&&targets.length>0&&<div className="fleet-warning" role="status">Выбраны недоступные или занятые ПК. {idleTargets.length>0&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>setSelected(idleTargets.map(p=>p.id))}>Оставить доступные · {idleTargets.length}</button>}</div>}</section><div className="toolbar"><button disabled={m.busy||!fresh||!ids.length||!allReady||privacy&&!browserChanges.length||(single||kind.startsWith('restart-')&&restartMode!=='ask')&&ids.length!==1||ids.length>100} onClick={()=>void batch()}>Выполнить · {ids.length} ПК</button></div></div></div>
-
- {result.length>0&&<div className="settings-card batch-results"><h3>Ответ сервера</h3><p>Поставлено в очередь: {result.filter(r=>r.status==='queued').length} из {result.length}. Принятие запроса не подтверждает выполнение.</p>{resultRows.map(({r,station,job})=><article key={r.id} className="batch-result"><p className={r.status==='queued'?'online':'feedback error'}>{station?.name||r.id} · {jobStates[r.status]||r.status}</p>{r.status==='queued'&&<><small>{!fresh?'Нет свежих данных о выполнении':job?'Исполнение: '+(jobStates[job.state]||job.state):'Ожидаем запись задания в истории'}</small>{fresh&&job&&<><Progress job={job}/>{job.result&&<p className="job-result">{job.result}</p>}{station&&job.state==='queued'&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>void cancelQueued(station,job)}>Отменить задание</button>}</>}{station&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>openDetail(station.id)}>Открыть ПК · {station.name}</button>}</>}</article>)}</div>}</section>
+{kind.startsWith('rgb-')&&<p className="command-help">Agent применит цвет в фоне. Результат SDK смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
+<section className="batch-preflight" aria-label="Предварительная проверка команды">
+ <strong>Предварительная проверка</strong>
+ <p className="command-channel">{kind.startsWith('app-')?'Агент и служба':serviceCommand?'Служба Windows':'Настольный агент'} · {fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния'}</p>
+ {targets.length>0&&<DataTable listOnly columns={['ПК','Канал и разрешение','Задание']}>{targets.map(p=>{
+  const job=commandState(p);
+  return <tr key={p.id}><td>{p.name}</td>
+   <td>{!fresh?'Неизвестно':channelIssue(p)||'Доступен по каналу'}</td>
+   <td data-job={job}>{!fresh?'—':job?jobStates[job]:'Нет активных заданий'}</td>
+  </tr>;
+ })}</DataTable>}
+ {fresh&&busyTargets.length>0&&<p className="command-wait" role="status">Дождитесь завершения заданий. Выбор ПК сохранён.</p>}
+ {fresh&&blockedTargets.length>0&&<div className="fleet-warning" role="status">Команда недоступна на {blockedTargets.length} ПК
+  {(idleTargets.length>0||busyTargets.length>0)&&<button type="button" className="secondary" disabled={m.busy}
+   onClick={()=>setSelected(selected.filter(id=>!blockedTargets.some(p=>p.id===id)))}>Убрать недоступные</button>}
  </div>}
- {view==='policies'&&<div className="policy-workspace">
-  <WorkspaceTabs id="policy" label="Политики браузеров" value={policy} tabs={[['mode','Режим браузеров'],['sites','Правила сайтов'],['check','Проверка правил'],['downloads','Читы в загрузках']]} onChange={sub=>openView('policies',detailId,sub)}/>
-  <WorkspaceTabPanel id="policy" value={policy}>
-  {policy==='downloads'?<DownloadRulesPanel {...props}/>:policy!=='mode'?<WebsitePanel {...props} diagnostics={policy==='check'} stations={rows} fleetError={fleet.error} refreshFleet={fleet.refresh}/>:<section className="panel operations-policies"><div className="section-heading"><div><h2>Политики браузеров</h2></div></div>
-  <details className="compact-station-picker"><summary>Выбор ПК · {ids.length}</summary><StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>browserReady(p,"all")}/></details>
-  <details className="browser-controls" open><summary><span>Принудительное инкогнито</span><small>{targets.length} ПК</small></summary><p className="command-help">Выключение возвращает обычный режим с доступным инкогнито. Индивидуальные режимы сохраняются. Здесь показана политика клуба без исключений. После штатного перезапуска проверьте применение в браузере (chrome://policy, edge://policy, about:policies, browser://policy).</p>{browsers.map(([key,label])=>{const selectedModes=targets.flatMap(p=>(p.browserModes||[]).filter(b=>key==='all'||b.key===key)),states=selectedModes.map(b=>b.clubState||b.state);const ready=!missing&&targets.length>0&&targets.every(p=>browserReady(p,key));const forced=states.length>0&&states.every(s=>s==='forced');return <div key={key} className="browser-control-row"><div><strong>{label}</strong>{selectedModes.some(b=>b.override)&&<span className="policy-badge">Есть исключения</span>}<small>{!ready?'Нет свежего состояния / ПК занят':forced?'Принудительно':states.every(s=>s==='normal')?'Обычный режим':states.every(s=>s==='disabled')?'Запрещено политикой':'Смешанное состояние'}</small></div><Switch.Root className="browser-toggle" checked={forced} aria-label={(forced?'Выключить':'Включить')+' · '+label} disabled={!ready||m.busy||!fresh} onCheckedChange={v=>void browserMode(key,v)}><span className="browser-switch-track"><Switch.Thumb className="browser-switch-thumb"/></span><span>{forced?'Выключить':'Включить'}</span></Switch.Root></div>;})}</details></section>}
- </WorkspaceTabPanel></div>}
+</section>
+<div className="toolbar"><button disabled={m.busy||!fresh||!ids.length||!allReady||privacy&&!browserChanges.length||(single||kind.startsWith('restart-')&&restartMode!=='ask')&&ids.length!==1||ids.length>100} onClick={()=>void batch()}>Выполнить · {ids.length} ПК</button></div></div></div>
+
+ {result.length>0&&<div className="settings-card batch-results">
+  <h3>Результат отправки</h3>
+  {resultRows.map(({r,station,job,state})=><article key={r.id} className="batch-result" data-state={state}>
+   <p role="status" className={state==='completed'?'online':['queued','delivered','cancelled'].includes(state)?'':'feedback error'}>
+    {station?.name||r.id} · {!fresh&&r.status==='queued'?'Нет свежих данных о выполнении':jobStates[state]||state}
+   </p>
+   {r.status==='queued'&&<>
+    {fresh&&state==='queued'&&!job&&<small>Ожидаем запись задания в истории</small>}
+    {fresh&&job&&<>
+     <Progress job={job}/>
+     {job.result&&<p className="job-result">{job.result}</p>}
+     {station&&job.state==='queued'&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>void cancelQueued(station,job)}>Отменить задание</button>}
+    </>}
+    {station&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>openDetail(station.id)}>Открыть ПК · {station.name}</button>}
+   </>}
+  </article>)}
+ </div>}</section>
+ </div>}
+ {view==='policies'&&<div className="browser-settings">
+  <BrowserSection name="mode" title="Режим браузеров" icon={AppWindow} policy={policy}
+    openPolicy={sub=>openView('policies',detailId,sub)} summary={ids.length?'Инкогнито · '+ids.length+' ПК':'Инкогнито · выберите ПК'}>
+   <details className="compact-station-picker" open={!ids.length}>
+    <summary>Выбор ПК · {ids.length}</summary>
+    <StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
+      available={p=>browserReady(p,'all')} busyState={commandState}/>
+   </details>
+   <div className="browser-modes">
+    <strong>Всегда открывать в режиме инкогнито</strong>
+    <div className="browser-mode-grid">{browsers.map(([key,label])=>{
+     const selectedModes=targets.flatMap(p=>(p.browserModes||[]).filter(b=>key==='all'||b.key===key));
+     const states=selectedModes.map(b=>b.clubState||b.state);
+     const ready=fresh&&!missing&&targets.length>0&&targets.every(p=>!commandState(p)&&browserReady(p,key));
+     const forced=states.length>0&&states.every(s=>s==='forced');
+     const state=!targets.length?'Не выбраны ПК':targets.some(p=>commandState(p))?'Есть задания':!ready?'Проверьте выбор ПК':
+       forced?'Инкогнито':states.every(s=>s==='normal')?'Обычный режим':states.every(s=>s==='disabled')?'Запрещено политикой':'Разные режимы';
+     return <div key={key} className="browser-mode">
+      <div><strong>{label}</strong><small>{state}{selectedModes.some(b=>b.override)?' · Есть исключения':''}</small></div>
+      <FeatureSwitch label={(forced?'Выключить':'Включить')+' · '+label} checked={forced} disabled={!ready||m.busy} onChange={v=>void browserMode(key,v)}/>
+     </div>;
+    })}</div>
+    <small>Выключите переключатель, чтобы вернуть обычный режим. Личные настройки ПК сохранятся. Изменения вступят в силу после перезапуска браузера.</small>
+   </div>
+  </BrowserSection>
+  <WebsitePanel {...props} policy={policy} openPolicy={sub=>openView('policies',detailId,sub)} stations={rows} fleetError={fleet.error}/>
+  <BrowserSection name="downloads" title="Читы в загрузках" icon={Download} policy={policy}
+    openPolicy={sub=>openView('policies',detailId,sub)} summary="Оповещения для всех ПК клуба">
+   <DownloadRulesPanel {...props}/>
+  </BrowserSection>
+ </div>}
  {view==='pin'&&<section className="panel operations-policies"><div className="policy-access"><div><strong>Единый PIN клуба</strong><small>Для ручных команд на ПК. Веб-панель, Telegram и автоматические задания работают без PIN.</small></div><button type="button" className="secondary" disabled={m.busy} aria-expanded={pinOpen} onClick={()=>setPinOpen(x=>!x)}>{pinOpen?'Свернуть настройки PIN':'Настроить PIN'}</button></div> {pinOpen&&<form className="settings-card settings-form" onSubmit={e=>{e.preventDefault();const value=pin.current?.value||'';if(!/^\d{6,10}$/.test(value)||!window.confirm('Установить единый PIN для всех текущих и будущих ПК? Все прежние локальные сеансы будут отозваны.'))return;if(pin.current)pin.current.value='';void m.run(async()=>{await writeAdmin('/club-admin-pin',props.session,{pin:value,confirm:true});setPinOpen(false);fleet.refresh();m.setNotice('Единый PIN клуба обновлён. Старые сеансы отозваны.');});}}><h3>Единый PIN администратора</h3><p>Для всех игровых ПК клуба, включая новые подключения. Выбор станций не влияет на действие настройки.</p><label>PIN (6–10 цифр)<input ref={pin} type="password" inputMode="numeric" pattern="[0-9]{6,10}" autoComplete="new-password" required/></label><button disabled={m.busy}>Сохранить PIN</button></form>}</section>}
  {view==='desktop'&&<DesktopPanel {...props} stations={rows} selected={ids} fresh={fresh&&!missing} disabled={m.busy} allowSourceSelection/>}
  {view==='detail'&&!pc&&<section className="panel"><h3>{fleet.loading?'Загрузка компьютера…':'Компьютер недоступен'}</h3><p>Проверьте регистрацию или выберите другую станцию.</p><button className="secondary" onClick={()=>openDetail('')}>К станциям</button></section>}
@@ -269,7 +381,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if(v==='features')query.set('tab','ai');else query.delete('tab');
   history.replaceState(null,'','#stations?'+query.toString());
  }}/><WorkspaceTabPanel id="station-details" value={detailTab}>
- {detailTab==='overview'&&<><StationOverview key={pc.id} {...props} pc={pc}/></>}{detailTab==='power'&&<><ClubCompatibilityPanel key={'compat-'+pc.id} {...props} pcId={pc.id}/><PowerPanel key={'power-'+pc.id} {...props} stationId={pc.id} stationName={pc.name}/></>}
+ {detailTab==='overview'&&<><StationOverview key={pc.id} {...props} pc={pc}/></>}{detailTab==='power'&&<><PowerPanel key={'power-'+pc.id} {...props} pc={pc} fresh={fresh} refresh={fleet.refresh}/><ClubCompatibilityPanel key={'compat-'+pc.id} {...props} pcId={pc.id}/></>}
  {detailTab==='features'&&<StationFeatures key={pc.id} {...props} pc={pc}/>}
  {detailTab==='software'&&<StationSoftware key={pc.id} {...props} pc={pc}/>}
  {detailTab==='network'&&<TrafficPanel key={pc.id} {...props} stationId={pc.id}/>}
@@ -316,17 +428,17 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  return <section className="settings-card">
  <div className="section-heading"><h3>Контроллеры подсветки</h3><button className="secondary" disabled={busy||!pc.serviceOnline} onClick={()=>void send('update-software-scan','Обновить инвентаризацию ПО')}>Проверить ПО</button></div>
  <Feedback notice={m.notice} error={m.error||software.error}/>
- <p>После успешной команды Agent поддерживает цвет в фоне. Mystic Light проверяет зоны, G HUB повторно применяет цвет.</p>
  {pc.desiredRgb&&<div className="toolbar"><strong>ПК · {pc.desiredRgb.pc||'—'}　Мышь · {pc.desiredRgb.mouse||'—'}</strong>
  <button className="secondary" disabled={busy} onClick={()=>void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id)+'/rgb-targets',props.session);refresh();})}>Не восстанавливать цвет</button></div>}
  <div className="lighting-state">{present.map(key=><span key={key} className={running(key)?'online':''}>{providers[key]} {installed(key)?.version} · {running(key)?'запущен':'установлен'}</span>)}</div>
  {!present.length&&<p>{inventory?'Контроллеры не обнаружены.':'Ожидаем инвентаризацию ПО.'}</p>}
  <small>Инвентаризация · {date(inventory?.at)} · Состояние процессов · {live?date(watch?.at):'нет свежих данных'}</small>
+ {present.includes('ghub')&&<LightingDefaults live={live} check={watch?.ghubSettings}/>}
  <SdkStatus sdks={watch?.sdks} live={live} busy={busy} serviceOnline={!!pc.serviceOnline}
   supported={/^1\.1\.\d+$/.test(pc.serviceVersion||'')&&Number(pc.serviceVersion?.split('.')[2])>=16}
   install={()=>void send('update-rgb-sdk','Загрузить SDK Logitech и MSI и при необходимости установить Microsoft Visual C++ 2013 x64 без перезагрузки')}/>
- {running('fury-ctrl')&&present.includes('msi')&&<p>{legacyFury?'Обновите Agent для работы Mystic Light вместе с FURY CTRL.':'Память остаётся под управлением FURY CTRL. Mystic Light меняет только подсветку других компонентов.'}</p>}
- {present.includes('msi')&&<p>Для управления ПК нужен модуль Mystic Light в MSI Center. Доступ к SDK проверяется при выполнении команды.</p>}
+ {running('fury-ctrl')&&present.includes('msi')&&<p>{legacyFury?'Обновите Agent для работы Mystic Light вместе с FURY CTRL.':'Память остаётся под управлением FURY CTRL.'}</p>}
+ {present.includes('msi')&&<small>MSI Center · Mystic Light. Для вентиляторов включите синхронизацию с платой на контроллере.</small>}
  {!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed&&<p>Для автоматической подсветки обновите Agent.</p>}
  {conflict&&present.some(key=>key==='ghub'||key==='msi')&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}
  {present.some(key=>['ghub','msi','openrgb'].includes(key))&&<CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={locked}/>}
@@ -339,6 +451,6 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  </div>
  <WorkerStatus pc={pc}/>
  <div className="toolbar">
- <button disabled={busy||!!workerReason(pc)} className="secondary" onClick={()=>void send('update-ghub','Запустить официальный установщик Logitech G HUB')}>{present.includes('ghub')?'Обновить G HUB':'Установить Logitech G HUB'}</button>
+ <button disabled={busy||!!workerReason(pc)} className="secondary" onClick={()=>void send('update-ghub',present.includes('ghub')?'Проверить и установить обновление через Logitech G HUB':'Запустить официальный установщик Logitech G HUB')}>{present.includes('ghub')?'Обновить G HUB':'Установить Logitech G HUB'}</button>
  </div></section>;
 }

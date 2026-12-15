@@ -11,7 +11,7 @@ static class LauncherClientUpdate {
     static string Observe(LauncherWorkflow.Profile profile){
         var item=LauncherInventory.Collect(profile).Single(x=>x.Key==profile.Key);
         var local=LauncherWorkflow.VersionOf(profile);
-        if(!LauncherLocation.Candidate(item)||local==null||item.Version!=local)throw new InvalidDataException("Однозначная установка лаунчера на C: и версия клиента не подтверждены.");
+        if(!LauncherLocation.Candidate(item)||local==null||item.Version!=local)throw new InvalidDataException("Не удалось определить единственную копию лаунчера на C: или D: и её версию.");
         return local;
     }
     internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress){

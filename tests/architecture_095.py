@@ -20,7 +20,10 @@ assert 'Ui.LayoutSelfTest()' in (agent/'EntryPoint.cs').read_text(encoding='utf-
 assert 'NeonUi.SelfTest()' in (agent/'EntryPoint.cs').read_text(encoding='utf-8-sig')
 assert 'NeonUi.IconLabel(name' in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
 assert 'New("Браузеры")' in (agent/'LocalWindow.Pages.cs').read_text(encoding='utf-8-sig')
-assert 'Header="Главная"' in (agent/'GuestLanWindow.cs').read_text(encoding='utf-8-sig')
+launcher=(agent/'GuestLanWindow.cs').read_text(encoding='utf-8-sig')
+assert 'GuestLanWindow : UserControl' in launcher and 'Content=BuildShell(' in launcher
+assert 'GuestHost' in (agent/'LocalWindow.cs').read_text(encoding='utf-8-sig')
+assert 'ИИ-помощник' in (agent/'GuestLanWindow.Navigation.cs').read_text(encoding='utf-8-sig')
 assert 'usageChart.Record(usage)' in (agent/'LocalWindow.Polling.cs').read_text(encoding='utf-8-sig')
 assert 'SubscribeRelay' in (p/'src/F5.Server/Realtime.cs').read_text()
 service=p/'src/F5.Service'

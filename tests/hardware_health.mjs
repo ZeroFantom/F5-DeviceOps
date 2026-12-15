@@ -115,6 +115,8 @@ try{
  const located={...legacySoftware,launchers:legacySoftware.launchers.map(x=>({...x,installDrive:x.key==='steam'?'C:':x.key==='epic'?'D:':x.key==='riot'?'ambiguous':'unknown'}))};
  const steamPath=String.raw`C:\Program Files (x86)\Steam\steam.exe`;
  located.launchers.find(x=>x.key==='steam').installPath=steamPath;
+ const epicPath=String.raw`D:\Launchers\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe`;
+ located.launchers.find(x=>x.key==='epic').installPath=epicPath;
  for(const bad of [String.raw`C:\Users\Test\Steam\steam.exe`,String.raw`C:\Games\..\Users\Test\steam.exe`,String.raw`D:\Steam\steam.exe`,String.raw`C:\Steam\steam.exe:bad.exe`]){
    await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installPath:bad}:x)},400);
  }
@@ -123,6 +125,7 @@ try{
  assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installDrive,'C:');
  assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installPath,steamPath);
  assert.equal(sw.sample.launchers.find(x=>x.key==='epic').installDrive,'D:');
+ assert.equal(sw.sample.launchers.find(x=>x.key==='epic').installPath,epicPath);
  assert.equal(sw.sample.launchers.find(x=>x.key==='riot').installDrive,'ambiguous');
  await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installDrive:'E:'}:x)},400);
  await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,state:'not-detected'}:x)},400);

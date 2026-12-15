@@ -5,8 +5,10 @@ using Avalonia.Media;
 using F5.Shared;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 
 namespace F5.AgentInternal.Automation;
@@ -16,35 +18,135 @@ internal static partial class Program {
     // The local service owns authentication; neither an admin secret nor a service key is sent to this process.
     sealed class RecordingWindow : F5Dialog {
         readonly string id;
-        string? target,application,sha,problem;
+        string? target,application,sha,problem,verifiedInstaller;
         readonly TextBlock status=Ui.Text("Подключаемся к Studio…",17),info=Ui.Text(""),last=Ui.Text("");
-        readonly Button begin=Ui.ActionButton("Выбрать окно",true),pause=Ui.Button("Пауза"),stop=Ui.Button("Завершить");
+        readonly TextBlock notice=Ui.Text("",13);
+        readonly ListBox windows=new(){IsVisible=false,MaxHeight=200};
+        readonly Button begin=Ui.ActionButton("Начать запись",true),refresh=Ui.Button("Обновить окна"),pause=Ui.Button("Пауза"),stop=Ui.Button("Отмена");
         WindowCapture? capture;
         Process? source;
-        bool stopping,finished,localPause,remotePause,preparing,claimed;
+        bool stopping,finished,localPause,remotePause,preparing,loading,claimed;
         long lastContact;
-        public RecordingWindow(string session):base("Запись действий",510,330){
+        public RecordingWindow(string session):base("Запись действий",550,445){
             id=session;Topmost=true;
-            begin.IsEnabled=pause.IsEnabled=false;
-            var actions=new WrapPanel{Orientation=Orientation.Horizontal,Children={begin,pause,stop}};
-            Body=new ScrollViewer{Content=new StackPanel{Margin=new Thickness(18),Spacing=12,Children={
-                status,info,Ui.Text("В Studio передаются названия кнопок, вкладок и выбранных ярлыков. Ввод с клавиатуры не записывается.",13),last,actions}}};
+            begin.IsVisible=refresh.IsVisible=pause.IsVisible=false;
+            last.IsVisible=notice.IsVisible=false;
+            var actions=new WrapPanel{Orientation=Orientation.Horizontal,Children={begin,refresh,pause,stop}};
+            var layout=new Grid{Margin=new Thickness(18,12),RowDefinitions=new RowDefinitions("*,Auto"),RowSpacing=10};
+            layout.Children.Add(new ScrollViewer{Content=new StackPanel{Spacing=10,Children={status,info,notice,windows,last}}});
+            Grid.SetRow(actions,1);layout.Children.Add(actions);Body=layout;
             begin.Click+=async(_,_)=>await Begin();
+            refresh.Click+=async(_,_)=>await RefreshWindows();
+            windows.SelectionChanged+=(_,_)=>UpdateActions();
             pause.Click+=(_,_)=>{localPause=!localPause;capture?.Pause(localPause||remotePause);pause.Content=localPause?"Продолжить":"Пауза";};
-            stop.Click+=(_,_)=>Stop();
-            Closing+=(_,e)=>{if(!finished){e.Cancel=true;Stop();}};
-            PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty&&WindowState==WindowState.Minimized)Stop();};
+            stop.Click+=(_,_)=>Stop(capture==null?"cancelled":null);
+            Closing+=(_,e)=>{if(!finished){e.Cancel=true;Stop(capture==null?"cancelled":null);}};
+            PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty&&WindowState==WindowState.Minimized)Stop(capture==null?"cancelled":null);};
             Opened+=async(_,_)=>await Run();
         }
         void Stop(string? error=null){
             if(stopping)return;
-            stopping=true;problem=error;capture?.Stop();begin.IsEnabled=pause.IsEnabled=false;
+            stopping=true;problem=error;capture?.Stop();
+            begin.IsEnabled=pause.IsEnabled=refresh.IsEnabled=stop.IsEnabled=windows.IsEnabled=false;
+            status.Text="Завершаем сеанс…";
         }
         bool CanStart()=>!stopping&&!finished&&Environment.TickCount64-lastContact<5_000&&DesktopReady()&&!GuestResources.GameRunning();
         static string TitleFor(string kind)=>kind switch{
+            "free"=>RecordingProtocol.MultiWindow,"application"=>"Одно окно",
             "update-ghub"=>"Logitech G HUB","update-nvidia-app"=>"NVIDIA App","update-nvidia-driver"=>"Драйвер NVIDIA",
             _=>LauncherWorkflow.FromKind(kind)?.Name??GuestScenarioCatalog.Find(kind)?.Name??"Выбранное приложение"
         };
+        void UpdateActions(){
+            var ready=!stopping&&!finished&&!preparing&&!loading&&target!=null&&capture==null;
+            refresh.IsEnabled=windows.IsEnabled=ready;
+            begin.IsEnabled=ready&&(!windows.IsVisible||windows.SelectedItem is WindowChoice);
+        }
+        void RequestConsent(string kind){
+            target=kind;
+            begin.IsVisible=notice.IsVisible=true;
+            info.Text=TitleFor(kind)+" · Запрос администратора из Studio";
+            if(RecordingProtocol.Installer(kind)){
+                notice.Text="Выберите официальный установщик. Запуск и запись потребуют вашего подтверждения.";
+                begin.Content="Выбрать установщик";
+                Height=270;
+            }else if(kind=="free"){
+                notice.Text="После вашего согласия запись будет следовать за активным окном. В Studio передаются имена программ, названия нажатых кнопок, вкладок и выбранных ярлыков. Нажатия клавиш и содержимое полей не записываются. Запись можно приостановить или завершить здесь.";
+                begin.Content="Разрешить запись в нескольких окнах";
+                Height=310;
+            }else{
+                notice.Text="Выберите окно. В Studio передаются имя программы и названия кнопок, вкладок и выбранных ярлыков. Ввод с клавиатуры не записывается.";
+                begin.Content="Записывать выбранное окно";
+                refresh.IsVisible=windows.IsVisible=true;
+                _=RefreshWindows();
+            }
+            UpdateActions();
+            Ui.FitWindow(this);
+            Activate();
+        }
+
+        // Captions are only shown to the person choosing the window. Never send them to Studio.
+        sealed record WindowChoice(IntPtr Handle,int Pid,DateTime Started,string Name,string Caption){
+            public override string ToString()=>Name+"  ·  "+Caption;
+        }
+        delegate bool WindowCallback(IntPtr hwnd,IntPtr data);
+        [DllImport("user32.dll")]static extern bool EnumWindows(WindowCallback callback,IntPtr data);
+        [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")]static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")]static extern bool ShowWindowAsync(IntPtr hwnd,int command);
+        [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr hwnd,StringBuilder text,int count);
+        [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string? title);
+        [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
+        static WindowChoice? DescribeWindow(IntPtr hwnd,Process process,int session,string kind){
+            if(!IsWindowVisible(hwnd)||GetWindowThreadProcessId(hwnd,out var owner)==0||owner!=process.Id||
+               process.HasExited||process.SessionId!=session||process.Id==Environment.ProcessId||
+               DwmGetWindowAttribute(hwnd,14,out var cloaked,sizeof(int))==0&&cloaked!=0)return null; // DWMWA_CLOAKED
+            var name=process.ProcessName;
+            if(!RecordingProtocol.AllowedApplication(name))return null;
+            var text=new StringBuilder(160);
+            GetWindowText(hwnd,text,text.Capacity);
+            var caption=text.ToString().Trim();
+            if(kind!="application"){
+                if(!GuestScenarioCatalog.Title(kind,caption)||
+                   !string.Equals(process.MainModule?.FileName,Path.Combine(Environment.SystemDirectory,"rundll32.exe"),StringComparison.OrdinalIgnoreCase))return null;
+            }else if(name.Equals("explorer",StringComparison.OrdinalIgnoreCase)&&
+                     FindWindowEx(hwnd,IntPtr.Zero,"SHELLDLL_DefView",null)!=IntPtr.Zero){
+                var cls=new StringBuilder(64);
+                GetClassName(hwnd,cls,cls.Capacity);
+                if(cls.ToString() is "WorkerW" or "Progman")caption="Рабочий стол";
+            }
+            if(string.IsNullOrWhiteSpace(caption))return null;
+            return new(hwnd,process.Id,process.StartTime.ToUniversalTime(),name,caption);
+        }
+        static List<WindowChoice> VisibleWindows(string kind){
+            using var self=Process.GetCurrentProcess();
+            var session=self.SessionId;
+            List<WindowChoice> choices=[];
+            EnumWindows((hwnd,_)=>{
+                try{
+                    if(!IsWindowVisible(hwnd)||GetWindowThreadProcessId(hwnd,out var pid)==0||pid==0||pid==Environment.ProcessId)return true;
+                    using var process=Process.GetProcessById((int)pid);
+                    if(DescribeWindow(hwnd,process,session,kind) is {} choice)choices.Add(choice);
+                }catch(Exception e) when(e is not OutOfMemoryException){/* Closed or inaccessible window. */}
+                return true;
+            },IntPtr.Zero);
+            return choices;
+        }
+        async Task RefreshWindows(){
+            if(loading||preparing||target==null||stopping||capture!=null)return;
+            var kind=target;
+            loading=true;windows.ItemsSource=null;UpdateActions();
+            info.Text="Ищем открытые окна…";
+            try{
+                var items=await Task.Run(()=>VisibleWindows(kind));
+                if(stopping||finished)return;
+                windows.ItemsSource=items;
+                info.Text=items.Count>0?TitleFor(kind)+" · Запрос администратора из Studio":
+                    kind=="application"?"Откройте нужное приложение и обновите список.":"Откройте «"+TitleFor(kind)+"» и обновите список.";
+            }catch(Exception e) when(e is not OutOfMemoryException){info.Text="Не удалось получить список окон. Обновите список.";}
+            finally{loading=false;UpdateActions();}
+            if(IsActive&&windows.IsEnabled&&windows.ItemCount>0)windows.Focus();
+        }
         async Task<FileStream?> TakeRecordingLock(){
             // The service briefly owns this file during each heartbeat. Never wait
             // indefinitely or claim an installer after the operator stops the session.
@@ -54,66 +156,96 @@ internal static partial class Program {
             }
             return null;
         }
-        async Task Begin(){
-            if(!CanStart()||target==null||preparing||capture!=null)return;
-            preparing=true;begin.IsEnabled=false;
+        async Task ChooseInstaller(string kind,string file){
+            string? path;
+            // Keep the native file chooser above its owner. All consent stays in this window.
+            Topmost=false;
+            try{path=await Ui.Pick(this,"Официальный установщик (*.exe)|*.exe");}
+            finally{if(!stopping&&!finished){Topmost=true;Activate();}}
+            if(path==null||!CanStart())return;
+            info.Text="Проверяем подпись, издателя и SHA-256…";
+            var digest=await Task.Run(()=>{
+                if(!Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase)||
+                   new FileInfo(path).Length is <=0 or >CentralAssets.MaxPackage)throw new InvalidDataException();
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.Copy(path,file,false);
+                using var stream=File.OpenRead(file);
+                var hash=Convert.ToHexString(SHA256.HashData(stream));
+                Verify(file,new InstallerRequest(id,kind,hash,DateTimeOffset.UtcNow.AddMinutes(2)));
+                return hash;
+            });
+            if(!CanStart()){Stop("expired");return;}
+            verifiedInstaller=digest;
+            info.Text="Проверенный установщик · "+TitleFor(kind);
+            notice.Text="Установка реальная. В Studio передаются названия шагов и кнопок установщика. Завершение записи не закроет установщик.";
+            begin.Content="Запустить установщик и записать";
+        }
+        static Process? CheckSelection(WindowChoice choice,string kind){
+            Process? candidate=null;
             try{
-                IntPtr handle=IntPtr.Zero;
+                using var self=Process.GetCurrentProcess();
+                candidate=Process.GetProcessById(choice.Pid);
+                var current=DescribeWindow(choice.Handle,candidate,self.SessionId,kind);
+                if(current!=null&&current.Started==choice.Started&&current.Name==choice.Name)return candidate;
+            }catch(Exception e) when(e is not OutOfMemoryException){/* Window closed while the user was choosing. */}
+            candidate?.Dispose();
+            return null;
+        }
+        void ShowControls(){
+            begin.IsVisible=refresh.IsVisible=windows.IsVisible=notice.IsVisible=false;
+            windows.ItemsSource=null;
+            pause.IsVisible=last.IsVisible=true;
+            stop.Content="Завершить";
+            status.Text="Подключаемся к приложению…";info.Text=application;
+            // Keep the pause/stop controls visible without covering the centre of the chosen window.
+            WindowState=WindowState.Normal;
+            Width=440;Height=260;
+            if(Screens.ScreenFromWindow(this) is {} screen){
+                var area=screen.WorkingArea;
+                Position=new PixelPoint(area.Right-(int)Math.Ceiling(Width*screen.Scaling)-12,area.Y+12);
+            }
+            Ui.FitWindow(this);
+        }
+        async Task Begin(){
+            if(!CanStart()||target==null||loading||preparing||capture!=null)return;
+            preparing=true;UpdateActions();
+            try{
+                var handle=IntPtr.Zero;
                 if(RecordingProtocol.Installer(target)){
-                    var path=await Ui.Pick(this,"Официальный установщик (*.exe)|*.exe");
-                    if(path==null||!CanStart())return;
-                    info.Text="Проверяем подпись, издателя и SHA-256…";
                     var kind=target;
                     var file=Path.Combine(Root,"packages",id,"installer.exe");
-                    var digest=await Task.Run(()=>{
-                        if(!Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase)||
-                           new FileInfo(path).Length is <=0 or >CentralAssets.MaxPackage)throw new InvalidDataException();
-                        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                        File.Copy(path,file,false);
-                        using var stream=File.OpenRead(file);
-                        var hash=Convert.ToHexString(SHA256.HashData(stream));
-                        Verify(file,new InstallerRequest(id,kind,hash,DateTimeOffset.UtcNow.AddMinutes(2)));
-                        return hash;
-                    });
-                    if(!CanStart()||!await Ui.Confirm(this,"Запустить проверенный установщик «"+TitleFor(kind)+"» и записать нажатия? Установка реальная. Остановка записи не закрывает установщик.")){
-                        Stop("cancelled");return;
-                    }
-                    if(!CanStart()){Stop("expired");return;}
+                    if(verifiedInstaller==null){await ChooseInstaller(kind,file);return;}
                     using(var gate=await TakeRecordingLock()){
                         if(gate==null||!CanStart()||Directory.EnumerateFiles(Queue,"*.request.json").Any()||Directory.EnumerateFiles(Queue,"*.claimed.json").Any()||
                            File.Exists(Path.Combine(Root,"migration.json"))){Stop("busy");return;}
-                        ClaimStudio(Path.Combine(Queue,"studio.claim"),new StudioClaim(id,kind,digest));
+                        ClaimStudio(Path.Combine(Queue,"studio.claim"),new StudioClaim(id,kind,verifiedInstaller));
                         claimed=true;
                     }
                     source=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException();
-                    application=TitleFor(kind);sha=digest;
-                }else {
-                    for(int i=4;i>0;i--){
-                        if(!CanStart())return;
-                        info.Text="Переключитесь на нужное окно. Выбор через "+i+" с.";
-                        await Task.Delay(1000);
+                    application=TitleFor(kind);sha=verifiedInstaller;
+                }else if(target=="free"){
+                    application=RecordingProtocol.MultiWindow;
+                }else{
+                    if(windows.SelectedItem is not WindowChoice choice)return;
+                    source=CheckSelection(choice,target);
+                    if(source==null){
+                        windows.SelectedItem=null;
+                        info.Text="Окно закрыто или недоступно. Обновите список и выберите окно заново.";
+                        return;
                     }
-                    if(!CanStart())return;
-                    handle=GetForegroundWindow();GetWindowThreadProcessId(handle,out var pid);
-                    if(pid==0||pid==Environment.ProcessId){info.Text="Окно не выбрано. Повторите выбор.";return;}
-                    using var self=Process.GetCurrentProcess();
-                    var candidate=Process.GetProcessById((int)pid);
-                    var name=candidate.ProcessName;
-                    if(candidate.SessionId!=self.SessionId||name.StartsWith("F5.",StringComparison.OrdinalIgnoreCase)||
-                       name is "LogonUI" or "CredentialUIBroker" or "consent" or "winlogon"||
-                       target!="application"&&!string.Equals(candidate.MainModule?.FileName,Path.Combine(Environment.SystemDirectory,"rundll32.exe"),StringComparison.OrdinalIgnoreCase)){
-                        candidate.Dispose();info.Text="Выберите окно указанного приложения.";return;
-                    }
-                    if(!await Ui.Confirm(this,"Записать нажатия в выбранном окне "+name+"? Во время записи держите это окно на переднем плане.")||!CanStart()){
-                        candidate.Dispose();return;
-                    }
-                    source=candidate;application=name;
+                    handle=choice.Handle;
+                    application=choice.Name;
                 }
-                capture=new WindowCapture(target,source,handle,sha);
-                begin.IsVisible=false;pause.IsEnabled=true;
+                capture=target=="free"?new WindowCapture("free",null,IntPtr.Zero,null):new WindowCapture(target,source,handle,sha);
+                capture.Pause(localPause||remotePause);
+                ShowControls();
                 _=Task.Run(capture.Listen);
+                if(handle!=IntPtr.Zero&&source!=null&&GetWindowThreadProcessId(handle,out var owner)!=0&&owner==source.Id){
+                    if(IsIconic(handle))ShowWindowAsync(handle,9); // SW_RESTORE
+                    if(!SetForegroundWindow(handle))info.Text="Переключитесь в выбранное окно · "+application;
+                }
             }catch(Exception e) when(e is not OutOfMemoryException){Stop(target!=null&&RecordingProtocol.Installer(target)?"package":"unavailable");}
-            finally{preparing=false;begin.IsEnabled=!stopping&&capture==null;}
+            finally{preparing=false;UpdateActions();}
         }
         async Task<RecordingOrder> Exchange(RecordingFrame frame){
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -141,21 +273,23 @@ internal static partial class Program {
                     string phase=problem!=null?"failed":stopping?"stopped":capture==null?"waiting":localPause||remotePause?"paused":"recording";
                     var order=await Exchange(new(id,phase,steps,application,sha,problem,localPause?"local-pause":capture?.State));
                     if(RecordingProtocol.Done(phase))break;
-                    if(order.Command=="stop"){Stop();continue;}
-                    if(target==null){
-                        target=order.Target;
-                        info.Text=TitleFor(target)+" · Запрос администратора из Studio.";
-                        begin.Content=RecordingProtocol.Installer(target)?"Выбрать установщик":"Выбрать окно";
-                        begin.IsEnabled=!stopping;
-                    }
+                    if(stopping||order.Command=="stop"){Stop();continue;}
+                    if(target==null)RequestConsent(order.Target);
                     remotePause=order.Command=="pause";
                     capture?.Pause(remotePause||localPause);
-                    status.Text=capture==null?"Запрос на запись":localPause||remotePause?"II   Запись приостановлена":"●   Идёт запись   ·   "+steps.Length+" / 40";
-                    status.Foreground=Brush.Parse(capture!=null&&!localPause&&!remotePause?"#FF889D":"#B3A0FF");
+                    var state=capture?.State;
+                    var listening=state=="listening"&&!localPause&&!remotePause;
+                    status.Text=capture==null?"Запрос на запись":localPause||remotePause?"Запись приостановлена":
+                        (listening?"●   Идёт запись":"Ожидание окна")+"   ·   "+steps.Length+" / "+RecordingProtocol.Limit;
+                    status.Foreground=Brush.Parse(listening?"#FF889D":"#B3A0FF");
                     if(capture!=null){
-                        info.Text=application+" · "+(capture.State switch{
-                            "listening"=>"Окно подключено","missed"=>"Не удалось прочитать действие. Проверьте шаги.",
-                            _=>"Вернитесь в выбранное окно и дождитесь подключения."});
+                        var current=target=="free"?capture.CurrentApplication??application:application;
+                        info.Text=localPause?"Нажмите «Продолжить», чтобы возобновить запись.":remotePause?"Пауза из Studio.":
+                            state switch{
+                                "listening"=>current+" · Окно подключено",
+                                "missed"=>current+" · Не удалось прочитать действие. Проверьте шаги.",
+                                _=>target=="free"?"Перейдите в обычное окно программы или на рабочий стол.":"Перейдите в выбранное окно · "+application
+                            };
                         last.Text=steps.Length>0?"Последнее действие · "+steps[^1].Name:"Ожидаем первое действие";
                     }
                     await Task.Delay(650);

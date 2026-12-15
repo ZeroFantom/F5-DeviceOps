@@ -5,7 +5,8 @@ using Microsoft.Data.Sqlite;
 internal sealed class AudioStatusStore(Database database){
     internal record Saved(bool Enabled,DateTimeOffset? Received=null,AudioEndpointReport? Report=null);
     internal static string Key(string id)=>"audio-status:"+id;
-    Saved Read(SqliteConnection c,SqliteTransaction? t,string id)=>EquipmentHistory.Read<Saved>(c,t,Key(id))??new(false);
+    // Apply this default on first use and after upgrades. A saved opt-out always wins.
+    Saved Read(SqliteConnection c,SqliteTransaction? t,string id)=>EquipmentHistory.Read<Saved>(c,t,Key(id))??new(true);
     internal bool Enabled(string id){using var c=database.Open();return Read(c,null,id).Enabled;}
     internal bool Configure(string id,AudioStatusRequest req){
         if(!req.Confirmed)return false;
@@ -35,13 +36,16 @@ internal sealed class AudioStatusStore(Database database){
             var db=new Database(dir);var id=Guid.NewGuid().ToString("N");
             using(var c=db.Open())using(var t=c.BeginTransaction()){Database.Put(c,t,"agents",id,"{}");t.Commit();}
             var store=new AudioStatusStore(db);var now=DateTimeOffset.UtcNow;var report=new AudioEndpointReport(now,new(true,40),new(false,70));
-            store.Observe(id,report,now);
-            if(store.View(id,now).State!="disabled"||store.Configure(id,new(true,false))||!store.Configure(id,new(true,true)))throw new Exception("Audio status opt-in");
-            if(store.View(id,now).State!="unknown")throw new Exception("Audio status initial");
+            if(!store.Enabled(id)||store.View(id,now).State!="unknown")throw new Exception("Audio status default");
+            if(store.Configure(id,new(false,false))||!store.Enabled(id))throw new Exception("Unconfirmed audio change");
             store.Observe(id,report,now);var view=store.View(id,now);
             if(view.Output?.Muted!=true||view.Microphone?.Muted!=false||store.View(id,now.AddSeconds(91)).Output!=null)throw new Exception("Audio status projection");
-            if(!store.Configure(id,new(false,true))||!store.Configure(id,new(true,true))||store.View(id,now).State!="unknown")throw new Exception("Audio status revoke");
-            Console.WriteLine("PASS: optional audio endpoint status, mute separation and expiry");
+            if(!store.Configure(id,new(false,true)))throw new Exception("Audio status revoke");
+            store=new AudioStatusStore(db);
+            store.Observe(id,report,now);
+            if(store.Enabled(id)||store.View(id,now).State!="disabled")throw new Exception("Audio opt-out not retained");
+            if(!store.Configure(id,new(true,true))||store.View(id,now).State!="unknown")throw new Exception("Revoked audio sample retained");
+            Console.WriteLine("PASS: audio status default, mute separation, expiry and persisted opt-out");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
     }
 }

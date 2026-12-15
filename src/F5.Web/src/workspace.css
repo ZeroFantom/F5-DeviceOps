@@ -32,7 +32,10 @@ fieldset{min-width:0;border:none;padding:0;margin:0}
 .station-workspace .ui-tab-panel{display:grid;gap:14px}
 .station-workspace .ui-tab-panel>*{min-width:0}
 .station-workspace .section-heading{align-items:center}
-.settings-columns{align-items:start}
+.settings-columns{align-items:stretch}
+.settings-columns>:is(.settings-card,.panel){align-content:start}
+.settings-columns>.settings-card>:is(h3,h4,p){margin-block:0}
+.settings-columns:has(> :is(.settings-card,.panel) details[open]){align-items:start}
 .settings-stack>.table-scroll,.panel>.table-scroll{max-height:56vh;overflow:auto}
 .table-scroll thead{position:sticky;top:0;background:var(--inset);z-index:1}
 @media(max-width:640px){.segment-list,.ui-tabs{flex-wrap:nowrap;overflow-x:auto;max-width:100%}.segment-list button,.ui-tabs button{white-space:nowrap;flex:none}.chart-readout{gap:8px}.chart-text{font-size:11px}.station-workspace.panel{padding:10px}}
@@ -88,7 +91,6 @@ fieldset{min-width:0;border:none;padding:0;margin:0}
 .studio-page .studio-canvas-tools{padding:7px 10px}
 .studio-page .studio-canvas-tools .toolbar{margin:0;gap:5px}
 .studio-page .studio-canvas-tools button{font-size:12px;min-height:30px}
-.room-game-cards .studio-template{width:100%;justify-self:stretch}
 .settings-form .ui-tabs button[aria-selected=true]{border-radius:9px;border-bottom:1px solid #554675}
 @media(min-width:950px) and (max-width:1180px){.page-header{flex-direction:row;align-items:center}}
 @media(max-width:950px){.header-actions{max-width:100%}.studio-shortcuts{grid-template-columns:1fr}}
@@ -142,16 +144,3 @@ fieldset{min-width:0;border:none;padding:0;margin:0}
  .release-workspace>.ui-tabs button,.policy-workspace>.ui-tabs button{padding:7px 8px;font-size:13px}
  .station-picker>.toolbar small{margin:0;padding:0}
 }
-.desktop-editor,.desktop-editor aside{display:grid;min-width:0;gap:12px;align-content:start}
-.desktop-editor-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,22%);gap:16px;align-items:start}
-.desktop-editor aside{padding:16px;background:var(--inset);border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere}
-.desktop-editor aside input:not([type=checkbox]){width:100%;margin-top:5px}
-.desktop-scroll{max-height:62vh;overflow:auto;overscroll-behavior:contain;border-radius:14px;border:1px solid var(--line);background:radial-gradient(ellipse at 75% 35%,#283762,#161930 60%,#121421)}
-.desktop-board{position:relative;background-image:linear-gradient(to right,#b5c6fd24 1px,transparent 1px),linear-gradient(to bottom,#b5c6fd24 1px,transparent 1px);isolation:isolate}
-.desktop-board .desktop-icon{position:absolute;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;padding:2px;min-height:0;min-width:0;background:transparent;color:#f6f7ff;border:1px solid transparent;border-radius:9px;user-select:none;touch-action:none;cursor:grab;overflow:hidden}
-.desktop-icon svg{color:#a7cdff;flex-shrink:0}
-.desktop-icon span{font-size:11px;line-height:1.15;display:-webkit-box;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:100%}
-.desktop-board .desktop-icon:hover,.desktop-board .desktop-icon[aria-pressed=true]{border-color:#b9a2ff;background:#b9a2ff29;z-index:1}
-.desktop-board .desktop-icon:active{cursor:grabbing}
-.desktop-board .desktop-icon[data-excluded=true]{opacity:.45}
-@media(max-width:850px){.desktop-editor-main{grid-template-columns:minmax(0,1fr)}}

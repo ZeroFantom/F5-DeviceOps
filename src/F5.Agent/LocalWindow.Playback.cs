@@ -46,15 +46,17 @@ internal sealed partial class LocalWindow {
             }
             EnsureReady();
             var approved=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var msg=Label("После подтверждения перейдите в нужное окно за 5 секунд. Смена окна при выполнении прервёт сценарий.",14,Muted);
+            bool free=job.Target=="free";
+            var msg=Label(free?"Переключайте окна по подсказкам. Ярлыки будут выделены без запуска программ.":
+                "После подтверждения перейдите в нужное окно. Смена окна при выполнении прервёт сценарий.",14,Muted);
             var start=new Button{Content="Разрешить один запуск"};
             var cancel=new Button{Content="Отмена"};
             start.Click+=(_,_)=>approved.TrySetResult();
             cancel.Click+=(_,_)=>stop.Cancel();
             prompt.Closed+=(_,_)=>stop.Cancel();
-            string StepName(RecordingStep step)=>(step.Kind switch{"tab"=>"Вкладка","shortcut"=>"Выделить ярлык",_=>"Кнопка"})+" · "+step.Name;
+            string StepName(RecordingStep step)=>(free?step.Application+" · окно "+step.WindowIndex+" · ":"")+(step.Kind switch{"tab"=>"Вкладка","shortcut"=>"Выделить ярлык",_=>"Кнопка"})+" · "+step.Name;
             prompt.Content=new StackPanel{Spacing=12,Margin=new Thickness(18),Children={
-                Label("Выполнить действия в "+plan.Application+"?",19,Ink),msg,
+                Label(free?"Выполнить действия в нескольких окнах?":"Выполнить действия в "+plan.Application+"?",19,Ink),msg,
                 new ScrollViewer{MaxHeight=220,Content=Label(string.Join("\n",plan.Steps.Select((s,i)=>(i+1)+". "+StepName(s))),14,Ink)},
                 new StackPanel{Orientation=Avalonia.Layout.Orientation.Horizontal,Spacing=10,Children={start,cancel}}}};
             prompt.Show();
@@ -63,35 +65,53 @@ internal sealed partial class LocalWindow {
                 await CheckLease("waiting");
             }
             start.IsEnabled=false;
-            for(int i=5;i>0;i--){
-                msg.Text="Покажите окно "+plan.Application+" · "+i;
-                await Task.Delay(1000,ct);
-                EnsureReady();
+            var windows=new Dictionary<(string,int),(IntPtr Handle,int Pid,long Started)>();
+            (IntPtr Handle,int Pid,long Started)? Foreground(RecordingStep step){
+                var hwnd=GetForegroundWindow();
+                if(hwnd==IntPtr.Zero||GetWindowThreadProcessId(hwnd,out var pid)==0||pid==Environment.ProcessId)return null;
+                try{
+                    using var p=Process.GetProcessById((int)pid);
+                    var name=step.Application??plan.Application;
+                    if(!p.ProcessName.Equals(name,StringComparison.OrdinalIgnoreCase))return null;
+                    using var self=Process.GetCurrentProcess();
+                    if(p.SessionId!=self.SessionId||free&&!Automation.FreeWindowPolicy.Allowed(p)||
+                       job.Target is not ("application" or "free")&&
+                       !string.Equals(p.MainModule?.FileName,Path.Combine(Environment.SystemDirectory,"rundll32.exe"),StringComparison.OrdinalIgnoreCase))
+                        return null;
+                    var actual=(hwnd,p.Id,p.StartTime.ToUniversalTime().Ticks);
+                    var key=(name.ToUpperInvariant(),step.WindowIndex??1);
+                    // Bind a recorded ordinal to exactly one local window for this run.
+                    // Returning to a previous step must never attach to a different copy.
+                    if(windows.TryGetValue(key,out var expected))return actual==expected?actual:null;
+                    if(windows.ContainsValue(actual))return null;
+                    return actual;
+                }catch(Exception e)when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception){return null;}
             }
-            var hwnd=GetForegroundWindow();
-            if(hwnd==IntPtr.Zero||GetWindowThreadProcessId(hwnd,out var pid)==0||pid==Environment.ProcessId)
-                throw new InvalidOperationException();
-            using var process=Process.GetProcessById((int)pid);
-            using var self=Process.GetCurrentProcess();
-            if(process.SessionId!=self.SessionId||!process.ProcessName.Equals(plan.Application,StringComparison.OrdinalIgnoreCase)||
-               process.ProcessName.ToLowerInvariant() is "logonui" or "credentialuibroker" or "consent" or "winlogon"||
-               job.Target!="application"&&!string.Equals(process.MainModule?.FileName,Path.Combine(Environment.SystemDirectory,"rundll32.exe"),StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException();
-            bool Active()=>!ct.IsCancellationRequested&&!process.HasExited&&GetForegroundWindow()==hwnd&&
-                GetWindowThreadProcessId(hwnd,out var owner)!=0&&owner==pid;
             foreach(var step in plan.Steps){
-                msg.Text=(completed+1)+" / "+plan.Steps.Length+" · "+StepName(step);
-                var until=Environment.TickCount64+6000;
+                var name=step.Application??plan.Application;
+                var key=(name.ToUpperInvariant(),step.WindowIndex??1);
+                var until=Environment.TickCount64+(free?30000:10000);
+                msg.Text=(completed+1)+" / "+plan.Steps.Length+" · "+StepName(step)+"\n"+
+                    (step.Kind=="shortcut"?"Покажите рабочий стол.":"Перейдите в нужное окно.");
                 while(true){
                     await CheckLease("playing");
-                    if(!Active())throw new OperationCanceledException();
-                    // A blocked UIA provider cannot delay cancellation indefinitely. Never retry
-                    // an invocation after a timeout. Recheck the window immediately before acting.
+                    if(Environment.TickCount64>=until)throw new InvalidOperationException();
+                    var actual=Foreground(step);
+                    if(actual==null){
+                        if(!free&&completed>0)throw new OperationCanceledException();
+                        await Task.Delay(350,ct);
+                        continue;
+                    }
+                    var (hwnd,pid,_)=actual.Value;
+                    bool Active()=>!ct.IsCancellationRequested&&Foreground(step)==actual;
+                    // Disambiguate on every step, then verify the foreground immediately
+                    // before invoking. An uncertain invocation is never retried.
                     var acted=await Task.Run(()=>{
                         using var automation=new UIA3Automation();
                         var root=automation.FromHandle(hwnd);
                         if(root.Properties.ProcessId.ValueOrDefault!=pid||
-                           job.Target!="application"&&!GuestScenarioCatalog.Title(job.Target,root.Name))
+                           free&&(!Automation.FreeWindowPolicy.SafeRoot(root,pid)||Automation.FreeWindowPolicy.Sensitive(step.Name))||
+                           job.Target is not ("application" or "free")&&!GuestScenarioCatalog.Title(job.Target,root.Name))
                             throw new InvalidOperationException();
                         var type=step.Kind switch{"tab"=>ControlType.TabItem,"shortcut"=>ControlType.ListItem,_=>ControlType.Button};
                         bool Match(AutomationElement e)=>e.Properties.ProcessId.ValueOrDefault==pid&&e.IsEnabled&&!e.IsOffscreen&&
@@ -100,15 +120,14 @@ internal sealed partial class LocalWindow {
                         if(hits.Length==0)return false;
                         if(hits.Length!=1||step.Kind=="shortcut"&&!Automation.Program.DesktopLink(hwnd,step.Name))throw new InvalidOperationException();
                         var element=hits[0];
-                        if(!Active()||!Match(element)||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning()||!Active())
-                            throw new OperationCanceledException();
+                        if(!Active()||!Match(element)||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning()||
+                           free&&!Automation.FreeWindowPolicy.SafeRoot(root,pid)||!Active())throw new OperationCanceledException();
                         if(step.Kind=="button")element.Patterns.Invoke.Pattern.Invoke();
                         else element.Patterns.SelectionItem.Pattern.Select();
                         return true;
                     },ct).WaitAsync(TimeSpan.FromSeconds(4),ct);
-                    if(acted)break;
-                    if(Environment.TickCount64>=until)throw new InvalidOperationException();
-                    await Task.Delay(300,ct);
+                    if(acted){windows[key]=actual.Value;break;}
+                    await Task.Delay(350,ct);
                 }
                 completed++;
                 if(completed<plan.Steps.Length)await Task.Delay(500,ct);

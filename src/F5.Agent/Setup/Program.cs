@@ -177,15 +177,16 @@ sealed partial class SetupForm : F5Dialog {
 
         // SSH can take longer than the updater interval. Finish the one-shot probe
         // before registering the scheduled task, even on a partial installation.
-        int sshStatus=0;
+        int sshStatus=0;string? sshIssue=null;
         if(sshProfile!=null){
             try{await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);}
-            catch(SshSetupException e){sshStatus=e.Code;}
-            catch(Exception){sshStatus=InstallationStatus.SshSetup;}
+            catch(SshSetupException e){sshStatus=e.Code;sshIssue=e.Issue;}
+            catch(OperationCanceledException){sshStatus=InstallationStatus.SshSetup;sshIssue="timeout";}
+            catch(Exception){sshStatus=InstallationStatus.SshSetup;sshIssue="setup";}
         }
         var policy=sshProfile==null?"not-requested":sshStatus==0?"configured":"failed";
         StationPreparationReport? readiness=null;
-        try{readiness=await StationPreparation.CaptureInitial(Root,c.Id,policy,CancellationToken.None);}
+        try{readiness=await StationPreparation.CaptureInitial(Root,c.Id,policy,CancellationToken.None,sshIssue);}
         catch(Exception e){Trace.TraceWarning("Station preparation: {0}",e.GetType().Name);}
         if(sshProfile!=null&&sshStatus==0&&!StationPreparation.ConfirmsLocalSsh(readiness,sshProfile,Environment.MachineName))
             sshStatus=InstallationStatus.SshEvidence;

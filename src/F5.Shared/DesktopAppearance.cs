@@ -3,7 +3,22 @@ using System.Text.RegularExpressions;
 
 namespace F5.Shared;
 public sealed record DesktopBackground(string Target,byte[] Jpeg);
+public sealed record DesktopProgram(string Name,string Target);
 public static class DesktopAppearance {
+    public static IReadOnlyList<string> ProgramRoots {get;}=Array.AsReadOnly(new[]{
+        "Program Files","Program Files (x86)","Game","Games","Игры","Steam","SteamLibrary","Epic Games","Battle.net",
+        "Riot Games","Electronic Arts","Ubisoft","GOG Galaxy","TLauncher","Launchers","Лаунчеры","Programs","Программы",
+        "GOG Games","Ubisoft Games","EA Games","XboxGames","Lesta","VK Play","Rockstar Games"
+    });
+    static readonly HashSet<string> ExcludedFolders=new(StringComparer.OrdinalIgnoreCase){
+        "Windows","Windows.old","System32","SysWOW64","System Volume Information","Recovery","ProgramData","Users",
+        "Пользователи","Documents and Settings","AppData","Desktop","Downloads","Temp","WindowsApps","WpSystem",
+        "Documents","Public","OneDrive","PerfLogs","MSOCache","Boot","EFI"
+    };
+    static bool DisplaySafe(string s)=>s.Length>0&&s==s.Trim()&&!s.Any(c=>char.IsControl(c)||
+        char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format);
+    public static bool ValidProgram(DesktopProgram? entry)=>entry is {Name.Length:<=120}&&DisplaySafe(entry.Name)&&
+        ValidTarget("app.lnk",entry.Target);
     // Match canonical Windows paths on a Linux or Windows server alike. The Agent
     // also checks the physical drive, target and every parent before writing.
     public static bool ValidTarget(string key,string? path){
@@ -11,9 +26,14 @@ public static class DesktopAppearance {
         if(key.EndsWith(".url",StringComparison.OrdinalIgnoreCase))
             return Regex.IsMatch(path,@"\Asteam://(?:rungameid|run)/[1-9][0-9]{0,18}/?\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
         if(!key.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||
-           !Regex.IsMatch(path,@"\A[A-Za-z]:\\(?:Program Files(?: \(x86\))?|Games|SteamLibrary|Epic Games|Battle\.net|Riot Games)\\",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))return false;
+           path.Length<8||!char.IsAsciiLetter(path[0])||path[1]!=':'||path[2]!='\\')return false;
         var segments=path[3..].Split('\\');
-        return segments.Length>=3&&segments[^1].Length>4&&segments.All(DesktopContentRules.Segment);
+        // D: on diskless stations is often a fixed iSCSI library with custom publisher folders.
+        // Never allow bare drive roots, user data, protected trees, shell arguments or 8.3 aliases.
+        return segments.Length>=2&&segments[^1].Length>4&&
+            (path[0] is 'D' or 'd'||ProgramRoots.Contains(segments[0],StringComparer.OrdinalIgnoreCase))&&
+            segments.All(s=>DesktopContentRules.Segment(s)&&DisplaySafe(s)&&!ExcludedFolders.Contains(s)&&
+                !s.StartsWith('$')&&!s.StartsWith('.')&&!Regex.IsMatch(s,@"~[0-9]+(?:\.|$)"));
     }
 
     public static bool ValidIcon(byte[]? bytes){
@@ -60,6 +80,11 @@ public static class DesktopAppearance {
     }
     public static void SelfTest(){
         if(!ValidTarget("A.lnk",@"D:\Games\Demo\demo.exe")||!ValidTarget("A.url","steam://rungameid/730")||
+           !ValidProgram(new("Steam",@"D:\Steam\steam.exe"))||!ValidTarget("A.lnk",@"D:\Клуб\Игры\cs2.exe")||
+           !ValidTarget("A.lnk",@"C:\Program Files (x86)\Steam\Steam.exe")||
+           ValidProgram(new("Steam\n",@"D:\Steam\steam.exe"))||ValidTarget("A.lnk",@"D:\Users\user\game.exe")||
+           ValidTarget("A.lnk",@"D:\Games\cmd.exe:run.exe")||ValidTarget("A.lnk",@"D:\Windows\System32\cmd.exe")||
+           ValidTarget("A.lnk",@"D:\Games\Game.exe --args")||ValidTarget("A.lnk",@"D:\game.exe")||
            ValidTarget("A.lnk",@"D:\Games\..\demo.exe")||ValidTarget("A.lnk",@"\\server\Games\App\demo.exe")||
            ValidTarget("A.url","https://example.com")||ValidBackground(new("both",[255,216,255,217]))||
            ValidIcon(new byte[64]))throw new InvalidOperationException("Desktop customization validation");

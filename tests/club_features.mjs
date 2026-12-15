@@ -155,6 +155,31 @@ try{
         await call(powerPath,'POST',key,amtRequest,409);
     }
     assert.deepEqual((await call(powerPath)).history,[]);
+    // Windows restarts use the enrolled Service alone. No controller, desktop agent or actual OS restart.
+    {
+        const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
+        const path='admin/jobs/batch';
+        const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
+        const ready={version:'1.1.16',firmwareRestartReady:true,restartConsentReady:true};
+        await call(path,'POST',pc.token,req,401);
+        await call(path,'POST',key,{...req,confirmRestart:false},400);
+        await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
+        await call(path,'POST',key,{...req,silentRestart:true},400);
+        assert.equal((await call(path,'POST',key,req))[0].status,'service-offline');
+        await service(pc,{...ready,firmwareRestartReady:false});
+        assert.equal((await call(path,'POST',key,req))[0].status,'firmware-unavailable');
+        await service(pc,ready);
+        const info=await call('admin/agents/'+pc.id+'/power-control');
+        assert.equal(info.firmwareReady,true);assert.equal(info.atxConfigured,false);assert.equal(info.consoleUrl,null);
+        const [accepted]=await call(path,'POST',key,req);
+        assert.equal(accepted.status,'queued');
+        assert.equal((await call(path,'POST',key,req))[0].status,'busy');
+        const {job}=await service(pc,ready);
+        assert.equal(job.id,accepted.jobId);assert.equal(job.kind,'restart-firmware');assert.equal(job.restartConsent,'ask');
+        await call('service/'+pc.id+'/jobs/'+job.id+'/result','POST',pc.serviceToken,{state:'declined',summary:'Synthetic refusal'});
+        await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);
+        console.log('PASS: UEFI restart without a controller, authorization, firmware readiness, queue and guest consent');
+    }
     // Preparation recheck is an explicit single-station administrator operation.
     {
         const pc=await call('admin/agents','POST',key,{name:'LAB-PREP',club:'LAB'});
@@ -204,10 +229,27 @@ try{
     assert.equal(notices.filter(x=>x.kind==='toast').length,1);
     assert.equal(notices.find(x=>x.kind==='toast').text,'Последнее');
     const uiPolicy={agentIds:[a.id],enabled:true,confirmed:true};
+    const widget='admin/guest-support/desktop-widget';
+    assert.equal((await agent(a,{})).guest.desktopWidget,false);
+    await call(widget,'POST',key,uiPolicy,400);
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
     const guestPath=pc=>'agent/'+pc.id+'/';
+    const hideWidget={...uiPolicy,enabled:false};
+    await call(widget,'POST',a.token,hideWidget,401);
+    await call(widget,'POST',key,{...hideWidget,confirmed:false},400);
+    await call(widget,'POST',key,{agentIds:[a.id],confirmed:true},400);
+    await call(widget,'POST',key,{...hideWidget,agentIds:[a.id,uuid()]},400);
+    await call(widget,'POST',key,{...hideWidget,agentIds:[a.id,b.id]},400);
+    assert.equal((await agent(a,{})).guest.desktopWidget,true);
+    await call(widget,'POST',key,hideWidget,204);
+    const hidden=await call('admin/guest-support/'+a.id);
+    checkResponse('get','/api/v1/admin/guest-support/{id}',hidden);
+    assert.equal(hidden.enabled,true);
+    assert.equal(hidden.desktopWidget,false);
+    assert.equal((await agent(a,{})).guest.desktopWidget,false);
+    assert.equal((await call('admin/guest-support/enabled-stations')).find(pc=>pc.id===a.id).desktopWidget,false);
     await call(guestPath(a)+'gaming-profile/issue','POST',a.token,{confirmed:true},403);
     const guestCredentials={nick:'TestPlayer',password:'fixture-password'};
     await call(guestPath(a)+'game-rooms/lobby','GET',a.token,undefined,403);
@@ -215,6 +257,9 @@ try{
     await call(guestPath(a)+'guest-account/register','POST',b.token,guestCredentials,401);
     const guestProfile=await call(guestPath(a)+'guest-account/register','POST',a.token,guestCredentials);
     assert.equal(guestProfile.profile.nick,'TestPlayer');
+    await call(widget,'POST',key,uiPolicy,204);
+    assert.equal((await agent(a,{})).guest.desktopWidget,true);
+    await call(guestPath(a)+'guest-account/renew','POST',a.token,{token:guestProfile.token});
     const ownerLogin=await fetch(base+'/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:ownerFixture.login,password:ownerFixture.password})});
     assert.equal(ownerLogin.status,200);
     const ownerHeaders={Authorization:'Bearer '+(await ownerLogin.json()).token,Cookie:ownerLogin.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
@@ -269,14 +314,17 @@ try{
     assert.equal(localTest[0].status,'old-agent');
     const audioPath='admin/agents/'+a.id+'/audio-status';
     const audioReport={at:new Date().toISOString(),output:{muted:true,volume:40},microphone:{muted:false,volume:70}};
-    await agent(a,{audioStatus:audioReport});assert.equal((await call(audioPath)).state,'disabled');
-    await call(audioPath,'POST',a.token,{enabled:true,confirmed:true},401);
-    await call(audioPath,'POST',key,{enabled:true,confirmed:false},400);
-    await call(audioPath,'POST',key,{enabled:true,confirmed:true},204);
+    assert.equal((await call(audioPath)).state,'unknown');
+    await call(audioPath,'POST',a.token,{enabled:false,confirmed:true},401);
+    await call(audioPath,'POST',key,{enabled:false,confirmed:false},400);
     assert.equal((await agent(a,{})).audioStatusEnabled,true);
     await agent(a,{audioStatus:audioReport});const audioView=await call(audioPath);checkResponse('get','/api/v1/admin/agents/{id}/audio-status',audioView);
     assert.equal(audioView.output.muted,true);assert.equal(audioView.microphone.muted,false);
     await call(audioPath,'POST',key,{enabled:false,confirmed:true},204);assert.equal((await call(audioPath)).output,null);
+    assert.equal((await agent(a,{audioStatus:audioReport})).audioStatusEnabled,false);
+    assert.equal((await call(audioPath)).state,'disabled');
+    assert.equal((await agent(b,{})).audioStatusEnabled,true);
+    console.log('PASS: Mute enabled by default, last sample removed on opt-out and other stations unaffected');
     const pnp={instance:'a'.repeat(64),kind:'mouse',name:'Test PnP mouse',errorCode:0};
     const pnpPath='service/'+a.id+'/peripheral-presence',pnpView='admin/agents/'+a.id+'/peripheral-presence';
     const sample={at:new Date().toISOString(),devices:[pnp]};
@@ -619,6 +667,12 @@ try{
     await call(trafficPath,'POST',a.serviceToken,{...traffic,downloadBytes:1},400);
     await call(trafficPath,'POST',a.serviceToken,traffic,204);
     await call(trafficPath,'POST',a.serviceToken,traffic,429);
+    const bTrafficPath='service/'+b.id+'/network-traffic',bControl='admin/network-traffic/'+b.id+'/control';
+    const bAdapter={...traffic.stationNetwork.adapters[0],id:randomUUID()};
+    const bTraffic={localIps:['192.168.10.12'],applications:[],applicationState:'unavailable',stationNetwork:{adapters:[bAdapter],uploadLimitMbps:0}};
+    await call(bTrafficPath,'POST',a.serviceToken,bTraffic,401);
+    await call(bTrafficPath,'POST',b.serviceToken,{...bTraffic,stationNetwork:{...bTraffic.stationNetwork,adapters:[bAdapter,bAdapter]}},400);
+    await call(bTrafficPath,'POST',b.serviceToken,bTraffic,204);
     const control='admin/network-traffic/'+a.id+'/control';
     const action={action:'restart',adapterId,mbps:0,confirm:true};
     await call(control,'POST',a.token,action,401);
@@ -628,22 +682,34 @@ try{
     await call(control,'POST',key,{...action,adapterId:'caa892e0-858a-453e-ae93-55ab33318e00'},409);
     await call(control,'POST',key,{...action,action:'link',mbps:50},400);
     await call(control,'POST',key,{...action,action:'link',mbps:1000},409);
+    await call(bControl,'POST',key,action,409); // Same name, different station and GUID.
+    const bAction={...action,adapterId:bAdapter.id};
+    await call(control,'POST',key,bAction,409);
+    const bCommand=await call(bControl,'POST',key,bAction);
     const command=await call(control,'POST',key,{...action,action:'link',mbps:100});
+    assert.notEqual(command.id,bCommand.id);
     await call(control,'POST',key,action,409);
     const detail=await call('admin/network-traffic/'+a.id);
     assert(detail.fresh);assert.equal(detail.latest.sample.applications[0].routing,true);assert.equal(detail.history.length,1);
     const list=await call('admin/network-traffic');
     assert.equal(list.length,2);assert.equal(list.find(x=>x.id===a.id).latest.sample.applications.length,0);
+    assert.equal(list.find(x=>x.id===a.id).latest.sample.stationNetwork.adapters[0].id,adapterId);
+    assert.equal(list.find(x=>x.id===b.id).latest.sample.stationNetwork.adapters[0].id,bAdapter.id);
+    assert(list.every(x=>x.history.length===0));
     await call('admin/network-traffic/'+a.id+'/limit','POST',key,{confirm:true,mbps:10},409);
     await call('admin/analytics','GET',a.token,undefined,401);
     await sleep(5500);
     await agent(a,{usage:sample(2)});
     const deliveredNetwork=await call(trafficPath,'POST',a.serviceToken,traffic);
     assert.deepEqual(deliveredNetwork,command);
+    // A different adapter with the same name must not receive the queued restart.
+    await call(bTrafficPath,'POST',b.serviceToken,{...bTraffic,stationNetwork:{...bTraffic.stationNetwork,adapters:[{...bAdapter,id:randomUUID()}]}},204);
     await sleep(5200);
     traffic.stationNetwork.result={id:command.id,success:true,message:'Applied'};
     await call(trafficPath,'POST',a.serviceToken,traffic,204);
     assert.equal((await call('admin/network-traffic/'+a.id)).latest.sample.stationNetwork.result.id,command.id);
+    assert.deepEqual(await call(bTrafficPath,'POST',b.serviceToken,bTraffic),bCommand);
+    console.log('PASS: fleet adapter ownership, per-station delivery and GUID revalidation');
     await call(control,'POST',key,action);
     const report=await call('admin/analytics?days=7');
     assert.equal(report.stations,2);assert.equal(report.games.length,1);assert.equal(report.games[0].name,'Counter-Strike 2');assert.equal(report.games[0].observedStarts,1);
@@ -651,6 +717,10 @@ try{
     assert.equal(report.traffic[0].downloadBytes,3750000);assert.equal(report.traffic[0].uploadBytes,1875000);assert.equal(report.traffic[0].measuredSeconds,30);
     assert.equal((await call('admin/analytics?id='+b.id)).games.length,0);
     await stop();await start();
+    assert.equal((await call('admin/agents/'+a.id+'/audio-status')).state,'disabled');
+    assert.equal((await call('admin/agents/'+b.id+'/audio-status')).enabled,true);
+    await call('admin/agents/'+a.id+'/audio-status','POST',key,{enabled:true,confirmed:true},204);
+    assert.equal((await call('admin/agents/'+a.id+'/audio-status')).state,'unknown');
     assert.deepEqual((await call(policyPath+'/policy')).policy,{revision:1,mode:'frozen'});
     assert.equal((await call(policyPath+'/policy')).maintenance,null);
     assert.equal((await call('admin/guest-tickets?status=accepted'))[0].ticket.id,ticket.id);
@@ -699,6 +769,9 @@ try{
     assert.equal(original.clubSession,'unknown');
     assert.equal(original.profile.profileId,overlayGuest.profile.id);
     assert(!JSON.stringify(original).includes(overlayGuest.token));
+    await call(widget,'POST',key,{...hideWidget,agentIds:[newPc.id]},204);
+    assert.equal((await call(stationGuestPath)).profile.sessionId,original.profile.sessionId);
+    assert.equal((await agent(newPc,{})).guest.desktopWidget,false);
 
     await agent(newPc,{pinProtection:true}); // inventory requires a recent Agent heartbeat
     await call('admin/agents/'+newPc.id+'/jobs/inventory','POST',key);
@@ -734,6 +807,7 @@ try{
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile,null);
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
+    assert.equal((await agent(newPc,{})).guest.desktopWidget,false);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token},401);
     await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403);
     console.log('PASS: independent guest profile, exact station turnover, stale session protection and support policy revocation');
@@ -743,6 +817,11 @@ try{
     await call(pinPath(b),'POST',b.token,{pin:'654321'},403);
     await stop();await start();
     assert.equal((await call('admin/club-admin-pin')).configured,true);
+    assert.equal((await call('admin/guest-support/'+newPc.id)).desktopWidget,false);
+    assert.equal((await agent(newPc,{})).guest.desktopWidget,false);
+    await call(widget,'POST',key,{...uiPolicy,agentIds:[newPc.id]},204);
+    assert.equal((await agent(newPc,{})).guest.desktopWidget,true);
+    console.log('PASS: independent guest widget, authentication, session preservation and restart');
     await call(pinPath(newPc),'POST',newPc.token,{pin:'765432'});
     console.log('PASS: shared club PIN, authorization, future stations, rotation and restart');
     console.log('PASS: real API groups, optimistic revisions, website policy isolation, traffic validation, analytics, authorization and SQLite restart');

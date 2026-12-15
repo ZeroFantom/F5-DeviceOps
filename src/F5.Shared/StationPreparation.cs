@@ -6,7 +6,7 @@ namespace F5.Shared;
 
 // Initial preparation evidence, not proof of end-to-end SSH or wake capability.
 // Only the initial installer invokes the probe. Telemetry reads the immutable result.
-public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null,SshHostObservation? SshHost=null);
+public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null,SshHostObservation? SshHost=null,string? SshSetupIssue=null);
 public record SshHostObservation(string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser);
 public record PreparationNic(string Name,string Description,string MagicPacket,string WakePattern);
 public static class StationPreparation {
@@ -20,10 +20,16 @@ $ErrorActionPreference='Stop'
 $r=@{sshService='unknown';board=$null;bios=$null;firmwareProfile='unknown';wakeOnLan='unknown';windowsWakeAdapters=$null;windowsWakeAction=$null;sshHost=$null}
 if($f5Prepare){$r.windowsWakeAction='skipped'}
 try{
-    $s=@(Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop)
-    if($s.Count -eq 0){$r.sshService='not-detected'}
-    elseif($s.Count -eq 1){$r.sshService=switch($s[0].State){'Running'{'running'} 'Stopped'{'stopped'} default{'other'}}}
-}catch{}
+    # Query the service manager directly. Fall back to the read-only inventory if unavailable.
+    $service=Get-Service -Name 'sshd' -ErrorAction Stop
+    $r.sshService=switch([string]$service.Status){'Running'{'running'} 'Stopped'{'stopped'} default{'other'}}
+}catch{
+    try{
+        $s=@(Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop)
+        if($s.Count -eq 0){$r.sshService='not-detected'}
+        elseif($s.Count -eq 1){$r.sshService=switch($s[0].State){'Running'{'running'} 'Stopped'{'stopped'} default{'other'}}}
+    }catch{}
+}
 try{
     $b=@(Get-CimInstance Win32_BaseBoard -ErrorAction Stop)
     if($b.Count -eq 1){$r.board=([string]$b[0].Manufacturer+' '+[string]$b[0].Product).Trim()}
@@ -229,6 +235,7 @@ $r|ConvertTo-Json -Compress -Depth 4
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
         r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
+        (r.SshSetupIssue==null||r.SshPolicy=="failed"&&InstallationStatus.SshIssueText(r.SshSetupIssue)!=null)&&
         Text(r.Board)&&Text(r.Bios)&&ValidAdapters(r.WindowsWakeAdapters)&&ValidWakeAction(r)&&(r.SshHost==null||r.SshService=="running"&&NormalizeHost(r.SshHost)==r.SshHost)&&ValidFirmware(r);
     static bool ValidFirmware(StationPreparationReport r)=>
         (r.FirmwareProfile=="unknown"&&r.WakeOnLan=="unknown")||
@@ -292,7 +299,7 @@ $r|ConvertTo-Json -Compress -Depth 4
             f.WriteByte(1);f.Flush(true);return true;
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
-    public static async Task<StationPreparationReport?> CaptureInitial(string root,string stationId,string sshPolicy,CancellationToken ct){
+    public static async Task<StationPreparationReport?> CaptureInitial(string root,string stationId,string sshPolicy,CancellationToken ct,string? sshSetupIssue=null){
         var path=Path.Combine(root,Name);
         if(File.Exists(path))return Read(root,stationId);
         bool prepare=OperatingSystem.IsWindows()&&ClaimWakeAttempt(root);
@@ -300,7 +307,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         try{o=await Probe(ct,prepare);}catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception){
             o=new("unknown",null,null,"unknown","unknown");
         }
-        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,prepare?o.WindowsWakeAction??"uncertain":File.Exists(Path.Combine(root,AttemptName))?"uncertain":"skipped",o.SshHost);
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,sshPolicy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,prepare?o.WindowsWakeAction??"uncertain":File.Exists(Path.Combine(root,AttemptName))?"uncertain":"skipped",o.SshHost,sshSetupIssue);
         report=NormalizeLocalObservation(report);
         if(!Valid(report))return null;
         var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
@@ -312,9 +319,9 @@ $r|ConvertTo-Json -Compress -Depth 4
     }
     // Only an explicit administrator service job invokes this method. Keep the installation report.
     public static async Task<StationPreparationReport> CaptureRecheck(string root,string stationId,CancellationToken ct){
-        var policy=Read(root,stationId)?.SshPolicy??"unknown";
+        // No installation is attempted here. Its historical outcome belongs to the initial report only.
         var o=await Probe(ct);
-        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,policy,o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,null,o.SshHost);
+        var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,"unknown",o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,null,o.SshHost);
         report=NormalizeLocalObservation(report);
         if(!Valid(report))throw new InvalidDataException("Invalid preparation observation");
         var path=Path.Combine(root,RecheckName);var temp=Path.Combine(root,Guid.NewGuid().ToString("N")+".preparation.tmp");
@@ -328,6 +335,15 @@ $r|ConvertTo-Json -Compress -Depth 4
         var id=new string('a',32);
         var r=new StationPreparationReport(1,id,DateTimeOffset.UtcNow,"configured","running","LENOVO board","1.0","lenovo-thinkcentre-wol","manual-required");
         if(!Valid(r)||Valid(r with{FirmwareProfile="unknown"})||Valid(r with{SshPolicy="ready"})||Valid(r with{WakeOnLan="unsupported"})||Valid(r with{Board="x\n"})||Valid(r with{StationId="other"}))throw new Exception("Station preparation validation");
+        var failed=r with{SshPolicy="failed",SshService="not-detected",SshSetupIssue="account"};
+        if(!Valid(failed)||!Valid(failed with{SshSetupIssue=null})||Valid(failed with{SshSetupIssue="exception text"})||
+           Valid(failed with{SshPolicy="configured"})||Valid(failed with{SshPolicy="unknown"}))
+            throw new Exception("Invalid SSH installation diagnostics");
+        foreach(var stage in new[]{1,27,28,31,32,33,34,35,36,37,38}){
+            var error=new SshSetupException(stage);
+            if(error.Code!=(stage is 27 or 28?stage:22)||!Valid(failed with{SshSetupIssue=error.Issue})||
+               stage>=27&&error.Issue=="setup")throw new Exception("SSH install code classification");
+        }
         var dell=r with{Board="Dell Inc. 0TEST",FirmwareProfile="dell-optiplex-wol"};
         if(!Valid(dell)||!Valid(dell with{WakeOnLan="enabled"})||ManualGuidance(dell)?.Contains("Dell OptiPlex",StringComparison.Ordinal)!=true||
            ManualGuidance(dell with{WakeOnLan="enabled"})!=null||Valid(dell with{Board="MSI unknown"})||

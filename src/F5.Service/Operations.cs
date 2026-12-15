@@ -45,9 +45,27 @@ static class Operations {
     }
     static async Task<string> RecheckPreparation(string? id,Action<string> progress){
         if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException("Invalid station");
-        progress("Повторная проверка SSH и BIOS (только чтение)");
+        progress("Проверка SSH и Wake-on-LAN в BIOS (только чтение)");
         var r=await StationPreparation.CaptureRecheck(Root,id!,CancellationToken.None);
-        return r.WakeOnLan=="manual-review"?"Снимок сохранён. MSI: модель подтверждена документацией, значения BIOS нужно сверить вручную; физическое пробуждение не проверено.":r.WakeOnLan=="manual-required"?"Снимок сохранён. Требуется настройка Wake on LAN при обслуживании.":r.WakeOnLan=="enabled"?"Снимок сохранён. Wake on LAN включён в BIOS.":"Снимок сохранён. BIOS не подтверждён; обязательных действий нет.";
+        return PreparationSummary(r);
+    }
+    static string PreparationSummary(StationPreparationReport r){
+        // The check reads local state. A host key alone cannot confirm remote access.
+        var ssh=r.SshService switch {
+            "running" when r.SshHost!=null=>"Служба SSH запущена. Ключ хоста есть в отчёте. Вход проверяется отдельно.",
+            "running"=>"Служба SSH запущена, но ключ хоста не подтверждён.",
+            "stopped"=>"Служба SSH остановлена.",
+            "not-detected"=>"Служба SSH не обнаружена. Повторная проверка не устанавливает OpenSSH.",
+            "other"=>"Служба SSH обнаружена, запуск не подтверждён.",
+            _=>"Не удалось определить состояние службы SSH."
+        };
+        var wake=r.WakeOnLan switch {
+            "manual-review"=>"MSI · проверьте Wake-on-LAN в BIOS вручную.",
+            "manual-required"=>"Настройте Wake-on-LAN в BIOS при обслуживании.",
+            "enabled"=>"Wake-on-LAN включён в BIOS. Пробуждение не проверялось.",
+            _=>"Состояние Wake-on-LAN в BIOS неизвестно."
+        };
+        return $"{ssh} {wake}";
     }
     internal static string Browser(int mode,bool privacy=false,string? jobId=null,string? scope=null,Dictionary<string,int>? values=null){
         using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);

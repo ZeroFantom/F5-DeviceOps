@@ -29,6 +29,7 @@ internal static partial class Program {
     static int ScenarioSelfTest(){
         LocalAdmin.SelfTest();
         InstallerConsent.SelfTest();
+        NvidiaExtraction.SelfTest();
         foreach(var kind in new[]{"update-ghub","update-nvidia-app","update-nvidia-driver"}){
             var steps=Steps(kind);
             if(!MaintenanceJobs.NeedsAutomation(kind)||steps.Length<2||steps.Any(step=>step.Names.Length==0||step.Names.Any(name=>InstallerConsent.Required(name,null))||

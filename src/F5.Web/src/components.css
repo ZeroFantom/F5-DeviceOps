@@ -20,8 +20,17 @@
 .feature-list .feature-card{border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;padding:12px 14px;min-width:0}
 .feature-list .feature-card:last-child{border-bottom:0}.feature-list .feature-text{flex:1;overflow-wrap:anywhere}.feature-list .feature-text p{margin:4px 0 0}
 .feature-list .feature-card[data-child=true] .feature-text{padding-inline-start:18px}
-.feature-switch[data-state=checked]{background:var(--accent);border-color:var(--accent)}.feature-switch[data-state=checked] span{transform:translateX(20px);background:var(--accent-ink)}
-.feature-switch[data-state=checked]:hover:not(:disabled){background:var(--accent)}
+/* Keep the thumb inside the track even in compact toolbars and dense data tables. */
+button.feature-switch[role=switch]{
+ display:inline-flex;position:relative;align-items:center;justify-content:flex-start;
+ width:40px;min-width:40px;max-width:40px;height:24px;min-height:24px;max-height:24px;
+ flex:0 0 40px;gap:0;padding:3px;border:1px solid #576078;border-radius:20px;
+ background:#343b4f;vertical-align:middle;box-shadow:none;translate:none
+}
+button.feature-switch[role=switch]>span{width:16px;height:16px;flex:none;border-radius:50%;background:#c9cddd;transition:transform 150ms ease,background 150ms ease}
+button.feature-switch[role=switch][aria-checked=true]{background:var(--accent);border-color:var(--accent)}
+button.feature-switch[role=switch][aria-checked=true]>span{transform:translateX(16px);background:var(--accent-ink)}
+button.feature-switch[role=switch]:hover:not(:disabled){filter:brightness(1.12);translate:none;box-shadow:none}
 @media(max-width:600px){.toolbar>.ui-select-field{flex:1 1 100%;max-width:none}.ui-select-list{max-height:min(250px,45dvh)}.feature-list .feature-card{padding:10px;gap:12px}.feature-list .feature-card[data-child=true] .feature-text{padding-inline-start:8px}.ui-tabs button{flex:1 1 auto;padding:10px 8px;font-size:12px}}
 
 /* Fleet sections: one workspace at a time, selection remains at page scope. */
@@ -55,7 +64,15 @@
 .simple-shell .page-content,.simple-shell .fleet-workspace{flex:1;display:flex;flex-direction:column;min-width:0}
 .simple-shell .fleet-workspace>.ui-tab-panel,.simple-shell .fleet-workspace>[role=tabpanel]{flex:1;align-content:start}
 .simple-shell .fleet-card-grid:not(.compact-fleet){grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))}
-.simple-shell .command-grid{max-height:max(320px,calc(100dvh - 545px))}
+/* Only the simplified workspace caps the command list. Let each row fit its full description. */
+.simple-shell .command-grid{
+ grid-auto-rows:max-content;max-height:min(65dvh,max(320px,calc(100dvh - 545px)));
+ overflow:auto;overscroll-behavior:auto;scrollbar-width:thin;scrollbar-color:var(--muted) var(--inset);
+ scroll-padding-block:4px
+}
+.simple-shell .command-grid::-webkit-scrollbar{width:7px}
+.simple-shell .command-grid::-webkit-scrollbar-thumb{background:var(--muted);border-radius:8px}
+.simple-shell .command-card:focus-visible{outline-offset:-3px}
 .simple-shell .record-table{max-height:max(280px,calc(100dvh - 360px))}
 .simple-shell .page-header{margin-bottom:18px}
 .simple-devices{display:grid;gap:14px}

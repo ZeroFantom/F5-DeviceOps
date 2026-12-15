@@ -14,8 +14,19 @@ using F5.Shared;
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
+    // A reply belongs to one guest and one chat surface. Renewing a grant keeps both,
+    // but logging out or replacing the chat invalidates pending replies.
+    readonly record struct ChatTarget(int Epoch,TextBox? View);
+    ChatTarget CaptureChat()=>new(accountEpoch,history);
+    bool SameChat(ChatTarget chat)=>chat.Epoch==accountEpoch&&chat.View!=null&&
+        ReferenceEquals(chat.View,history)&&expanded&&LanAvailable;
+    void Reply(ChatTarget chat,string message){
+        if(SameChat(chat)&&chat.View is {} view)view.Text+="\n\n"+message;
+    }
+
     // Обработка вопроса и маршрутизация разрешённых намерений.
     async Task Ask(){if(!LanAvailable||!expanded||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;
+        var chat=CaptureChat();
         if(GuestTimer.Parse(q) is {} timerCommand){question.Text="";history.Text+="\n\nВы: "+q;try{history.Text+="\n\nF5 · "+guestTimer.Handle(timerCommand);}catch{history.Text+="\n\nF5 · Не удалось открыть виджет таймера.";}if(history.Text.Length>8000)history.Text=history.Text[^8000..];return;}
         if(manualPaused||working||preparing||unloading||pendingAction!=null)return;
         question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}
@@ -29,7 +40,18 @@ internal sealed partial class GuestExperience {
         if(q.TrimEnd('?','!','.').Equals("Сценарии помощи",StringComparison.OrdinalIgnoreCase)){await ListSignedScenarios();return;}
         if(q.StartsWith("Граф:",StringComparison.OrdinalIgnoreCase)){var id=GuestScenarioClient.ParseGraphId(q);if(id==null){history.Text+="\n\nУкажите ID из списка «Графы помощи».";return;}await PrepareSignedGraph(id);return;}
         if(q.StartsWith("Сценарий:",StringComparison.OrdinalIgnoreCase)){var id=GuestScenarioClient.ParseId(q);if(id==null){history.Text+="\n\nУкажите ID из списка «Сценарии помощи».";return;}await PrepareSignedScenario(id);return;}
-        if(GuestBonusCalculator.IsQuestion(q)&&!GuestPrompt.IsInternal(q)){var request=GuestBonusCalculator.Parse(q);if(request==null){history.Text+="\n\n"+GuestBonusCalculator.Help;return;}working=true;UpdateButtons();try{using var response=await send(HttpMethod.Post,"guest-bonus-estimate",request);var result=response.IsSuccessStatusCode?await response.Content.ReadFromJsonAsync<GuestBonusResult>():null;if(history!=null)history.Text+="\n\nF5 · "+(result?.Message??"Не удалось подтвердить расчёт. Обратитесь к администратору.");}catch{if(history!=null)history.Text+="\n\nРасчёт недоступен.";}finally{working=false;UpdateButtons();}return;}
+        if(GuestBonusCalculator.IsQuestion(q)&&!GuestPrompt.IsInternal(q)){
+            var request=GuestBonusCalculator.Parse(q);
+            if(request==null){history.Text+="\n\n"+GuestBonusCalculator.Help;return;}
+            working=true;UpdateButtons();
+            try{
+                using var response=await send(HttpMethod.Post,"guest-bonus-estimate",request);
+                var result=response.IsSuccessStatusCode?await response.Content.ReadFromJsonAsync<GuestBonusResult>():null;
+                Reply(chat,"F5 · "+(result?.Message??"Не удалось подтвердить расчёт. Обратитесь к администратору."));
+            }catch{Reply(chat,"Расчёт недоступен.");}
+            finally{working=false;UpdateButtons();}
+            return;
+        }
         if(q.StartsWith("Игра:",StringComparison.OrdinalIgnoreCase)){var parts=q[5..].Split(';',StringSplitOptions.TrimEntries);var game=parts.Length==2?parts[0].ToLowerInvariant() switch{"cs2" or "кс2"=>"cs2","dota2" or "dota 2" or "дота 2" or "дота"=>"dota2","minecraft" or "майнкрафт"=>"minecraft",_=>""}:"";if(parts.Length!=2||!int.TryParse(parts[1],out var port)||!GuestLanGames.Valid(game,port)){history.Text+="\n\n"+GameHelp;return;}Offer(new("lan_open",game+";"+port,"Открыть приглашения в локальную игровую комнату этого ПК"));return;}
         if(q.StartsWith("Позови:",StringComparison.OrdinalIgnoreCase)){Offer(new("lan_invite",q[7..].Trim(),"Пригласить указанные ПК в свою игровую комнату"));return;}
         if(q.Equals("Приглашения",StringComparison.OrdinalIgnoreCase)){Offer(new("lan_list",null,"Показать входящие приглашения"));return;}
@@ -41,7 +63,7 @@ internal sealed partial class GuestExperience {
         var intent=GuestMcp.Interpret(q);if(intent.Message!=null){history.Text+="\n\nF5 · AI: "+intent.Message;return;}if((intent.Action?.Name==GuestFaceitRepair.ActionName?intent.Action:GuestWindowExplorer.Offer(q)??intent.Action) is {} action){if(!CanExecute(action)){history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}Offer(action);return;}working=true;activityStage="Анализируем запрос";active=new();UpdateButtons();try{
         if(GuestGameLibrary.IsRecommendation(q)||GuestGameLibrary.WantsInventory(q)){
             var localGames=await GuestGameAvailability.Read();active.Token.ThrowIfCancellationRequested();
-            if(expanded&&LanAvailable&&history!=null)history.Text+="\n\nF5 · "+(GuestGameLibrary.WantsInventory(q)?GuestGameLibrary.ListInstalled(localGames):GuestGameLibrary.Recommend(q,localGames).Text);
+            if(SameChat(chat))history.Text+="\n\nF5 · "+(GuestGameLibrary.WantsInventory(q)?GuestGameLibrary.ListInstalled(localGames):GuestGameLibrary.Recommend(q,localGames).Text);
             return;
         }
         if(GuestGameLibrary.Answer(q) is {} gameHelp){history.Text+="\n\nF5 · "+gameHelp.Text;return;}
@@ -52,16 +74,23 @@ internal sealed partial class GuestExperience {
                 else history.Text+="\n\nF5 · "+GuestMcp.Denied;
                 return;
             }
-            var epoch=accountEpoch;
             var answer=await AskPool(q,active.Token);
             active.Token.ThrowIfCancellationRequested();
-            if(epoch==accountEpoch&&LanAvailable&&expanded&&history!=null)history.Text+="\n\nF5 · AI: "+answer;
+            Reply(chat,"F5 · AI: "+answer);
             return;
         }
         if(GuestPlanner.Topic(q) is {} topic&&CurrentAvailability().CanOffer(topic)){
             GuestAction? planned=null;try{planned=await model.Plan(q,topic,profile,Set,active.Token);}catch(OperationCanceledException) when(active.IsCancellationRequested){throw;}catch{/* No model proposal: never invent an action. */}
             active.Token.ThrowIfCancellationRequested();
+            if(!SameChat(chat))return;
             if(planned!=null&&CanExecute(planned)){Offer(planned);return;}
         }
-        await RefreshKnowledge();active.Token.ThrowIfCancellationRequested();var response=await model.Ask(q,knowledge,profile,Set,active.Token);if(expanded&&history!=null)history.Text+="\n\nF5 · AI: "+response;}catch(OperationCanceledException){}catch{if(expanded&&history!=null)history.Text+="\n\nК сожалению, не удалось получить ответ. Пожалуйста, попробуйте позже или обратитесь к администратору.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
+        await RefreshKnowledge();active.Token.ThrowIfCancellationRequested();
+        if(!SameChat(chat))return;
+        var response=await model.Ask(q,knowledge,profile,Set,active.Token);
+        active.Token.ThrowIfCancellationRequested();
+        Reply(chat,"F5 · AI: "+response);
+        }catch(OperationCanceledException){}
+        catch{Reply(chat,"К сожалению, не удалось получить ответ. Пожалуйста, попробуйте позже или обратитесь к администратору.");}
+        finally{working=false;active.Dispose();active=null;UpdateButtons();}}
 }

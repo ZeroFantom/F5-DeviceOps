@@ -34,6 +34,7 @@ public static class UsageCatalog {
         (f.Low01Fps==null||f.Frames>=1000&&Range(f.Low01Fps.Value,0.1,f.Low1Fps+0.001));
     public static bool ValidName(string? n)=>n is {Length:>0 and <=80}&&n==n.Trim()&&!n.Any(c=>char.IsControl(c)||c is '/' or '\\' or ':');
     public static string? Game(string name)=>Games.GetValueOrDefault(name);
+    public static IEnumerable<string> GameTitles=>Games.Values.Distinct(StringComparer.Ordinal);
     public static bool Include(string name)=>ValidName(name)&&!NetworkRouting.IsTool(name)&&!name.StartsWith("F5.",StringComparison.OrdinalIgnoreCase)&&!new[]{"explorer","dwm","winlogon","logonui","lockapp","shellexperiencehost","startmenuexperiencehost","searchhost","textinputhost","taskmgr","applicationframehost","systemsettings","system","idle","sihost","taskhostw","steamwebhelper","msedgewebview2"}.Contains(name,StringComparer.OrdinalIgnoreCase);
     public static bool Valid(UsageSample s)=>Guid.TryParseExact(s.RunId,"N",out _)&&s.Sequence>0&&s.Running is {Length:<=64}&&s.Running.All(ValidName)&&s.Running.Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Running.Length&&(s.Foreground==null||s.Running.Contains(s.Foreground,StringComparer.OrdinalIgnoreCase));
     public static string Key(string name)=>Game(name) is {} game?"game:"+game:"app:"+name.ToLowerInvariant();

@@ -88,7 +88,7 @@ internal sealed partial class LocalWindow {
         }
         var epoch=lockEpoch;
         bool Allowed()=>IsActive&&IsVisible&&RemoteReady&&serviceJob==null&&(job==null?Unlocked&&epoch==lockEpoch&&active==null:RemoteJob(job)&&remotePanel.IsVisible);
-        var panel=new PeripheralHealthPanel(Allowed,job!=null);
+        var panel=new PeripheralHealthPanel(Allowed,job!=null,()=>peripheralTest?.StartMenu.Paused==true);
         peripheralTest=panel;
         if(job!=null)ShowRemotePanel(panel);else{pageScroll.Content=panel;pageScroll.Offset=default;}
         try{

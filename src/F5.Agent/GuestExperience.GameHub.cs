@@ -8,21 +8,29 @@ internal sealed partial class GuestExperience {
     GuestGameHubWindow? gameHub;
     readonly GuestMouseTuning hubMouse=new();
     internal async Task OpenGameHub(Window owner){
-        if(gameHub!=null||!owner.IsVisible||!LanAvailable||ActionRunning||working||unloading||preparing)return;
-        await Suspend();
-        if(gameHub!=null||!owner.IsVisible||!LanAvailable||ActionRunning||working||unloading)return;
+        if(!GuestEntryAvailable||gameHub!=null||!owner.IsVisible)return;
+        RevealGuest?.Invoke();
+        if(!GuestSignedIn){ShowAccount(Destination.GameHub);return;}
         var hub=new GuestGameHubWindow(
-            ()=>LanAvailable,send,
-            (action,confirm,ct)=>RunGameHubAction(action,confirm,ct));
-        gameHub=hub;
-        try{await hub.ShowDialog(owner);}
-        finally{if(gameHub==hub)gameHub=null;}
+            ()=>LanAvailable&&gameHub?.IsEffectivelyVisible==true,send,
+            (action,confirm,ct)=>RunGameHubAction(action,confirm,ct),ReturnToGuest);
+        // Open the page immediately. Disable hub work until the chat model has paused.
+        CloseAssistant();HideDesktopChat();gameHub=hub;
+        GuestHost.Children.Add(hub);UpdateGuestHost();
+        hub.SetPreparing(true);
+        try{await Suspend();}
+        finally{if(ReferenceEquals(gameHub,hub))hub.SetPreparing(false);}
+    }
+    void CloseGameHub(){
+        if(gameHub is not {} hub)return;
+        gameHub=null;hub.Dispose();GuestHost.Children.Remove(hub);
+        UpdateGuestHost();
     }
     async Task<GuestActionResult> RunGameHubAction(GuestAction action,Func<CancellationToken,Task<bool>> confirm,CancellationToken ct){
         bool Display()=>action.Name==GuestPlanner.DisplayPreview;
         bool Allowed()=>!ct.IsCancellationRequested&&LanAvailable&&gameHub?.IsActive==true&&uiAutomation&&
             (action.Name==GuestGameDoctor.Action|| (Display()?displayChanges:peripheralChanges))&&GuestUiAutomation.GuestDesktop()&&GuestUiAutomation.ForegroundPid()==Environment.ProcessId;
-        if(ActionRunning||working||unloading||!Allowed()||
+        if(ActionRunning||working||unloading||preparing||!Allowed()||
             !(Display()||GuestMouseTuning.Supports(action.Name)||action.Name==GuestGameDoctor.Action))return new(false,GuestMcp.Denied);
         ActionRunning=true;
         try{

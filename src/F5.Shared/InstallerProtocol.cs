@@ -7,8 +7,18 @@ public record WorkerDemand(string Id,string Kind,DateTimeOffset Expires){
 }
 public record InstallerReply(bool Finished,string Detail);
 public static class InstallerProtocol {
-    /// <summary>Проверяет идентификатор, разрешённый тип и точный SHA-256 пакета.</summary>
-    public static bool Valid(InstallerRequest? r)=>r!=null && Guid.TryParseExact(r.Id,"N",out _) && r.Kind!=null && CentralAssets.KindValid(r.Kind) && r.Sha256 is {Length:64} && r.Sha256.All(Uri.IsHexDigit) && (LauncherWorkflow.FromKind(r.Kind)==null ? r.ProfileSha256==null&&r.BeforeVersion==null : CentralAssets.HashValid(r.ProfileSha256)&&r.BeforeVersion is {Length:>0 and <=256}&&!r.BeforeVersion.Any(char.IsControl));
+    // A native G HUB check is bound to the installed, signed executable instead of a downloaded installer.
+    public static bool GHubClient(InstallerRequest r)=>r.Kind=="update-ghub"&&r.BeforeVersion!=null;
+    public static bool GHubResult(string? code)=>code is "download" or "install" or "current" or "not-running" or
+        "unverified" or "hidden" or "blocked" or "unsupported" or "uncertain";
+    public static bool Valid(InstallerRequest? r){
+        if(r==null||!Guid.TryParseExact(r.Id,"N",out _)||r.Kind==null||!CentralAssets.KindValid(r.Kind)||
+            r.Sha256 is not {Length:64}||!r.Sha256.All(Uri.IsHexDigit))return false;
+        if(GHubClient(r))return r.ProfileSha256==null&&r.BeforeVersion is {Length:>0 and <=45}&&
+            Version.TryParse(r.BeforeVersion,out var v)&&v.Revision>=0&&v.ToString()==r.BeforeVersion;
+        return LauncherWorkflow.FromKind(r.Kind)==null ? r.ProfileSha256==null&&r.BeforeVersion==null :
+            CentralAssets.HashValid(r.ProfileSha256)&&r.BeforeVersion is {Length:>0 and <=256}&&!r.BeforeVersion.Any(char.IsControl);
+    }
     public static void Write<T>(string path,T value){var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";File.WriteAllText(tmp,JsonSerializer.Serialize(value));File.Move(tmp,path,true);}
     public static T Read<T>(string path){var value=JsonSerializer.Deserialize<T>(File.ReadAllText(path));if(value is null)throw new InvalidDataException("Invalid installer message");return value;}
 }

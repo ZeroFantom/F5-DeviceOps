@@ -20,4 +20,10 @@ public sealed record StationNetwork(StationAdapter[] Adapters,int? UploadLimitMb
         x.Name is {Length:>0 and <=256}&&!x.Name.Any(char.IsControl)&&x.Description is {Length:<=512}&&!x.Description.Any(char.IsControl))&&
         Adapters.Select(x=>x.Id).Distinct().Count()==Adapters.Length&&UploadLimitMbps is null or >=0 and <=10000&&
         (Result==null||Result.Id!=Guid.Empty&&Result.Message is {Length:>0 and <=512});
+    // Recheck the target on every delivery. An adapter may have disappeared
+    // or changed state since this station's previous report.
+    public bool Supports(NetworkAction request)=>request.Valid()&&(request.Action=="limit"
+        ?UploadLimitMbps.HasValue
+        :Adapters.Any(a=>a.Id==request.AdapterId&&a.Enabled!=(request.Action=="enable")&&
+            (request.Action!="link"||a.LinkOptions?.Contains(request.Mbps)==true)));
 }

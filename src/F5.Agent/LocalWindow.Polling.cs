@@ -79,7 +79,7 @@ internal sealed partial class LocalWindow {
         if(active!=null&&pending!=null&&resultRetry.Due(Environment.TickCount64)){try{pending=ResultRetry.Normalize(pending);using var r=await Send(HttpMethod.Post,$"jobs/{active.Id}/result",pending);if(r.StatusCode==System.Net.HttpStatusCode.NotFound){detail.Text="Сервер больше не принимает результат задания";WriteLog("Job result no longer accepted");}else{r.EnsureSuccessStatusCode();journal.Add("job-"+pending.State,active.Id);detail.Text=pending.Summary;}active=null;pending=null;testing=false;resultRetry.Reset();}catch(Exception e){resultRetry.Failed(Environment.TickCount64);journal.Add("result-delivery-failed",active?.Id);WriteLog("Result delivery retry: "+e.GetType().Name);}}
         if(exiting)return;if(scanWork is {IsCompleted:true})await Scan();if(exiting)return;if(scanWork==null&&(snapshot==null||DateTimeOffset.UtcNow-lastScan>TimeSpan.FromMinutes(10)))scanWork=Inventory.Read();
         if(rgbProbe is {IsCompleted:true}){
-            try{rgbWatch=(await rgbProbe) with{Recovery=rgbRecovery.Report};rgbWatchLabel.Text="Наблюдение RGB: "+string.Join(" · ",rgbWatch.Processes.Select(p=>p.Key+": "+(p.State=="observed"?"процесс обнаружен":p.State=="not-observed"?"не обнаружен":"неизвестно")));}catch(Exception e){WriteLog("RGB observation: "+e.GetType().Name);}finally{rgbProbe=null;}
+            try{rgbWatch=(await rgbProbe) with{Recovery=rgbRecovery.Report,GhubSettings=hubStatus};rgbWatchLabel.Text="Наблюдение RGB: "+string.Join(" · ",rgbWatch.Processes.Select(p=>p.Key+": "+(p.State=="observed"?"процесс обнаружен":p.State=="not-observed"?"не обнаружен":"неизвестно")));}catch(Exception e){WriteLog("RGB observation: "+e.GetType().Name);}finally{rgbProbe=null;}
         }
         if(rgbProbe==null&&(rgbWatch==null||DateTimeOffset.UtcNow-rgbWatch.At>=TimeSpan.FromSeconds(30))&&DateTimeOffset.UtcNow>=nextRgbProbe){nextRgbProbe=DateTimeOffset.UtcNow.AddSeconds(15);rgbProbe=Task.Run(RgbLocal.ObserveWithSdk);}
         if(aiProbe is {IsCompleted:true}){if(aiProbe.IsCompletedSuccessfully)aiRuntime=aiProbe.Result;else _=aiProbe.Exception;aiProbe=null;}
@@ -111,6 +111,8 @@ internal sealed partial class LocalWindow {
             var epoch=lockEpoch;var before=rgbRecovery.Report;await rgbRecovery.Tick(()=>(rgbRecovery.Persistent||Unlocked&&epoch==lockEpoch)&&!exiting&&active==null&&serviceJob==null&&!guest.ActionRunning&&DesktopShell.Idle()&&Automation.Program.DesktopReady(),lifetime.Token);
             var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
         }
+        if(exiting)return;
+        await ApplyGHubDefaults(data);
         if(exiting)return;
         if(data is {DesiredRgb:{} colors,Job:null,Inspection:null}&&RemoteReady&&
             serviceJob==null&&active==null&&work==null&&!localBusy&&!testing&&!guest.ActionRunning&&DateTimeOffset.UtcNow>=checkColorsAfter){

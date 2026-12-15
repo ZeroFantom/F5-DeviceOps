@@ -33,6 +33,25 @@ export function WorkerStatus({pc}:{pc:Station}){
  </div>;
 }
 
+export type LightingCheck={at:string;state:string};
+const hubStates:Record<string,string>={
+ waiting:'После 2 мин бездействия',ready:'Проверено',applied:'Применено',
+ 'not-running':'Откройте G HUB',unverified:'Не удалось проверить подпись Logitech',
+ hidden:'Откройте окно G HUB',unsupported:'Проверьте параметры в G HUB',
+ blocked:'Нужен обычный сеанс Windows без игры',uncertain:'Проверка не завершена'
+};
+export function LightingDefaults({check,live}:{check?:LightingCheck|null;live:boolean}){
+ const age=Date.now()-Date.parse(check?.at||'');
+ const key=check&&live&&age>=-5000&&age<15*60000?check.state:null;
+ const ok=key==='ready'||key==='applied';
+ return <div className="hub-lighting-check" data-ready={ok} aria-label="Настройки подсветки G HUB">
+  <strong>G HUB</strong>
+  <span>Игровая подсветка <b>Да</b></span>
+  <span>Постоянный профиль <b>Нет</b></span>
+  <small title={check?new Date(check.at).toLocaleString('ru-RU'):undefined}>{key?hubStates[key]||'Проверка не завершена':'Нет свежей проверки'}</small>
+ </div>;
+}
+
 export type SdkReport={key:string;version:string;state:string;runtimeMissing?:boolean};
 const sdkStates:Record<string,[string,string]>={
  installed:['В Program Files','SHA-256 совпадает'],

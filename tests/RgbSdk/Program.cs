@@ -25,9 +25,13 @@ try{
     var writes=Marshal.GetDelegateForFunctionPointer<ZoneWrites>(NativeLibrary.GetExport(fixture,"FixtureZoneWrites"));
     foreach(bool repairOnly in new[]{false,true}){
         var msiResult=msi("#FF8000",allowed,repairOnly);
-        if(!msiResult.Contains("для 2 зон")||writes(0)!=(repairOnly?0:1)||writes(1)!=1)
+        if(!msiResult.Contains("для 2 зон")||!msiResult.Contains("MSI_MB[3] JARGB_V2_1")||writes(0)!=(repairOnly?0:1)||writes(1)!=1)
             throw new Exception($"MSI zone selection, correction or readback failed (repairOnly={repairOnly})");
     }
+    try{
+        msi("#000000",allowed,false);
+        throw new Exception("Rejected MSI write reported as success");
+    }catch(InvalidOperationException ex) when(ex.Message.Contains("-103")&&ex.Message.Contains("JARGB_V2_1")){}
 }finally{NativeLibrary.Free(fixture);}
 var logi=await (Task<string>)mouse.Invoke(null,["#FF8000",allowed])!;
 if(!logi.Contains("2/3"))throw new Exception("Logitech partial zone acknowledgement");

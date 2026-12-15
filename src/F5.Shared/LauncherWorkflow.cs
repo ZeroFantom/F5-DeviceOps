@@ -18,13 +18,9 @@ public static class LauncherWorkflow {
     public const int UiAttempts=3;
     // A profile is local, administrator-provisioned approval, not a payload from Web or an account login.
     public sealed record Profile(string Key,string ClientPath,string PackageSha256,string? TargetVersion,string? WindowTitle,string? UpdateButton,bool AllowCli,bool AllowUi,bool AllowReinstall,string? TargetClientVersion=null,string PackageType="exe",long? PackageBytes=null);
-    public static bool CanonicalC(string? path){
-        if(string.IsNullOrWhiteSpace(path)||!path.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase)||!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||path.Any(char.IsControl))return false;
-        return !path[3..].Split('\\').Any(x=>string.IsNullOrWhiteSpace(x)||x is "." or ".."||x.Contains(':')||x.EndsWith('.')||x.EndsWith(' '));
-    }
     // Never use generic Update buttons or any authentication controls.
     public static bool ClientButton(string? text)=>text is "Restart and Update" or "Update client" or "Update launcher" or "Перезапустить и обновить" or "Обновить клиент" or "Обновить лаунчер";
-    public static bool Valid(Profile? p)=>p!=null&&Find(p.Key) is {} product&&CanonicalC(p.ClientPath)&&product.ClientFiles.Contains(p.ClientPath.Split('\\').Last(),StringComparer.OrdinalIgnoreCase)&&CentralAssets.HashValid(p.PackageSha256)&&
+    public static bool Valid(Profile? p)=>p!=null&&Find(p.Key) is {} product&&LauncherLocation.ClientPath(p.ClientPath)&&product.ClientFiles.Contains(p.ClientPath.Split('\\').Last(),StringComparer.OrdinalIgnoreCase)&&CentralAssets.HashValid(p.PackageSha256)&&
         (!p.AllowCli||(product.WingetId!=null&&GameManifestIdentity.Token(p.TargetVersion,64)))&&
         (!p.AllowUi||p.WindowTitle is {Length:>0 and <=120}&&p.WindowTitle==product.Name&&ClientButton(p.UpdateButton))&&
         (p.PackageBytes is null or >0 and <=CentralAssets.MaxPackage)&&(p.AllowCli||p.AllowUi||p.AllowReinstall)&&p.PackageType is ("exe" or "msi")&&
@@ -53,6 +49,8 @@ public static class LauncherWorkflow {
         var data=ms.ToArray();
         var profile=System.Text.Json.JsonSerializer.Deserialize<Profile>(data,new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true});
         if(!Valid(profile)||profile!.Key!=key)throw new InvalidDataException("Профиль лаунчера не утверждён или некорректен.");
+        if(new DriveInfo(profile.ClientPath[..3]).DriveType!=DriveType.Fixed)
+            throw new InvalidDataException("Профиль лаунчера требует фиксированного тома C: или D:.");
         return (profile,Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)));
     }
     public static void RequireOrdinaryFile(string path){
@@ -109,12 +107,17 @@ public static class LauncherWorkflow {
     public static void SelfTest(){
         if(Products.Length!=8||Products.Select(x=>x.Key).Distinct().Count()!=8||FromKind("update-launcher-epic")?.Key!="epic"||
             FromKind("update-launcher-unknown")!=null||ClientButton("Update")||ClientButton("Sign in")||!ClientButton("Restart and Update")||
-            !CanonicalC(@"C:\Program Files\Epic\launcher.exe")||CanonicalC(@"D:\launcher.exe")||CanonicalC(@"C:\a\..\launcher.exe"))throw new Exception("Launcher identity");
+            !LauncherLocation.ClientPath(@"C:\Program Files\Epic\launcher.exe")||!LauncherLocation.ClientPath(@"D:\Steam\steam.exe")||
+            new[]{@"E:\Games\steam.exe",@"\\nas\Steam\steam.exe",@"C:\a\..\steam.exe",@"D:\a/..\steam.exe",@"D:\a\NUL\steam.exe",
+                @"D:\Games\steam.exe:extra.exe",@"D:steam.exe"}.Any(LauncherLocation.ClientPath))throw new Exception("Launcher identity");
         var request=new PackageRequest("",new string('A',64),1024);
         if(!request.IsLauncherPackage("update-launcher-steam")||request.IsLauncherPackage("update-ghub")||
             (request with {Size=0}).IsLauncherPackage("update-launcher-steam")||
             (request with {Sha256="../bad"}).IsLauncherPackage("update-launcher-steam"))throw new Exception("Launcher NAS policy");
         var profile=new Profile("steam",@"C:\Steam\steam.exe",new string('A',64),null,null,null,false,false,true,"1760000001");
+        if(!Valid(profile with{ClientPath=@"D:\Лаунчеры\Steam\steam.exe"})||
+           Valid(profile with{ClientPath=@"D:\Games\Steam\steamcmd.exe"})||
+           Valid(profile with{ClientPath=@"D:\Games\..\steam.exe"}))throw new Exception("Launcher profile path");
         if(CompareVersions("steam","1760000000","1760000001") is not >0||
            CompareVersions("steam","1760000001","1760000000") is not <0||
            CompareVersions("steam","bad","1760000001")!=null||

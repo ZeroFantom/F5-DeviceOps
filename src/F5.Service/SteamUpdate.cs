@@ -2,10 +2,11 @@ using F5.Shared;
 // Steam uses the vendor bootstrapper with an administrator-recorded scenario only.
 // A changed client manifest, not an installer exit alone, is required for success.
 static class SteamUpdate {
-    static long Current(){
-        var item=LauncherInventory.Collect().Single(x=>x.Key=="steam");
-        if(!LauncherLocation.Candidate(item)||item.Evidence!="Steam client manifest"||item.Version is not {Length:10}||!long.TryParse(item.Version,out var build))throw new InvalidOperationException("Steam: однозначная установка на C: и номер сборки клиента не подтверждены. Используйте официальный источник вручную.");
-        return build;
+    static (long Build,string Path) Current(){
+        string? path=null;
+        var item=LauncherInventory.Collect(resolved:(name,file)=>{if(name=="steam")path=file;}).Single(x=>x.Key=="steam");
+        if(path==null||!LauncherLocation.Candidate(item)||item.Evidence!="Steam client manifest"||item.Version is not {Length:10}||!long.TryParse(item.Version,out var build))throw new InvalidOperationException("Не удалось определить единственную копию Steam на C: или D: и её версию. Используйте официальный источник вручную.");
+        return (build,path);
     }
     static void RequireStopped(){
         foreach(var name in new[]{"steam","steamwebhelper","steamerrorreporter"}){
@@ -29,8 +30,10 @@ static class SteamUpdate {
             progress("Steam: проверка подписи и выполнение утверждённого сценария");
             var summary=await InteractiveInstall.Run("update-steam",id,sha,progress);
             progress("Steam: проверка номера сборки клиента");
-            var after=Current();if(after<=before)throw new IOException($"Steam: {before} → {after}; обновление не подтверждено. "+summary);
-            return $"Steam: {before} → {after}. "+summary;
+            var after=Current();
+            if(after.Build<=before.Build||!after.Path.Equals(before.Path,StringComparison.OrdinalIgnoreCase))
+                throw new IOException($"Steam: {before.Build} → {after.Build}. Проверьте версию и каталог клиента. "+summary);
+            return $"Steam: {before.Build} → {after.Build}. "+summary;
         }finally{if(!InteractiveInstall.HasPending(id)){try{Directory.Delete(dir,true);}catch{}}}
     }
 }

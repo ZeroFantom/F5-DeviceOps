@@ -51,3 +51,8 @@
   .capture-switch button {flex:1;padding:8px}
   .capture-panel>button {width:100%}
 }
+.hub-lighting-check{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:var(--panel);font-size:13px}
+.hub-lighting-check span{color:var(--muted)}
+.hub-lighting-check b{margin-left:5px;color:var(--fg)}
+.hub-lighting-check small{margin-left:auto;color:#f5ce85}
+.hub-lighting-check[data-ready=true] small{color:#71dfbd}

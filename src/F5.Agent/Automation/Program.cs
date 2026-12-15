@@ -48,7 +48,8 @@ internal static partial class Program {
         WorkerDemand? demand=null;
         if(args is ["--worker-job",var id]&&Guid.TryParseExact(id,"N",out _)){
             // Local dispatch can reach the desktop before the service receives the job.
-            var deadline=Environment.TickCount64+40_000;
+            // Vendor metadata can take up to 45 seconds before Service publishes its demand.
+            var deadline=Environment.TickCount64+120_000;
             do{
                 if(!DesktopReady()||GuestResources.GameRunning())return 3;
                 demand=ReadDemand(id);
@@ -59,7 +60,7 @@ internal static partial class Program {
         }
         FileStream singleton;try{singleton=new FileStream(Path.Combine(Queue,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){if(demand!=null)return 3;return Error("Автоматизация или редактор уже работает.",3);}
         using var lifetime=singleton;
-        File.Delete(Path.Combine(Queue,"ready.json"));File.Delete(Path.Combine(Queue,"launcher-workflow-ready.json"));
+        File.Delete(Path.Combine(Queue,"ghub-client-ready.json"));File.Delete(Path.Combine(Queue,"ready.json"));File.Delete(Path.Combine(Queue,"launcher-workflow-ready.json"));
         if(File.Exists(Path.Combine(Queue,"studio.claim")))return Error("Есть незавершённая запись. Требуется ручная проверка.",3);
         if(args.Length==1&&args[0]=="--studio")return EntryPoint.RunWindow(()=>new StudioWindow());
         if(args is ["--record-window",var session]&&Guid.TryParseExact(session,"N",out _))
@@ -69,13 +70,14 @@ internal static partial class Program {
     }
 
     static int WorkerLoop(Func<bool> stop,Action<string> display,WorkerDemand? demand){
+        var ghubReady=Path.Combine(Queue,"ghub-client-ready.json");
         var ready=Path.Combine(Queue,"ready.json");var launcherReady=Path.Combine(Queue,"launcher-workflow-ready.json");
         ComponentEventSpool.Add(Root,"worker","worker-started");
         var providerError=Path.Combine(Queue,"provider-error.json");
         bool providerReady=false;
         try{while(!stop()){
             if(demand!=null&&ReadDemand(demand.Id)!=demand)return 0;
-            if(!DesktopReady()){providerReady=false;File.Delete(ready);File.Delete(launcherReady);display("Рабочий стол недоступен. Ожидание.");Thread.Sleep(1000);continue;}
+            if(!DesktopReady()){providerReady=false;File.Delete(ready);File.Delete(launcherReady);File.Delete(ghubReady);display("Рабочий стол недоступен. Ожидание.");Thread.Sleep(1000);continue;}
             if(Directory.EnumerateFiles(Queue,"*.claimed.json").Any()){display("Незавершённая установка. Требуется ручная проверка.");ComponentEventSpool.Add(Root,"worker","worker-review");return 3;}
             if(!providerReady){
                 display("Проверка FlaUI и доступа к UI Automation…");
@@ -92,13 +94,14 @@ internal static partial class Program {
                 // The user may have locked the session or stopped the Worker while the child was starting.
                 continue;
             }
-            InstallerProtocol.Write(launcherReady,DateTimeOffset.UtcNow);InstallerProtocol.Write(ready,DateTimeOffset.UtcNow);display("Готов к заданиям сервера");
+            var stamp=DateTimeOffset.UtcNow;
+            InstallerProtocol.Write(ghubReady,stamp);InstallerProtocol.Write(launcherReady,stamp);InstallerProtocol.Write(ready,stamp);display("Готов к заданиям сервера");
             foreach(var request in Directory.EnumerateFiles(Queue,"*.request.json")){
                 if(stop())break;
                 var id=Path.GetFileName(request).Split('.')[0];if(!Guid.TryParseExact(id,"N",out _))continue;
                 if(demand!=null&&(id!=demand.Id||ReadDemand(id)!=demand))continue;
                 var claim=Path.Combine(Queue,id+".claimed.json");try{File.Move(request,claim);}catch(IOException){continue;}
-                File.Delete(ready);File.Delete(launcherReady);var status=Path.Combine(Queue,id+".progress.json");
+                File.Delete(ready);File.Delete(launcherReady);File.Delete(ghubReady);var status=Path.Combine(Queue,id+".progress.json");
                 void Progress(string s){display(s);InstallerProtocol.Write(status,s);}
                 ComponentEventSpool.Add(Root,"worker","worker-job-started",id);
                 InstallerReply result;bool release=false;
@@ -106,8 +109,9 @@ internal static partial class Program {
                     Progress("FlaUI: запуск изолированного исполнителя и проверка пакета");
                     int stepNo=0;
                     void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&!message.Contains("сценарий",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
-                    var outcome=IsolatedInstall(id,StepProgress);
-                    result=new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
+                    string? nativeCode=null;
+                    var outcome=IsolatedInstall(id,StepProgress,InstallerProtocol.GHubClient(r)?code=>nativeCode=code:null);
+                    result=nativeCode!=null?new(true,nativeCode):new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
                 }catch(UiaSupport.UnsupportedOperation e){result=new(false,e.Message);}
                 catch(Exception e){result=new(false,"FlaUI: требуется ручная проверка ("+e.GetType().Name+").");}
                 InstallerProtocol.Write(Path.Combine(Queue,id+".reply.json"),result);
@@ -118,7 +122,7 @@ internal static partial class Program {
                 break;
             }
             Thread.Sleep(1000);
-        }return 0;}finally{File.Delete(ready);File.Delete(launcherReady);ComponentEventSpool.Add(Root,"worker","worker-stopped");}
+        }return 0;}finally{File.Delete(ready);File.Delete(launcherReady);File.Delete(ghubReady);ComponentEventSpool.Add(Root,"worker","worker-stopped");}
     }
     internal static bool DesktopReady(){using var self=Process.GetCurrentProcess();if((uint)self.SessionId!=WTSGetActiveConsoleSessionId())return false;var desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;try{var b=new byte[256];return GetUserObjectInformation(desktop,2,b,b.Length,out _)&&System.Text.Encoding.Unicode.GetString(b).TrimEnd('\0').Equals("Default",StringComparison.OrdinalIgnoreCase);}finally{CloseDesktop(desktop);}}
     [DllImport("kernel32.dll")]static extern uint WTSGetActiveConsoleSessionId();
@@ -133,13 +137,14 @@ internal static partial class Program {
         using var p=Process.Start(si)??throw new IOException("Signature verifier failed");if(!p.WaitForExit(60000)){p.Kill();throw new TimeoutException("Signature verification timeout");}if(p.ExitCode!=0)throw new InvalidDataException("Signature or SHA-256 check failed");
     }
     // Filter in UIA before reading window properties. An unrelated provider cannot supply an installer selector.
-    static AutomationElement[] InstallerWindows(UIA3Automation automation,HashSet<int> living,string kind){
+    static AutomationElement[] InstallerWindows(UIA3Automation automation,HashSet<int> living,string kind,bool builtIn=false){
         if(living.Count==0)return [];
         var desktop=automation.GetDesktop();
         return living.Chunk(32).SelectMany(ids=>desktop.FindAllChildren(cf=>
             cf.ByControlType(ControlType.Window).And(ids.Select(pid=>(FlaUI.Core.Conditions.ConditionBase)cf.ByProcessId(pid))
                 .Aggregate((left,right)=>left.Or(right)))))
-            .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&AllowedTitle(kind,w.Name)).ToArray();
+            .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&
+                (AllowedTitle(kind,w.Name)||builtIn&&NvidiaExtraction.PackageTitle(kind,w.Name))).ToArray();
     }
     static bool ManualDecision(AutomationElement[] windows,HashSet<int> living){
         foreach(var window in windows){
@@ -157,14 +162,15 @@ internal static partial class Program {
         _=automation.GetDesktop();
         if(!DesktopReady())throw new InvalidOperationException("Сеанс Windows заблокирован.");
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
-        var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};
-        bool manual=false;var done=new HashSet<string>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastReport=DateTime.MinValue;
+        var startedUtc=root.StartTime.ToUniversalTime();
+        var tracked=new Dictionary<int,DateTime>{{root.Id,startedUtc}};
+        bool manual=false;string? extractionHint=null;var done=new HashSet<string>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastReport=DateTime.MinValue;
         while(DateTime.UtcNow<until){
             pulse();
             if(!DesktopReady())throw new InvalidOperationException("Рабочий стол заблокирован во время установки; автоматизация остановлена");
             var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return root.HasExited&&(root.ExitCode is 0 or 3010)&&done.Contains(kind=="update-nvidia-driver"?"Далее":kind=="update-nvidia-app"?"Установка":"Обновление");
-            var windows=InstallerWindows(automation,living,kind);
+            var windows=InstallerWindows(automation,living,kind,builtIn:true);
             if(ManualDecision(windows,living)){
                 if(!manual)progress(ConsentMessage);
                 manual=true;
@@ -172,6 +178,22 @@ internal static partial class Program {
                 continue;
             }
             if(manual){manual=false;lastReport=DateTime.MinValue;}
+            if(kind=="update-nvidia-driver"&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
+                // A plain “OK” is not an installer step. It is allowed only on the recognized path prompt.
+                var extraction=NvidiaExtraction.Confirm(automation,windows,living,tracked,startedUtc,pulse);
+                if(extraction==NvidiaExtraction.Result.Invoked){
+                    done.Add("Распаковка");progress("FlaUI: Распаковка");Thread.Sleep(2000);continue;
+                }
+                if(extraction!=NvidiaExtraction.Result.Absent){
+                    var hint=extraction==NvidiaExtraction.Result.Consent?ConsentMessage:
+                        "FlaUI: ожидание проверки окна распаковки NVIDIA на ПК. Не удалось подтвердить диалог или безопасный путь.";
+                    if(extractionHint!=hint||DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
+                        progress(hint);lastReport=DateTime.UtcNow;extractionHint=hint;
+                    }
+                    Thread.Sleep(900);continue;
+                }
+                extractionHint=null;
+            }
             if(DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
                 progress("FlaUI: ожидание / "+string.Join("; ",windows.Select(w=>w.Name).Take(4))+"; этапы: "+string.Join(", ",done));lastReport=DateTime.UtcNow;
                 // Log only controls inside known installer windows, never text inputs or the desktop.
@@ -196,12 +218,11 @@ internal static partial class Program {
     }
     record Step(string Id,string[] Titles,string[] Names,string? Requires=null);
     static readonly string[] NvidiaDriver=["NVIDIA Installer","Программа установки NVIDIA"];
-    static readonly string[] NvidiaExtract=["NVIDIA Display Driver","NVIDIA Graphics Driver","NVIDIA Installer","Программа установки NVIDIA"];
     static readonly string[] NvidiaApp=["NVIDIA App","NVIDIA app Installer","NVIDIA Installer","Программа установки NVIDIA"];
     static readonly string[] GHub=["Logitech G HUB","Logitech G HUB Installer","G HUB","G HUB Installer"];
     static bool AllowedTitle(string kind,string title)=>CentralAssets.AllowedTitle(kind,title);
     static Step[] Steps(string kind)=>kind switch{
-        "update-nvidia-driver"=>[new("Распаковка",NvidiaExtract,["OK","ОК"]),new("Далее",NvidiaDriver,["ДАЛЕЕ","NEXT"]),new("Закрыть",NvidiaDriver,["ЗАКРЫТЬ","CLOSE"],"Далее")],
+        "update-nvidia-driver"=>[new("Далее",NvidiaDriver,["ДАЛЕЕ","NEXT"]),new("Закрыть",NvidiaDriver,["ЗАКРЫТЬ","CLOSE"],"Далее")],
         "update-nvidia-app"=>[new("Установка",NvidiaApp,["INSTALL","УСТАНОВИТЬ"]),new("Готово",NvidiaApp,["DONE","ГОТОВО","CLOSE","ЗАКРЫТЬ"],"Установка")],
         _=>[new("Обновление",GHub,["UPDATE","ОБНОВИТЬ","INSTALL","УСТАНОВИТЬ"]),new("Готово",GHub,["DONE","ГОТОВО","CLOSE","ЗАКРЫТЬ"],"Обновление")]
     };

@@ -18,7 +18,7 @@ internal sealed partial class GuestExperience {
     static string? TicketCategory(string q)=>q.Trim().TrimEnd('.','!').ToLowerInvariant() switch{
         "позови администратора" or "вызови администратора"=>"general","позови администратора: звук"=>"audio","позови администратора: периферия"=>"peripheral","позови администратора: игра"=>"game","позови администратора: сеть"=>"network",_=>null};
     const string GameHelp="Создайте локальный сервер CS2, лобби Dota 2 (Local Host, если доступно) или мир Minecraft Java для LAN. В чате: Игра: CS2; 27015, Игра: Dota 2; 27015 (проверьте порт) или Игра: Minecraft; порт из сообщения игры. Затем Позови: имя ПК, имя ПК. Приглашения — список входящих. Принять: ID или Отклонить: ID. Закрыть комнату — отмена. Нужна одна сеть клуба.";
-    async Task<GuestActionResult> GameAction(GuestAction action){
+    async Task<GuestActionResult> GameAction(GuestAction action,ChatTarget chat){
         if(!CanExecute(action))return new(false,GuestMcp.Denied);
         try{
             if(action.Name=="lan_open"){
@@ -30,7 +30,7 @@ internal sealed partial class GuestExperience {
             if(action.Name=="lan_close"){using var response=await send(HttpMethod.Post,"game-rooms/close",new GuestLanDecision(false,true));return new(response.IsSuccessStatusCode,response.IsSuccessStatusCode?"Комната закрыта.":"Закрытие не подтверждено.");}
             if(action.Name=="lan_list"){using var response=await send(HttpMethod.Get,"game-rooms/invitations",null);if(!response.IsSuccessStatusCode)return new(false,"Приглашения недоступны.");var list=await response.Content.ReadFromJsonAsync<GuestLanInvitation[]>()??[];return new(true,list.Length==0?"Нет активных приглашений.":string.Join("\n",list.Select(i=>GuestLanGames.Label(i.Game)+" от "+i.HostName+": Принять: "+i.Id+" или Отклонить: "+i.Id)));}
             if(!Guid.TryParseExact(action.Value,"N",out _))return new(false,"Неверный ID приглашения.");var accept=action.Name=="lan_accept";using var r=await send(HttpMethod.Post,"game-rooms/invitations/"+action.Value,new GuestLanDecision(accept,true));if(!r.IsSuccessStatusCode)return new(false,"Приглашение истекло или недоступно.");if(!accept)return new(true,"Приглашение отклонено.");var join=await r.Content.ReadFromJsonAsync<GuestLanJoin>();var instruction=join==null?null:GuestLanGames.Instruction(join.Game,join.Address,join.Port);if(instruction==null)return new(false,"Адрес не подтверждён.");
-            if(widget?.Clipboard is {} clipboard)try{await clipboard.SetTextAsync(GuestLanGames.ConnectText(join!.Game,join.Address,join.Port)??"");}catch{}
+            if(SameChat(chat)&&CanExecute(action)&&AssistantOwner?.Clipboard is {} clipboard)try{await clipboard.SetTextAsync(GuestLanGames.ConnectText(join!.Game,join.Address,join.Port)??"");}catch{}
             return new(true,instruction+" Адрес можно скопировать из ответа; подключение завершите в игре.");
         }catch{return new(false,"Игровая комната недоступна.");}
     }

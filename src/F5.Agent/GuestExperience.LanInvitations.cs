@@ -19,17 +19,26 @@ internal sealed partial class GuestExperience {
     // Guest-only surface; no administrative window or PIN grant is opened.
     internal void OpenLan(string? inviteId=null,bool launchOnAccept=false){
         if(!GuestEntryAvailable)return;
-        if(!GuestSignedIn){ShowGuestAccount(true);return;}
-        lanInvitationNotice?.Close();
-        if(lanWindow is {} existing){if(inviteId!=null)existing.SelectInvitation(inviteId,launchOnAccept);existing.Activate();return;}
-        var window=new GuestLanWindow(send,()=>LanAvailable,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub);
-        lanWindow=window;
-        window.Closed+=(_,_)=>{if(ReferenceEquals(lanWindow,window))lanWindow=null;};
-        window.Show();window.Activate();
+        RevealGuest?.Invoke();
+        if(!GuestSignedIn){ShowAccount(Destination.Rooms,inviteId,launchOnAccept);return;}
+        lanInvitationNotice?.Close();CloseTools();CloseAccount();
+        if(lanWindow==null){
+            var token=guestAccount!.Token;
+            bool Current()=>LanAvailable&&guestAccount?.Token==token;
+            Task<HttpResponseMessage> SendCurrent(HttpMethod method,string path,object? body)=>
+                Current()?send(method,path,body):Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
+            lanWindow=new GuestLanWindow(SendCurrent,Current,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub,OpenAssistant);
+            GuestHost.Children.Add(lanWindow);
+        }else if(inviteId!=null)lanWindow.SelectInvitation(inviteId,launchOnAccept);
+        UpdateGuestHost();
     }
 
+    void CloseLanPage(){
+        if(lanWindow is not {} page)return;
+        lanWindow=null;page.Dispose();GuestHost.Children.Remove(page);
+    }
     void CloseLanSurfaces(){
-        lanInvitationNotice?.Close();lanWindow?.Close();lanShown.Clear();
+        lanInvitationNotice?.Close();CloseLanPage();lanShown.Clear();
     }
 
     void CheckLanInvitations(){
@@ -45,23 +54,25 @@ internal sealed partial class GuestExperience {
 
     async Task PollLanInvitations(){
         lanChecking=true;
+        var token=guestAccount?.Token;
+        bool Current()=>LanAvailable&&guestAccount?.Token==token;
         try{
             using var response=await send(HttpMethod.Get,"game-rooms/lobby",null);
             if(!response.IsSuccessStatusCode)return;
             var lobby=await response.Content.ReadFromJsonAsync<GuestLanLobby>();if(lobby==null)return;var pending=lobby.Invitations;
-            if(!LanAvailable||!DesktopForeground()||lanWindow!=null||notice!=null||lanInvitationNotice!=null)return;
+            if(!Current()||!DesktopForeground()||lanWindow!=null||notice!=null||lanInvitationNotice!=null)return;
             if(lobby.Preparation is {} plan&&plan.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(plan.Id)){
                 if(plan.AutoStart&&plan.Game=="cs2"){
                     using var claim=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"claim"));
-                    if(claim.IsSuccessStatusCode){
-                        var result=GuestSteamLan.Host(plan.Preset,plan.Port,()=>LanAvailable&&DesktopForeground()&&DateTimeOffset.UtcNow<plan.Expires);
+                    if(claim.IsSuccessStatusCode&&Current()){
+                        var result=GuestSteamLan.Host(plan.Preset,plan.Port,()=>Current()&&DesktopForeground()&&DateTimeOffset.UtcNow<plan.Expires);
                         try{
                             using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,result.Ok?"steam-requested":"launch-failed"));
-                            if(result.Ok&&report.IsSuccessStatusCode)_=VerifyLaunchedRoom(plan);
+                            if(result.Ok&&report.IsSuccessStatusCode&&Current())_=VerifyLaunchedRoom(plan,Current);
                         }catch{}
                     }
                 }
-                if(LanAvailable&&DesktopForeground()&&lanWindow==null&&notice==null&&lanInvitationNotice==null)ShowLanPreparation(plan);
+                if(Current()&&DesktopForeground()&&lanWindow==null&&notice==null&&lanInvitationNotice==null)ShowLanPreparation(plan);
                 return;
             }
             var invitation=pending.Where(x=>x.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(x.Id)).OrderBy(x=>x.Expires).FirstOrDefault();
@@ -70,12 +81,12 @@ internal sealed partial class GuestExperience {
         finally{lanChecking=false;}
     }
 
-    async Task VerifyLaunchedRoom(GuestLanHostPlan plan){
+    async Task VerifyLaunchedRoom(GuestLanHostPlan plan,Func<bool> current){
         var until=DateTimeOffset.UtcNow.AddSeconds(100);
         try{
-            while(LanAvailable&&DateTimeOffset.UtcNow<until&&DateTimeOffset.UtcNow<plan.Expires){
+            while(current()&&DateTimeOffset.UtcNow<until&&DateTimeOffset.UtcNow<plan.Expires){
                 await Task.Delay(TimeSpan.FromSeconds(5));
-                if(!LanAvailable||DateTimeOffset.UtcNow>=plan.Expires)break;
+                if(!current()||DateTimeOffset.UtcNow>=plan.Expires)break;
                 var ips=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up)
                     .SelectMany(n=>n.GetIPProperties().UnicastAddresses).Select(a=>a.Address.ToString())
                     .Where(GuestLanGames.PrivateIPv4).Distinct().Take(16).ToArray();
@@ -83,7 +94,7 @@ internal sealed partial class GuestExperience {
                 if(result.IsSuccessStatusCode||((int)result.StatusCode is not (425 or 429)))return;
             }
         }catch{/* Leave the manual preparation available. */}
-        if(LanAvailable)try{using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"probe-timeout"));}catch{}
+        if(current())try{using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"probe-timeout"));}catch{}
     }
 
     void ShowLanPreparation(GuestLanHostPlan plan){

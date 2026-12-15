@@ -14,6 +14,6 @@ export function appHelp(kind:string){
  if(kind.startsWith('app-site-'))return 'Открыть страницу издателя в браузере выбранного ПК.';
  if(kind==='app-refresh-tlauncher')return 'Откроется сайт TLauncher. Установку и версию нужно проверить на ПК.';
  if(kind==='app-refresh-riot')return 'Откроется Riot Client. После штатного обновления служба сверит версию.';
- if(kind.startsWith('app-refresh-'))return 'Закройте клиент на диске C. F5 получит установщик издателя и сверит версию после установки. Windows может запросить подтверждение.';
+ if(kind.startsWith('app-refresh-'))return 'Закройте клиент на C: или D:. F5 загрузит установщик издателя и сверит версию. В установщике сохраните текущую папку клиента. Windows может запросить подтверждение.';
  return '';
 }

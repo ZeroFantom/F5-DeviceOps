@@ -1643,8 +1643,8 @@
     },
     "/api/v1/admin/lan": {
       "get": {
-        "summary": "Локальное обнаружение ПК, принтеров и контроллеров шкафчиков",
-        "description": "hosts: deviceType, deviceModel, typeSource, reachable, checkedAt, ports. GT1001 определяется как cabinet-relay-candidate; printer-candidate — предположение. Не является доказательством физической работоспособности.",
+        "summary": "Устройства локальной сети",
+        "description": "Устройства содержат hostname, nameSource, deviceType, deviceModel и typeSource. Отдельно передаются подпись IP в label и имя и идентификатор станции в stationName и stationId при однозначном совпадении со свежим отчётом службы. Подпись и марка оборудования не используются для подключения или авторизации.",
         "security": [
           {
             "bearerAuth": []
@@ -1660,6 +1660,33 @@
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
+        }
+      }
+    },
+    "/api/v1/admin/lan/label": {
+      "post": {
+        "summary": "Изменить подпись обнаруженного IP-адреса",
+        "security": [{"bearerAuth": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["ip","label"],
+                "properties": {
+                  "ip": {"type":"string","format":"ipv4"},
+                  "label": {"type":"string","maxLength":80,"description":"Пустая строка удаляет подпись."}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"description":"Подпись сохранена"},
+          "400": {"description":"Неизвестный адрес или некорректная подпись"},
+          "401": {"description":"Требуется авторизация администратора"},
+          "500": {"description":"Не удалось сохранить подпись. Ответ содержит error, errorId и заголовок X-F5-Error-Id."}
         }
       }
     },
@@ -3868,7 +3895,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Сводка станций без подробной истории. Скорости в Мбит/с."
+        "description": "Скорости в Мбит/с. Для отчётов не старше 45 секунд доступны адаптеры и состояние QoS каждого ПК. История и приложения доступны в карточке станции."
       }
     },
     "/api/v1/admin/network-traffic/{id}": {
@@ -9138,7 +9165,28 @@
         ],
         "responses": {
           "200": {
-            "description": "Успешный ответ; структура зависит от указанного контракта."
+            "description": "Действующая политика гостевого AI на станции.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {"type": "boolean"},
+                    "desktopWidget": {
+                      "type": "boolean",
+                      "description": "Кнопка чата на рабочем столе. По умолчанию видна при включённом гостевом AI."
+                    },
+                    "networkTools": {"type": "boolean"},
+                    "uiAutomation": {"type": "boolean"},
+                    "displayChanges": {"type": "boolean"},
+                    "peripheralChanges": {"type": "boolean"},
+                    "windowExploration": {"type": "boolean"},
+                    "sources": {"type": "array", "items": {"type": "object"}}
+                  },
+                  "required": ["enabled","desktopWidget","networkTools","uiAutomation","displayChanges","peripheralChanges","windowExploration","sources"]
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуемая авторизация не подтверждена."
@@ -9199,6 +9247,64 @@
           },
           "400": {
             "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-support/desktop-widget": {
+      "post": {
+        "summary": "Виджет гостевого AI на рабочем столе",
+        "description": "Показывает или скрывает кнопку чата на выбранных станциях с включённым гостевым AI. Сохраняет сеанс гостя, модель и разрешения. Выбор запоминается при повторном включении AI.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "agentIds",
+                  "enabled",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Операция принята или завершена без тела ответа согласно описанию."
+          },
+          "400": {
+            "description": "Укажите корректные настройки, подтверждение и станции с включённым гостевым AI."
           },
           "401": {
             "description": "Требуемая авторизация не подтверждена."
@@ -10752,7 +10858,7 @@
     "/api/v1/admin/desktop/layouts": {
       "get": {
         "summary": "Профили рабочего стола",
-        "description": "Без параметров возвращает список эталонов с координатами ярлыков. Параметр detail ограничивает выборку одним эталоном и добавляет значки и пути. Снимки экрана не собираются.",
+        "description": "Без параметров возвращает список эталонов с координатами ярлыков. Параметр detail ограничивает выборку одним эталоном и добавляет значки, пути и каталог программ grid.programs для выбора цели. Снимки экрана не собираются.",
         "security": [
           {
             "bearerAuth": []
@@ -10807,6 +10913,16 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Включить данные для создания недостающих ярлыков .lnk. Нужен confirm=true."
+                  },
+                  "refreshMetadata": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Обновить значки, исходные пути совпадающих ярлыков и каталог приложений с сохранением сетки и ручных правок. Требуются capturedAt, confirm=true и includeContent=true."
+                  },
+                  "capturedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Версия сохранённого эталона для обновления значков."
                   },
                   "confirm": {
                     "type": "boolean"
@@ -11254,6 +11370,19 @@
                       },
                       "stepY": {
                         "type": "integer"
+                      },
+                      "programs": {
+                        "type": ["array", "null"],
+                        "maxItems": 500,
+                        "description": "Доступные программы с уникальным локальным путём. Каталог не передаётся станциям-получателям.",
+                        "items": {
+                          "type": "object",
+                          "required": ["name", "target"],
+                          "properties": {
+                            "name": {"type": "string", "minLength": 1, "maxLength": 120},
+                            "target": {"type": "string", "maxLength": 260}
+                          }
+                        }
                       },
                       "icons": {
                         "type": "array",
@@ -17173,7 +17302,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "Последний отчёт, история, состояние здоровья, сравнение эталонов и изменения оборудования. Null означает отсутствие измерения, а не исправность."
+        "description": "Мониторинг включён по умолчанию. Сервер хранит последний отчёт о Mute и громкости. Через 90 секунд значения скрываются до следующего отчёта."
       },
       "post": {
         "summary": "Включить или отключить мониторинг состояния аудио",
@@ -17213,7 +17342,7 @@
         },
         "responses": {
           "204": {
-            "description": "Эталон сохранён"
+            "description": "Настройка мониторинга сохранена"
           },
           "400": {
             "description": "Нет подтверждения"
@@ -17224,9 +17353,6 @@
           "404": {
             "description": "ПК не найден"
           },
-          "409": {
-            "description": "Снимок изменился или недоступен"
-          },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
@@ -17236,7 +17362,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "По умолчанию выключено. При выключении последний снимок удаляется."
+        "description": "По умолчанию включено. Выбор сохраняется отдельно для каждого ПК. При выключении последний отчёт удаляется."
       }
     },
     "/api/v1/admin/peripheral-assets/maintenance": {
@@ -21866,6 +21992,13 @@
                                 "null"
                               ]
                             },
+                            "installDrive": {
+                              "enum": ["C:", "D:", null]
+                            },
+                            "installPath": {
+                              "type": ["string", "null"],
+                              "maxLength": 260
+                            },
                             "afterScanJobId": {
                               "type": [
                                 "string",
@@ -22061,6 +22194,13 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "installDrive": {
+                              "enum": ["C:", "D:", null]
+                            },
+                            "installPath": {
+                              "type": ["string", "null"],
+                              "maxLength": 260
                             },
                             "afterScanJobId": {
                               "type": [
@@ -23811,6 +23951,9 @@
                       "online": {
                         "type": "boolean"
                       },
+                      "desktopWidget": {
+                        "type": "boolean"
+                      },
                       "networkTools": {
                         "type": "boolean"
                       },
@@ -23832,6 +23975,7 @@
                       "name",
                       "club",
                       "online",
+                      "desktopWidget",
                       "networkTools",
                       "uiAutomation",
                       "displayChanges",
@@ -28933,6 +29077,15 @@
           "fixesReady": {
             "type": "boolean"
           },
+          "networkProbe": {
+            "type": ["object", "null"],
+            "description": "Сведения о локальных профилях. Для уже установленной версии без локального утверждения передаётся только SHA-256.",
+            "properties": {
+              "zapret": { "type": "string", "maxLength": 64 },
+              "warp": { "type": "string", "maxLength": 64 }
+            },
+            "required": ["zapret", "warp"]
+          },
           "apexNetworkReady": {
             "type": "boolean"
           },
@@ -29193,6 +29346,11 @@
             "items": {
               "$ref": "#/components/schemas/HeartbeatGuestNotice"
             }
+          },
+          "desktopWidget": {
+            "type": "boolean",
+            "default": true,
+            "description": "Разрешить кнопку чата на рабочем столе при включённом гостевом AI. Старые серверы могут не передавать это поле."
           },
           "networkTools": {
             "type": "boolean"
@@ -29493,6 +29651,36 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "ghubSettings": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "ready",
+                  "applied",
+                  "not-running",
+                  "unverified",
+                  "hidden",
+                  "unsupported",
+                  "blocked",
+                  "uncertain"
+                ]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "state",
+              "at"
             ]
           },
           "sdks": {
@@ -29837,6 +30025,14 @@
           },
           "fixesReady": {
             "type": "boolean"
+          },
+          "networkIssues": {
+            "type": ["object", "null"],
+            "description": "Причина недоступности запуска профиля для выбранного ПК.",
+            "properties": {
+              "zapret": { "type": ["string", "null"], "enum": ["local", "checking", "mismatch", "package", "unconfirmed", null] },
+              "warp": { "type": ["string", "null"], "enum": ["local", "checking", "mismatch", "package", "signature", "unconfirmed", null] }
+            }
           },
           "apexNetworkReady": {
             "type": "boolean"
@@ -31559,6 +31755,26 @@
             "items": {
               "$ref": "#/components/schemas/PerformanceStation"
             }
+          },
+          "availableGames": {
+            "type": "array",
+            "description": "Игры с замерами FPS за выбранный интервал и число станций с такими замерами.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "stations": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "name",
+                "stations"
+              ]
+            }
           }
         },
         "required": [
@@ -31566,7 +31782,8 @@
           "recentFrom",
           "to",
           "minimumSamples",
-          "stations"
+          "stations",
+          "availableGames"
         ]
       },
       "ActivityCell": {
@@ -35516,6 +35733,7 @@
             "maxLength": 32
           },
           "target": {
+            "description": "application — одно окно. free — видимая запись в нескольких окнах после локального подтверждения.",
             "anyOf": [
               {
                 "type": "string",
@@ -35554,6 +35772,17 @@
       "RecordingStep": {
         "type": "object",
         "properties": {
+          "application": {
+            "description": "Имя процесса без пути для каждого шага свободного режима. В остальных режимах отсутствует.",
+            "type": "string",
+            "maxLength": 80
+          },
+          "windowIndex": {
+            "description": "Порядковый номер окна в приложении в свободном режиме.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 40
+          },
           "atMs": {
             "type": "integer",
             "minimum": 0,

@@ -1,0 +1,56 @@
+using Avalonia.Controls;
+
+namespace F5.AgentInternal;
+
+/// <summary>One guest surface, hosted below the main window controls and outside the admin body.</summary>
+internal sealed partial class GuestExperience {
+    internal Grid GuestHost {get;}=new(){IsVisible=false,Background=GuestPortalUi.Background};
+    internal Action? RevealGuest {get;set;}
+    internal Action? GuestViewChanged {get;set;}
+    internal Action? GuestPolicyApplied {get;set;}
+    Control? assistantPage;
+    bool IsAssistantVisible=>assistantPage?.IsEffectivelyVisible==true;
+    bool IsAssistantActive=>IsAssistantVisible&&assistantPage!.IsEffectivelyEnabled&&TopLevel.GetTopLevel(assistantPage) is Window{IsActive:true};
+    internal bool IsAccountPage=>accountPage?.IsVisible==true;
+    enum Destination { Profile, Rooms, GameHub, Assistant }
+    Destination afterLogin;
+    string? requestedInvite;
+    bool requestedLaunch;
+
+    // Pages under a tool are hidden and untabbable. Keep lobby choices when returning from a profile.
+    void UpdateGuestHost(){
+        Control? page=assistantPage??(Control?)gameHub??accountPage??lanWindow;
+        foreach(var child in GuestHost.Children)child.IsVisible=child.IsEnabled=ReferenceEquals(child,page);
+        GuestHost.IsVisible=page!=null;
+        GuestViewChanged?.Invoke();
+    }
+
+    void CloseAssistant(){
+        if(assistantPage is not {} page)return;
+        CleanupAssistantPage();
+        assistantPage=null;GuestHost.Children.Remove(page);
+    }
+    void CloseTools(){CloseAssistant();CloseGameHub();}
+    void ReturnToGuest(){
+        CloseTools();
+        if(lanWindow==null&&accountPage==null&&GuestEntryAvailable)ShowAccount(Destination.Profile);
+        else UpdateGuestHost();
+    }
+    internal void CloseGuestPages(){
+        accountEpoch++;CloseTools();ForgetChat();CloseAccount();CloseLanPage();UpdateGuestHost();
+    }
+    void OpenAssistant(){
+        if(!GuestEntryAvailable)return;
+        RevealGuest?.Invoke();
+        if(!GuestSignedIn){ShowAccount(Destination.Assistant);return;}
+        if(assistantPage!=null)return;
+        CloseGameHub();
+        assistantPage=BuildAssistantPage(ReturnToGuest);
+        GuestHost.Children.Add(assistantPage);UpdateGuestHost();
+    }
+    internal void OpenProfile(bool reveal=true){
+        if(!GuestEntryAvailable)return;
+        if(reveal)RevealGuest?.Invoke();
+        ShowAccount(Destination.Profile);
+    }
+}

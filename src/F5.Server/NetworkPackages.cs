@@ -17,8 +17,30 @@ sealed class NetworkPackages(string directory){
             return new FileInfo(file).Length==spec.Bytes?spec:null;
         }catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException){return null;}
     }
+    (bool Ready,string? Issue) Resolve(string product,string? evidence,bool builtIn,bool canFetch){
+        // A local approval (or a local conflict) takes precedence. An available
+        // server MSI alone cannot repair a different existing install.
+        if(evidence=="local")return (builtIn,builtIn?null:"local");
+        if(evidence=="checking")return (false,"checking");
+        if(evidence=="blocked")return (false,"local");
+        if(evidence!="absent"&&!CentralAssets.HashValid(evidence))return (false,"unconfirmed");
+        if(canFetch&&Read(product) is {} package){
+            if(evidence=="absent"||ApexNetworkPolicy.Matches(package.RuntimeSha256,evidence!))return (true,null);
+            return (false,"mismatch");
+        }
+        if(canFetch&&!Absent(product))return (false,"package");
+        return builtIn?(true,null):(false,product=="warp"&&evidence!="absent"?"signature":"unconfirmed");
+    }
     internal ServiceHeartbeat Capabilities(ServiceHeartbeat req){
-        if(!req.ClubNetworkInstallers||!req.CombinedNetworkReady)return req;
+        req=req with{NetworkIssues=null};
+        if(!req.CombinedNetworkReady)return req;
+        if(req.NetworkProbe is {} probe){
+            var z=Resolve("zapret",probe.Zapret,req.ApexNetworkReady,req.ClubNetworkInstallers);
+            var w=Resolve("warp",probe.Warp,req.WarpFallbackReady,req.ClubNetworkInstallers);
+            return req with{NetworkProbe=null,ApexNetworkReady=z.Ready,WarpFallbackReady=z.Ready&&w.Ready,
+                NetworkIssues=z.Issue==null&&w.Issue==null?null:new(z.Issue,w.Issue)};
+        }
+        if(!req.ClubNetworkInstallers)return req;
         var zapret=req.ApexNetworkReady||Read("zapret")!=null;
         return req with{ApexNetworkReady=zapret,WarpFallbackReady=zapret&&(req.WarpFallbackReady||Read("warp")!=null)};
     }
@@ -46,7 +68,18 @@ sealed class NetworkPackages(string directory){
                 NetworkInstaller.InScope("fix-apex-network","warp")||NetworkInstaller.InScope("inventory","zapret")||
                 !NetworkInstaller.InScope("fix-apex-warp","warp")||!NetworkInstaller.InScope("fix-apex-warp","zapret")||
                 packages.Read("../zapret")!=null)throw new Exception("Network installation scope");
+            var same=new string('a',64);
+            var different=new string('B',64);
+            ServiceHeartbeat Check(string zapret,string warp)=>packages.Capabilities(service with{
+                ApexNetworkReady=true,WarpFallbackReady=true,NetworkProbe=new(zapret,warp)});
+            if(!Check(same,"absent").WarpFallbackReady||!Check("local",same).WarpFallbackReady||
+               Check(same,different) is not {ApexNetworkReady:true,WarpFallbackReady:false,NetworkIssues.Warp:"mismatch",NetworkProbe:null}||
+               Check(different,same) is not {ApexNetworkReady:false,WarpFallbackReady:false,NetworkIssues.Zapret:"mismatch"}||
+               Check("blocked",same).ApexNetworkReady||Check(same,"checking").WarpFallbackReady||
+               Check(same,"invalid").WarpFallbackReady)
+                throw new Exception("Existing local and centrally pinned network profiles");
             File.AppendAllText(packages.PathFor("zapret",".msi"),"changed");
+            if(Check("absent",same).NetworkIssues?.Zapret!="package")throw new Exception("Damaged network manifest");
             if(packages.Capabilities(service).WarpFallbackReady)throw new Exception("Wrong package size accepted");
             Console.WriteLine("PASS: club MSI manifest, size, capabilities and network task scope");
         }finally{Directory.Delete(directory,true);}

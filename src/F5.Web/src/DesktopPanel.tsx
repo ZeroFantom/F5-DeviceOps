@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {AppWindow,ArrowLeft,ArrowRight,ChevronsRight,History,ImageIcon,Layers,Send} from 'lucide-react';
 import {DesktopEditor,Picture,raster,type Grid} from './DesktopEditor';
+import {desktopTargets,type Inventory} from './DesktopTargets';
 import {DataTable} from './DataTable';
 import {writeAdmin} from './api';
 import {useResource,date,type PageProps,type Station} from './TelemetryUi';
@@ -17,10 +18,12 @@ const states:Record<string,string>={queued:'В очереди',delivered:'Пер
 const screenNames={desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'};
 
 function Preview({grid,excluded}:{grid:Grid;excluded:string[]}){
+ const cols=Math.max(1,Math.floor(grid.width/grid.stepX)),rows=Math.max(1,Math.floor(grid.height/grid.stepY));
  return <div className="desk-mini" aria-label="Расположение ярлыков" style={{aspectRatio:grid.width+'/'+grid.height}}>
   {grid.icons.map(icon=><span key={icon.key} data-skip={excluded.includes(icon.key)} title={icon.key}
-    style={{left:Math.min(96,100*icon.x/grid.width)+'%',top:Math.min(92,100*icon.y/grid.height)+'%',width:Math.min(10,100*grid.stepX/grid.width)+'%'}}>
-    {icon.iconPng||icon.originalIconPng?<Picture data={icon.iconPng||icon.originalIconPng!}/>:<AppWindow/>}
+    style={{left:Math.min(cols-1,Math.max(0,Math.round(icon.x/grid.stepX)))*100/cols+'%',
+      top:Math.min(rows-1,Math.max(0,Math.round(icon.y/grid.stepY)))*100/rows+'%',width:100/cols+'%',height:100/rows+'%'}}>
+    {!icon.useTargetIcon&&(icon.iconPng||icon.originalIconPng)?<Picture data={icon.iconPng||icon.originalIconPng!}/>:<AppWindow/>}
   </span>)}
  </div>;
 }
@@ -47,6 +50,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
  const pc=stations.find(s=>s.id===source),brief=profiles.find(p=>p.sourceId===source);
  const detail=useResource<{profiles:Profile[]}>(layout&&brief?'/desktop/layouts?detail='+source+'&version='+encodeURIComponent(brief.capturedAt):null,props,0);
  const profile=detail.data?.profiles.find(p=>p.sourceId===source&&p.capturedAt===brief?.capturedAt);
+ const inventory=useResource<Inventory>(editing?'/agents/'+encodeURIComponent(editing.sourceId)+'/software':null,props,30000);
  const clubs=[...new Set(stationList.map(s=>s.club))];
  const club=layout?pc?.club:area||stations.find(s=>selected.includes(s.id))?.club||clubs[0];
  const pool=stationList.filter(s=>s.club===club&&(!layout||s.id!==source));
@@ -61,11 +65,13 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
  const actions=[repair&&(quarantine?'Ремонт с карантином':'Ремонт'),layout&&('Сетка '+pc?.name+(content&&profile?.canCopy?' и ярлыки':'')),
    picture&&('Обои · '+screenNames[screen])].filter(Boolean).join(' → ');
  useEffect(()=>{setExcluded([]);setEditing(null);},[source]);
- async function capture(){
-  if(captureReason||!window.confirm((brief?'Заменить сохранённый эталон и правки':'Сохранить ярлыки')+' с '+pc?.name+'?'))return;
+ async function capture(metadata=false){
+  if(captureReason||metadata&&!profile)return;
+  const question=metadata?'Обновить значки и пути с '+pc?.name+'? Расстановка и ваши правки сохранятся.':(brief?'Заменить сохранённый эталон и правки':'Сохранить ярлыки')+' с '+pc?.name+'?';
+  if(!window.confirm(question))return;
   await m.run(async()=>{
-   await writeAdmin('/desktop/capture',props.session,{sourceId:source,confirm:true,includeContent:true});
-   setSource(source);setExcluded([]);data.refresh();m.setNotice('Запрошены ярлыки с '+pc?.name+'. Статус доступен в заданиях.');
+   await writeAdmin('/desktop/capture',props.session,{sourceId:source,confirm:true,includeContent:true,...(metadata?{refreshMetadata:true,capturedAt:profile!.capturedAt}:{})});
+   setSource(source);if(!metadata)setExcluded([]);data.refresh();m.setNotice((metadata?'Запрошены значки и пути с ':'Запрошены ярлыки с ')+pc?.name+'. Статус доступен в заданиях.');
   });
  }
  async function save(icons:Grid['icons']){
@@ -112,26 +118,29 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
     </div>}
    </>}
    {layout&&<>
-    <div className="desk-source">
+    <div className="desk-source" hidden={!!editing}>
      <label>Эталон<select value={source} onChange={e=>setSource(e.target.value)} disabled={busy||!!editing}>
       <option value="" disabled>Выберите станцию</option>
       {options.map(s=><option key={s.id} value={s.id} disabled={!saved(s)&&!available(s)}>{s.name} · {s.club}{saved(s)?' · сохранён':''}{!s.online?' · офлайн':!current(s)?' · нужен новый Agent':!available(s)?' · занят':''}</option>)}
      </select></label>
      {!editing&&<>
       <button disabled={!!captureReason} title={captureReason||''} className="secondary" onClick={()=>void capture()}>Снять эталон</button>
-      {profile&&<button disabled={busy} onClick={()=>setEditing(profile)}>Редактировать сетку</button>}
+      {profile&&<button disabled={busy||!profile.grid.icons.length} onClick={()=>setEditing(profile)}>Редактировать сетку</button>}
      </>}
     </div>
     {!profile&&!editing&&<small>{captureReason||'Сохраняются только ярлыки, их иконки и положение.'}</small>}
     {editing?<>{editing.capturedAt!==profile?.capturedAt&&<p role="alert">Эталон изменился. Откройте свежую версию.</p>}
-     <DesktopEditor grid={editing.grid} excluded={excluded} toggle={key=>setExcluded(old=>old.includes(key)?old.filter(x=>x!==key):[...old,key])} save={icons=>void save(icons)} cancel={()=>setEditing(null)} busy={busy||editing.capturedAt!==profile?.capturedAt}/>
+     <DesktopEditor pc={editing.sourceName} programs={desktopTargets(editing.grid,inventory.data?.sample)} grid={editing.grid} excluded={excluded} toggle={key=>setExcluded(old=>old.includes(key)?old.filter(x=>x!==key):[...old,key])} save={icons=>void save(icons)} cancel={()=>setEditing(null)} busy={busy||editing.capturedAt!==profile?.capturedAt}/>
     </>:profile&&<div className="desk-overview">
      <Preview grid={profile.grid} excluded={excluded}/>
-     <div><small>Сохранён {date(profile.capturedAt)}</small><h3>{pc?.name} · {profile.grid.icons.length-excluded.length} из {profile.grid.icons.length} ярлыков</h3>
-      <p>{profile.grid.width} × {profile.grid.height} · сетка подстроится под экран получателя.</p>
-      {profile.canCopy?<div className="desk-switch"><FeatureSwitch label="Копирование" checked={content} onChange={setContent}/>Копировать недостающие ярлыки и исходные иконки</div>:
-        <small>Для копирования ярлыков снимите новый эталон.</small>}
-      <p>В редакторе можно перетащить или исключить ярлык, изменить имя, значок и путь.</p>
+     <div>
+      <h3>{pc?.name} · {profile.grid.icons.length-excluded.length} из {profile.grid.icons.length} ярлыков</h3>
+      <small>{profile.grid.width} × {profile.grid.height} · {date(profile.capturedAt)}</small>
+      {profile.canCopy&&<div className="desk-switch"><FeatureSwitch label="Копирование" checked={content} onChange={setContent}/>Копировать недостающие ярлыки</div>}
+      <div className="desk-metadata">
+       <button className="secondary" disabled={!!captureReason} title={captureReason||'Получить значки и пути без изменения расстановки'} onClick={()=>void capture(true)}>Обновить значки и пути</button>
+       <small>{captureReason||(!profile.canCopy?'Для этого эталона нужны данные с ПК.':'Расстановка сохранится')}</small>
+      </div>
      </div>
     </div>}
    </>}

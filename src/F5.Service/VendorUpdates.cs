@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 // No server-supplied executable URLs or arguments. Vendor discovery fails closed.
-static class VendorUpdates {
+static partial class VendorUpdates {
     static readonly string[] NvidiaHosts = ["www.nvidia.com", "gfwsl.geforce.com", "us.download.nvidia.com", "international.download.nvidia.com", "download.nvidia.com"];
     static readonly string[] LogitechHosts = ["marketplace.logi.com"];
     static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) { Timeout=Timeout.InfiniteTimeSpan };
@@ -142,9 +142,15 @@ static class VendorUpdates {
         }else if(logi||kind=="update-nvidia-app"){
             var product=logi?"Logitech G HUB":"NVIDIA App";
             progress(product+" · проверка установленной версии и каталога производителя");
-            var release=await Lookup(logi);
-            before=AppVersion(logi);expected=release.Version;url=release.Installer;
-            if(before>=expected)return $"{product} {before} уже установлен. В каталоге {expected}.";
+            before=AppVersion(logi);
+            VendorReleases.Release release;
+            try{release=await Lookup(logi);}
+            catch(Exception e) when(logi&&before!=null&&e is HttpRequestException or IOException or InvalidDataException or TaskCanceledException or RegexMatchTimeoutException){
+                return await NativeGHub(job,before,null,progress,refreshSoftware);
+            }
+            expected=release.Version;url=release.Installer;
+            if(logi&&CheckGHubClient(before,expected))return await NativeGHub(job,before!,expected,progress,refreshSoftware);
+            if(!logi&&before>=expected)return $"{product} {before} уже установлен. В каталоге {expected}.";
         }else throw new InvalidOperationException("Неизвестный тип обновления.");
         var dir=Path.Combine(Operations.Root,"packages",jobId);
         Directory.CreateDirectory(dir);var file=Path.Combine(dir,"installer.exe");
@@ -174,6 +180,7 @@ static class VendorUpdates {
         }finally{if(!InteractiveInstall.HasPending(jobId)){try{Directory.Delete(dir,true);}catch{}}}
     }
     internal static void SelfTest(){
+        GHubSelfTest();
         var url="https://us.download.nvidia.com/nvapp/client/11.0.9.603/x64/NVIDIA_app_v11.0.9.603_x64.exe";
         var anchor=$"<a href='{url}'>Windows</a>";
         var app=VendorReleases.Nvidia(anchor+anchor.Replace("x64","arm64"));

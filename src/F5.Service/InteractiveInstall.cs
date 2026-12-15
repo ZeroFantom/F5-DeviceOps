@@ -11,6 +11,16 @@ static class InteractiveInstall {
         var at=System.Text.Json.JsonSerializer.Deserialize<DateTimeOffset>(data);
         return at>=now.AddSeconds(-maxAgeSeconds)&&at<=now.AddSeconds(5);
     }
+    static bool NativeWorker(string dir,DateTimeOffset now){
+        // The same worker cycle must have advertised both readiness and native support.
+        // Old Workers reject a native request after claiming it, blocking the whole queue.
+        try{
+            var marker=Path.Combine(dir,"ghub-client-ready.json");
+            var ready=Path.Combine(dir,"ready.json");
+            return FreshMarker(marker,now)&&FreshMarker(ready,now)&&
+                InstallerProtocol.Read<DateTimeOffset>(marker)==InstallerProtocol.Read<DateTimeOffset>(ready);
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException){return false;}
+    }
     static string Inspect(string queue,DateTimeOffset now){
         try{
             if(File.Exists(Path.Combine(queue,"studio.claim")))return "studio";
@@ -57,6 +67,12 @@ static class InteractiveInstall {
             InstallerProtocol.Write(marker,now.AddSeconds(-16));Check("stale");
             InstallerProtocol.Write(marker,now.AddSeconds(6));Check("stale");
             InstallerProtocol.Write(marker,now);Check("ready");
+            var support=Path.Combine(dir,"ghub-client-ready.json");
+            if(NativeWorker(dir,now))throw new Exception("Legacy worker accepted");
+            InstallerProtocol.Write(support,now.AddSeconds(-1));
+            if(NativeWorker(dir,now))throw new Exception("Previous worker accepted");
+            InstallerProtocol.Write(support,now);
+            if(!NativeWorker(dir,now))throw new Exception("Native client unavailable");
             foreach(var (name,state) in new[]{("studio.claim","studio"),("a.claimed.json","claimed"),("a.request.json","pending")}){
                 var path=Path.Combine(dir,name);File.WriteAllText(path,"");Check(state);File.Delete(path);Check("ready");
             }
@@ -71,6 +87,13 @@ static class InteractiveInstall {
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
         var message=new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion);
         if(!InstallerProtocol.Valid(message))throw new InvalidDataException("Проверьте тип пакета и SHA-256 перед установкой.");
+        if(InstallerProtocol.GHubClient(message)&&!NativeWorker(Queue,DateTimeOffset.UtcNow)){
+            // Markers are replaced independently. Allow the worker to finish its next pass.
+            await Task.Delay(750);
+            RequireReady();
+            if(!NativeWorker(Queue,DateTimeOffset.UtcNow))
+                throw new IOException("FlaUI не подтвердил поддержку обновления внутри G HUB. Обновите Agent и Service на станции.");
+        }
         if(File.Exists(reply)||File.Exists(status)||File.Exists(request+".expired"))
             throw new InvalidOperationException("Найден ответ или след предыдущей установки с тем же номером. Требуется проверка.");
         InstallerProtocol.Write(request,message);

@@ -21,7 +21,7 @@ internal sealed partial class GuestExperience {
             poolEnabled=state.PoolEnabled;
             active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();attempted=false;
             if(model.MayBeLoaded)_=Suspend();
-            if(ask!=null)ask.Content=poolEnabled?"Отправить в пул клуба":"Отправить";
+            if(ask!=null)ask.Content=poolEnabled?"В пул клуба":"Отправить";
         }
         if(poolHost!=state.PoolHost||minecraftHost!=state.MinecraftHost)hostLoop?.Cancel();
         poolHost=state.PoolHost;minecraftHost=state.MinecraftHost;

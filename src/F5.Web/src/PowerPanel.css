@@ -1,0 +1,27 @@
+.power-panel.settings-card{display:grid;align-content:start;gap:12px;background:linear-gradient(112deg,#30294d55,transparent 58%),var(--panel)}
+.power-panel header,.power-panel .power-status,.power-panel .power-statuses,.power-panel .power-row,.power-panel .power-buttons{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.power-panel header h3,.power-panel p{margin:0}
+.power-panel .surface-icon{width:34px;height:34px;border-radius:10px}
+.power-panel .power-status{gap:7px;margin-left:auto;border-radius:99px;background:var(--inset);padding:5px 10px;color:var(--muted);font-size:12px}
+.power-panel .power-status::before{content:"";width:7px;height:7px;border-radius:100%;background:currentColor}
+.power-panel .power-status[data-ready=true]::before{background:var(--good);box-shadow:0 0 0 3px #39e5af16}
+.power-panel .power-row{align-items:flex-end}
+.power-panel .power-row>.ui-select-field,.power-panel .power-reason{flex:1 1 200px;min-width:0;max-width:100%}
+.power-panel .power-reason{display:grid;gap:5px;font-size:12px;color:var(--muted)}
+.power-panel .power-reason input{min-width:0;width:100%;color:var(--fg);font-size:14px}
+.power-panel .power-buttons{flex:2 1 428px;min-width:0}
+.power-panel .power-buttons button{flex:1 1 200px}
+.power-panel .power-row :is(input,button){min-height:40px}
+.power-panel .power-row button>svg{flex:none}
+.power-panel small{color:var(--muted);line-height:1.45}
+.power-panel [role=alert]{color:var(--danger)}
+.power-panel .power-hardware,.power-panel .power-history{border-top:1px solid var(--line);padding-top:12px}
+.power-panel .power-statuses{margin-bottom:10px;gap:8px}
+.power-panel .power-statuses span{display:inline-flex;gap:8px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--inset);font-size:12px;color:var(--muted)}
+.power-panel .power-statuses b{color:var(--fg)}
+.power-panel .power-history>div:not(.pagination){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;align-items:center}
+.power-panel .power-history small{grid-column:1/-1}
+@media (max-width:540px){
+ .power-panel .power-buttons,.power-panel .power-row > .ui-select-field,.power-panel .power-row > .power-reason,.power-panel .power-row > button{flex-basis:100%}
+ .power-panel .power-status{margin:0}
+}

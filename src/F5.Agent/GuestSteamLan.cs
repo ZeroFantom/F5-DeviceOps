@@ -31,9 +31,8 @@ internal static class GuestSteamLan {
             var steam=Process.GetProcessesByName("steam");
             string? executable=null;
             try{var paths=steam.Where(p=>p.SessionId==session).Select(p=>p.MainModule?.FileName).Where(p=>p!=null&&Path.GetFileName(p).Equals("steam.exe",StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();if(paths.Length==1)executable=paths[0];}finally{foreach(var p in steam)p.Dispose();}
-            if(executable==null||!File.Exists(executable))return new(false,"Сначала откройте Steam и войдите в свой аккаунт.");
-            var roots=new[]{Path.GetDirectoryName(executable)!,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam"),@"C:\SteamLibrary",@"D:\SteamLibrary",@"C:\Steam",@"D:\Steam",@"D:\Games\Steam",@"D:\Games"};
-            if(!roots.Any(root=>File.Exists(Path.Combine(root,"steamapps","appmanifest_730.acf"))&&File.Exists(Path.Combine(root,"steamapps","common","Counter-Strike Global Offensive","game","bin","win64","cs2.exe"))))return new(false,"Установка CS2 не подтверждена в стандартных папках Steam.");
+            if(executable==null||!SoftwareInventory.LocalPath(executable,false))return new(false,"Сначала откройте Steam и войдите в свой аккаунт.");
+            if(!SoftwareInventory.SteamGamePresent(730,@"Counter-Strike Global Offensive\game\bin\win64\cs2.exe",executable))return new(false,"Установка CS2 не подтверждена в библиотеках Steam.");
             if(!allowed()||Running("cs2"))return new(false,"Состояние изменилось. Запуск отменён.");
             var start=new ProcessStartInfo(executable){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(executable)!};foreach(var arg in args)start.ArgumentList.Add(arg);
             using var process=Process.Start(start);if(process==null)return new(false,"Запуск не подтверждён.");

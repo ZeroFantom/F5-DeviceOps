@@ -1,4 +1,4 @@
-import {Bot,Network,AppWindow,Monitor,Mouse,ScanSearch,SlidersHorizontal,Cpu,Globe} from 'lucide-react';
+import {Bot,MessageCircle,Network,AppWindow,Monitor,Mouse,ScanSearch,SlidersHorizontal,Cpu,Globe} from 'lucide-react';
 import {PanelCard} from './PanelCard';
 import {WorkspaceTabs,WorkspaceTabPanel} from './WorkspaceUi';
 import {ChartDeck} from './Timeline';
@@ -35,10 +35,11 @@ export function StationOverview({pc,...props}:PageProps&{pc:StationDetails}){
  <div className="settings-columns"><article className="settings-card"><h3>Комплектующие</h3>{s&&!hardwareFresh&&<small>Последний известный снимок, не текущие измерения.</small>}<p>{s?.cpu||'CPU: нет данных'}</p>{s?.gpus.map((g,i)=><p key={i}>{g.name} · VRAM {number(g.usedMiB)} / {number(g.totalMiB)} МиБ</p>)}<NavAction to={'#hardware?pc='+encodeURIComponent(pc.id)}>Подробный мониторинг ПК</NavAction></article><article className="settings-card"><h3>Накопители и сеть</h3>{(!hardwareFresh||!networkFresh)&&<small>Сохранённые данные могут быть устаревшими.</small>}{s?.volumes.map(v=><div key={v.name} className="rank-row"><div><strong>{v.name}</strong><span>{bytes(v.free)} свободно</span></div>{v.total>0&&<progress value={Math.max(0,Math.min(v.total,v.total-v.free))} max={v.total}/>}</div>)}<p>IP: {t?.latest?.sample.localIps?.join(' · ')||'—'}</p><NavAction to={'#traffic?pc='+encodeURIComponent(pc.id)}>Детальная статистика сети</NavAction></article></div></details>
  </div>;
 }
-interface GuestConfig {enabled:boolean;networkTools:boolean;uiAutomation:boolean;displayChanges:boolean;peripheralChanges:boolean;windowExploration:boolean}
+interface GuestConfig {enabled:boolean;desktopWidget?:boolean;networkTools:boolean;uiAutomation:boolean;displayChanges:boolean;peripheralChanges:boolean;windowExploration:boolean}
 interface Profile {key:string;model:string;context:number;input:number;output:number}
 interface AiView {state:{profile:Profile;automatic:boolean;autoDownload:boolean};recommendation:{profile:Profile|null;reason:string;samples:number};runtime:{at:string;state:string;profile?:string;last?:{durationMs:number;completionTokens:number|null}}|null;history?:{at:string;durationMs:number;completionTokens:number|null}[]}
 const features=[
+ ['desktopWidget','desktop-widget','Виджет на рабочем столе','Круглая кнопка чата. Если её скрыть, чат останется в Агенте.','enabled',MessageCircle],
  ['networkTools','network','Сетевая диагностика','Проверка соединения и доступности сервисов.','enabled',Network],
  ['uiAutomation','ui-automation','Гостевые сценарии','Действия в окнах с согласия гостя.','enabled',AppWindow],
  ['displayChanges','display-changes','Настройки экрана','Изменение поддерживаемых параметров дисплея.','uiAutomation',Monitor],
@@ -50,8 +51,11 @@ export function StationFeatures({pc,...props}:PageProps&{pc:StationDetails}){
  const path='/guest-support/'+encodeURIComponent(pc.id);
  const [tab,setTab]=useState<typeof aiSections[number][0]>('access');
  const remote=useResource<{sessionId:string|null;request:{id:string;state:string}|null}>(tab==='request'?path+'/browser-request':null,props,5000),[browserKind,setBrowserKind]=useState('open_page'),[browserValue,setBrowserValue]=useState('');
- const guest=useResource<GuestConfig>(path,props,10000),ai=useResource<AiView>(tab==='model'?path+'/ai-profile':null,props,10000),m=useMutation(props),g=guest.data,a=ai.data;
- async function change(endpoint:string,enabled:boolean,title:string){if(!window.confirm((enabled?'Включить':'Выключить')+' «'+title+'» на '+pc.name+'?'))return;
+ const guest=useResource<GuestConfig>(path,props,10000),ai=useResource<AiView>(tab==='model'?path+'/ai-profile':null,props,10000),m=useMutation(props),a=ai.data;
+ const g=guest.data?{desktopWidget:true,...guest.data}:null;
+ async function change(endpoint:string,enabled:boolean,title:string){
+  const warning=endpoint==='config'&&!enabled?' Открытый сеанс гостя F5 завершится.':'';
+  if(!window.confirm((enabled?'Включить':'Выключить')+' «'+title+'» на '+pc.name+'?'+warning))return;
   await m.run(async()=>{await writeAdmin('/guest-support/'+endpoint,props.session,{agentIds:[pc.id],enabled,confirmed:true});guest.refresh();m.setNotice('Настройка сохранена. Агент получит её при следующем подключении.');});
  }
  async function aiChange(body:object){await m.run(async()=>{await writeAdmin(path+'/ai-profile',props.session,{confirm:true,...body});ai.refresh();m.setNotice('Профиль AI сохранён.');});}
@@ -59,10 +63,10 @@ export function StationFeatures({pc,...props}:PageProps&{pc:StationDetails}){
  return <div className="settings-stack guest-ai">
   <PanelCard icon={Bot} title={'Гостевой AI · '+pc.name} className="ai-control"
    description={pc.online?'После входа гостя Agent сможет подготовить локальную модель.':'Агент не в сети. Изменения вступят в силу при подключении.'}
-   action={g&&<FeatureSwitch label="AI-чат и виджет" checked={g.enabled} disabled={locked} onChange={v=>void change('config',v,'AI-чат и виджет')}/>}>
+   action={g&&<FeatureSwitch label="Гостевой AI" checked={g.enabled} disabled={locked} onChange={v=>void change('config',v,'Гостевой AI')}/>}>
    <Feedback error={guest.error||m.error} notice={m.notice}/>
    {!g&&!guest.error&&<p role="status">Чтение настроек…</p>}
-   {g&&!g.enabled&&<p>Чат и виджет отключены. Включите помощника для настройки его возможностей.</p>}
+   {g&&!g.enabled&&<p>Включите гостевой AI, чтобы настроить виджет и разрешения.</p>}
   </PanelCard>
   {g?.enabled&&<div className="policy-workspace">
    <WorkspaceTabs id="guest-ai" label="Настройки гостевого AI" tabs={aiSections} value={tab} onChange={setTab}/>

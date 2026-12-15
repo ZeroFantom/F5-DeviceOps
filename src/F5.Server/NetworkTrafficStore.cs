@@ -21,7 +21,7 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
                 return Results.Conflict(new{error="QoS недоступна на данном ПК."});
             if(request.Action=="link"&&!state.Adapters.Any(a=>a.Id==request.AdapterId&&a.LinkOptions?.Contains(request.Mbps)==true))
                 return Results.Conflict(new{error="Режим Ethernet не поддерживается адаптером."});
-            if(request.AdapterId is {} target&&!state.Adapters.Any(a=>a.Id==target&&a.Enabled!=(request.Action=="enable")))
+            if(!state.Supports(request))
                 return Results.Conflict(new{error="Адаптер недоступен или его состояние изменилось."});
             var cmd=new NetworkCommand(Guid.NewGuid(),request,now.AddSeconds(90));
             pending[id]=cmd;
@@ -37,7 +37,7 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
                 pending.Remove(id);
                 return Results.NoContent();
             }
-            return sample.StationNetwork==null?Results.NoContent():Results.Ok(cmd);
+            return sample.StationNetwork?.Supports(cmd.Request)==true?Results.Ok(cmd):Results.NoContent();
         }
     }
     public record Point(DateTimeOffset At,double? DownloadMbps,double? UploadMbps);
@@ -64,10 +64,16 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
         try{using var resp=await client.GetAsync("https://ipapi.co/"+Uri.EscapeDataString(ip)+"/json/");if(resp.IsSuccessStatusCode){using var json=JsonDocument.Parse(await resp.Content.ReadAsStringAsync());var x=json.RootElement;country=x.TryGetProperty("country_name",out var c)?c.GetString():null;region=x.TryGetProperty("region",out var g)?g.GetString():null;if(!Label(country))country=null;if(!Label(region))region=null;}else Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup);}
         catch(Exception e){Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup,e);}finally{lock(gate){if(geo.Count>=1024)geo.Remove(geo.OrderBy(x=>x.Value.At).First().Key);geo[ip]=(DateTimeOffset.UtcNow,country,region);resolving.Remove(ip);}}
     }
+    internal Dictionary<string,LanLabels.Station> StationNames((string Id,string Name)[] stations){
+        lock(gate)return LanLabels.Match(stations.Select(s=>(s.Id,s.Name,latest.GetValueOrDefault(s.Id))),DateTimeOffset.UtcNow);
+    }
     public Station Read(AgentView a,bool detailed){
         lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;var g=e?.Sample.PublicIp is {} ip&&geo.TryGetValue(ip,out var v)?v:default;
-            if(!detailed&&e!=null)e=e with{Sample=e.Sample with{Applications=[],StationNetwork=null}};
-            return new(a.Id,a.Name,e!=null&&now-e.At<=TimeSpan.FromSeconds(45),e,detailed?analytics.History(a.Id,now):[],g.Country,g.Region);
+            var fresh=e!=null&&now-e.At<=TimeSpan.FromSeconds(45);
+            // The fleet picker needs each station's own adapter IDs. Keep application
+            // and history data on the detail route, and never offer stale inventory.
+            if(!detailed&&e!=null)e=e with{Sample=e.Sample with{Applications=[],StationNetwork=fresh?e.Sample.StationNetwork:null}};
+            return new(a.Id,a.Name,fresh,e,detailed?analytics.History(a.Id,now):[],g.Country,g.Region);
         }
     }
     internal string? Target(string id,AgentView[] all){lock(gate){var now=DateTimeOffset.UtcNow;if(!latest.TryGetValue(id,out var e)||now-e.At>TimeSpan.FromSeconds(45)||!IPAddress.TryParse(e.ObservedIp,out var ip)||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork||!e.Sample.LocalIps.Contains(ip.ToString()))return null;var b=ip.GetAddressBytes();if(!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31))return null;if(all.Any(a=>a.Id!=id&&latest.TryGetValue(a.Id,out var other)&&now-other.At<=TimeSpan.FromSeconds(45)&&other.ObservedIp==e.ObservedIp))return null;return ip.ToString();}}

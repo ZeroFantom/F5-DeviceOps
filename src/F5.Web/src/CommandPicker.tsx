@@ -1,5 +1,5 @@
 import {appHelp,mediaCommand} from './DesktopApps';
-import {useEffect,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 type Entry=readonly [string,string];
 const categories=[
  ['all','Все команды','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -31,8 +31,8 @@ export function commandDescription(key:string){
  if(key.startsWith('app-'))return appHelp(key);
  if(key==='preparation-recheck')return 'Только чтение · SSH, BIOS и Wake-on-LAN одной станции';
  if(key.startsWith('rgb-'))return 'Выбрать цвет и применить к выбранным ПК';
- if(key==='restart-firmware')return 'Один ПК · проверьте доступ к клавиатуре или PiKVM';
- if(key==='restart-pc')return 'Перезагрузка свободных станций';
+ if(key==='restart-firmware')return 'Один ПК · настройки UEFI откроются на месте';
+ if(key==='restart-pc')return 'Загрузка Windows или вход в BIOS / UEFI';
  if(key==='fix-network-stage-zapret')return 'Подготовить проверенный пакет без запуска профиля';
  if(key==='fix-apex-network')return 'Автоподготовка и запуск профиля';
  if(key==='fix-apex-network-restart')return 'Перезапустить утверждённый сетевой профиль';
@@ -59,6 +59,20 @@ export function CommandPicker({entries,value,onChange,disabled=false,showAll=fal
  const [group,setGroup]=useState<Category>(()=>showAll?'all':category(value)),[query,setQuery]=useState('');
  useEffect(()=>{setGroup(old=>old==='all'||old===category(value)?old:category(value));},[value]);
  const q=query.trim().toLowerCase();
+ const list=useRef<HTMLDivElement>(null);
+ useLayoutEffect(()=>{
+   if(showAll&&list.current)list.current.scrollTop=0;
+ },[showAll,group,q]);
+ // Reveal the chosen action inside the simple-mode list without scrolling past the PC selector.
+ useLayoutEffect(()=>{
+   const grid=list.current;
+   if(!showAll||!grid)return;
+   const selected=grid.querySelector('[aria-pressed=true]');
+   if(!selected)return;
+   const item=selected.getBoundingClientRect(),box=grid.getBoundingClientRect();
+   if(item.bottom>box.bottom)grid.scrollTop+=item.bottom-box.bottom+grid.clientTop;
+   else if(item.top<box.top)grid.scrollTop+=item.top-box.top-grid.clientTop;
+ },[showAll,value]);
  const terms=q.split(/\s+/);
  const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||terms.every(t=>(label+' '+key+' '+commandDescription(key)+' '+(search[key]||'')).toLowerCase().includes(t))));
  const counts=(id:Category)=>id==='all'?entries.length:entries.filter(x=>category(x[1])===id).length;
@@ -69,7 +83,7 @@ export function CommandPicker({entries,value,onChange,disabled=false,showAll=fal
    }} value={query} onChange={e=>setQuery(e.target.value)}/></div>
   <div className="command-categories" role="group" aria-label="Категории команд">{categories.filter(([id])=>counts(id)>0).map(([id,label,path])=><button type="button" className="command-category" key={id} aria-label={label} aria-pressed={!q&&group===id} disabled={disabled} onClick={()=>{setGroup(id);setQuery('');}}><Glyph path={path}/><span>{label}</span><small>{counts(id)}</small></button>)}</div>
   <div className="command-list-title"><strong>{q?'Результаты поиска':categories.find(x=>x[0]===group)?.[1]}</strong><small>{found.length} действий</small></div>
-  <div className="command-grid" role="group" aria-label="Выбор команды">{found.map(([label,key])=><button type="button" key={key} className="command-card" aria-label={label} aria-pressed={key===value} disabled={disabled} onClick={()=>onChange(key)}><span className="command-glyph"><Glyph path={categories.find(x=>x[0]===category(key))![2]}/></span><span className="command-text"><strong>{label}</strong><small className="command-description">{commandDescription(key)}</small></span><span className="command-check" aria-hidden="true">{value===key?'✓':''}</span></button>)}</div>
+  <div className="command-grid" ref={list} role="group" aria-label="Выбор команды">{found.map(([label,key])=><button type="button" key={key} className="command-card" aria-label={label} aria-pressed={key===value} disabled={disabled} onClick={()=>onChange(key)}><span className="command-glyph"><Glyph path={categories.find(x=>x[0]===category(key))![2]}/></span><span className="command-text"><strong>{label}</strong><small className="command-description">{commandDescription(key)}</small></span><span className="command-check" aria-hidden="true">{value===key?'✓':''}</span></button>)}</div>
   {!found.length&&<p>Ничего не найдено. Попробуйте другое название команды.</p>}
  </div>;
 }

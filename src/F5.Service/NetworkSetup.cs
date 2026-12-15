@@ -28,13 +28,49 @@ internal static class NetworkSetup {
         return profile?.GetValue(warp?"WarpMsiSha256":"ZapretMsiSha256")!=null||
                profile?.GetValue(warp?"WarpFallbackSha256":"ServiceImageSha256")!=null;
     }
-    internal static bool Ready(bool warp,bool allowDefaults){
-        try{
-            if(Installed(warp))return true;
-            if(allowDefaults&&!File.Exists(Package(warp))&&!ExplicitLocalPolicy(warp))return true;
-            _=Pin(warp);return true;
-        }catch{return false;}
+    internal record Readiness(bool CanPrepare,string Evidence);
+    static string RuntimeDigest(bool warp){
+        if(warp){
+            LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);
+            using var file=File.OpenRead(WarpFallback.Exe);
+            if(file.Length is <=0 or >CentralAssets.MaxPackage)throw new IOException("Недопустимый размер файла WARP.");
+            return Convert.ToHexString(SHA256.HashData(file));
+        }
+        using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+        using var service=machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
+        var image=service?.GetValue("ImagePath",null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        if(string.IsNullOrWhiteSpace(image))throw new IOException("Служба Zapret отсутствует.");
+        return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image)));
     }
+    sealed record PreviewCache(long Size,DateTime Modified,bool Defaults,long Until,Readiness Result);
+    static volatile PreviewCache? lastWarp;
+    // A check can wait for Windows certificate validation. It never blocks heartbeats.
+    // Preview results may gate a button, but never authorize the actual command.
+    internal static async Task<Readiness> Preview(bool warp,bool allowDefaults,CancellationToken cancel){
+        try{
+            if(Installed(warp))return new(true,"local");
+            if(File.Exists(Package(warp))||ExplicitLocalPolicy(warp)){
+                _=Pin(warp);
+                return new(true,"local");
+            }
+            if(!Present(warp))return new(allowDefaults,"absent");
+            if(!warp)return new(allowDefaults,RuntimeDigest(false));
+            var info=new FileInfo(WarpFallback.Exe);
+            if(info.Length is <=0 or >CentralAssets.MaxPackage)return new(false,"blocked");
+            if(lastWarp is {} previous&&previous.Size==info.Length&&previous.Modified==info.LastWriteTimeUtc&&
+               previous.Defaults==allowDefaults&&previous.Until>Environment.TickCount64)return previous.Result;
+            var digest=RuntimeDigest(true);
+            var supported=allowDefaults&&(ApexNetworkPolicy.Matches(CloudflareInstaller.Package.RuntimeSha256,digest)||
+                await CloudflareInstaller.IsCompatibleCli(digest,cancel));
+            var result=new Readiness(supported,digest);
+            lastWarp=new(info.Length,info.LastWriteTimeUtc,allowDefaults,Environment.TickCount64+(supported?600000:120000),result);
+            return result;
+        }catch(OperationCanceledException)when(cancel.IsCancellationRequested){throw;}
+        catch{return new(false,"blocked");}
+    }
+    internal static async Task<(Readiness Zapret,Readiness Warp)> Preview(bool defaults,CancellationToken cancel)=>
+        (await Preview(false,defaults,cancel),await Preview(true,defaults,cancel));
+
     static async Task VerifySigner(string file,NetworkInstaller spec){
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};
         const string verify="""
@@ -61,27 +97,19 @@ internal static class NetworkSetup {
     static void Bind(NetworkInstaller spec){
         var warp=spec.Product=="warp";
         using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
-        string actual;
-        if(warp){
-            LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);
-            using var file=File.OpenRead(WarpFallback.Exe);
-            actual=Convert.ToHexString(SHA256.HashData(file));
-        }else{
-            using var service=machine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
-            var image=service?.GetValue("ImagePath",null,RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-            if(string.IsNullOrWhiteSpace(image))throw new IOException("Служба Zapret отсутствует.");
-            actual=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image)));
-        }
-        if(!ApexNetworkPolicy.Matches(spec.RuntimeSha256,actual))throw new IOException("Установка отличается от эталона клуба.");
+        var actual=RuntimeDigest(warp);
+        if(!ApexNetworkPolicy.Matches(spec.RuntimeSha256,actual))throw new IOException(warp?
+            "WARP · установленная версия warp-cli.exe отличается от пакета клуба. Проверьте версию и утверждение клиента.":
+            "Zapret · путь или параметры службы отличаются от утверждённого профиля клуба.");
         using var profile=machine.CreateSubKey(Key);
         var field=warp?"WarpFallbackSha256":"ServiceImageSha256";
-        if(profile.GetValue(field) is string previous&&!ApexNetworkPolicy.Matches(previous,actual))throw new IOException("Локальная политика отличается от эталона клуба.");
+        if(profile.GetValue(field) is string previous&&!ApexNetworkPolicy.Matches(previous,actual))throw new IOException((warp?"WARP":"Zapret")+" · локальное утверждение отличается от пакета клуба.");
         if(!warp)profile.SetValue("Name",spec.Name);
         profile.SetValue(field,actual);
     }
-    // True selects the existing isolated F5 media profile instead of a system service.
-    static async Task<bool> Prepare(Job job,CentralClient central,bool warp,Action<string> progress){
-        if(Installed(warp))return false;
+    readonly record struct Preparation(bool Media=false,string? VerifiedCli=null);
+    static async Task<Preparation> Prepare(Job job,CentralClient central,bool warp,Action<string> progress){
+        if(Installed(warp))return default;
         var name=warp?"WARP":"Zapret";
         progress(name+" · проверка пакета станции");
         var file=Package(warp);
@@ -96,17 +124,26 @@ internal static class NetworkSetup {
                 var spec=await central.NetworkPackage(job,warp?"warp":"zapret",file);
                 if(spec==null){
                     if(ExplicitLocalPolicy(warp))throw new InvalidOperationException(name+" · проверьте установленный профиль станции.");
-                    if(!warp)return true;
+                    if(!warp)return new(Media:true);
                     spec=CloudflareInstaller.Package;
-                    // Never reinstall over a different existing client. Bind only an exact verified match.
-                    if(Present(true))Bind(spec);
-                    else await CloudflareInstaller.Download(file,progress);
+                    if(Present(true)){
+                        // Only the explicit "no club manifest" response permits the vendor fallback.
+                        // A different signed build is scoped to this job and never pinned for guests.
+                        var digest=RuntimeDigest(true);
+                        if(ApexNetworkPolicy.Matches(spec.RuntimeSha256,digest))Bind(spec);
+                        else{
+                            progress("Проверка установленного Cloudflare WARP");
+                            if(!await CloudflareInstaller.IsCompatibleCli(digest,CancellationToken.None))
+                                throw new IOException("WARP · версия или подпись установленного клиента не подтверждена. Проверьте пакет Cloudflare.");
+                            return new(VerifiedCli:digest);
+                        }
+                    }else await CloudflareInstaller.Download(file,progress);
                 }
                 if(File.Exists(file))await Install(file,spec.Sha256,name,spec,progress);
             }finally{File.Delete(file);}
         }
         if(!Installed(warp))throw new IOException(name+" · установка или профиль не подтверждены.");
-        return false;
+        return default;
     }
     static async Task Install(string file,string expected,string name,NetworkInstaller? spec,Action<string> progress){
         LauncherWorkflow.RequireOrdinaryFile(file);
@@ -129,17 +166,27 @@ internal static class NetworkSetup {
         if(spec!=null)Bind(spec);
     }
     internal static Task<string> Run(Job job,CentralClient central,Action<string> progress){
-        bool media=false;
+        bool media=false;string? verifiedCli=null;
         async Task Stage(bool warp,Action<string> log){
-            var builtIn=await Prepare(job,central,warp,log);
-            if(!warp)media=builtIn;
+            var prepared=await Prepare(job,central,warp,log);
+            if(warp)verifiedCli=prepared.VerifiedCli;else media=prepared.Media;
         }
         async Task<string> Start(bool restart){
             if(!media)return ApexNetwork.Run(restart,CancellationToken.None);
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
             return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token);
         }
-        return Execute(job.Kind,progress,Stage,Start,()=>WarpFallback.ConnectPrepared(CancellationToken.None));
+        async Task<string> Connect(){
+            if(verifiedCli==null)return await WarpFallback.ConnectPrepared(CancellationToken.None);
+            // Hold the exact verified file against writes/replacement for the entire CLI exchange.
+            LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);
+            using var locked=File.OpenRead(WarpFallback.Exe);
+            if(ExplicitLocalPolicy(true)||File.Exists(Package(true))||
+               !ApexNetworkPolicy.Matches(verifiedCli,Convert.ToHexString(SHA256.HashData(locked))))
+                throw new IOException("WARP · клиент или локальная политика изменились во время проверки.");
+            return await WarpFallback.ConnectPrepared(CancellationToken.None,verifiedCli);
+        }
+        return Execute(job.Kind,progress,Stage,Start,Connect);
     }
     static async Task<string> Execute(string kind,Action<string> progress,Func<bool,Action<string>,Task> prepare,
         Func<bool,Task<string>> start,Func<Task<string>> connect){

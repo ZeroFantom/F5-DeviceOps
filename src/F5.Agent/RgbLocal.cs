@@ -62,6 +62,11 @@ internal static class RgbLocal {
     internal static void SelfTest(){
         RgbWatch W(string? active)=>new(DateTimeOffset.UtcNow,RgbControllers.Keys.Select(k=>new RgbProcess(k,k==active?"observed":"not-observed")).ToArray());
         if(!NativeAllowed(W("ghub"),"ghub")||NativeAllowed(W("signalrgb"),"ghub")||NativeAllowed(W("openrgb"),"msi")||!NativeAllowed(W("fury-ctrl"),"msi")||!RgbControllers.Valid(W(null),DateTimeOffset.UtcNow))throw new Exception("RGB conflict policy failed");
+        var now=DateTimeOffset.UtcNow;
+        var report=W("ghub") with{GhubSettings=new("ready",now)};
+        if(!RgbControllers.Valid(report,now)||RgbControllers.Valid(report with{GhubSettings=new("untrusted",now)},now)||
+            RgbControllers.Valid(report with{GhubSettings=new("waiting",now.AddHours(1))},now))
+            throw new Exception("G HUB settings status");
         var combined=W("ghub");
         foreach(var state in new[]{"observed","unknown"}){
             var watch=combined with{Processes=combined.Processes.Select(p=>p.Key=="fury-ctrl"?p with{State=state}:p).ToArray()};

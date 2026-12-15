@@ -8,7 +8,8 @@ $script:nic=[pscustomobject]@{Name='Ethernet';InterfaceDescription='LAN';Interfa
 $script:tun=[pscustomobject]@{Name='fixnet-tun';InterfaceDescription='Tunnel';InterfaceGuid=[guid]::NewGuid();HardwareInterface=$false;ifType=6;Status='Up'}
 $script:property=[pscustomobject]@{RegistryKeyword='*SpeedDuplex';RegistryValue=@('0');ValidRegistryValues=@('0','1','2','3','4','6')}
 $script:rule=$null
-function Get-NetAdapter { $script:nic; $script:tun }
+$script:badNic=[pscustomobject]@{Name='Bad driver';InterfaceGuid='invalid';Status='Up'}
+function Get-NetAdapter { $script:nic; $script:badNic; $script:tun }
 function Get-NetAdapterAdvancedProperty($Name,$RegistryKeyword,[switch]$AllProperties) {
     if($Name -ne 'Ethernet') {throw 'Wrong target'}
     $script:property
