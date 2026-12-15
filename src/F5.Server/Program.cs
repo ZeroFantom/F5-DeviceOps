@@ -562,7 +562,14 @@ admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!st
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
-admin.MapGet("/agents/{id}/ssh-candidate",(string id)=>store.Exists(id)?Results.Ok(StationSshTrust.View(database,id)):Results.NotFound());
+admin.MapGet("/agents/{id}/ssh-candidate",IResult (string id,HttpContext ctx)=>{
+    var station=store.Views().FirstOrDefault(a=>a.Id==id);
+    if(station==null)return Results.NotFound();
+    ctx.Response.Headers.CacheControl="no-store";
+    var policy=initializationGate.Ready&&station.ServiceOnline?bootstrap.RemoteDefaults():null;
+    var profile=policy!=null&&station.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)&&SshDeployment.Ready()?policy.Ssh:null;
+    return Results.Ok(StationSshTrust.View(database,id,profile));
+});
 admin.MapPost("/agents/{id}/ssh-candidate/check",async Task<IResult>(string id,SshCandidateCheckRequest req,HttpContext ctx)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!req.Confirm)return Results.BadRequest(new{error="Подтвердите проверку SSH выбранного ПК."});

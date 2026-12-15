@@ -67,6 +67,11 @@ internal static class FirstRun {
             try{
                 using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct.Token);timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 using var response=await http.PostAsJsonAsync(new Uri(origin,"/api/bootstrap/auto"),request,timeout.Token);
+                if(response.StatusCode==HttpStatusCode.ServiceUnavailable){
+                    Console.Error.WriteLine("Сервер готовит ключи. Проверьте OpenSSH Client, ключ выпуска и политику SSH в разделе «Развёртывание». Ожидание готовности…");
+                    if(i<4)await Task.Delay(TimeSpan.FromSeconds(10),ct.Token);
+                    continue;
+                }
                 if(response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Conflict or HttpStatusCode.BadRequest){Console.Error.WriteLine("Регистрация отклонена: "+(int)response.StatusCode+". Проверьте срок комплекта и отсутствие дублирующей станции.");return 5;}
                 if(response.IsSuccessStatusCode)grant=await response.Content.ReadFromJsonAsync<BootstrapAutoGrant>(cancellationToken:timeout.Token);
             }catch(HttpRequestException){}catch(OperationCanceledException) when(!ct.IsCancellationRequested){}

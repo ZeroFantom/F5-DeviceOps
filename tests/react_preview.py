@@ -527,7 +527,34 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('combobox',name='Модель LM Studio')).to_have_text('fixture-model')
             assert page.locator('.ai-turn').count()==0
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Рабочие станции',exact=True).click()
+            # SSH console is a copy-only hint based on verified, current host evidence.
+            ssh_path='admin/agents/'+pcid+'/ssh-candidate'
+            old_ssh=fixtures[ssh_path]
+            checked=datetime.now(timezone.utc)
+            target_ssh={'adminUser':'operator','ip':'192.168.10.11','machine':'LAB-01',
+                        'expiresAt':(checked+timedelta(minutes=8)).isoformat()}
+            observation=dict(state='candidate',ip=target_ssh['ip'],machine='LAB-01',at=checked.isoformat(),probeState='verified',
+                             lastProbe=checked.isoformat(),fingerprint='SHA256:'+'A'*43,console=target_ssh)
+            fixtures[ssh_path]=observation
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            console=page.get_by_role('region',name='Консоль SSH')
+            command_line=console.get_by_role('textbox',name='Команда SSH')
+            ssh_line='ssh -o StrictHostKeyChecking=yes -o PasswordAuthentication=no operator@192.168.10.11'
+            expect(command_line).to_have_value(ssh_line)
+            assert not command_line.is_editable()
+            page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.savedSSH=text}}})")
+            copy_ssh=console.get_by_role('button',name='Копировать команду SSH')
+            copy_ssh.click()
+            expect(console).to_contain_text('Команда скопирована')
+            assert page.evaluate('window.savedSSH')==ssh_line
+            # Revoked trust after rendering must prevent another copy.
+            page.evaluate('window.savedSSH=null')
+            fixtures[ssh_path]={**observation,'console':None,'state':'conflict'}
+            copy_ssh.click()
+            expect(command_line).to_have_count(0)
+            assert page.evaluate('window.savedSSH') is None
+            page.evaluate('delete navigator.clipboard; delete window.savedSSH')
+            fixtures[ssh_path]=old_ssh
             page.get_by_role('tab',name='Подсветка',exact=True).click()
             page.get_by_text('Logitech G HUB 2026.1.1 · установлен').wait_for()
             page.get_by_text('Профиль 9.00',exact=True).wait_for()
@@ -1587,8 +1614,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Развёртывание F5',exact=True).click()
             page.get_by_role('tab',name='Первое подключение').click()
             page.get_by_role('heading',name='Первое подключение через Updater').wait_for()
-            page.get_by_role('button',name='Скачать Updater клуба').wait_for()
-            assert page.get_by_role('button',name='Скачать Updater клуба').is_disabled()
+            page.get_by_role('button',name='Скачать без SSH').wait_for()
+            assert page.get_by_role('button',name='Скачать без SSH').is_disabled()
             assert page.get_by_role('button',name='Настроить политику SSH').is_disabled()
             fixtures['admin/bootstrap'].update(sshPublicKey='ssh-ed25519 fixture-public',sshSetup={'client':'ready','identity':'available','hostTrust':'empty','reason':None})
             page.get_by_role('button',name='Настроить политику SSH').click(timeout=15000)

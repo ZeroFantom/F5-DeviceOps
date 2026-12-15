@@ -39,10 +39,11 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
         return new FileStream(Path.Combine(directory,"bootstrap-"+Guid.NewGuid().ToString("N")+".zip"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.DeleteOnClose|FileOptions.SequentialScan);
     }
     static void AddUpdater(ZipArchive zip){long size=0;int count=0;RemoteDeployment.AddTree(zip,Path.Combine(RemoteDeployment.Kit,"updater"),"updater",ref size,ref count);}
-    internal async Task<IResult> Download(HttpContext ctx){
+    internal async Task<IResult> Download(HttpContext ctx,bool sshWaiting=false){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(!ctx.Request.IsHttps&&(ctx.Connection.RemoteIpAddress==null||!System.Net.IPAddress.IsLoopback(ctx.Connection.RemoteIpAddress)))return Results.StatusCode(403);
         var club=Club();if(origin==null||club==null||!RemoteDeployment.Ready())return Results.Conflict(new{error="Для подготовки Updater нужны сетевой HTTPS и настроенный клуб, а также клиентский комплект на сервере."});
+        if(sshWaiting)return Results.Conflict(new{error="Проверьте OpenSSH Client и соответствие ключа сохранённой политике SSH. После подготовки повторите загрузку."});
         if(!await issue.WaitAsync(0,ctx.RequestAborted))return Results.StatusCode(429);
         FileStream? stream=null;
         try{
@@ -72,18 +73,20 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         lock(gate){tickets.Clear();downloads.Clear();}return Results.NoContent();
     }
-    internal IResult Register(HttpContext ctx,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null){
+    internal IResult Register(HttpContext ctx,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null,bool sshWaiting=false){
         var ip=Local(ctx);if(ip==null)return Results.StatusCode(403);
         if(r==null||!Secret(r.Ticket)||!Secret(r.Nonce)||!Name(r.Machine,15)||r.Machine.Contains('.')||r.Machine.Contains('_')||!Name(r.AgentUser,20)||r.Version!=ReleaseVersion.Current)return Results.BadRequest();
         if(origin==null||!RemoteDeployment.Ready())return Results.Conflict(new{error="Сервер ещё не готов к развёртыванию."});
-        return RegisterCore(ip,r,signingKey,policy);
+        return RegisterCore(ip,r,signingKey,policy,sshWaiting);
     }
-    IResult RegisterCore(string ip,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null){
+    IResult RegisterCore(string ip,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null,bool sshWaiting=false){
         if(origin==null)return Results.Conflict();
         lock(gate){
             Prune();if(!tickets.TryGetValue(Hash(r.Ticket),out var t))return Results.StatusCode(403);
             if(!string.Equals(Club(),t.Club,StringComparison.Ordinal))return Results.Conflict(new{error="Клуб изменён."});
+            if(sshWaiting)return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if(t.Stations.TryGetValue(r.Machine,out var old)){
+                if(policy!=null&&old.Grant.Ssh!=policy.Ssh)return Results.Conflict(new{error="Политика SSH изменилась после регистрации."});
                 if(old.Ip!=ip||old.Nonce!=r.Nonce||old.Grant.AgentUser!=r.AgentUser||!store.Auth(old.Grant.Id,old.Grant.ServiceToken,true))return Results.Conflict(new{error="ПК уже зарегистрирован; существующая регистрация не заменяется."});
                 return Results.Ok(old.Grant);
             }
@@ -135,6 +138,8 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             static void Assert(bool valid){if(!valid)throw new Exception("Bootstrap bundle authorization test failed");}
             Assert(Status(bundles.RegisterCore("192.168.10.11",request,null))==403);
             bundles.tickets.Add(Hash(ticket),new("TEST",DateTimeOffset.UtcNow.AddMinutes(5),new(StringComparer.OrdinalIgnoreCase)));
+            Assert(Status(bundles.RegisterCore("192.168.10.11",request,null,sshWaiting:true))==503);
+            Assert(bundles.tickets[Hash(ticket)].Stations.Count==0);
             var first=bundles.RegisterCore("192.168.10.11",request,null);
             Assert(Status(first)==200&&first is IValueHttpResult {Value:BootstrapAutoGrant});
             var g=(BootstrapAutoGrant)((IValueHttpResult)first).Value!;
@@ -152,6 +157,7 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             Assert(Status(second)==200&&((IValueHttpResult)second).Value is BootstrapAutoGrant sshGrant&&sshGrant.Ssh==ssh);
             Assert(((IValueHttpResult)bundles.RegisterCore("192.168.10.12",request with{Machine="PC-02"},null)).Value is BootstrapAutoGrant retry&&retry.Ssh==ssh);
             Assert(g.Ssh==null);
+            Assert(Status(bundles.RegisterCore("192.168.10.11",request,null,policy))==409);
             var replacement=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             bundles.Activate(Hash(replacement),"TEST",DateTimeOffset.UtcNow.AddMinutes(5));
             Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==403);

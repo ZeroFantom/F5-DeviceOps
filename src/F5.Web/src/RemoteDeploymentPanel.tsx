@@ -1,3 +1,4 @@
+import {SshConsole,type SshEvidence} from './SshConsole';
 import {NavAction,SelectField} from './WorkspaceUi';
 import {ChevronDown,CircleHelp} from 'lucide-react';
 import {Pagination} from './Pagination';
@@ -14,7 +15,7 @@ interface Preflight {ip:string;hostname:string;checkedAt:string;winRm:string;ssh
 interface Result {id:string;state:string;detail:string}
 interface Club {name:string|null;conflict:boolean}
 interface Operation {id:string;stage:string;status:string;percent:number|null}
-interface SshObservation {state:string;at?:string|null;ip?:string|null;probeState?:string|null;lastProbe?:string|null;autoPending?:boolean}
+interface SshObservation extends SshEvidence {state:string;at?:string|null;ip?:string|null;probeState?:string|null;lastProbe?:string|null;autoPending?:boolean}
 const probeLabels:Record<string,string>={
  checking:'Проверяется',verified:'Вход и права подтверждены','read-only':'Нет прав администратора','windows-server':'Обнаружен Windows Server',
  'trust-review':'Требуется проверка доверия',unsupported:'Клиент или ключ недоступен',denied:'Вход или личность ПК не подтверждены',
@@ -58,7 +59,7 @@ function HostStatus({host:h,remote:r,...props}:PageProps&{host:Host;remote:Remot
  const sshReady=r?.sshReady&&!!r.clubPolicy;
  // The fresh-install allowlist omits existing SSH bindings. It cannot describe the current trust of a registered station.
  const listed=r&&ssh?r.sshTrusted.includes(h.ip):null;
- const report=useResource<SshObservation>(h.stationId?'/agents/'+encodeURIComponent(h.stationId)+'/ssh-candidate':null,props);
+ const report=useResource<SshObservation>(h.stationId?'/agents/'+encodeURIComponent(h.stationId)+'/ssh-candidate':null,props,15000);
  const observation=report.error?null:report.data;
  const trust=h.stationId?
   (!observation?'Нет данных':observation.state==='conflict'?'Конфликт':observation.state==='not-observed'?'Нет отчёта':
@@ -73,6 +74,8 @@ function HostStatus({host:h,remote:r,...props}:PageProps&{host:Host;remote:Remot
    <div><dt>Доверие к ПК</dt><dd>{trust}</dd></div>
   </dl>
   <small>Обнаружение в сети · {date(h.checkedAt)}</small>
+  {h.stationId&&observation&&<SshConsole {...props} stationId={h.stationId} data={observation} ip={h.ip}
+   unavailable={!ssh||!h.reachable?'Нет ответа SSH':!sshReady?'SSH сервера не готов':''}/>}
   {listed===false&&<small>Первичная установка по SSH недоступна.{h.stationId?' Для проверки привязки откройте подготовку ПК.':''}</small>}
   {winrm&&nameSource!=='DNS'&&<small>Для WinRM HTTPS требуется имя DNS.</small>}
   {!winrm&&h.ports.includes('WinRM HTTP')&&<small>Обнаружен WinRM HTTP (5985). Для установки нужен HTTPS (5986).</small>}

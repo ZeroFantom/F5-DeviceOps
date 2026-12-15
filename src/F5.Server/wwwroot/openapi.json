@@ -18172,6 +18172,37 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "console": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "Реквизиты для консоли после свежей проверки входа и привязки ПК. Ключи и пути к ним не передаются.",
+                      "properties": {
+                        "adminUser": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_.-]{0,19}$"
+                        },
+                        "ip": {
+                          "type": "string",
+                          "format": "ipv4"
+                        },
+                        "machine": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "adminUser",
+                        "ip",
+                        "machine",
+                        "expiresAt"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [

@@ -242,10 +242,20 @@ internal static class StationSshTrust {
                 updaterIntegrity=Releases.CompareExecutable(result.UpdaterSha256,updater?.Sha256)});
         }finally{Probes.Release();}
     }
-    internal static object View(Database db,string id){
-        using var c=db.Open();var row=EquipmentHistory.Read<Candidate>(c,null,Key(id));
-        var state=row==null?"not-observed":Collision(c,null,id,row.Ip,row.HostPublicKey)?"conflict":row.State;
-        return new{state,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
+    internal record ConsoleTarget(string AdminUser,string Ip,string Machine,DateTimeOffset ExpiresAt);
+    // Display connection coordinates only. The client must use its own authorized
+    // identity and host trust. Never expose the server's credentials or file paths.
+    static ConsoleTarget? ConsoleFor(SqliteConnection c,SqliteTransaction? t,string id,SshProfile? policy,DateTimeOffset now){
+        if(policy==null||MaintenanceTarget(c,t,id,policy,now) is not {LastProbe:{} login} row)return null;
+        var expiresAt=(row.ObservedAt<login?row.ObservedAt:login).AddMinutes(10);
+        return expiresAt>now?new(row.AdminUser,row.Ip,row.Machine,expiresAt):null;
+    }
+    internal static object View(Database db,string id,SshProfile? policy=null){
+        using var c=db.Open();using var t=c.BeginTransaction(deferred:true);
+        var row=EquipmentHistory.Read<Candidate>(c,t,Key(id));
+        var state=row==null?"not-observed":Collision(c,t,id,row.Ip,row.HostPublicKey)?"conflict":row.State;
+        var console=ConsoleFor(c,t,id,policy,DateTimeOffset.UtcNow);
+        return new{state,console,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
     }
     internal static void SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
@@ -299,6 +309,10 @@ internal static class StationSshTrust {
                MaintenanceTarget(c,t,id,policy,retry.AddMinutes(11))!=null||
                MaintenanceTarget(c,t,other,policy,retry)!=null)
                 throw new Exception("Maintenance requires fresh verified unambiguous station binding");
+            if(ConsoleFor(c,t,id,policy,retry) is not {AdminUser:"admin",Machine:"PC-01",Ip:"192.168.10.3"} address||
+               address.ExpiresAt>retry.AddMinutes(10)||ConsoleFor(c,t,id,policy,address.ExpiresAt)!=null||
+               ConsoleFor(c,t,id,policy with{PublicKey=KeyMaterial(9)},retry)!=null||ConsoleFor(c,t,id,null,retry)!=null)
+                throw new Exception("Console details require fresh, verified identity and policy");
             var fresh=new string('c',32);var manual=new string('d',32);var recheck=new string('e',32);
             StationPreparationReport New(string station,byte key)=>report with{StationId=station,SshHost=host with{HostPublicKey=KeyMaterial(key)}};
             Observe(c,t,fresh,"192.168.10.5",New(fresh,3),policy,now,true);

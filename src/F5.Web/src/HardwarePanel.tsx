@@ -1,3 +1,4 @@
+import {SshConsole,type SshEvidence} from './SshConsole';
 import {EventTime,EventType,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
 import {ArrowLeft,ChevronRight,Cpu,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
@@ -199,7 +200,7 @@ function Configuration({id,...props}:PageProps&{id:string}){
 }
 function SshCandidatePanel(props:PageProps&{stationId:string}){
  const path='/agents/'+encodeURIComponent(props.stationId)+'/ssh-candidate';
- const result=useResource<{state:string;ip:string|null;machine:string|null;fingerprint:string|null;at:string|null;probeState:string|null;lastProbe:string|null;autoPending?:boolean;probeOrigin?:string|null;lastEvidenceAt?:string|null;recoveryAttempt?:string|null;recoveryOutcome?:string|null;conflictObservation?:{ip:string;machine:string;fingerprint:string;at:string}|null}>(path,props,15000),r=result.data;
+ const result=useResource<SshEvidence&{state:string;ip:string|null;machine:string|null;fingerprint:string|null;at:string|null;probeState:string|null;lastProbe:string|null;autoPending?:boolean;probeOrigin?:string|null;lastEvidenceAt?:string|null;recoveryAttempt?:string|null;recoveryOutcome?:string|null;conflictObservation?:{ip:string;machine:string;fingerprint:string;at:string}|null}>(path,props,15000),r=result.data;
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [diagnostic,setDiagnostic]=useState<{checkedAt:string;interactiveLogons?:string;service:string;agentFiles:string;serviceFiles:string;agentSha256?:string|null;serviceSha256?:string|null;updaterSha256?:string|null;agentReferenceVersion?:string|null;serviceReferenceVersion?:string|null;updaterReferenceVersion?:string|null;updaterObservedVersion?:string|null;agentIntegrity?:string;serviceIntegrity?:string;updaterIntegrity?:string;fingerprint:string;ip:string|null}|null>(null);
  const fresh=(at:string|null|undefined)=>!!at&&Number.isFinite(Date.parse(at))&&Date.now()-Date.parse(at)<=600000&&Date.parse(at)<=Date.now()+120000;
@@ -236,6 +237,7 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
    </div>}
   </div>
   {r&&!result.error&&r.state!=='not-observed'&&<>
+   <SshConsole {...props} data={r} unavailable={busy?"Выполняется проверка":""}/>
    {r.autoPending&&<small>Ожидается автоматическая проверка входа.</small>}
    {r.probeState==='unconfirmed'&&<p role="status">Ключ сохранён. Для входа и восстановления нужен новый подтверждённый отчёт.</p>}
    <details>

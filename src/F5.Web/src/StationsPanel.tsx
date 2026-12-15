@@ -1,3 +1,4 @@
+import {StationConsole} from './SshConsole';
 import {appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
 import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
 import type {LightingCheck,SdkReport} from './StationReadiness';
@@ -456,7 +457,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if(v==='features')query.set('tab','ai');else query.delete('tab');
   history.replaceState(null,'','#stations?'+query.toString());
  }}/><WorkspaceTabPanel id="station-details" value={detailTab}>
- {detailTab==='overview'&&<><StationOverview key={pc.id} {...props} pc={pc}/></>}{detailTab==='power'&&<><PowerPanel key={'power-'+pc.id} {...props} pc={pc} fresh={fresh} refresh={fleet.refresh}/><ClubCompatibilityPanel key={'compat-'+pc.id} {...props} pcId={pc.id}/></>}
+ {detailTab==='overview'&&<><StationConsole key={'ssh-'+pc.id} {...props} stationId={pc.id} machine={pc.snapshot?.machine}
+  unavailable={!fresh?'Нет свежих данных':!pc.serviceOnline?'Служба не в сети':''}/><StationOverview key={pc.id} {...props} pc={pc}/></>}{detailTab==='power'&&<><PowerPanel key={'power-'+pc.id} {...props} pc={pc} fresh={fresh} refresh={fleet.refresh}/><ClubCompatibilityPanel key={'compat-'+pc.id} {...props} pcId={pc.id}/></>}
  {detailTab==='features'&&<StationFeatures key={pc.id} {...props} pc={pc}/>}
  {detailTab==='software'&&<StationSoftware key={pc.id} {...props} pc={pc}/>}
  {detailTab==='network'&&<TrafficPanel key={pc.id} {...props} stationId={pc.id}/>}

@@ -29,7 +29,21 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     bool Ready=>origin!=null&&defaults!=null&&EffectiveReleaseKey()!=null;
     // Release trust is independent of SSH client provisioning: updater authenticates with its existing registration.
     internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults!=null&&EffectiveReleaseKey() is {} key?defaults with{ReleasePublicKey=key}:null;}
-    internal BootstrapDefaults? RemoteDefaults(){lock(gate){if(origin==null||defaults==null||SshDeployment.SuggestedPublicKey() is not {} key)return null;return defaults with{ReleasePublicKey=EffectiveReleaseKey(),Ssh=defaults.Ssh with{PublicKey=key}};}}
+    internal BootstrapDefaults? RemoteDefaults(){
+        lock(gate){
+            if(origin==null||defaults==null||OpenSshClientSetup.State()!="ready"||
+               SshDeployment.SuggestedPublicKey()!=defaults.Ssh.PublicKey)return null;
+            return defaults with{ReleasePublicKey=EffectiveReleaseKey()};
+        }
+    }
+    // A configured club must never silently receive a registration without its
+    // approved SSH profile when Windows is still provisioning the client.
+    (BootstrapDefaults? Policy,bool Waiting) AutomaticPolicy(){
+        lock(gate){
+            var policy=RemoteDefaults();
+            return (policy,defaults!=null&&policy==null);
+        }
+    }
     string? Remote(HttpContext c){
         if(!c.Request.IsHttps||c.Connection.RemoteIpAddress is not {} a)return null;
         var ip=a.MapToIPv4().ToString();return SshManagement.OnLink(ip)?ip:null;
@@ -65,12 +79,13 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(r.Id!=null&&pending.TryGetValue(r.Id,out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
         // Bind as a typed route handler: RequestDelegate would discard Task<IResult>.
-        admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)bundles.Download);
+        admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)(ctx=>
+            bundles.Download(ctx,AutomaticPolicy().Waiting)));
         admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));
         app.MapPost("/api/bootstrap/auto",(HttpContext c,BootstrapAutoRequest r)=>{
-            var policy=RemoteDefaults();var signingKey=EffectiveReleaseKey();
+            var (policy,waiting)=AutomaticPolicy();var signingKey=EffectiveReleaseKey();
             if(signingKey==null&&BundledStationRelease.Installed)return Results.StatusCode(503);
-            return bundles.Register(c,r,signingKey,policy);
+            return bundles.Register(c,r,signingKey,policy,waiting);
         });
         app.MapGet("/api/bootstrap/kit/{id}",(HttpContext c,string id)=>bundles.Kit(c,id));
         app.MapPost("/api/bootstrap/hello",(HttpContext c,BootstrapHello r)=>Hello(c,r));
