@@ -15,7 +15,7 @@ internal sealed partial class LocalWindow {
     async Task<bool> WaitForVendor(Job job,CancellationToken stop){
         var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         await Dispatcher.UIThread.InvokeAsync(()=>{
-            if(!CanUseAutomation()||appRequested!=job.Id||DesktopApps.Product(job.Kind) is not {} product){
+            if(!CanUseAutomation()||appRequested!=job.Id||serviceJob is not {CancelRequested:false} current||current.Id!=job.Id||DesktopApps.Product(job.Kind) is not {} product){
                 done.TrySetResult(false);return;
             }
             var window=new Window{Title="F5 · "+product.Name,Width=450,SizeToContent=SizeToContent.Height,Background=Canvas,
@@ -34,7 +34,7 @@ internal sealed partial class LocalWindow {
             var expires=Environment.TickCount64+120_000;
             DispatcherTimer.Run(()=>{
                 if(!window.IsVisible)return false;
-                if(stop.IsCancellationRequested||exiting||guest.HasGuestSession||serviceJob?.Id!=job.Id||Environment.TickCount64>expires){
+                if(stop.IsCancellationRequested||exiting||guest.HasGuestSession||serviceJob?.Id!=job.Id||serviceJob.CancelRequested||Environment.TickCount64>expires){
                     window.Close();return false;
                 }
                 return true;
@@ -47,6 +47,7 @@ internal sealed partial class LocalWindow {
         if(appRequested is not {} id||id==lastApp||appTask is {IsCompleted:false}||
            data?.ServiceJob is not {State:"delivered"} job||job.Id!=id||!DesktopApps.Allowed(job)||job.Kind==DesktopApps.Stop)return;
         lastApp=id;
+        if(AgentJobControl.Matches(job,data)){appReceipt=new(id,"cancelled-before-start");return;}
         if(!CanUseAutomation()||!GuestUiAutomation.GuestDesktop()||data.Recording!=null){
             appReceipt=new(id,"declined");return;
         }
@@ -54,7 +55,7 @@ internal sealed partial class LocalWindow {
         bool Guard(){
             if(stop.IsCancellationRequested)return false;
             var t=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Dispatcher.UIThread.Post(()=>t.TrySetResult(RemoteReady&&serviceJob?.Id==id&&appRequested==id&&CanUseAutomation()));
+            Dispatcher.UIThread.Post(()=>t.TrySetResult(RemoteReady&&serviceJob?.Id==id&&!serviceJob.CancelRequested&&appRequested==id&&CanUseAutomation()));
             try{return t.Task.WaitAsync(TimeSpan.FromSeconds(2),stop).GetAwaiter().GetResult()&&GuestUiAutomation.GuestDesktop();}
             catch{return false;}
         }

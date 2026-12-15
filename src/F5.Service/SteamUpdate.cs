@@ -14,21 +14,21 @@ static class SteamUpdate {
             try{if(running.Length>0)throw new InvalidOperationException("Steam или его пользовательский процесс запущен. Закройте клиент штатно перед обслуживанием.");}finally{foreach(var p in running)p.Dispose();}
         }
     }
-    public static async Task<string> Run(string id,CentralClient central,Action<string> progress){
+    public static async Task<string> Run(string id,CentralClient central,Action<string> progress,CancellationToken cancel){
         var before=Current();InteractiveInstall.RequireReady();
         // If Steam is in use, do not stop it or start a competing installer.
         RequireStopped();
         var dir=Path.Combine(Operations.Root,"packages",id);Directory.CreateDirectory(dir);
         try{
-            var sha=await central.Download("update-steam",id,new Uri("https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe"),Path.Combine(dir,"installer.exe"),progress);
-            await central.FetchScenario("update-steam",id,sha,dir,progress);
+            var sha=await central.Download("update-steam",id,new Uri("https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe"),Path.Combine(dir,"installer.exe"),progress,cancel:cancel);
+            await central.FetchScenario("update-steam",id,sha,dir,progress,cancel);
             var local=Path.Combine(Operations.Root,"scenarios","update-steam-"+sha.ToUpperInvariant()+".json");
             if(!File.Exists(local)&&!File.Exists(Path.Combine(dir,"central-scenario.json")))throw new InvalidOperationException("Steam: нет утверждённого сценария для скачанного SHA-256. Установка не запускалась. SHA-256: "+sha);
             // Downloading can take time: repeat the local observation immediately before the installer.
             RequireStopped();
             if(Current()!=before)throw new InvalidOperationException("Steam: сборка клиента изменилась во время подготовки. Повторное решение сотрудника обязательно.");
             progress("Steam: проверка подписи и выполнение утверждённого сценария");
-            var summary=await InteractiveInstall.Run("update-steam",id,sha,progress);
+            var summary=await InteractiveInstall.Run("update-steam",id,sha,progress,cancel:cancel);
             progress("Steam: проверка номера сборки клиента");
             var after=Current();
             if(after.Build<=before.Build||!after.Path.Equals(before.Path,StringComparison.OrdinalIgnoreCase))

@@ -34,6 +34,9 @@ export function commandDescription(key:string){
  if(key==='restart-firmware')return 'Один ПК · настройки UEFI откроются на месте';
  if(key==='restart-pc')return 'Загрузка Windows или вход в BIOS / UEFI';
  if(key==='fix-network-stage-zapret')return 'Подготовить проверенный пакет без запуска профиля';
+ if(key==='network-stop-zapret')return 'Остановить Zapret, отключить WARP или выполнить оба действия';
+ if(key==='network-stop-warp')return 'Отключить соединение WARP';
+ if(key==='network-stop-both')return 'Отключить соединение WARP и остановить Zapret';
  if(key==='fix-apex-network')return 'Автоподготовка и запуск профиля';
  if(key==='fix-apex-network-restart')return 'Перезапустить утверждённый сетевой профиль';
  if(key==='fix-apex-warp')return 'Сначала Zapret, затем проверка WARP';
@@ -52,6 +55,7 @@ export function commandDescription(key:string){
  if(key==='inventory')return 'Обновить информацию об оборудовании';
  if(key==='device-test')return 'Проверить подключённые устройства';
  if(key==='agent-fullscreen')return 'Показать локальный интерфейс F5';
+ if(key==='process-close')return 'Один ПК · закрыть окно приложения по имени или PID';
  return 'Проверка состояния выбранных станций';
 }
 function Glyph({path}:{path:string}){return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}

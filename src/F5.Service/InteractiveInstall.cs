@@ -59,6 +59,9 @@ static class InteractiveInstall {
         try{
             Check("missing");
             WorkerLaunch.SelfTest(dir).GetAwaiter().GetResult();
+            JobCancellation.SelfTest().GetAwaiter().GetResult();
+            CentralClient.DownloadSelfTest(dir).GetAwaiter().GetResult();
+            CancellationSelfTest(dir).GetAwaiter().GetResult();
             var fault=Path.Combine(dir,"provider-error.json");
             InstallerProtocol.Write(fault,now);Check("provider-failed");
             InstallerProtocol.Write(fault,now.AddSeconds(-121));Check("missing");
@@ -79,40 +82,128 @@ static class InteractiveInstall {
         }finally{Directory.Delete(dir,true);}
         Console.WriteLine("PASS: FlaUI worker marker, freshness and queue ownership");
     }
-    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null){
+    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null,CancellationToken cancel=default){
+        cancel.ThrowIfCancellationRequested();
         RequireReady();
         if(File.Exists(Path.Combine(Queue,id+".demand.json"))&&!WorkerLaunch.Available)
             throw new InvalidOperationException("Agent больше не подтверждает доступ к рабочему столу. Установщик не запущен.");
-        var request=Path.Combine(Queue,id+".request.json");var claim=Path.Combine(Queue,id+".claimed.json");var reply=Path.Combine(Queue,id+".reply.json");var status=Path.Combine(Queue,id+".progress.json");
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
         var message=new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion);
         if(!InstallerProtocol.Valid(message))throw new InvalidDataException("Проверьте тип пакета и SHA-256 перед установкой.");
         if(InstallerProtocol.GHubClient(message)&&!NativeWorker(Queue,DateTimeOffset.UtcNow)){
             // Markers are replaced independently. Allow the worker to finish its next pass.
-            await Task.Delay(750);
+            await Task.Delay(750,cancel);
             RequireReady();
             if(!NativeWorker(Queue,DateTimeOffset.UtcNow))
                 throw new IOException("FlaUI не подтвердил поддержку обновления внутри G HUB. Обновите Agent и Service на станции.");
         }
-        if(File.Exists(reply)||File.Exists(status)||File.Exists(request+".expired"))
+        return await Exchange(Queue,message,progress,cancel);
+    }
+
+    // Only the winner of the rename may declare that the request never reached FlaUI.
+    static bool Withdraw(string request,string suffix){
+        try{File.Move(request,request+suffix);return true;}
+        // The worker may have won, or an antivirus scanner may briefly hold the file.
+        // Leave ownership unresolved and retry rather than releasing the operation gate.
+        catch(IOException){return false;}
+        catch(UnauthorizedAccessException){return false;}
+    }
+
+    static async Task<string> Exchange(string queue,InstallerRequest message,Action<string> progress,CancellationToken cancel){
+        var prefix=Path.Combine(queue,message.Id);
+        var request=prefix+".request.json";var claim=prefix+".claimed.json";var reply=prefix+".reply.json";
+        var status=prefix+".progress.json";var marker=prefix+".cancel.json";
+        if(File.Exists(reply)||File.Exists(status)||File.Exists(request+".expired")||File.Exists(marker)||
+           File.Exists(request)||File.Exists(claim)||File.Exists(request+".withdrawn")||File.Exists(prefix+".execution.json"))
             throw new InvalidOperationException("Найден ответ или след предыдущей установки с тем же номером. Требуется проверка.");
+        cancel.ThrowIfCancellationRequested();
         InstallerProtocol.Write(request,message);
         progress("Ожидание FlaUI Worker в сеансе администратора");
         var finish=DateTimeOffset.UtcNow.AddMinutes(45);
+        bool sent=false;
         while(DateTimeOffset.UtcNow<finish){
+            if(cancel.IsCancellationRequested&&!File.Exists(reply)){
+                if(File.Exists(request)&&Withdraw(request,".withdrawn")){
+                    File.Delete(request+".withdrawn");
+                    if(sent)File.Delete(marker);
+                    throw new OperationCanceledException(cancel);
+                }
+                // The worker may have won. Never delete its claim, abandon the package, or kill its process.
+                if(!sent&&(File.Exists(claim)||File.Exists(request))&&!File.Exists(reply)){
+                    try{
+                        InstallerProtocol.Write(marker,message);
+                        sent=true;
+                        progress("Отмена передана FlaUI. Ждём подтверждения на ПК.");
+                    }catch(Exception e) when(e is IOException or UnauthorizedAccessException){
+                        progress("FlaUI пока не принял отмену. Ожидаем ответ.");
+                    }
+                }
+            }
             if(File.Exists(reply)){
                 var r=InstallerProtocol.Read<InstallerReply>(reply);
-                // Worker writes reply before releasing its claim. Wait for release.
-                if(!r.Finished)throw new IOException(r.Detail);
-                if(!File.Exists(claim)){File.Delete(reply);if(File.Exists(status))File.Delete(status);return r.Detail;}
+                // Only an explicit pre-launch acknowledgement with a released claim is safe.
+                // A failed/manual-review reply keeps its claim and package for inspection.
+                bool stopped=sent&&!r.Finished&&r.Detail=="cancelled-before-start"&&!File.Exists(prefix+".execution.json");
+                if(!r.Finished&&!stopped)throw new IOException(r.Detail=="cancelled-before-start"
+                    ?"FlaUI не подтвердил отмену до запуска. Проверьте состояние на ПК.":r.Detail);
+                if(!File.Exists(claim)){
+                    File.Delete(reply);
+                    File.Delete(status);
+                    if(sent)File.Delete(marker);
+                    if(stopped)throw new OperationCanceledException(cancel);
+                    return r.Detail;
+                }
             }
-            if(DateTimeOffset.UtcNow>deadline&&File.Exists(request)){
-                // Atomic withdrawal races safely with worker's atomic claim.
-                try{File.Move(request,request+".expired");throw new TimeoutException("Worker не принял задание за 2 минуты");}catch(FileNotFoundException){}catch(IOException) when(!File.Exists(request)){}
-            }
-            if(File.Exists(status)){try{var text=InstallerProtocol.Read<string>(status);progress(text.Length>450?text[..450]:text);}catch(IOException){} }
-            await Task.Delay(1000);
+            if(!cancel.IsCancellationRequested&&DateTimeOffset.UtcNow>message.Expires&&File.Exists(request)&&Withdraw(request,".expired"))
+                throw new TimeoutException("Worker не принял задание за 2 минуты");
+            if(File.Exists(status)&&!sent){try{var text=InstallerProtocol.Read<string>(status);progress(text.Length>450?text[..450]:text);}catch(IOException){} }
+            // Once published, cancellation must go through the protocol above, including the
+            // claim race. Wake promptly but never unwind directly from a cancelled delay.
+            try{await Task.Delay(750,cancel.IsCancellationRequested?CancellationToken.None:cancel);}
+            catch(OperationCanceledException) when(cancel.IsCancellationRequested){}
         }
         throw new TimeoutException("Тайм-аут графической установки. Пакет сохранён. Не запускайте повторно до ручной проверки.");
+    }
+
+    static async Task CancellationSelfTest(string dir){
+        var queue=Directory.CreateDirectory(Path.Combine(dir,"cancel-tests")).FullName;
+        foreach(var mode in new[]{"before","pending","claimed","completed","review","unexpected","started"}){
+            using var cancel=new CancellationTokenSource();
+            var message=new InstallerRequest(Guid.NewGuid().ToString("N"),"update-ghub",new string('A',64),DateTimeOffset.UtcNow.AddMinutes(2));
+            var prefix=Path.Combine(queue,message.Id);
+            var request=prefix+".request.json";var claim=prefix+".claimed.json";var reply=prefix+".reply.json";
+            var marker=prefix+".cancel.json";
+            if(mode=="before")cancel.Cancel();
+            var task=Exchange(queue,message,_=>{
+                if(!File.Exists(request))return;
+                if(mode!="pending")File.Move(request,claim);
+                if(mode!="unexpected")cancel.Cancel();
+            },cancel.Token);
+            if(mode is "claimed" or "completed" or "review" or "unexpected" or "started"){
+                if(mode=="started")File.WriteAllText(prefix+".execution.json","{}");
+                if(task.IsCompleted||!File.Exists(claim)||mode!="unexpected"&&InstallerProtocol.Read<InstallerRequest>(marker)!=message)
+                    throw new Exception("FlaUI claim or marker lost");
+                var response=mode switch{
+                    "completed"=>new InstallerReply(true,"ok"),
+                    "review"=>new InstallerReply(false,"inspect"),
+                    _=>new InstallerReply(false,"cancelled-before-start")
+                };
+                InstallerProtocol.Write(reply,response);
+                if(mode=="claimed"){
+                    await Task.Delay(850);
+                    if(task.IsCompleted||!File.Exists(claim))throw new Exception("Cancellation accepted before claim release");
+                }
+                if(mode!="review")File.Delete(claim);
+            }
+            try{
+                var result=await task.WaitAsync(TimeSpan.FromSeconds(5));
+                if(mode!="completed"||result!="ok")throw new Exception("FlaUI result changed by cancellation");
+            }catch(OperationCanceledException e) when(e.CancellationToken==cancel.Token&&cancel.IsCancellationRequested&&mode is "before" or "pending" or "claimed"){}
+            catch(IOException e) when(mode=="review"&&e.Message=="inspect"||
+                mode is "unexpected" or "started"&&e.Message.Contains("не подтвердил отмену")){}
+            if(File.Exists(request)||File.Exists(claim)!=(mode=="review")||File.Exists(marker)!=(mode is "review" or "started"))
+                throw new Exception("FlaUI cancellation queue ownership");
+        }
+        Console.WriteLine("PASS: Service cancellation IDs, download, atomic withdrawal, pre-start, completed and manual-review claims");
     }
 }

@@ -17,6 +17,7 @@ public static class MaintenanceCommandCatalog {
         Service("fix-windows-chkdsk-read","servicing",1,2),Service("fix-windows-sfc-verify","servicing",1,2),
         Service("fix-windows-dism-check","servicing",1,2),Service("fix-windows-dism-scan","servicing",1,2),
         Service("fix-windows-dism-restore","servicing",1,2),Service("fix-windows-sfc-repair","servicing",1,2),
+        Service("network-stop-zapret","network",minutes:2),Service("network-stop-warp","network",minutes:2),Service("network-stop-both","network",minutes:2),
         Service("fix-apex-warp","network"),Service("fix-network-stage-zapret","installation"),Service("fix-apex-network","network"),
         Service("fix-apex-network-restart","network"),Service("fix-browser-privacy"),Service("fix-apex-diagnose"),Service("fix-game-network-diagnose"),
         Service("fix-browser-privacy-rollback","host-policy",1,2,"browser-privacy/rollback","guid"),

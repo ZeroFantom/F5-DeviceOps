@@ -88,9 +88,8 @@ internal static class CloudflareInstaller {
         }
     }
 
-    internal static async Task Download(string destination,Action<string> progress){
-        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(6));
-        var ct=timeout.Token;
+    internal static Task Download(string destination,Action<string> progress,CancellationToken cancel)=>
+        JobCancellation.Download(TimeSpan.FromMinutes(6),cancel,async ct=>{
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=Timeout.InfiniteTimeSpan};
         progress("Загрузка Cloudflare WARP "+Version);
         using var response=await http.GetAsync(Source,HttpCompletionOption.ResponseHeadersRead,ct);
@@ -100,7 +99,8 @@ internal static class CloudflareInstaller {
         await using var source=await response.Content.ReadAsStreamAsync(ct);
         await using var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         await Copy(source,output,Package,ct);
-    }
+        return true;
+    });
 
     static async Task Copy(Stream source,Stream output,NetworkInstaller package,CancellationToken ct){
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

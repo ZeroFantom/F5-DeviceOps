@@ -1,0 +1,135 @@
+using F5.Shared;
+using System.Text.Json.Serialization;
+
+// A plan is an explicit snapshot of targets. Adding a new PC to a room later never grants
+// permissions or silently replays the operator's last action.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+sealed record StationPolicyRequest(bool Confirm,string[] AgentIds,BrowserChange[]? Browsers=null,
+    string? PcColor=null,string? MouseColor=null){
+    internal PolicyStep[]? Steps(){
+        if(!Confirm||AgentIds is not {Length:>0 and <=100}||AgentIds.Any(x=>!Guid.TryParseExact(x,"N",out _))||
+           AgentIds.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=AgentIds.Length)return null;
+        var steps=new List<PolicyStep>();
+        if(Browsers!=null){
+            if(!BrowserModes.ValidChanges(Browsers)||Browsers.Any(b=>b.State is not ("normal" or "forced")))return null;
+            static string Mode(string key,string state)=>"browser-"+key+(state=="forced"?"-force":"-normal");
+            if(Browsers.Length==BrowserModes.Browsers.Length&&Browsers.All(b=>b.State==Browsers[0].State))
+                steps.Add(new(Mode("all",Browsers[0].State)));
+            else foreach(var b in Browsers)steps.Add(new(Mode(b.Key,b.State)));
+        }
+        if(PcColor!=null)steps.Add(new("rgb-pc",PcColor));
+        if(MouseColor!=null)steps.Add(new("rgb-mouse",MouseColor));
+        return steps.Count>0&&steps.All(x=>x.Valid()&&MaintenanceCommandCatalog.Find(x.Kind)!.MaxTargets>=AgentIds.Length)
+            ?steps.ToArray():null;
+    }
+}
+
+sealed record CancelStationPolicy(string Id,string PlanId,bool Confirm);
+sealed record PolicyReceipt(string Id,string Status,string? PlanId=null);
+sealed record PolicyStep(string Kind,string? Color=null,string State="waiting",string? JobId=null){
+    internal bool Valid()=>(BrowserModes.Command(Kind)||Kind is "rgb-pc" or "rgb-mouse")&&MaintenanceJobs.Valid(Kind,Color);
+}
+sealed record StationPolicyPlan(string PlanId,DateTimeOffset Created,string Actor,PolicyStep[] Steps){
+    internal PolicyStep[] Status(AgentRecord station,DateTimeOffset now){
+        var expired=now-Created>=TimeSpan.FromHours(24);
+        return Steps.Select(step=>{
+            if(step.State=="waiting"&&expired)return step with{State="expired"};
+            if(step.JobId==null||step.State is not ("queued" or "delivered"))return step;
+            var job=station.Jobs.Find(j=>j.Id==step.JobId);
+            // Never resubmit a dispatch even if its history has since been pruned.
+            return step with{State=job?.State??"expired"};
+        }).ToArray();
+    }
+}
+
+sealed partial class Store {
+    // Expose last known policy capabilities separately from the live service report. A
+    // pending assignment is still rechecked against the next authenticated heartbeat.
+    static string[] PolicyBrowserKeys(AgentRecord a)=>BrowserModes.Valid(a.BrowserModes)
+        ? a.BrowserModes!.Where(b=>b.State!="unknown").Select(b=>b.Key).ToArray():[];
+    static bool PolicyRgbReady(AgentRecord a)=>(a.RemoteCommands||a.Snapshot?.MaintenanceAllowed==true)&&
+        (a.Snapshot?.AgentVersion=="0.3.0"||DeviceTests.Supports(a.Snapshot?.AgentVersion));
+    static bool PolicyReady(AgentRecord a,PolicyStep step)=>step.Valid()&&(BrowserModes.Command(step.Kind)
+        ? BrowserModes.ReadyForCommand(step.Kind,a.BrowserModes) : PolicyRgbReady(a));
+
+    static bool PolicyPending(AgentRecord station,Func<string,bool>? filter=null)=>
+        station.Policy?.Status(station,DateTimeOffset.UtcNow).Any(s=>
+            s.State is "waiting" or "queued" or "delivered" && (filter==null||filter(s.Kind)))==true;
+
+    static bool PendingConflict(AgentRecord station,string kind)=>kind is "rgb-pc" or "rgb-mouse"
+        ? PolicyPending(station,k=>k==kind)
+        : (BrowserModes.Command(kind)||kind is "browser-normal" or "browser-private" or "browser-no-private" or
+            "fix-browser-privacy" or MaintenanceJobs.BrowserRollback)&&PolicyPending(station,BrowserModes.Command);
+
+    internal object[] StationPolicies(){
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            return records.Where(a=>a.Policy!=null).ToArray().Select(x=>{
+                var a=ExpiredCopy(x);
+                var plan=a.Policy!;
+                return (object)new {a.Id,plan.PlanId,plan.Created,steps=plan.Status(a,now)};
+            }).ToArray();
+        }
+    }
+
+    // One transaction for the whole accepted subset. The in-memory records are replaced only
+    // after commit, and the same gate protects dispatch, cancellation and result processing.
+    internal PolicyReceipt[] AssignPolicies(string[] ids,PolicyStep[] steps,string actor){
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            var updates=new Dictionary<string,AgentRecord>();
+            var receipts=ids.Select(id=>{
+                var current=records.Find(x=>x.Id==id);
+                if(current==null)return new PolicyReceipt(id,"not-found");
+                var a=ExpiredCopy(current);
+                if(PolicyPending(a))return new PolicyReceipt(id,"busy");
+                if(!steps.All(x=>PolicyReady(a,x)))return new PolicyReceipt(id,"not-ready");
+                var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps);
+                updates.Add(id,a with{Policy=plan});
+                return new PolicyReceipt(id,"accepted",plan.PlanId);
+            }).ToArray();
+            if(updates.Count>0){
+                SaveMany(updates.Values);
+                for(int i=0;i<records.Count;i++)if(updates.TryGetValue(records[i].Id,out var updated))records[i]=updated;
+                Changed?.Invoke();
+                foreach(var id in updates.Keys)
+                    foreach(var service in steps.Select(x=>MaintenanceJobs.Privileged(x.Kind)).Distinct())
+                        Queued?.Invoke(id,service);
+            }
+            return receipts;
+        }
+    }
+
+    internal bool CancelPolicy(CancelStationPolicy req){
+        lock(gate){
+            var a=records.Find(x=>x.Id==req.Id);
+            if(a?.Policy is not {} plan||plan.PlanId!=req.PlanId)return false;
+            var steps=plan.Status(a,DateTimeOffset.UtcNow);
+            if(!steps.Any(s=>s.State=="waiting"))return false;
+            Save(a with{Policy=plan with{Steps=steps.Select(s=>s.State=="waiting"?s with{State="cancelled"}:s).ToArray()}});
+            Changed?.Invoke();
+            return true;
+        }
+    }
+
+    // Materialize at most one ordinary job at a time, on the matching authenticated poll.
+    // Poll has already copied Jobs, updated the live capabilities and checked maintenance pause.
+    AgentRecord DispatchPolicy(AgentRecord a,bool service){
+        if(a.Policy is not {} plan||!plan.Steps.Any(s=>s.State=="waiting")||
+            a.Jobs.Any(j=>j.State is "queued" or "delivered")||RecordingActive?.Invoke(a.Id)==true)return a;
+        var now=DateTimeOffset.UtcNow;
+        var steps=plan.Status(a,now);
+        int index=Array.FindIndex(steps,s=>s.State=="waiting"&&MaintenanceJobs.Privileged(s.Kind)==service);
+        if(index<0)return a with{Policy=plan with{Steps=steps}};
+        var step=steps[index];
+        if(!PolicyReady(a,step))steps[index]=step with{State="declined"};
+        else{
+            var job=new Job(Guid.NewGuid().ToString("N"),step.Kind,now,Color:step.Color,Origin:"admin-api",Actor:plan.Actor);
+            a.Jobs.Add(job);
+            TrimJobs(a.Jobs);
+            steps[index]=step with{State="queued",JobId=job.Id};
+        }
+        Changed?.Invoke();
+        return a with{Policy=plan with{Steps=steps}};
+    }
+}

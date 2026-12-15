@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.16",
-    "description": "REST API 1.1.16: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.17",
+    "description": "REST API 1.1.17: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -115,8 +115,8 @@
     },
     "/api/v1/admin/agents/{id}/jobs/{jobId}/cancel": {
       "post": {
-        "summary": "Отменить недоставленное задание",
-        "description": "Только queued. Отмена и доставка сериализуются одной блокировкой. Повтор отменённого задания возвращает сохранённый результат. Для delivered или другого терминального состояния возвращается 409; выполнение не прерывается.",
+        "summary": "Отменить задание в очереди или запросить остановку",
+        "description": "По умолчанию отменяет только ожидающее задание. Повтор для уже отменённого задания возвращает сохранённый результат. Для выданного задания нужен active=true. Пока исполнитель не подтвердит остановку, задание остаётся в состоянии delivered и может завершиться обычным образом.",
         "security": [
           {
             "bearerAuth": []
@@ -140,11 +140,21 @@
               "type": "string",
               "pattern": "^[a-fA-F0-9]{32}$"
             }
+          },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Разрешить запрос остановки уже выданного задания. Указывайте параметр только один раз."
           }
         ],
         "responses": {
           "200": {
-            "description": "Задание отменено до доставки.",
+            "description": "Задание отменено (cancelled) или передан запрос на остановку (delivered, cancelRequested=true).",
             "content": {
               "application/json": {
                 "schema": {
@@ -154,7 +164,7 @@
             }
           },
           "400": {
-            "description": "Неверный ID."
+            "description": "Неверный ID, недопустимое или повторное значение active."
           },
           "401": {
             "description": "Нет авторизации."
@@ -163,7 +173,7 @@
             "description": "Станция или задание не найдено."
           },
           "409": {
-            "description": "Задание больше не находится в очереди."
+            "description": "Задание уже выдано и active=true не указан либо задание завершено или истекло."
           },
           "500": {
             "description": "Непредвиденная серверная ошибка."
@@ -378,6 +388,121 @@
         }
       }
     },
+    "/api/v1/admin/station-policies": {
+      "get": {
+        "summary": "Планы настройки станций",
+        "description": "Для каждого ПК возвращает идентификатор плана и состояние каждого шага. Статус delivered означает выдачу задания станции. Успешное выполнение подтверждает статус completed.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Планы и состояния шагов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StationPolicyPlan"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера. До начала ответа общий обработчик возвращает поля error и errorId и заголовок X-F5-Error-Id."
+          }
+        }
+      },
+      "post": {
+        "summary": "Назначить настройки браузеров и подсветки",
+        "description": "Выберите хотя бы одно изменение для одной или нескольких станций. Режим браузера задаётся без индивидуальных исключений. Результат назначения возвращается отдельно для каждого ПК.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StationPolicyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результаты назначения. Для принятых планов следите за выполнением шагов через GET.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StationPolicyResult"
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Не подтверждён запрос, отсутствуют изменения или неверно указаны станции, браузеры либо цвета."
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера. До начала ответа общий обработчик возвращает поля error и errorId и заголовок X-F5-Error-Id."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/station-policies/cancel": {
+      "post": {
+        "summary": "Отменить ожидающие шаги плана",
+        "description": "Укажите станцию и её план. Уже выданные действия продолжают выполняться.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StationPolicyCancel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Ожидающие шаги отменены."
+          },
+          "400": {
+            "description": "Не подтверждена отмена или неверно указаны идентификаторы."
+          },
+          "409": {
+            "description": "План недоступен для отмены."
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера. До начала ответа общий обработчик возвращает поля error и errorId и заголовок X-F5-Error-Id."
+          }
+        }
+      }
+    },
     "/api/v1/admin/jobs/batch": {
       "post": {
         "summary": "Массовое обслуживание выбранных онлайн-ПК",
@@ -427,7 +552,7 @@
                   },
                   "confirmNetwork": {
                     "type": "boolean",
-                    "description": "Явное подтверждение изменения сетевого соединения для сетевого фикса Apex."
+                    "description": "Подтверждение изменения сетевого соединения. Обязательно для запуска сетевого профиля и для network-stop-zapret, network-stop-warp, network-stop-both. Остановка через актуальную службу Windows доступна в любом регионе."
                   },
                   "confirmServicing": {
                     "type": "boolean",
@@ -10866,7 +10991,97 @@
         ],
         "responses": {
           "200": {
-            "description": "Успешный ответ; структура зависит от указанного контракта."
+            "description": "Эталоны и задания. Без detail ответ также содержит предварительный список отключённых ПК.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "profiles",
+                    "tasks"
+                  ],
+                  "properties": {
+                    "profiles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "sourceId": {
+                            "type": "string",
+                            "pattern": "^[a-fA-F0-9]{32}$"
+                          },
+                          "sourceName": {
+                            "type": "string"
+                          },
+                          "capturedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "contentCount": {
+                            "type": "integer"
+                          },
+                          "canCopy": {
+                            "type": "boolean"
+                          },
+                          "grid": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[a-fA-F0-9]{32}$"
+                          },
+                          "agentId": {
+                            "type": "string",
+                            "pattern": "^[a-fA-F0-9]{32}$"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "queued",
+                              "delivered",
+                              "completed",
+                              "failed",
+                              "expired",
+                              "cancelled"
+                            ]
+                          },
+                          "summary": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "offlineReady": {
+                      "type": "array",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "description": "Только без detail. Отключённые ПК своего клуба, чей последний отчёт Agent подтвердил текущую версию, stationTools и remoteCommands. Занятость проверяйте отдельно по tasks."
+                    }
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "Требуемая авторизация не подтверждена."
@@ -11133,6 +11348,11 @@
                       "jpeg"
                     ],
                     "additionalProperties": false
+                  },
+                  "waitForAgent": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Разрешить ожидание отключённых ПК из offlineReady только для раскладки и обоев. Без ремонта. Срок очереди 20 минут. Выдача задания только при подключении подходящего Agent."
                   }
                 },
                 "required": [
@@ -11172,6 +11392,26 @@
                   "excludeIcons": [
                     "sourceId"
                   ]
+                },
+                "if": {
+                  "required": [
+                    "waitForAgent"
+                  ],
+                  "properties": {
+                    "waitForAgent": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "repair": {
+                      "const": false
+                    },
+                    "quarantineMissing": {
+                      "const": false
+                    }
+                  }
                 }
               }
             }
@@ -11179,7 +11419,7 @@
         },
         "responses": {
           "204": {
-            "description": "Операция принята или завершена без тела ответа согласно описанию."
+            "description": "Задания добавлены в очередь. Результат выполнения доступен в tasks."
           },
           "400": {
             "description": "Некорректный запрос или отсутствует требуемое подтверждение."
@@ -11198,6 +11438,73 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/desktop/tasks/{id}/cancel": {
+      "post": {
+        "summary": "Отменить ожидающее задание рабочего стола",
+        "description": "Отменяет только одно задание указанного ПК до передачи исполнителю. Остальные задания остаются в очереди. Результат отмены сохраняется в истории tasks.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Идентификатор задания из tasks."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentId",
+                  "confirm"
+                ],
+                "properties": {
+                  "agentId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Задание отменено или уже было отменено."
+          },
+          "400": {
+            "description": "Проверьте идентификаторы и подтверждение отмены."
+          },
+          "401": {
+            "description": "Требуется авторизация администратора с допустимым источником запроса."
+          },
+          "404": {
+            "description": "Задание указанного ПК не найдено."
+          },
+          "409": {
+            "description": "Задание уже передано исполнителю, завершено или истекло."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
           }
         }
       }
@@ -28534,7 +28841,7 @@
               "string",
               "null"
             ],
-            "description": "Администратор, отменивший недоставленное задание."
+            "description": "Администратор, отменивший задание или запросивший его остановку."
           },
           "operatorNote": {
             "type": [
@@ -28583,6 +28890,11 @@
                 "type": "null"
               }
             ]
+          },
+          "cancelRequested": {
+            "type": "boolean",
+            "default": false,
+            "description": "Запрошена остановка выданного задания. Сам запрос не гарантирует остановку."
           }
         },
         "required": [
@@ -28600,8 +28912,10 @@
             "enum": [
               "completed",
               "failed",
-              "declined"
-            ]
+              "declined",
+              "cancelled"
+            ],
+            "description": "Значение cancelled подтверждает остановку выданного задания только после запроса сервера. Для неподтверждённого перехода возвращается 404."
           },
           "summary": {
             "type": "string",
@@ -28634,6 +28948,251 @@
           "summary"
         ]
       },
+      "StationPolicyRequest": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          },
+          "agentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "browsers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "edge",
+                    "firefox",
+                    "chrome",
+                    "yandex"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "forced"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "description": "Каждый браузер можно указать один раз. normal разрешает обычный режим, forced принудительно включает приватный режим.",
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "edge"
+                    }
+                  }
+                },
+                "minContains": 0,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "firefox"
+                    }
+                  }
+                },
+                "minContains": 0,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "chrome"
+                    }
+                  }
+                },
+                "minContains": 0,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "yandex"
+                    }
+                  }
+                },
+                "minContains": 0,
+                "maxContains": 1
+              }
+            ]
+          },
+          "pcColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Цвет подсветки ПК в формате #RRGGBB."
+          },
+          "mouseColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Цвет подсветки мыши в формате #RRGGBB."
+          }
+        },
+        "required": [
+          "confirm",
+          "agentIds"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "browsers"
+            ]
+          },
+          {
+            "required": [
+              "pcColor"
+            ]
+          },
+          {
+            "required": [
+              "mouseColor"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "StationPolicyResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "busy",
+              "not-ready",
+              "not-found"
+            ]
+          },
+          "planId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "planId"
+        ]
+      },
+      "StationPolicyPlan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StationPolicyStep"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "planId",
+          "created",
+          "steps"
+        ]
+      },
+      "StationPolicyStep": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "queued",
+              "delivered",
+              "completed",
+              "failed",
+              "declined",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "color",
+          "state",
+          "jobId"
+        ]
+      },
+      "StationPolicyCancel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "planId",
+          "confirm"
+        ],
+        "additionalProperties": false
+      },
       "BatchJobStatus": {
         "type": "object",
         "properties": {
@@ -28642,6 +29201,7 @@
             "pattern": "^[a-fA-F0-9]{32}$"
           },
           "status": {
+            "description": "При region-blocked регион Россия для запуска Zapret не подтверждён, задание не ставится в очередь.",
             "type": "string",
             "enum": [
               "queued",
@@ -28652,6 +29212,7 @@
               "old-service",
               "network-profile-not-ready",
               "warp-profile-not-ready",
+              "region-blocked",
               "firmware-unavailable",
               "automation-not-ready",
               "offline",
@@ -29531,9 +30092,23 @@
                 "type": "null"
               }
             ]
+          },
+          "cancelJobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Идентификатор выданного задания текущего исполнителя, для которого запрошена остановка. Может присутствовать и при job=null."
+          },
+          "zapretAllowed": {
+            "type": "boolean",
+            "default": false,
+            "description": "Для текущего внешнего IP подтверждена Россия (country_code=RU). Требуются сетевой отчёт не старше 45 секунд и геоданные моложе 12 часов. Без подтверждения запуск Zapret запрещён, остановка доступна."
           }
         },
         "required": [
+          "zapretAllowed",
           "job",
           "transferPending"
         ]
@@ -30244,9 +30819,25 @@
               null
             ],
             "description": "on-demand разрешает запуск Worker на одно задание. Только ready подтверждает пройденную проверку UI Automation. Старые службы передают automationReady."
+          },
+          "policyBrowsers": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["edge", "chrome", "firefox", "yandex"] },
+            "uniqueItems": true,
+            "description": "Браузеры с известным состоянием в последнем отчёте. Доступность проверяется повторно при выдаче."
+          },
+          "policyRgbReady": {
+            "type": "boolean",
+            "description": "Совместимый агент и разрешение на назначение цвета по последнему отчёту."
+          },
+          "zapretAllowed": {
+            "type": "boolean",
+            "default": false,
+            "description": "Для текущего внешнего IP подтверждена Россия (country_code=RU). Требуются сетевой отчёт не старше 45 секунд и геоданные моложе 12 часов. Без подтверждения запуск Zapret запрещён, остановка доступна."
           }
         },
         "required": [
+          "zapretAllowed",
           "id",
           "name",
           "club",
@@ -30291,6 +30882,7 @@
               "job-completed",
               "job-failed",
               "job-declined",
+              "job-cancelled",
               "inventory-failed",
               "inventory-completed",
               "hardware-failed",

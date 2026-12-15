@@ -78,7 +78,10 @@ assert 'preparation-recheck' in main_ids and '/hardware/preparation-recheck' in 
 # Only the primary UI can send a per-browser override payload. The fallback retains the club-wide fix.
 assert 'browser-overrides' in main_ids and 'fix-browser-privacy' not in main_ids
 assert 'browserChanges:privacy?browserChanges:undefined' in react and 'privacy&&!browserChanges.length' in react
-expected_fallback=(set(main_ids)-{'preparation-recheck','browser-overrides'})|scopes|{'fix-browser-privacy'}
+# Process close always uses a dedicated station-bound, live process list and confirmation.
+assert 'process-close' in main_ids and '<ProcessesPanel' in react and 'process-close' not in legacy_ids
+assert {'network-stop-zapret','network-stop-warp','network-stop-both'} <= set(main_ids)
+expected_fallback=(set(main_ids)-{'preparation-recheck','browser-overrides','process-close'})|scopes|{'fix-browser-privacy'}
 assert set(legacy_ids)==expected_fallback, f'Batch catalog mismatch: {set(legacy_ids)^expected_fallback}'
 assert 'update-steam' not in legacy_ids and {'device-test','inventory'} <= set(legacy_ids)
 

@@ -3,7 +3,7 @@ import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationRea
 import type {LightingCheck,SdkReport} from './StationReadiness';
 import {DataTable,ViewSwitch,useListView} from './DataTable';
 import {StationModel} from './StationModel';
-import {MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity} from 'lucide-react';
+import {MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity,CircleStop} from 'lucide-react';
 import {WebsitePanel} from './WebsitePanel';
 import {HardwarePanel} from './HardwarePanel';
 import {TrafficPanel} from './TrafficPanel';
@@ -11,6 +11,7 @@ import {DeviceCarePanel} from './DeviceCarePanel';
 import {FeatureSwitch,SelectField,choices,WorkspaceTabs,WorkspaceTabPanel,NavAction} from './WorkspaceUi';
 import {StationSoftware} from './StationSoftware';
 import {DesktopPanel} from './DesktopPanel';
+import {PolicyPanel} from './PolicyPanel';
 
 import {PeripheralFindings} from './PeripheralFindings';
 import {PowerPanel,restartIssue,restartModes,restartWarning} from './PowerPanel';
@@ -29,30 +30,41 @@ import {writeAdmin,deleteAdmin} from './api';
 import {useResource,date,number,StationSelect,stationAvailable} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
-interface Job {cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Job {cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
+interface Pc extends Station {zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const commands=[
  ...appCommands,
  ['Проверить SSH, BIOS и WoL','preparation-recheck'],
+ ['Закрыть процесс','process-close'],
  ['Обновить инвентаризацию','inventory'],['Проверка устройств через сайты','device-test'],['Локальная диагностика периферии','device-test-local'],['Открыть агент','agent-fullscreen'],['Диагностика Windows','fix-windows-diagnose'],['SMART','fix-storage-health'],['BCD / EFI / WinRE','fix-boot-diagnose'],['Диагностика Apex','fix-apex-diagnose'],['Диагностика сети игр','fix-game-network-diagnose'],['Подготовка проверенного пакета Zapret','fix-network-stage-zapret'],['Запустить Zapret','fix-apex-network'],['Перезапустить утверждённый профиль Zapret','fix-apex-network-restart'],['Zapret → WARP','fix-apex-warp'],
  ['CHKDSK · чтение','fix-windows-chkdsk-read'],['SFC · проверка','fix-windows-sfc-verify'],['DISM · быстрая проверка','fix-windows-dism-check'],['DISM · полная проверка','fix-windows-dism-scan'],['DISM · восстановление','fix-windows-dism-restore'],['SFC · восстановление','fix-windows-sfc-repair'],
+ ['Остановить Zapret','network-stop-zapret'],['Отключить WARP','network-stop-warp'],['Отключить WARP и остановить Zapret','network-stop-both'],
  ['Проверка ПО','update-software-scan'],['Проверка NVIDIA','update-nvidia-check'],['Обновление драйвера NVIDIA','update-nvidia-driver'],['Обновление NVIDIA App','update-nvidia-app'],['Обновление G HUB','update-ghub'],['Обслужить Steam','update-launcher-steam'],['Обслужить Epic Games Launcher','update-launcher-epic'],['Обслужить Riot Client','update-launcher-riot'],['Обслужить Battle.net','update-launcher-battlenet'],['Обслужить TLauncher','update-launcher-tlauncher'],['Обслужить EA app','update-launcher-ea-app'],['Обслужить Ubisoft Connect','update-launcher-ubisoft'],['Обслужить GOG GALAXY','update-launcher-gog'],
  ['Гостевая приватность','browser-overrides'],['Подсветка ПК','rgb-pc'],['Подсветка мыши','rgb-mouse'],['Перезагрузка','restart-pc'],['Перезагрузка в UEFI','restart-firmware']
 ] as const;
 const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix-windows-dism-check','fix-windows-dism-scan','fix-windows-dism-restore','fix-windows-sfc-repair']);
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
-const representative=(key:string)=>key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
-const groupTitles:Record<string,string>={...appGroups,'fix-apex-network':'Zapret и WARP','update-ghub':'G HUB и NVIDIA'};
+const representative=(key:string)=>key.startsWith('network-stop-')?'network-stop-zapret':key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
+const groupTitles:Record<string,string>={...appGroups,'network-stop-zapret':'Отключение Zapret и WARP','fix-apex-network':'Zapret и WARP','update-ghub':'G HUB и NVIDIA'};
 const commandCards=commands.filter(([,key])=>key!=='fix-network-stage-zapret'&&representative(key)===key).map(([label,key])=>[groupTitles[key]||label,key] as const);
 const groupSearch=Object.fromEntries(Object.keys(groupTitles).map(k=>[k,commands.filter(([,key])=>representative(key)===k).flat().join(' ')]));
 const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
 names.set('update-rgb-sdk','Библиотеки подсветки');
 const browsers=[['all','Все браузеры'],['edge','Microsoft Edge'],['yandex','Яндекс Браузер'],['firefox','Firefox'],['chrome','Google Chrome']] as const;
 for(const [key,label] of browsers){names.set('browser-'+key+'-force',label+' · принудительное инкогнито');names.set('browser-'+key+'-normal',label+' · обычный режим');}
-const jobStates:Record<string,string>={queued:'В очереди',delivered:'Выполняется',unknown:'Задание отсутствует в истории',completed:'Завершено',failed:'Ошибка',declined:'Отклонено',expired:'Истекло',cancelled:'Отменено',busy:'Занят',offline:'Не в сети','service-offline':'Служба не в сети','old-service':'Требуется совместимая служба','old-agent':'Обновите агент','automation-not-ready':'FlaUI не готов','not-ready':'Обслуживание недоступно','firmware-unavailable':'Вход в UEFI не подтверждён','network-profile-not-ready':'Нет проверенного профиля Zapret на ПК или пакета клуба на сервере','warp-profile-not-ready':'Проверьте пакеты Zapret и WARP в network-profiles на сервере','not-found':'ПК не найден','admin-required':'Нужен администратор'};
-const activeState=(pc:Pc):'queued'|'delivered'|undefined=>pc.jobs.some(j=>j.state==='delivered')?'delivered':pc.jobs.some(j=>j.state==='queued')?'queued':undefined;
+const jobStates:Record<string,string>={'region-blocked':'Для внешнего IP не подтверждён регион Россия',queued:'В очереди',delivered:'Выполняется',unknown:'Задание отсутствует в истории',completed:'Завершено',failed:'Ошибка',declined:'Отклонено',expired:'Истекло',cancelled:'Отменено',busy:'Занят',offline:'Не в сети','service-offline':'Служба не в сети','old-service':'Требуется совместимая служба','old-agent':'Обновите агент','automation-not-ready':'FlaUI не готов','not-ready':'Обслуживание недоступно','firmware-unavailable':'Вход в UEFI не подтверждён','network-profile-not-ready':'Нет проверенного профиля Zapret на ПК или пакета клуба на сервере','warp-profile-not-ready':'Проверьте пакеты Zapret и WARP в network-profiles на сервере','not-found':'ПК не найден','admin-required':'Нужен администратор'};
+type CancelJob=(pc:Pc,job:Job)=>Promise<void>;
+function inProgress(job:Job):job is Job&{state:'queued'|'delivered'}{
+ return job.state==='queued'||job.state==='delivered';
+}
+function currentJob(pc:Pc){
+ return pc.jobs.find((j):j is Job&{state:'delivered'}=>j.state==='delivered')??pc.jobs.find(inProgress);
+}
+const activeState=(pc:Pc)=>currentJob(pc)?.state;
+const jobStatus=(job:Job)=>inProgress(job)&&job.cancelRequested?'Отмена запрошена':jobStates[job.state]||job.state;
+const jobTitle=(job:Job)=>names.get(job.kind)||job.kind;
 const active=(pc:Pc)=>!!activeState(pc);
 const versionMismatch=(p:Pc)=>!!p.serviceVersion&&!!p.snapshot?.agentVersion&&p.serviceVersion!==p.snapshot.agentVersion;
 const modeLabels:Record<string,string>={forced:'Инкогнито',normal:'Обычный',disabled:'Без инкогнито',inherit:'Вернуть политику клуба',unknown:'Нет данных'};
@@ -67,8 +79,8 @@ const statIcons={all:PanelsTopLeft,full:MonitorCheck,"agent-offline":MonitorCog,
 const connectionLabels={full:'Оба компонента в сети',service:'Только служба',agent:'Только агент',offline:'Нет связи'} as const;
 const orderNames=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
 const validScore=(p:Pc)=>typeof p.health?.score==='number'&&Number.isFinite(p.health.score)?Math.max(0,Math.min(100,p.health.score)):null;
-function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect}:{pc:Pc;opened:boolean;selected:boolean;disabled:boolean;fresh:boolean;onOpen:()=>void;onSelect:()=>void}){
- const state=connection(p),score=validScore(p),job=[...p.jobs].reverse().find(j=>j.state==='queued'||j.state==='delivered');
+function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect,cancel}:{pc:Pc;cancel?:CancelJob;opened:boolean;selected:boolean;disabled:boolean;fresh:boolean;onOpen:()=>void;onSelect:()=>void}){
+ const state=connection(p),score=validScore(p),job=currentJob(p);
  return <article className={'fleet-tile '+(opened?'opened ':'')+(selected?'chosen':'')} data-connection={fresh?state:'unknown'}>
  <button type="button" className="fleet-tile-main" disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-current={opened?'true':undefined}>
  <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><strong title={p.name}>{p.name}</strong><DownloadBadge id={p.id}/>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small></div><span className="fleet-state"><i/>{fresh?connectionLabels[state]:'Нет свежих данных'}</span></div>
@@ -78,14 +90,35 @@ function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect}:{pc:P
   {versionMismatch(p)&&<small>Разные версии</small>}
  </div>
  <div className="fleet-health"><span>Здоровье <b>{number(score,'%')}</b></span>{score!=null?<progress max={100} value={score} aria-label={'Оценка здоровья '+p.name}/>:<small className="fleet-health-empty">Нет измерений</small>}</div>
- <div className="fleet-tile-bottom"><small>{job?(names.get(job.kind)||job.kind)+' · '+(jobStates[job.state]||job.state):'Последний Agent: '+date(p.lastSeen)}</small><span aria-hidden="true">›</span></div>
- </button><div className="fleet-tile-actions"><button type="button" className="secondary fleet-select" aria-pressed={selected} disabled={disabled||!selected&&(!fresh||!selectable(p))} aria-label={(selected?'Снять выбор ':'Выбрать ')+p.name} onClick={onSelect}><span aria-hidden="true">{selected?'✓':'＋'}</span>{selected?'Выбран':'Выбрать'}</button><small className="fleet-job" aria-hidden={!job}>{job?'Задание выполняется / ожидает':''}</small></div>
+ <div className="fleet-tile-bottom">{job&&fresh?<div className="station-job-summary" data-pending={job.cancelRequested}>
+   <strong>{jobStatus(job)}</strong><small title={jobTitle(job)}>{jobTitle(job)}</small>
+   <Progress job={job}/>
+  </div>:<small>Последний Agent: {date(p.lastSeen)}</small>}<span aria-hidden="true">›</span></div>
+ </button><div className="fleet-tile-actions"><button type="button" className="secondary fleet-select" aria-pressed={selected} disabled={disabled||!selected&&(!fresh||!selectable(p))} aria-label={(selected?'Снять выбор ':'Выбрать ')+p.name} onClick={onSelect}><span aria-hidden="true">{selected?'✓':'＋'}</span>{selected?'Выбран':'Выбрать'}</button>
+ {fresh&&job&&<CancelJobButton station={p} job={job} cancel={cancel} compact/>}</div>
  </article>;
 }
-function Progress({job}:{job:Job}){const match=job.progress?.match(/(?:^|\D)(\d{1,3})%/);const value=job.state==='completed'?100:job.state==='queued'?0:job.state==='delivered'&&match?Math.min(99,Number(match[1])):undefined;return <>{['queued','delivered','completed'].includes(job.state)&&<progress aria-label={jobStates[job.state]} max={100} value={value}/>}</>;}
-const fleetTabs=[['fleet','Станции'],['commands','Команды'],['groups','Группы и зоны'],['policies','Браузеры'],['pin','PIN-доступ'],['desktop','Рабочий стол']] as const;
+function Progress({job}:{job:Job}){const match=job.progress?.match(/(?:^|\D)(\d{1,3})%/);const value=job.state==='completed'?100:job.state==='queued'?0:job.state==='delivered'&&match?Math.min(99,Number(match[1])):undefined;return <>{['queued','delivered','completed'].includes(job.state)&&<progress aria-label={jobStatus(job)} max={100} value={value}/>}</>;}
+function CancelJobButton({station,job,cancel,compact}:{station:Pc;job:Job;cancel?:CancelJob;compact?:boolean}){
+ if(!inProgress(job)||job.cancelRequested)return null;
+ return <button type="button" className="secondary station-job-cancel" disabled={!cancel}
+  aria-label={compact?'Отменить задание на '+station.name:'Отменить задание'}
+  title={'Отменить «'+jobTitle(job)+'» на '+station.name} onClick={()=>void cancel?.(station,job)}>
+  <CircleStop size={15} aria-hidden="true"/>{compact?'Отменить':'Отменить задание'}
+ </button>;
+}
+function CurrentJob({station,job,cancel}:{station:Pc;job:Job;cancel?:CancelJob}){
+ return <div className="station-job-current">
+  <div className="station-job-summary" data-pending={job.cancelRequested}>
+   <strong role="status">{jobStatus(job)}</strong><small>{jobTitle(job)}</small>
+   <Progress job={job}/>
+  </div>
+  <CancelJobButton station={station} job={job} cancel={cancel} compact/>
+ </div>;
+}
+const fleetTabs=[['fleet','Станции'],['commands','Команды'],['rollout','Политики'],['groups','Группы и зоны'],['policies','Браузеры'],['pin','PIN-доступ'],['desktop','Рабочий стол']] as const;
 type FleetView=typeof fleetTabs[number][0]|'detail'|'devices';
-const simpleTabs=[['fleet','Станции'],['commands','Команды'],['devices','Устройства']] as const;
+const simpleTabs=[['fleet','Станции'],['commands','Команды'],['rollout','Политики'],['devices','Устройства']] as const;
 function fleetLocation(simple:boolean):FleetView {
  const query=new URLSearchParams(location.hash.split('?')[1]||'');
  const view=location.hash.split('?')[0]==='#webrules'?'policies':query.get('view');
@@ -105,14 +138,15 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const fleet=useResource<Pc[]>('/agents',props,3000),m=useMutation(props),groups=useResource<Groups>('/station-groups',props,15000);
  const [selected,setSelected]=useState<string[]>([]),[detailId,setDetailId]=useState(stationFromHash),[view,setView]=useState<FleetView>(()=>fleetLocation(simple)),[detailTab,setDetailTab]=useState<'overview'|'features'|'software'|'tools'|'processes'|'jobs'|'network'|'equipment'|'power'|'desktop'|'rgb'>('overview'),[page,setPage]=useState(0),[size,setSize]=useState(12),[jobPage,setJobPage]=useState(0),[kind,setKind]=useState<string>('agent-fullscreen'),[color,setColor]=useState('#ff7867'),[filter,setFilter]=useState('all'),[result,setBatchResult]=useState<BatchResult[]>([]),[pinOpen,setPinOpen]=useState(false),[groupId,setGroupId]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('name');
  const pin=useRef<HTMLInputElement>(null),rows=fleet.data||[],ids=selected.filter(id=>rows.some(p=>p.id===id)),pc=rows.find(p=>p.id===detailId);
- const targets=rows.filter(p=>ids.includes(p.id)),single=kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
+ const processClose=kind==='process-close';
+ const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const visible=rows.filter(p=>(filter==='all'||filter==='mismatch'&&versionMismatch(p)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&(p.online||p.serviceOnline)||filter==='full'&&p.online&&p.serviceOnline||filter==='agent-only'&&p.online&&!p.serviceOnline||filter==='offline'&&!p.online&&!p.serviceOnline||filter==='agent-offline'&&!p.online&&p.serviceOnline||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline)&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
  const current=Math.min(page,Math.max(0,Math.ceil(visible.length/size)-1)),pageRows=visible.slice(current*size,(current+1)*size);
  const [changes,setChanges]=useState<Record<string,string>>({});
  const browserChanges=browsers.slice(1).flatMap(([key])=>changes[key]&&changes[key]!=='skip'?[{key,state:changes[key]}]:[]);
  const privacy=kind==='browser-overrides';
  const group=representative(kind);
- const serviceCommand=kind.startsWith('app-')||kind==='preparation-recheck'||/^(fix-|update-|restart-|browser-)/.test(kind);
+ const serviceCommand=kind.startsWith('app-')||kind==='preparation-recheck'||/^(fix-|update-|restart-|browser-|network-stop-)/.test(kind);
  const clubLauncher=kind.startsWith('update-launcher-');
  const needsWorker=vendorUpdates.has(kind)||clubLauncher;
  const launcherSelection=kind.replace(/^(update-launcher-|app-refresh-)/,'');
@@ -164,6 +198,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if((!serviceCommand||kind.startsWith('app-'))&&!p.online)return 'Агент не в сети';
   if(kind.startsWith('restart-'))return restartIssue(p,kind==='restart-firmware',restartMode);
   if(kind.startsWith('app-')&&!p.desktopAppsReady)return 'Проверьте сеанс Windows и обновите Agent и Service';
+  if(kind.startsWith('network-stop-')&&p.serviceVersion!==document.documentElement.dataset.release)return 'Обновите службу Windows';
+  if((networkFix.has(kind)||kind==='app-youtube'||kind==='app-discord')&&!p.zapretAllowed)return 'Zapret доступен только в России. Проверьте страну внешнего IP в разделе «Трафик».';
   if(networkFix.has(kind))return networkIssue(p);
   if(clubLauncher&&!p.launcherWorkflowReady)return 'Нет доступа к профилю клуба';
   if(needsWorker)return workerReason(p);
@@ -214,6 +250,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const summaries=[{key:'all',label:'Все станции',value:rows.length},{key:'full',label:'Полностью в сети',value:counts.full},{key:'agent-offline',label:'Только Service',value:counts.service},{key:'agent-only',label:'Только Agent',value:counts.agent},{key:'offline',label:'Офлайн',value:counts.offline},{key:'busy',label:'Активные задания',value:rows.filter(active).length}];
  function chooseKind(next:string){setKind(next);setRestartMode('ask');}
  async function batch(){
+  if(processClose)return; // Only a live, station-scoped process lease can request a window close.
   const urgent=kind.startsWith('restart-')&&restartMode==='urgent';
   const silent=kind.startsWith('restart-')&&restartMode==='silent';
   if(!fresh||!ids.length||ids.length>100||single&&ids.length!==1||!names.has(kind)||privacy&&!browserChanges.length||!allReady)return;
@@ -230,12 +267,12 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    });
    return;
   }
-  const special=kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
+  const special=kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':kind.startsWith('network-stop-')?' Соединение может прерваться. Настройки и установленные программы сохранятся.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?window.prompt('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.')?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
   if(!window.confirm('Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special))return;
-  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind),confirmServicing:servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
+  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
       r.some(x=>!x||!ids.includes(x.id)||typeof x.status!=='string'))
     throw new Error('Ответ неполный. Проверьте историю заданий перед повтором.');
@@ -247,11 +284,30 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if(!window.confirm(names.get(command)+' · '+targets.map(p=>p.name).join(', ')+'? Браузеры не закрываются принудительно.'))return;
   await m.run(async()=>{const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind:command,color:null});setResult(r);fleet.refresh();m.setNotice('В очереди: '+r.filter(x=>x.status==='queued').length+' из '+r.length+'. Состояние обновится после чтения политики службой.');});
  }
- async function cancelQueued(station:Pc,job:Job){if(!fresh||m.busy||job.state!=='queued'||!window.confirm('Отменить недоставленное задание «'+(names.get(job.kind)||job.kind)+'» на '+station.name+'? После передачи отмена недоступна.'))return;await m.run(async()=>{try{await writeAdmin<Job>('/agents/'+encodeURIComponent(station.id)+'/jobs/'+encodeURIComponent(job.id)+'/cancel',props.session);m.setNotice('Задание отменено до доставки.');}finally{fleet.refresh();}});}
+ const cancel=fresh&&!m.busy&&!fleet.loading?requestCancel:undefined;
+ const running=pc&&fresh?currentJob(pc):undefined;
+ async function requestCancel(station:Pc,job:Job){
+  if(!cancel||!inProgress(job)||job.cancelRequested)return;
+  const delivered=job.state==='delivered';
+  const prompt='Отменить «'+jobTitle(job)+'» на '+station.name+'?';
+  if(!window.confirm(prompt+' '+(delivered
+   ?'Команда уже передана. Станция может завершить её до отмены. Выполненные действия сохранятся.'
+   :'Если станция уже получила команду, она продолжит работу.')))return;
+  await m.run(async()=>{
+   try{
+    const path='/agents/'+encodeURIComponent(station.id)+'/jobs/'+encodeURIComponent(job.id)+'/cancel';
+    const ack=await writeAdmin<Job>(path+(delivered?'?active=true':''),props.session);
+    if(!ack||ack.id!==job.id)throw Error('Нет подтверждения отмены. Проверьте историю команд.');
+    if(ack.state==='cancelled')m.setNotice(station.name+' · отменено «'+jobTitle(job)+'».');
+    else if(!delivered||ack.state!=='delivered'||ack.cancelRequested!==true)throw Error('Отмена не подтверждена. Проверьте историю команд.');
+    // Only the next station snapshot can release the PC or update the final result.
+   }finally{fleet.refresh();}
+  });
+ }
 
  return <div className="settings-stack fleet-workspace">
  {!simple&&view==='fleet'&&<section className="fleet-hero"><StationModel/><div className="fleet-hero-main"><h2>Связь со станциями</h2><p>{fresh?counts.full+' из '+rows.length+' ПК полностью на связи':fleet.loading&&!fleet.data?'Получаем состояние парка…':'Последние данные могут быть устаревшими'}</p><div className="fleet-health-legend"><span>Agent — рабочий стол</span><span>Service — системные операции</span></div></div><div className="fleet-hero-actions"><NavAction to="#deployment" primary>Подключить ПК</NavAction><NavAction to="#network">Обнаружение LAN</NavAction></div></section>}
- <div className="fleet-workspace-toolbar" hidden={view==='detail'}><WorkspaceTabs id="fleet" label="Рабочее пространство парка" tabs={tabs} value={view} onChange={v=>openView(v)}/><div className="fleet-context"><span>{ids.length} ПК выбрано</span>{ids.length>0&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>setSelected([])}>Очистить выбор</button>}</div></div>
+ <div className="fleet-workspace-toolbar" hidden={view==='detail'}><WorkspaceTabs id="fleet" label="Рабочее пространство парка" tabs={tabs} value={view} onChange={v=>openView(v)}/>{view!=='rollout'&&<div className="fleet-context"><span>{ids.length} ПК выбрано</span>{ids.length>0&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>setSelected([])}>Очистить выбор</button>}</div>}</div>
  <Feedback error={fleet.error||m.error} notice={m.notice}/>
  {fresh&&missing>0&&<div className="fleet-warning" role="status">Из списка станций удалено ПК · {missing}<button className="secondary" disabled={m.busy} onClick={()=>setSelected(ids)}>Снять их выбор</button></div>}
  <WorkspaceTabPanel id="fleet" value={view}>
@@ -263,9 +319,10 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {hiddenCount>0&&<div className="fleet-warning" role="status">Вне фильтра выбрано {hiddenCount}. Они останутся в списке получателей.
   <button className="secondary" disabled={m.busy} onClick={()=>setSelected(ids.filter(id=>visible.some(p=>p.id===id)))}>Оставить по фильтру</button></div>}
  <div className="fleet-selection"><span>Показано {visible.length} из {rows.length} · выбрано {ids.length}</span><div className="toolbar"><button type="button" className="secondary" disabled={!pageRows.some(p=>selectable(p)&&!ids.includes(p.id))||m.busy||!fresh||ids.length>=100} onClick={()=>setSelected(old=>[...new Set([...old,...pageRows.filter(selectable).map(p=>p.id)])].slice(0,100))}>Выбрать страницу</button><button type="button" className="secondary" disabled={!ids.length||m.busy} onClick={()=>setSelected([])}>Снять выбор</button><button type="button" disabled={!ids.length||m.busy||!fresh} onClick={()=>openView('commands')}>К командам · {ids.length}</button></div></div>
- {fleet.loading&&!fleet.data?<p role="status">Загрузка…</p>:!visible.length?<p>Нет компьютеров по текущему фильтру.</p>:<div className={'fleet-card-grid'+(cards?'':' compact-fleet')}>{pageRows.map(p=><StationTile key={p.id} pc={p} opened={p.id===detailId} selected={ids.includes(p.id)} disabled={m.busy} fresh={fresh} onOpen={()=>openDetail(p.id)} onSelect={()=>toggleStation(p.id)}/>)}</div>}{visible.length>0&&<Pagination total={visible.length} page={current} size={size} onPage={setPage} onSize={setSize} label="Страницы парка ПК"/>}</section></div>}
+ {fleet.loading&&!fleet.data?<p role="status">Загрузка…</p>:!visible.length?<p>Нет компьютеров по текущему фильтру.</p>:<div className={'fleet-card-grid'+(cards?'':' compact-fleet')}>{pageRows.map(p=><StationTile key={p.id} pc={p} opened={p.id===detailId} selected={ids.includes(p.id)} disabled={m.busy} fresh={fresh} onOpen={()=>openDetail(p.id)} onSelect={()=>toggleStation(p.id)} cancel={cancel}/>)}</div>}{visible.length>0&&<Pagination total={visible.length} page={current} size={size} onPage={setPage} onSize={setSize} label="Страницы парка ПК"/>}</section></div>}
  {view==='devices'&&pc&&<DownloadReview {...props} id={pc.id}/>}
  {view==='devices'&&<section className="panel simple-devices"><div className="section-heading"><h2>Устройства станции</h2></div>
+ {pc&&running&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  <StationSelect stations={rows} value={pc?.id||''} onChange={id=>openView('devices',id)} disabled={!fresh}/>
  {pc&&<><p>{pc.online?'Agent в сети':'Последняя известная конфигурация'} · {date(pc.lastSeen)}</p>
  {pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}
@@ -274,10 +331,10 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {view==='devices'&&<DeviceCarePanel {...props} stationId={pc?.id}/>}
  {view==='groups'&&<GroupsPanel {...props} stations={rows} selected={ids} state={groups}
   canSelect={(id,rgb)=>fresh&&rows.some(p=>p.id===id&&selectable(p)&&(!rgb||p.online&&(p.remoteCommands||p.snapshot?.maintenanceAllowed===true)))}
-  onSelect={(next,command)=>{setSelected(next);setGroupId('');setFilter('all');setSearch('');if(command){setKind(command);openView('commands');}else openView('fleet');}}/>}
- {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2><p>Выберите действие и проверьте параметры перед запуском.</p></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>!channelIssue(p)} busyState={commandState} blockedReason={p=>'Команда · '+channelIssue(p)}/></details><div className="operations-workbench">
+  onSelect={(next,command)=>{setSelected(next);if(command==='rollout'){openView('rollout');return;}setGroupId('');setFilter('all');setSearch('');if(command){setKind(command);openView('commands');}else openView('fleet');}}/>}
+ {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2><p>Выберите действие и проверьте параметры перед запуском.</p></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker max={processClose?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>!channelIssue(p)} busyState={commandState} blockedReason={p=>'Команда · '+channelIssue(p)}/></details><div className="operations-workbench">
 <CommandPicker showAll={simple} entries={commandCards} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection"><small>Выбранное действие</small><strong>{names.get(kind)||kind}</strong><p>{commandDescription(kind)}</p></div>
-{groupTitles[group]&&<SelectField label={networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
+{groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
  {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
   options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}
   onChange={value=>chooseKind((value==='club'?'update-launcher-':'app-refresh-')+launcherSelection)}/>}
@@ -295,42 +352,47 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <p>«Обычный» разрешает приватные окна. «Без инкогнито» запрещает их. После изменения перезапустите браузер.</p>
 </div>}
 {kind.startsWith('rgb-')&&<p className="command-help">Agent применит цвет в фоне. Результат SDK смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
-<section className="batch-preflight" aria-label="Предварительная проверка команды">
+{processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
+ processClose&&fresh&&allReady&&targets.length===1?
+  <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
+ <section className="batch-preflight" aria-label="Предварительная проверка команды">
  <strong>Предварительная проверка</strong>
  <p className="command-channel">{kind.startsWith('app-')?'Агент и служба':serviceCommand?'Служба Windows':'Настольный агент'} · {fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния'}</p>
  {targets.length>0&&<DataTable listOnly columns={['ПК','Канал и разрешение','Задание']}>{targets.map(p=>{
-  const job=commandState(p);
+  const job=commandState(p),current=currentJob(p);
   return <tr key={p.id}><td>{p.name}</td>
    <td>{!fresh?'Неизвестно':channelIssue(p)||'Доступен по каналу'}</td>
-   <td data-job={job}>{!fresh?'—':job?jobStates[job]:'Нет активных заданий'}</td>
+   <td data-job={job}>{!fresh?'—':current?<CurrentJob station={p} job={current} cancel={cancel}/>:job?jobStates[job]:'Нет активных заданий'}</td>
   </tr>;
  })}</DataTable>}
- {fresh&&busyTargets.length>0&&<p className="command-wait" role="status">Дождитесь завершения заданий. Выбор ПК сохранён.</p>}
+ {fresh&&busyTargets.length>0&&<p className="command-wait" role="status">Следующая команда станет доступна после завершения или отмены задания.</p>}
  {fresh&&blockedTargets.length>0&&<div className="fleet-warning" role="status">Команда недоступна на {blockedTargets.length} ПК
   {(idleTargets.length>0||busyTargets.length>0)&&<button type="button" className="secondary" disabled={m.busy}
    onClick={()=>setSelected(selected.filter(id=>!blockedTargets.some(p=>p.id===id)))}>Убрать недоступные</button>}
  </div>}
-</section>
-<div className="toolbar"><button disabled={m.busy||!fresh||!ids.length||!allReady||privacy&&!browserChanges.length||(single||kind.startsWith('restart-')&&restartMode!=='ask')&&ids.length!==1||ids.length>100} onClick={()=>void batch()}>Выполнить · {ids.length} ПК</button></div></div></div>
+ </section>}
+{!processClose&&<div className="toolbar"><button disabled={m.busy||!fresh||!ids.length||!allReady||privacy&&!browserChanges.length||(single||kind.startsWith('restart-')&&restartMode!=='ask')&&ids.length!==1||ids.length>100} onClick={()=>void batch()}>Выполнить · {ids.length} ПК</button></div>}</div></div>
 
- {result.length>0&&<div className="settings-card batch-results">
+ {!processClose&&result.length>0&&<div className="settings-card batch-results">
   <h3>Результат отправки</h3>
   {resultRows.map(({r,station,job,state})=><article key={r.id} className="batch-result" data-state={state}>
    <p role="status" className={state==='completed'?'online':['queued','delivered','cancelled'].includes(state)?'':'feedback error'}>
-    {station?.name||r.id} · {!fresh&&r.status==='queued'?'Нет свежих данных о выполнении':jobStates[state]||state}
+    {station?.name||r.id} · {!fresh&&r.status==='queued'?'Нет свежих данных о выполнении':job?jobStatus(job):jobStates[state]||state}
    </p>
    {r.status==='queued'&&<>
     {fresh&&state==='queued'&&!job&&<small>Ожидаем запись задания в истории</small>}
     {fresh&&job&&<>
      <Progress job={job}/>
      {job.result&&<p className="job-result">{job.result}</p>}
-     {station&&job.state==='queued'&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>void cancelQueued(station,job)}>Отменить задание</button>}
+     {station&&<CancelJobButton station={station} job={job} cancel={cancel}/>}
     </>}
     {station&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>openDetail(station.id)}>Открыть ПК · {station.name}</button>}
    </>}
   </article>)}
  </div>}</section>
  </div>}
+ {view==='rollout'&&<PolicyPanel {...props} stations={rows} initial={ids} fresh={fresh} groups={groups.data?.groups||[]}
+   groupError={groups.error} refresh={fleet.refresh}/>}
  {view==='policies'&&<div className="browser-settings">
   <BrowserSection name="mode" title="Режим браузеров" icon={AppWindow} policy={policy}
     openPolicy={sub=>openView('policies',detailId,sub)} summary={ids.length?'Инкогнито · '+ids.length+' ПК':'Инкогнито · выберите ПК'}>
@@ -374,6 +436,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  </div>
  <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);openView('commands');}}>Выполнить команду на этом ПК</button>
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
+ {running&&detailTab!=='jobs'&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  <DownloadReview {...props} id={pc.id}/>
   <WorkspaceTabs id="station-details" label="Разделы компьютера" tabs={([['overview','Обзор и графики'],['features','Гостевой AI'],['software','Программы и игры'],['tools','Устройства'],['processes','Процессы'],['rgb','Подсветка'],['network','Сеть'],['equipment','Оборудование'],['power','Питание'],['desktop','Рабочий стол'],['jobs','История команд']] as const)} value={detailTab} onChange={v=>{
   setDetailTab(v);
@@ -395,8 +458,11 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    {pc.snapshot.devices.map((d,i)=><tr key={i}><td>{d.name}</td><td>{d.class}</td><td>{d.status}</td></tr>)}
   </DataTable>:<p>Нет данных об устройствах.</p>}
  </article>}
- {detailTab==='processes'&&<ProcessesPanel key={pc.id} {...props} pcId={pc.id} pcName={pc.name} online={pc.online}/>}
- {detailTab==='jobs'&&<><h3>Задания ПК</h3>{!pc.jobs.length&&<p>История команд пока пуста.</p>}{[...pc.jobs].reverse().slice(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))*12,(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))+1)*12).map(j=><article key={j.id} className="diagnostic-row"><strong>{names.get(j.kind)||j.kind} · {jobStates[j.state]||j.state}</strong><p>{date(j.updated||j.created)} · {j.progress||''}</p><Progress job={j}/>{fresh&&j.state==='queued'&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>void cancelQueued(pc,j)}>Отменить задание</button>}{j.cancelledBy&&<p>Отменил: {j.cancelledBy}</p>}{j.restartConsent&&<p>{j.restartConsent==='silent'?'Без уведомления гостя':j.restartConsent==='urgent'?'Срочная перезагрузка':'Запрос согласия'} · {j.origin||'—'} · {j.actor||'—'}</p>}{j.restartReason&&<p>Причина: {j.restartReason}</p>}{j.result&&<p className="job-result">{j.result}</p>}{j.kind==='device-test-local'?<PeripheralFindings findings={j.findings} note={j.operatorNote}/>:j.findings?.map((f,i)=><p key={i}>{f.key} · {f.state}</p>)}</article>)}<Pagination total={pc.jobs.length} page={jobPage} size={12} onPage={setJobPage} label="Страницы истории команд"/>
+ {detailTab==='processes'&&<ProcessesPanel key={pc.id} {...props} pcId={pc.id} pcName={pc.name} online={fresh&&pc.online}/>}
+ {detailTab==='jobs'&&<><h3>Задания ПК</h3>{!pc.jobs.length&&<p>История команд пока пуста.</p>}{[...pc.jobs].reverse().slice(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))*12,(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))+1)*12).map(j=><article key={j.id} className="diagnostic-row"><strong>{jobTitle(j)} · {jobStatus(j)}</strong>
+ <p>{date(j.updated||j.created)}{j.progress&&' · '+j.progress}</p><Progress job={j}/>
+ {fresh&&<CancelJobButton station={pc} job={j} cancel={cancel}/>}
+ {j.cancelledBy&&<p>{j.state==='cancelled'?'Отменил':'Запросил отмену'} · {j.cancelledBy}</p>}{j.restartConsent&&<p>{j.restartConsent==='silent'?'Без уведомления гостя':j.restartConsent==='urgent'?'Срочная перезагрузка':'Запрос согласия'} · {j.origin||'—'} · {j.actor||'—'}</p>}{j.restartReason&&<p>Причина: {j.restartReason}</p>}{j.result&&<p className="job-result">{j.result}</p>}{j.kind==='device-test-local'?<PeripheralFindings findings={j.findings} note={j.operatorNote}/>:j.findings?.map((f,i)=><p key={i}>{f.key} · {f.state}</p>)}</article>)}<Pagination total={pc.jobs.length} page={jobPage} size={12} onPage={setJobPage} label="Страницы истории команд"/>
  <button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Удалить '+pc.name+', историю и отозвать токены?'))void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id),props.session);openDetail('');setSelected(old=>old.filter(x=>x!==pc.id));fleet.refresh();});}}>Удалить регистрацию ПК</button></>}</WorkspaceTabPanel></section>}</WorkspaceTabPanel></div>;
 }
 

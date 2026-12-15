@@ -160,7 +160,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.1.16',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.1.17',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);

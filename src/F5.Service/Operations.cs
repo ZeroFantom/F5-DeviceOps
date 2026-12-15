@@ -5,25 +5,60 @@ using F5.Shared;
 
 static class Operations {
     internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
+    static JobResult? NetworkRefusal(Job job,Func<bool> zapretAllowed){
+        if(MaintenanceJobs.NetworkStop(job.Kind)&&job.Origin!="admin-api")
+            return new("declined","Отключение доступно только по запросу администратора с веб-панели.");
+        if(MaintenanceJobs.StartsZapret(job.Kind)&&!zapretAllowed())
+            return new("declined",new F5.Network.ApexNetwork.RegionUnavailable().Message);
+        return null;
+    }
+
+    internal static void NetworkPermissionSelfTest(){
+        var job=new Job(Guid.NewGuid().ToString("N"),"",DateTimeOffset.UtcNow,Origin:"admin-api");
+        var legacy=new PollResponse(null);
+        foreach(var kind in new[]{"fix-apex-network","fix-apex-network-restart","fix-apex-warp",DesktopApps.Discord,DesktopApps.Youtube}){
+            if(NetworkRefusal(job with{Kind=kind},()=>legacy.ZapretAllowed)?.State!="declined"||
+               NetworkRefusal(job with{Kind=kind},()=>true)!=null)throw new Exception("Zapret region gate");
+        }
+        foreach(var kind in new[]{"network-stop-zapret","network-stop-warp","network-stop-both"}){
+            if(!MaintenanceJobs.Privileged(kind)||!MaintenanceJobs.Valid(kind,null)||!MaintenanceJobs.NetworkStop(kind)||
+               NetworkRefusal(job with{Kind=kind},()=>false)!=null||
+               NetworkRefusal(job with{Kind=kind,Origin="local-service"},()=>true)?.State!="declined")
+                throw new Exception("Network stop authority");
+        }
+        if(NetworkRefusal(job with{Kind=DesktopApps.Stop},()=>false)!=null)throw new Exception("Profile stop blocked");
+        try{F5.Network.ApexNetwork.RequireRegion(()=>false);throw new Exception("Stale Zapret permission accepted");}
+        catch(F5.Network.ApexNetwork.RegionUnavailable){}
+        Console.WriteLine("PASS: Zapret regional launch permission, stop authority and legacy server denial");
+    }
+
     /// <summary>Выполняет только разрешённую операцию службы с сохранённым маркером задания.</summary>
-    internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,string? stationId=null) {
+    internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,string? stationId,CancellationToken cancel,Func<bool> zapretAllowed) {
         if(!MaintenanceJobs.Privileged(j.Kind)||!MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("declined","Недопустимое или устаревшее задание.");
         if(File.Exists(Path.Combine(Root,"automation","studio.claim")))return new("declined","Выполняется запись сценария или требуется ручная проверка.");
-        if(MaintenanceJobs.Restart(j.Kind))return await RestartOperation.Run(j,progress);
+        if(MaintenanceJobs.Restart(j.Kind))return await RestartOperation.Run(j,progress,cancel);
         return await DurableJobJournal.Run(Path.Combine(Root,"journal"),j.Id,async () =>
         {
         JobResult result;
         try {
-            if(j.Kind==RgbSdkProvisioning.Command)
-                return j.Origin=="admin-api"?await RgbSdkProvisioning.PrepareMachine(CancellationToken.None,progress,RgbRuntime.Install):new("declined","Загрузку SDK запускает администратор из веб-панели.");
+            if(j.CancelRequested||cancel.IsCancellationRequested)return new("cancelled","Задание отменено до запуска.");
+            if(NetworkRefusal(j,zapretAllowed) is {} refusal)return refusal;
+            if(j.Kind==RgbSdkProvisioning.Command){
+                if(j.Origin!="admin-api")return new("declined","Загрузку SDK запускает администратор из веб-панели.");
+                try{return await RgbSdkProvisioning.PrepareMachine(cancel,progress,()=>RgbRuntime.Install(cancel));}
+                catch(OperationCanceledException) when(cancel.IsCancellationRequested){
+                    return new("cancelled","Оставшиеся шаги подготовки SDK отменены. Установленные компоненты сохранены.");
+                }
+            }
             // Vendor updates acquire FlaUI only after the download and signature checks.
-            using var worker=j.Kind is "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" ? null : await WorkerLaunch.Prepare(j,progress);
-            if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
-            _ when DesktopApps.Valid(j.Kind)=>await AppDispatch.Run(j,progress,refreshSoftware),
+            using var worker=j.Kind is "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" ? null : await WorkerLaunch.Prepare(j,progress,cancel);
+            cancel.ThrowIfCancellationRequested();
+            if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress,cancel);else {var summary=j.Kind switch {
+            _ when DesktopApps.Valid(j.Kind)=>await AppDispatch.Run(j,progress,refreshSoftware,cancel,zapretAllowed),
             MaintenanceJobs.PreparationRecheck=>await RecheckPreparation(stationId,progress),
             "update-software-scan"=>await refreshSoftware(),
-            "update-steam"=>await SteamUpdate.Run(j.Id,central,progress),
-            _ when LauncherWorkflow.FromKind(j.Kind)!=null=>await LauncherClientUpdate.Run(j,central,progress),
+            "update-steam"=>await SteamUpdate.Run(j.Id,central,progress,cancel),
+            _ when LauncherWorkflow.FromKind(j.Kind)!=null=>await LauncherClientUpdate.Run(j,central,progress,cancel),
             "fix-browser-privacy" when BrowserPolicy.LegacyLocked()=>throw new InvalidOperationException("Сначала снимите индивидуальные режимы Chrome и Edge."),
             MaintenanceJobs.BrowserRollback when BrowserPolicy.LegacyLocked()=>throw new InvalidOperationException("Сначала снимите индивидуальные режимы Chrome и Edge."),
             "fix-browser-privacy"=>Browser(2,true,j.Id),
@@ -31,13 +66,25 @@ static class Operations {
             "fix-apex-diagnose"=>ApexDiagnostic.Run(),
             "fix-game-network-diagnose"=>await GameNetworkDiagnostic.Run(progress),
             "fix-storage-health"=>await StorageHealth.Run(progress),
-            "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,CancellationToken.None),
-            _ when MaintenanceJobs.NetworkFix(j.Kind)=>await F5.Network.NetworkSetup.Run(j,central,progress),
+            "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,cancel),
+            _ when MaintenanceJobs.NetworkStop(j.Kind)=>await F5.Network.NetworkStop.Run(j.Kind,progress),
+            _ when MaintenanceJobs.NetworkFix(j.Kind)=>await F5.Network.NetworkSetup.Run(j,central,progress,zapretAllowed,cancel),
             BrowserModes.OverrideCommand=>BrowserPolicy.Change(j.BrowserChanges),
             "browser-normal"=>BrowserPolicy.Club("legacy",0),"browser-private"=>BrowserPolicy.Club("legacy",2),"browser-no-private"=>BrowserPolicy.Club("legacy",1),
             _ when BrowserModes.TryCommand(j.Kind,out var scope,out var mode)=>BrowserPolicy.Club(scope,mode),
-            "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j,central,progress,refreshSoftware),
+            "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j,central,progress,refreshSoftware,cancel),
             _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }}
+        // Only a safe checkpoint may throw this exact token. Do not reinterpret a
+        // timeout, a completed installer or a real failure if cancellation arrived late.
+        catch(OperationCanceledException e) when(cancel.IsCancellationRequested&&e.CancellationToken==cancel){
+            result=new("cancelled",j.Kind switch{
+                _ when DesktopApps.Media(j.Kind)=>"Запуск приложения отменён. Подготовленные сетевые настройки сохранены.",
+                _ when MaintenanceJobs.NetworkFix(j.Kind)=>"Следующий шаг подключения отменён. Уже применённые настройки и пакеты сохранены.",
+                "update-software-scan"=>"Отправка инвентаризации отменена.",
+                _=>"Задание отменено до запуска действия на ПК."
+            });
+        }
+        catch(F5.Network.ApexNetwork.RegionUnavailable e){result=new("declined",e.Message);}
         catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
             return result;
         },()=>DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(30)||j.Created>DateTimeOffset.UtcNow.AddMinutes(2)

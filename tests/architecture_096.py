@@ -23,5 +23,8 @@ dispatcher=(a/'GuestMcp.cs').read_text(encoding='utf-8-sig')
 executor=(a/'GuestMcp.Execution.cs').read_text(encoding='utf-8-sig')
 assert 'approved.Name!=name' in dispatcher and '!allowed()' in dispatcher
 assert 'await Execute(approved,ct,allowed)' in dispatcher
-assert 'static async Task<GuestActionResult> Execute(' in executor
+# Guest execution uses the session-owned regional lease, including while consent is pending.
+assert 'async Task<GuestActionResult> Execute(' in executor
+assert 'readonly ZapretLease zapret;' in (a/'GuestMcp.Region.cs').read_text(encoding='utf-8-sig')
+assert 'RegionDenied' in executor
 assert 'async Task<JsonElement> Dispatch(' not in executor

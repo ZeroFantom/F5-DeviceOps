@@ -1,0 +1,32 @@
+.policy-block.policy-desktop{min-width:0;container:policy-desktop / inline-size}
+.policy-desktop-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.policy-desktop-fields>div,.policy-desktop-file,.policy-desktop-preview>div{
+ display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0
+}
+.policy-desktop-fields small{font-size:12px;color:var(--muted);line-height:1.45}
+.policy-desktop-file,.policy-desktop-preview>div{gap:6px}
+.policy-desktop-file input[hidden]{display:none}
+.policy-desktop-file>div,.policy-desktop-mode,.policy-desktop-alert{
+ display:flex;align-items:center;gap:8px;min-width:0;font-size:13px
+}
+.policy-desktop-file button.secondary{display:inline-flex;align-items:center;gap:8px;min-height:42px}
+.policy-desktop-file button:first-child{width:100%;min-width:0;justify-content:center}
+.policy-desktop-file button:first-child span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.policy-desktop-file button:last-child:not(:first-child){flex:none;width:42px;justify-content:center;padding:0}
+.policy-desktop-file svg,.policy-desktop-mode .feature-switch{flex:none}
+.policy-desktop-preview{display:grid;grid-template-columns:clamp(74px,12cqi,108px) minmax(0,1fr);align-items:center;gap:10px;min-width:0;min-height:66px;font-size:13px}
+.policy-desktop-preview>canvas,.policy-shortcut-map{
+ display:block;width:100%;height:auto;aspect-ratio:16/10;object-fit:contain;overflow:hidden;
+ border:1px solid var(--line);border-radius:8px;background:var(--inset)
+}
+.policy-shortcut-map{fill:#e2daff;padding:3px;background:linear-gradient(140deg,#4d427c,#222a46)}
+.policy-desktop-fields .policy-desktop-alert{color:#ffcb8b;flex-wrap:wrap}
+.policy-desktop-fields .policy-desktop-alert button{padding:5px 9px;min-height:32px;font-size:12px}
+@container policy-desktop (max-width:560px){
+ .policy-desktop-fields{grid-template-columns:minmax(0,1fr);gap:14px}
+ .policy-desktop-fields>div+div{border-top:1px solid var(--line);padding-top:12px}
+}
+@container policy-desktop (max-width:265px){
+ .policy-desktop-preview{grid-template-columns:58px minmax(0,1fr);gap:8px}
+ .policy-desktop-mode{gap:5px;font-size:12px}
+}

@@ -44,7 +44,7 @@ internal static class WarpFallback {
         if(!ApexNetworkPolicy.Matches(expected,actual))throw new InvalidOperationException("Версия WARP изменилась. Требуется повторное утверждение техником.");
     }
     static async Task<string> Call(string arg,CancellationToken ct){
-        if(arg is not ("settings" or "status" or "connect"))throw new InvalidOperationException("Unknown WARP operation");
+        if(arg is not ("settings" or "status" or "connect" or "disconnect"))throw new InvalidOperationException("Unknown WARP operation");
         var si=new ProcessStartInfo(Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(Exe)!};
         si.ArgumentList.Add(arg);
         using var p=Process.Start(si)??throw new IOException("Не удалось запустить WARP CLI.");
@@ -56,8 +56,14 @@ internal static class WarpFallback {
             return text;
         }catch{try{if(!p.HasExited)p.Kill();}catch{}ct.ThrowIfCancellationRequested();throw;}
     }
-    internal static async Task<string> Run(CancellationToken ct){
-        _=await Task.Run(()=>ApexNetwork.Run(false,ct),ct);
+    // The service holds an open read-only lease on the verified executable for the entire exchange.
+    internal static Task<string> QueryOrDisconnect(bool disconnect,string? verifiedCli,CancellationToken ct){
+        ct.ThrowIfCancellationRequested();
+        Verify(verifiedCli);
+        return Call(disconnect?"disconnect":"status",ct);
+    }
+    internal static async Task<string> Run(CancellationToken ct,Func<bool> zapretAllowed){
+        _=await Task.Run(()=>ApexNetwork.Run(false,ct,zapretAllowed),ct);
         return await ConnectPrepared(ct);
     }
     internal static async Task<string> ConnectPrepared(CancellationToken ct,string? verifiedCli=null){

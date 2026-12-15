@@ -1,0 +1,83 @@
+using Avalonia.Threading;
+using F5.Shared;
+
+namespace F5.AgentInternal;
+
+// A cancellation request belongs to exactly one delivery. Shutdown, a lost session and
+// an operator declining a test must not be reported as a successful server cancellation.
+internal sealed class AgentJobControl : IDisposable {
+    readonly string id;
+    readonly CancellationToken shutdown;
+    readonly CancellationTokenSource stop;
+    internal AgentJobControl(Job job,CancellationToken shutdown){
+        id=job.Id;this.shutdown=shutdown;
+        stop=CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        if(job.CancelRequested)stop.Cancel();
+    }
+    internal CancellationToken Token=>stop.Token;
+    internal bool Requested=>stop.IsCancellationRequested&&!shutdown.IsCancellationRequested;
+    internal static bool Matches(Job job,PollResponse poll)=>job.CancelRequested||poll.CancelJobId==job.Id;
+    internal void Observe(PollResponse poll){
+        if(!stop.IsCancellationRequested&&(poll.CancelJobId==id||poll.Job is {CancelRequested:true} j&&j.Id==id))stop.Cancel();
+    }
+    internal static JobResult Cancelled(string message="Задание отменено до запуска.")=>new("cancelled",message);
+    public void Dispose()=>stop.Dispose();
+}
+
+internal sealed partial class LocalWindow {
+    AgentJobControl? jobControl;
+
+    void FinishActive(){
+        // Only reached once work has stopped and its result is accepted or expired.
+        jobControl?.Dispose();jobControl=null;
+        active=null;pending=null;testing=false;
+    }
+
+    async Task<JobResult> RunRemoteJob(Job job,AgentJobControl control){
+        try{
+            if(control.Requested){
+                // If this is a retry of an already committed RGB job the journal wins.
+                if(job.Kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.SignalRgb(job.Kind))
+                    return await Maintenance.Run(job,()=>false,()=>control.Requested);
+                return AgentJobControl.Cancelled();
+            }
+            if(job.Kind=="inventory")return await RemoteInventory(control.Token);
+            if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
+            if(job.Kind=="device-test-local")return await RunPeripheralHealth(job,control.Token);
+            if(job.Kind=="device-test")return await RemoteWebTests(job,control.Token);
+            if(job.Kind=="agent-fullscreen"){
+                Full();
+                return new("completed","Окно переведено в полноэкранный режим. Фокус зависит от Windows.");
+            }
+            if(job.Kind==OpenRgbCommand.Kind)return await RemoteOpenRgb(job);
+            if(GameRecovery.Guide(job.Kind) is {} guide)return await GuideRecovery(job,guide,control);
+            if(LauncherReview.Url(job.Kind) is {} url){
+                Open(url);return new("completed","Открыт официальный источник. Установка не выполнялась.");
+            }
+            return await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested));
+        }
+        catch(OperationCanceledException e) when(control.Requested&&e.CancellationToken==control.Token&&
+            job.Kind is "device-test" or "device-test-local" or "inventory"){
+            return AgentJobControl.Cancelled(job.Kind switch{
+                "inventory"=>"Запрос инвентаризации отменён.",
+                "device-test"=>"Проверка отменена. Уже открытые вкладки браузера оставлены открытыми.",
+                _=>"Локальная проверка устройств отменена."
+            });
+        }
+        finally{
+            // The assignment to work and panel cleanup must be complete before result delivery.
+            Dispatcher.UIThread.Post(()=>{if(!exiting&&ReferenceEquals(jobControl,control))_=Tick();});
+        }
+    }
+
+    async Task<JobResult> RemoteInventory(CancellationToken token){
+        // A periodic read belongs to the agent. Cancel only this job's wait for it.
+        // A job-specific scan cooperates between read-only probes.
+        var shared=scanWork;
+        var report=shared==null?await Task.Run(()=>Inventory.Read(token),token):await shared.WaitAsync(token);
+        if(shared==null||ReferenceEquals(scanWork,shared)){
+            scanWork=null;StoreInventory(report);
+        }
+        return new(report.InventoryError==null?"completed":"failed",report.InventoryError??$"Устройств: {report.Devices.Length}");
+    }
+}

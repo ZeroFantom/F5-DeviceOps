@@ -18,7 +18,7 @@ public static class DurableJobJournal
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (stream.Length > 2 * 1024 * 1024) return Interrupted;
             var result = JsonSerializer.Deserialize<JobResult>(stream);
-            return result is { State: "completed" or "failed" or "declined", Summary: not null } ? result : Interrupted;
+            return result is { State: "completed" or "failed" or "declined" or "cancelled", Summary: not null } ? result : Interrupted;
         }
         catch { return Interrupted; }
     }
@@ -55,7 +55,7 @@ public static class DurableJobJournal
         try
         {
             result = await execute();
-            if (result is not { State: "completed" or "failed" or "declined", Summary: not null })
+            if (result is not { State: "completed" or "failed" or "declined" or "cancelled", Summary: not null })
                 result = ResultUncertain;
             else result = ResultRetry.Normalize(result);
         }
@@ -112,6 +112,12 @@ public static class DurableJobJournal
                 var result = await Run(root,broken,() => { calls++; return Task.FromResult(new JobResult("completed","wrong")); });
                 if (result.State != "failed" || calls != 1) throw new InvalidOperationException("Corrupt journal replay.");
             }
+            var cancelledId = Guid.NewGuid().ToString("N");
+            var cancelled = new JobResult("cancelled","Fixture cancellation");
+            if (await Run(root,cancelledId,() => Task.FromResult(cancelled)) != cancelled ||
+                await Run(root,cancelledId,() => throw new InvalidOperationException("Cancelled job replayed")) != cancelled)
+                throw new InvalidOperationException("Cancelled result recovery failed.");
+
             var missing = Guid.NewGuid().ToString("N");
             var blocked = Path.Combine(root,"blocked");
             File.WriteAllText(blocked,"not a directory");

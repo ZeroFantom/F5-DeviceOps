@@ -4,7 +4,34 @@ using F5.Network;
 // The installed Agent acknowledges one delivered job on its own authenticated heartbeat.
 // Never start interactive applications from session zero or forward a launcher login to F5.
 internal static class AppDispatch {
-    sealed record Request(string Id,TaskCompletionSource<string> Completion);
+    sealed class Request(string id,CancellationToken cancel){
+        internal readonly TaskCompletionSource<string> Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool delivered;
+
+        // Serialize the first handoff and a withdrawal. After delivery only the authenticated
+        // Agent can tell whether it opened an application before seeing the cancellation.
+        internal void Withdraw(){
+            lock(this)if(!delivered)Completion.TrySetCanceled(cancel);
+        }
+        internal string? Offer(AppReceipt? receipt){
+            lock(this){
+                if(Completion.Task.IsCompleted)return null;
+                if(!delivered&&cancel.IsCancellationRequested){Completion.TrySetCanceled(cancel);return null;}
+                if(delivered&&receipt?.Id==id){
+                    if(receipt.Code=="cancelled-before-start"&&cancel.IsCancellationRequested){
+                        Completion.TrySetCanceled(cancel);
+                        return null;
+                    }
+                    if(DesktopApps.Explain(receipt.Code)!=null){
+                        Completion.TrySetResult(receipt.Code);
+                        return null;
+                    }
+                }
+                delivered=true;
+                return id;
+            }
+        }
+    }
     static Request? pending;
     static long supportedAt=long.MinValue;
     internal static bool Ready=>WorkerLaunch.Available&&Volatile.Read(ref supportedAt)>Environment.TickCount64-35_000;
@@ -13,16 +40,14 @@ internal static class AppDispatch {
         Volatile.Write(ref supportedAt,supported?Environment.TickCount64:long.MinValue);
         var request=Volatile.Read(ref pending);
         if(request==null||!supported)return null;
-        if(receipt?.Id==request.Id&&DesktopApps.Explain(receipt.Code)!=null){
-            request.Completion.TrySetResult(receipt.Code);
-            return null;
-        }
-        return request.Id;
+        return request.Offer(receipt);
     }
 
-    static async Task<string> RequestOpen(string id,TimeSpan timeout){
-        var request=new Request(id,new(TaskCreationOptions.RunContinuationsAsynchronously));
+    static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default){
+        cancel.ThrowIfCancellationRequested();
+        var request=new Request(id,cancel);
         if(Interlocked.CompareExchange(ref pending,request,null)!=null)throw new InvalidOperationException("Уже выполняется запуск.");
+        using var stop=cancel.Register(request.Withdraw);
         try{return await request.Completion.Task.WaitAsync(timeout);}
         catch(TimeoutException){throw new TimeoutException("Нет ответа Agent. Проверьте состояние окна на ПК перед повтором.");}
         finally{Interlocked.CompareExchange(ref pending,null,request);}
@@ -33,20 +58,21 @@ internal static class AppDispatch {
         before.InstallDrive==after.InstallDrive&&string.Equals(before.InstallPath,after.InstallPath,StringComparison.OrdinalIgnoreCase)&&
         LauncherWorkflow.Increased(before.Key,before.Version!,after.Version!);
 
-    internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh){
+    internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel,Func<bool> zapretAllowed){
+        cancel.ThrowIfCancellationRequested();
         if(!DesktopApps.Allowed(job)||!Ready)throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
         if(job.Kind==DesktopApps.Stop)return MediaNetwork.Stop();
         string network="";
         if(DesktopApps.Media(job.Kind)){
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            network=await MediaNetwork.Prepare(job.Kind,progress,()=>Ready,timeout.Token)+" ";
+            network=await MediaNetwork.Prepare(job.Kind,progress,()=>Ready,timeout.Token,zapretAllowed,cancel)+" ";
         }
         if(!Ready)throw new InvalidOperationException("Сеанс обслуживания прерван.");
         var upgrade=DesktopApps.Upgrade(job.Kind);
         var product=DesktopApps.Product(job.Kind);
         var before=upgrade?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
         progress(network+(upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
-        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(upgrade?16:2));
+        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(upgrade?16:2),cancel);
         if(upgrade){
             progress("Повторная инвентаризация лаунчеров");
             var after=LauncherInventory.Collect().Single(x=>x.Key==product!.Key);
@@ -79,6 +105,20 @@ internal static class AppDispatch {
         if(Observe(false,null)!=null||Observe(true,new("other","opened"))!=id||Observe(true,new(id,"data"))!=id||
            request.IsCompleted||Observe(true,new(id,"opened"))!=null||await request!="opened"||Observe(true,null)!=null)
             throw new Exception("Application receipt isolation");
+        foreach(var mode in new[]{"pending","declined","completed"}){
+            using var cancel=new CancellationTokenSource();
+            var key=Guid.NewGuid().ToString("N");
+            var app=RequestOpen(key,TimeSpan.FromSeconds(3),cancel.Token);
+            if(mode!="pending"&&(Observe(true,null)!=key||Observe(true,new(key,"cancelled-before-start"))!=key))
+                throw new Exception("Unexpected application withdrawal");
+            cancel.Cancel();
+            if(mode!="pending"&&(app.IsCompleted||Observe(true,new(key,mode=="completed"?"updated":"cancelled-before-start"))!=null))
+                throw new Exception("Application outcome lost");
+            try{
+                if(await app!="updated"||mode!="completed")throw new Exception("Application cancellation ignored");
+            }catch(OperationCanceledException e) when(mode!="completed"&&e.CancellationToken==cancel.Token){}
+            if(Observe(true,null)!=null)throw new Exception("Cancelled app request leaked");
+        }
         await MediaNetwork.SelfTest();
         Console.WriteLine("PASS: fixed app commands, installed Agent handoff, scoped media profiles and station-local retry order");
     }

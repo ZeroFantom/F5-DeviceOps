@@ -34,7 +34,7 @@ const sections:Record<string,Link[]>={
  network:[['network','Локальная сеть',RadioTower],['traffic','Трафик',ChartNoAxesCombined]],
  deployment:[['deployment','Первое подключение',Download],['remote','Удалённая установка',HardDriveDownload]],
 };
-const aliases:Link[]=[['webrules','Правила сайтов',AppWindow],['stations?view=policies','Политики браузеров',ServerCog],['stations?view=policies&policy=check','Проверка правил',CircleCheckBig],['stations?view=policies&policy=downloads','Читы в загрузках',AppWindow]];
+const aliases:Link[]=[['stations?view=rollout','Политики · браузеры, подсветка, рабочий стол и обои',Settings2],['webrules','Правила сайтов',AppWindow],['stations?view=policies','Политики браузеров',ServerCog],['stations?view=policies&policy=check','Проверка правил',CircleCheckBig],['stations?view=policies&policy=downloads','Читы в загрузках',AppWindow]];
 const routes=groups.flatMap(([,items])=>items);
 const parents=new Map(routes.map(([id])=>[id,id]));
 for(const [parent,tabs] of Object.entries(sections))for(const [id] of tabs)parents.set(id,parent);

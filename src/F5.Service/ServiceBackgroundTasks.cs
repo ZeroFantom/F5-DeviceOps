@@ -48,9 +48,21 @@ internal static class ServiceBackgroundTasks
     }
 
     /// <summary>Последовательно собирает и отправляет инвентаризацию ПО, освобождая общий семафор при ошибке.</summary>
-    internal static async Task<string> RefreshSoftware(SemaphoreSlim softwareGate,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,CancellationToken stoppingToken,string? scanJobId=null){await softwareGate.WaitAsync(stoppingToken);try{var sample=await SoftwareInventory.Collect();using var response=await Post("software",sample with{ScanJobId=scanJobId});response.EnsureSuccessStatusCode();journal.Add("software-completed");return "Инвентаризация ПО, лаунчеров и игр отправлена на сервер.";}finally{softwareGate.Release();}}
+    internal static async Task<string> RefreshSoftware(SemaphoreSlim softwareGate,Func<string,object,Task<HttpResponseMessage>> Post,
+        EventJournal journal,CancellationToken stoppingToken,string? scanJobId=null,CancellationToken cancel=default){
+        using var waiting=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken,cancel);
+        try{await softwareGate.WaitAsync(waiting.Token);}
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw new OperationCanceledException(cancel);}
+        try{
+            cancel.ThrowIfCancellationRequested();
+            var sample=await SoftwareInventory.Collect();
+            cancel.ThrowIfCancellationRequested();
+            using var response=await Post("software",sample with{ScanJobId=scanJobId});
+            response.EnsureSuccessStatusCode();journal.Add("software-completed");
+            return "Инвентаризация ПО, лаунчеров и игр отправлена на сервер.";
+        }finally{softwareGate.Release();}
+    }
 
-    /// <summary>Периодически обновляет сведения о ПО только вне активного обслуживания.</summary>
     internal static async Task MonitorSoftware(Func<bool> connected,Func<bool> maintenanceActive,Func<Task<string>> RefreshSoftware,EventJournal journal,ILogger log,CancellationToken stoppingToken){try{await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(5,60)),stoppingToken);}catch(OperationCanceledException){return;}while(!stoppingToken.IsCancellationRequested){try{if(connected()&&!maintenanceActive())await RefreshSoftware();}catch(Exception e) when(!stoppingToken.IsCancellationRequested){journal.Add("software-failed");log.LogWarning("Software inventory: {ExceptionType}",e.GetType().Name);}catch(OperationCanceledException){return;}try{await Task.Delay(TimeSpan.FromMinutes(connected()?30:1),stoppingToken);}catch(OperationCanceledException){return;}}}
 
     /// <summary>Доставляет события Worker и Updater; не запускает обслуживающие действия.</summary>

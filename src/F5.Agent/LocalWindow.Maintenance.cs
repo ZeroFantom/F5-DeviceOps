@@ -32,7 +32,20 @@ namespace F5.AgentInternal;
 /// <summary>Локальное обслуживание, проверка периферии и состояние операций.</summary>
 internal sealed partial class LocalWindow {
     async Task Local(string title,Func<Task> action){if(localBusy||busy||guest.ActionRunning||active!=null||serviceJob!=null){detail.Text="ПК занят другой операцией. Повторите после её завершения.";return;}localBusy=true;localStage=title;RefreshActivity();try{await action();}finally{localBusy=false;localStage=null;localPercent=null;RefreshActivity();}}
-    async Task Scan(){var task=scanWork??=Inventory.Read();try{snapshot=await task;}catch(Exception e){snapshot=new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Ошибка инвентаризации: "+e.GetType().Name,InventoryAt:DateTimeOffset.UtcNow);}finally{scanWork=null;lastScan=DateTimeOffset.UtcNow;}inventory.Text=snapshot.InventoryError??$"Устройств: {snapshot.Devices.Length} · проверено {lastScan.ToLocalTime():HH:mm:ss}";deviceList.SetItems(snapshot.Devices.Select(x=>new InspectorItem(x.Name,x.Class,x.Status,$"{x.Name} · {x.Class} · {x.Status}")));journal.Add(snapshot.InventoryError==null?"inventory-completed":"inventory-failed");}
+    async Task Scan(){
+        var task=scanWork??=Inventory.Read();
+        Snapshot report;
+        try{report=await task;}
+        catch(Exception e){report=new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Ошибка инвентаризации: "+e.GetType().Name,InventoryAt:DateTimeOffset.UtcNow);}
+        if(!ReferenceEquals(scanWork,task))return;
+        scanWork=null;StoreInventory(report);
+    }
+    void StoreInventory(Snapshot report){
+        snapshot=report;lastScan=DateTimeOffset.UtcNow;
+        inventory.Text=snapshot.InventoryError??$"Устройств: {snapshot.Devices.Length} · проверено {lastScan.ToLocalTime():HH:mm:ss}";
+        deviceList.SetItems(snapshot.Devices.Select(x=>new InspectorItem(x.Name,x.Class,x.Status,$"{x.Name} · {x.Class} · {x.Status}")));
+        journal.Add(snapshot.InventoryError==null?"inventory-completed":"inventory-failed");
+    }
     async Task OpenTests(){if(localBusy)return;testResumeUntil=default;testing=true;foreach(var c in checks)c.SelectedIndex=0;localBusy=true;localStage="Открываем тесты";try{var errors=0;for(int i=0;i<DeviceTests.Urls.Length;i++){try{Open(DeviceTests.Urls[i]);}catch{errors++;}localPercent=(i+1)*25;RefreshActivity();await Task.Yield();}detail.Text=errors==0?"Отметьте результаты четырёх тестов":"Не все страницы открылись. Повторите вручную.";journal.Add(errors==0?"device-tests-opened":"device-tests-error",active?.Id);}finally{localBusy=false;localStage=null;localPercent=null;RefreshActivity();}}
     async Task FinishTests(){if(!testing||checks.Any(x=>x.SelectedIndex==0))throw new InvalidOperationException("Отметьте все четыре результата.");var result=string.Join("; ",DeviceTests.Names.Select((n,i)=>n+": "+checks[i].SelectedItem));detail.Text=result;WriteLog(result);journal.Add(checks.Any(x=>x.SelectedIndex==2)?"device-tests-defect":"device-tests-passed",active?.Id);testing=false;testResumeUntil=default;if(active?.Kind=="device-test"){pending=new("completed",result);await Tick();}RefreshActivity();}
     void RefreshActivity(){var job=serviceJob;guest.MaintenanceActivity(!exiting&&(localBusy||testing||work!=null||active!=null||job!=null||pending!=null));var value=localPercent??(testing?checks.Count(x=>x.SelectedIndex>0)*25:(int?)null);if(value==null&&job!=null){var match=System.Text.RegularExpressions.Regex.Match(job.Progress??"",@"(\d{1,3})\s*%");if(match.Success&&int.TryParse(match.Groups[1].Value,out var n))value=Math.Clamp(n,0,99);}stage.Text=localStage??(testing?"Проверка устройств":pending!=null?"Отправка результата":work!=null?"Обслуживание":job?.Progress??(job!=null?job.Kind:"Готов к работе"));progress.IsVisible=IsVisible&&(localBusy||testing||work!=null||job!=null||pending!=null);progress.IsIndeterminate=value==null&&progress.IsVisible;progress.Value=value??0;decline.IsEnabled=active?.Kind=="device-test";webResults.IsVisible=testing||active?.Kind=="device-test";submit.IsEnabled=testing;RefreshOverview();refreshBrowserModes?.Invoke();}
@@ -111,7 +124,7 @@ internal sealed partial class LocalWindow {
             StopForShutdown();desktop.Shutdown();return true;
         }catch{return false;}
     }
-    async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide){
+    async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide,AgentJobControl control){
         if(!RemoteJob(job)||guest.HasGuestSession||DateTimeOffset.UtcNow-job.Created>TimeSpan.FromMinutes(10))return new("declined","Сеанс или запрос истёк.");
         var update=GameRecovery.UpdateGame(job.Kind);
         using var autoCancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);recoveryAutomation=autoCancel;
@@ -176,8 +189,18 @@ internal sealed partial class LocalWindow {
         }
         body.Children.Add(ok);body.Children.Add(fail);body.Children.Add(cancel);dialog.Content=new ScrollViewer{Content=body};
         Reveal();
-        try{return await dialog.ShowDialog<JobResult?>(this).WaitAsync(TimeSpan.FromMinutes(10),lifetime.Token)??new("declined","Окно закрыто без результата.");}
+        try{return await dialog.ShowDialog<JobResult?>(this).WaitAsync(TimeSpan.FromMinutes(10),control.Token)??new("declined","Окно закрыто без результата.");}
         catch(TimeoutException){dialog.Close();return new("declined","Время ручной проверки истекло; результат не подтверждён.");}
+        catch(OperationCanceledException) when(control.Requested){
+            dialog.Close();
+            if(!began&&verification==null)return AgentJobControl.Cancelled("Запрос восстановления отменён до действий в лаунчере.");
+            // A vendor UI action can already have been delivered. Do not terminate the client
+            // or report rollback. Keep the next job blocked until this invocation settles.
+            if(verification!=null){
+                try{await verification;}catch(Exception e){WriteLog("Recovery cancellation: "+e.GetType().Name);}
+            }
+            return new("declined","Подтверждение остановлено. Действие в лаунчере могло начаться, проверьте состояние игры.");
+        }
         catch(OperationCanceledException){dialog.Close();return new("declined","Проверка отменена.");}
         finally{autoCancel.Cancel();if(verification!=null){try{await verification;}catch(Exception e){WriteLog("Recovery worker: "+e.GetType().Name);}}recoveryAutomation=null;recoveryDialog=null;}
     }

@@ -26,7 +26,8 @@ static partial class VendorUpdates {
         return Convert.ToHexString(SHA256.HashData(stream))==digest?null:inventory;
     }
 
-    static async Task<string> NativeGHub(Job job,Version before,Version? published,Action<string> progress,Func<Task<string>> refresh){
+    static async Task<string> NativeGHub(Job job,Version before,Version? published,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel){
+        cancel.ThrowIfCancellationRequested();
         var file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LGHUB","lghub.exe");
         var info=published==null?"Публичный каталог недоступен":$"В каталоге {published}";
         progress($"G HUB {before} · {info}. Проверяем обновление через приложение.");
@@ -37,10 +38,10 @@ static partial class VendorUpdates {
             if(stream.Length is <=0 or >1024L*1024*1024)throw new IOException("Не удалось проверить файл приложения G HUB.");
             if(ClientVersion(file) is {} client&&before!=client)
                 throw new IOException("Версии файла и записи установки G HUB различаются. Дождитесь окончания обновления на станции.");
-            digest=Convert.ToHexString(await SHA256.HashDataAsync(stream));
+            digest=Convert.ToHexString(await SHA256.HashDataAsync(stream,cancel));
         }
-        using var worker=await WorkerLaunch.Prepare(job,progress);
-        var code=await InteractiveInstall.Run(job.Kind,job.Id,digest,progress,beforeVersion:before.ToString());
+        using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
+        var code=await InteractiveInstall.Run(job.Kind,job.Id,digest,progress,beforeVersion:before.ToString(),cancel:cancel);
         if(code=="current"){
             if(InstalledGHub(file,before,digest)!=before)
                 throw new IOException("Состояние G HUB изменилось во время проверки. Обновите опись ПО.");

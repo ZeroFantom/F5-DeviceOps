@@ -98,17 +98,19 @@ internal static partial class Program {
             steps.Add(x);ComponentEventSpool.Add(Root,"worker","worker-step-"+steps.Count);await Task.Delay(750);
         }throw new TimeoutException("Recording timed out; review manually.");
     }
-    static bool Replay(string file,RecordedScenario scenario,Action<string> progress,Action pulse){
+    static bool Replay(string file,RecordedScenario scenario,Action<string> progress,Action pulse,Action beforeStep){
         pulse();
         using var automation=new UIA3Automation();
         _=automation.GetDesktop();
         if(!DesktopReady())throw new InvalidOperationException("Сеанс Windows заблокирован.");
+        beforeStep();
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastStep=DateTime.UtcNow;int i=0;
         bool manual=false;
         var steps=scenario.Steps.Where(s=>!InstallerConsent.Required(s.Name,s.AutomationId)).ToArray();
         while(DateTime.UtcNow<until){pulse();if(!DesktopReady())throw new InvalidOperationException("Desktop locked");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return steps.Length>0&&i==steps.Length&&root.HasExited&&(root.ExitCode is 0 or 3010);
+            if(i<steps.Length&&living.Count>0)beforeStep();
             if(ManualDecision(InstallerWindows(automation,living,scenario.Kind),living)){
                 if(!manual)progress(ConsentMessage);
                 manual=true;
@@ -126,7 +128,7 @@ internal static partial class Program {
                         !button.IsEnabled||button.IsOffscreen||!string.Equals(button.Name,steps[i].Name,StringComparison.OrdinalIgnoreCase)||
                         InstallerConsent.Required(button.Name,UiaSupport.OptionalId(button)))
                         throw new InvalidOperationException("Installer control changed");
-                    pulse();pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI: шаг {i}/{steps.Length}");Thread.Sleep(2000);
+                    pulse();beforeStep();pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI: шаг {i}/{steps.Length}");Thread.Sleep(2000);
                 }
             }
             Thread.Sleep(500);

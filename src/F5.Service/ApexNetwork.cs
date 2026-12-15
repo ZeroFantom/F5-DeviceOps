@@ -24,8 +24,13 @@ internal static class ApexNetwork {
         return name;
     }
     internal static bool Ready(){try{_ = ApprovedProfile();return true;}catch{return false;}}
-    internal static string Run(bool restart,CancellationToken ct){
+    internal sealed class RegionUnavailable():InvalidOperationException("Запуск Zapret отклонён. Сервер не подтвердил, что внешний IP станции находится в России.");
+    internal static void RequireRegion(Func<bool> zapretAllowed){
+        if(!zapretAllowed())throw new RegionUnavailable();
+    }
+    internal static string Run(bool restart,CancellationToken ct,Func<bool> zapretAllowed){
         ct.ThrowIfCancellationRequested();
+        RequireRegion(zapretAllowed);
         var profile=ApprovedProfile();
         using var service=new ServiceController("zapret");
         service.Refresh();
@@ -35,12 +40,15 @@ internal static class ApexNetwork {
         if(restart&&status==ServiceControllerStatus.Running){
             if(!service.CanStop||service.DependentServices.Length!=0)throw new InvalidOperationException("Службу нельзя безопасно перезапустить.");
             ct.ThrowIfCancellationRequested();
+            RequireRegion(zapretAllowed);
             service.Stop();
             service.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(15));
         }
         // After stopping, finish the restart even if the initiating UI has closed.
-        // Recheck local approval before executing the already installed service.
+        // The server may revoke regional approval while Service Control Manager is stopping.
         _ = ApprovedProfile();
+        if(status==ServiceControllerStatus.Stopped)ct.ThrowIfCancellationRequested();
+        RequireRegion(zapretAllowed);
         service.Start();
         service.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(15));
         service.Refresh();

@@ -12,7 +12,7 @@ internal sealed partial class LocalWindow {
         if(data==null)return;
         // The local service hint and the authenticated server job must agree.
         if(workerRequested is {} id&&id!=lastWorker&&data.ServiceJob is {State:"delivered"} job&&
-            job.Id==id&&Guid.TryParseExact(id,"N",out _)&&MaintenanceJobs.NeedsAutomation(job.Kind)){
+            job.Id==id&&!AgentJobControl.Matches(job,data)&&Guid.TryParseExact(id,"N",out _)&&MaintenanceJobs.NeedsAutomation(job.Kind)){
             lastWorker=id;
             StartAutomatic(id,false);
         }

@@ -22,7 +22,7 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
    delayed=window.setTimeout(()=>{delayed=undefined;void load();},Math.max(0,2000-(Date.now()-last)));
   }
   const route=path.split('?')[0];const events=route==='/download-alerts'||route==='/events'||route.endsWith('/events')||route==='/incidents'||route==='/peripheral-incidents'||route==='/diagnostics/stations';
-  const fleet=route==='/lan'||route==='/agents'||route.startsWith('/agents/')||route==='/guest-tickets'||route==='/releases'||route==='/operations'||route==='/operations/history'||route==='/peripheral-assets'||route==='/peripheral-faults';
+  const fleet=route==='/station-policies'||route==='/lan'||route==='/agents'||route.startsWith('/agents/')||route==='/guest-tickets'||route==='/releases'||route==='/operations'||route==='/operations/history'||route==='/peripheral-assets'||route==='/peripheral-faults';
   const unsubscribe=subscribe(hint=>{if(events&&hint==='EventsChanged'||fleet&&hint==='FleetChanged')schedule();});
   const visible=()=>{if(!document.hidden)schedule();};document.addEventListener('visibilitychange',visible);
   void load();const timer=interval>0?window.setInterval(()=>{if(!document.hidden)void load();},interval):undefined;

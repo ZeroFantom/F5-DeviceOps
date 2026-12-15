@@ -83,6 +83,22 @@ internal sealed partial class GuestMcp {
         Assert(!ValidUrl("file:///C:/Windows")&&!ValidUrl("https://127.0.0.1")&&!ValidUrl("https://x.local")&&!ValidUrl("https://a.com:8080")&&!ValidUrl("https://a@b.com"));
         Assert(!Allowed(new("restart-pc",null,""),true)&&!Allowed(new("restart-firmware",null,""),true)&&!Allowed(new("warp_connect",null,""),false));
         var m=new GuestMcp();var ct=CancellationToken.None;
+        Assert(!ZapretLease.Fresh(-1,0)&&!ZapretLease.Fresh(100,99)&&ZapretLease.Fresh(100,45100)&&!ZapretLease.Fresh(100,45101));
+        string[] guarded=["warp_connect","apex_warp","apex_network_fix","zapret_start"];
+        Assert(!m.RegionBlocks("fixnet_launch")&&guarded.All(m.RegionBlocks));
+        foreach(var name in guarded){
+            var denied=await m.Invoke(new(name,null,"fixture"),true,()=>true,ct);
+            Assert(!denied.Ok&&denied.Message==RegionDenied);
+        }
+        m.UpdateRegion(new(null,ZapretAllowed:true));
+        var pendingSession=new GuestMcp(m.zapret);
+        Assert(!guarded.Any(pendingSession.RegionBlocks));
+        m.UpdateRegion(new(null));
+        Assert(guarded.All(pendingSession.RegionBlocks));
+        m.UpdateRegion(new(null,ZapretAllowed:true));m.UpdateRegion(null);
+        Assert(guarded.All(pendingSession.RegionBlocks));
+        m.UpdateRegion(new(null,ZapretAllowed:true));
+        Console.WriteLine("PASS: Zapret regional lease, all four combined and standalone tools, expiry and live revocation");
         foreach(var malformed in new[]{"null","[]","42","\"text\""}){
             using var invalid=JsonDocument.Parse(malformed);
             var rejection=await m.Dispatch(invalid.RootElement,null,false,()=>false,ct,true);

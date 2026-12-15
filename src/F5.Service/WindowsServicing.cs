@@ -44,7 +44,7 @@ internal static class WindowsServicing {
         using var wu=root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
         return cbs!=null||wu!=null;
     }
-    internal static async Task<JobResult> Run(Job j,Action<string> progress){
+    internal static async Task<JobResult> Run(Job j,Action<string> progress,CancellationToken cancel){
         var cmd=Plan(j.Kind);
         if(cmd.Exe=="chkdsk.exe"){var drive=Path.GetPathRoot(Environment.SystemDirectory);if(drive==null||drive.Length!=3||!char.IsAsciiLetter(drive[0])||drive[1]!=':'||new DriveInfo(drive).DriveType!=DriveType.Fixed)throw new IOException("Системный локальный том не определён.");cmd=cmd with{Args=[drive[..2]]};}
         if(DateTimeOffset.UtcNow-j.Created>TimeSpan.FromMinutes(2))throw new IOException("Окно запуска обслуживания истекло.");
@@ -58,6 +58,7 @@ internal static class WindowsServicing {
         if(cmd.Exe=="sfc.exe")p.StandardOutputEncoding=Encoding.Unicode;
         foreach(var a in cmd.Args)p.ArgumentList.Add(a);
         if(!NoUsers()||OtherServicing()||cmd.Repair&&PendingRestart())throw new IOException("Условия обслуживания изменились до запуска.");
+        cancel.ThrowIfCancellationRequested();
         using var proc=Process.Start(p)??throw new IOException("Системная утилита не запущена.");
         proc.StandardInput.Close();
         var output=new StringBuilder();var errors=new StringBuilder();

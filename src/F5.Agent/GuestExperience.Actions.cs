@@ -20,7 +20,12 @@ internal sealed partial class GuestExperience {
         profile.Gaming,networkTools,CanPlan(),displayChanges,peripheralChanges,GuestBrowserPilot.Ready);
     bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
     bool CanExecute(GuestAction a)=>GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestBrowserCommands.Pilot(a.Name)||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
-    void Offer(GuestAction action){pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(action.Name==GuestFaceitRepair.ActionName?"Сохраните прогресс и закройте игры и документы: Windows начнёт обычную перезагрузку. ":GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
+    void Offer(GuestAction action){
+        if(mcp.RegionBlocks(action.Name)){
+            if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;
+            return;
+        }
+        pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(action.Name==GuestFaceitRepair.ActionName?"Сохраните прогресс и закройте игры и документы: Windows начнёт обычную перезагрузку. ":GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
     bool UiHandoffAllowed(int pid)=>GuestSignedIn&&uiTargetPid==pid&&uiAutomation&&(!explorationRunning||windowExploration)&&enabled&&expanded&&!manualPaused&&!stopping&&!profile.Gaming&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(AssistantActive||GuestUiAutomation.ForegroundPid()==pid);
     bool CheckUiOnDispatcher(int pid,CancellationToken ct){
         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -162,6 +167,7 @@ internal sealed partial class GuestExperience {
     }
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction(false);if(DateTimeOffset.UtcNow>=expires)return;
+        if(mcp.RegionBlocks(action.Name)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;return;}
         if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
         var chat=CaptureChat();
         working=true;ActionRunning=true;activityStage="Выполняем действие";active=new();UpdateButtons();

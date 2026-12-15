@@ -106,16 +106,23 @@ internal static partial class Program {
                 ComponentEventSpool.Add(Root,"worker","worker-job-started",id);
                 InstallerReply result;bool release=false;
                 try{var r=InstallerProtocol.Read<InstallerRequest>(claim);if(!InstallerProtocol.Valid(r)||r.Id!=id||demand!=null&&demand.Kind!=r.Kind||GuestResources.GameRunning()||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))throw new InvalidDataException("Invalid or expired request");
-                    Progress("FlaUI: запуск изолированного исполнителя и проверка пакета");
-                    int stepNo=0;
-                    void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&!message.Contains("сценарий",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
-                    string? nativeCode=null;
-                    var outcome=IsolatedInstall(id,StepProgress,InstallerProtocol.GHubClient(r)?code=>nativeCode=code:null);
-                    result=nativeCode!=null?new(true,nativeCode):new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
-                }catch(UiaSupport.UnsupportedOperation e){result=new(false,e.Message);}
+                    if(InstallerCancellation.Requested(Queue,r)){
+                        // Only the owner of the atomic claim, before launching any child.
+                        if(File.Exists(Path.Combine(Queue,id+".execution.json")))throw new InstallerCancellation.ReviewRequired();
+                        result=new(false,InstallerCancellation.BeforeStart);release=true;
+                    }else{
+                        Progress("FlaUI: запуск изолированного исполнителя и проверка пакета");
+                        int stepNo=0;
+                        void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&!message.Contains("сценарий",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
+                        string? nativeCode=null;
+                        var outcome=IsolatedInstall(id,StepProgress,InstallerProtocol.GHubClient(r)?code=>nativeCode=code:null);
+                        result=nativeCode!=null?new(true,nativeCode):new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
+                    }
+                }catch(InstallerCancellation.ReviewRequired e){result=new(false,e.Message);}
+                catch(UiaSupport.UnsupportedOperation e){result=new(false,e.Message);}
                 catch(Exception e){result=new(false,"FlaUI: требуется ручная проверка ("+e.GetType().Name+").");}
                 InstallerProtocol.Write(Path.Combine(Queue,id+".reply.json"),result);
-                ComponentEventSpool.Add(Root,"worker",release?"worker-job-completed":"worker-review",id);
+                if(result.Detail!=InstallerCancellation.BeforeStart)ComponentEventSpool.Add(Root,"worker",release?"worker-job-completed":"worker-review",id);
                 // On an uncertain failure leave the claim: prevent overlapping installers.
                 if(release)File.Delete(claim);else {display(result.Detail);return 3;}
                 if(demand!=null)return 0;
@@ -156,11 +163,12 @@ internal static partial class Program {
         return false;
     }
     const string ConsentMessage="FlaUI: ожидание решения по лицензии. Ознакомьтесь с условиями в окне установщика на ПК.";
-    static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse){
+    static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse,Action beforeStep){
         pulse();
         using var automation=new UIA3Automation();
         _=automation.GetDesktop();
         if(!DesktopReady())throw new InvalidOperationException("Сеанс Windows заблокирован.");
+        beforeStep();
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         var startedUtc=root.StartTime.ToUniversalTime();
         var tracked=new Dictionary<int,DateTime>{{root.Id,startedUtc}};
@@ -170,6 +178,7 @@ internal static partial class Program {
             if(!DesktopReady())throw new InvalidOperationException("Рабочий стол заблокирован во время установки; автоматизация остановлена");
             var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return root.HasExited&&(root.ExitCode is 0 or 3010)&&done.Contains(kind=="update-nvidia-driver"?"Далее":kind=="update-nvidia-app"?"Установка":"Обновление");
+            if(living.Count>0)beforeStep();
             var windows=InstallerWindows(automation,living,kind,builtIn:true);
             if(ManualDecision(windows,living)){
                 if(!manual)progress(ConsentMessage);
@@ -180,7 +189,7 @@ internal static partial class Program {
             if(manual){manual=false;lastReport=DateTime.MinValue;}
             if(kind=="update-nvidia-driver"&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
                 // A plain “OK” is not an installer step. It is allowed only on the recognized path prompt.
-                var extraction=NvidiaExtraction.Confirm(automation,windows,living,tracked,startedUtc,pulse);
+                var extraction=NvidiaExtraction.Confirm(automation,windows,living,tracked,startedUtc,()=>{pulse();beforeStep();});
                 if(extraction==NvidiaExtraction.Result.Invoked){
                     done.Add("Распаковка");progress("FlaUI: Распаковка");Thread.Sleep(2000);continue;
                 }
@@ -210,7 +219,7 @@ internal static partial class Program {
                 var button=buttons[0];
                 if(!button.IsEnabled||button.IsOffscreen||InstallerConsent.Required(button.Name,UiaSupport.OptionalId(button))||
                     !step.Names.Contains(button.Name.Trim(),StringComparer.OrdinalIgnoreCase))continue;
-                pulse();pattern.Invoke();done.Add(step.Id);progress("FlaUI: "+step.Id);Thread.Sleep(2000);break;
+                pulse();beforeStep();pattern.Invoke();done.Add(step.Id);progress("FlaUI: "+step.Id);Thread.Sleep(2000);break;
             }
             Thread.Sleep(800);
         }

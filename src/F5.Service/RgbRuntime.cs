@@ -39,11 +39,11 @@ internal static class RgbRuntime {
         if(!ready)throw new IOException("SDK: после установки Visual C++ в System32 нет MSVCR120.dll.");
         return "Visual C++ 2013 x64 установлен.";
     }
-    internal static async Task<string> Install(){
+    internal static async Task<string> Install(CancellationToken cancel){
         // Never allow an argument, a file, or a URI supplied by a job.
-        using var response=await Http.GetAsync(Url);
+        using var response=await Http.GetAsync(Url,cancel);
         if(response.StatusCode!=System.Net.HttpStatusCode.OK)throw new IOException($"SDK: загрузка Visual C++ с сайта Microsoft вернула HTTP {(int)response.StatusCode}.");
-        var data=await response.Content.ReadAsByteArrayAsync();
+        var data=await response.Content.ReadAsByteArrayAsync(cancel);
         if(data.Length!=Size)throw new IOException("SDK: изменился размер дистрибутива Microsoft.");
         var parent=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         if(!Path.IsPathFullyQualified(parent)||File.GetAttributes(parent).HasFlag(FileAttributes.ReparsePoint))
@@ -52,7 +52,7 @@ internal static class RgbRuntime {
         var file=Path.Combine(directory,"vcredist_x64.exe");
         Directory.CreateDirectory(directory);
         try{
-            using(var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))await output.WriteAsync(data);
+            using(var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))await output.WriteAsync(data,cancel);
             LauncherWorkflow.RequireOrdinaryFile(file);
             using var locked=File.OpenRead(file);
             if(!Matches(locked))throw new IOException("SDK: не совпал SHA-256 дистрибутива Microsoft. Установка отменена.");
@@ -60,6 +60,7 @@ internal static class RgbRuntime {
             if(!RgbSdkProvisioning.RuntimeMissing("ghub"))return "Visual C++ уже доступен.";
             var info=new ProcessStartInfo(file){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=directory};
             foreach(var arg in new[]{"/install","/quiet","/norestart"})info.ArgumentList.Add(arg);
+            cancel.ThrowIfCancellationRequested();
             using var setup=Process.Start(info)??throw new IOException("SDK: Windows не запустила установку Visual C++.");
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
             // Never terminate an in-progress system installer or initiate a restart.

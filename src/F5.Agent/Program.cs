@@ -6,7 +6,8 @@ record LocalSoftware(PcSoftware? Sample,SoftwareAssessment[]? Assessments=null);
 static class Inventory {
     // The local instance ID is only used to read descriptors. It is never part of a Device or an error response.
     sealed record PnpDevice(string Class,string Name,string Status,string InstanceId);
-    public static async Task<Snapshot> Read(){
+    public static async Task<Snapshot> Read(CancellationToken token=default){
+        token.ThrowIfCancellationRequested();
         DisplayMode[]? displays=null;
         try{displays=DisplayInventory.Read();}catch{}
         var at=DateTimeOffset.UtcNow;
@@ -24,6 +25,7 @@ static class Inventory {
                 StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8
             };
             foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-Command",script})start.ArgumentList.Add(arg);
+            token.ThrowIfCancellationRequested();
             using var p=Process.Start(start)??throw new IOException();
             var stdout=p.StandardOutput.ReadToEndAsync();
             var stderr=p.StandardError.ReadToEndAsync();
@@ -32,12 +34,16 @@ static class Inventory {
             var output=await stdout;
             await stderr;
             if(p.ExitCode!=0)throw new IOException();
+            token.ThrowIfCancellationRequested();
             var items=JsonSerializer.Deserialize<PnpDevice[]>(output)??[];
             // HID firmware and composite USB parents may respond slowly. Do not block the Avalonia dispatcher.
-            var devices=await Task.Run(()=>items.Take(500).Select(d=>new Device(d.Class,
-                string.Concat(PeripheralNames.Resolve(d.Class,d.InstanceId,d.Name).Take(512)),d.Status)).ToArray());
+            var devices=await Task.Run(()=>items.Take(500).Select(d=>{
+                token.ThrowIfCancellationRequested();
+                return new Device(d.Class,string.Concat(PeripheralNames.Resolve(d.Class,d.InstanceId,d.Name).Take(512)),d.Status);
+            }).ToArray(),token);
             return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at);
-        }catch(Exception e){
+        }catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+        catch(Exception e){
             var reason=e is TimeoutException?"Инвентаризация превысила 20 секунд":"Не удалось получить устройства Windows ("+e.GetType().Name+")";
             return new(Environment.MachineName,Environment.OSVersion.VersionString,[],reason,Displays:displays,InventoryAt:at);
         }

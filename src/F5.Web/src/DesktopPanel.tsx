@@ -14,7 +14,7 @@ type Job={id:string;agentId:string;kind:string;state:string;summary?:string|null
 type Pc=Station&{remoteCommands?:boolean;adminPinConfigured?:boolean;adminPinReady?:boolean;stationToolsReady?:boolean;snapshot?:{agentVersion?:string}|null};
 const modes=[['links','Ярлыки',AppWindow],['picture','Обои',ImageIcon],['both','Вместе',Layers]] as const;
 const kinds:Record<string,string>={'apply-edited':'Расстановка и имена','apply-content-edited':'Ярлыки и имена',capture:'Снять сетку','capture-content':'Снять эталон',apply:'Расстановка','apply-content':'Ярлыки и сетка',repair:'Ремонт с карантином','repair-only':'Ремонт','wallpaper-desktop':'Обои','wallpaper-lock':'Экран блокировки','wallpaper-both':'Оба экрана'};
-const states:Record<string,string>={queued:'В очереди',delivered:'Передано',completed:'Завершено',failed:'Ошибка',expired:'Истекло'};
+const states:Record<string,string>={queued:'В очереди',delivered:'Передано',completed:'Завершено',failed:'Ошибка',expired:'Истекло',cancelled:'Отменено'};
 const screenNames={desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'};
 
 function Preview({grid,excluded}:{grid:Grid;excluded:string[]}){
@@ -38,6 +38,14 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
  const [screen,setScreen]=useState<keyof typeof screenNames>('desktop');
  const data=useResource<{profiles:Profile[];tasks:Job[]}>('/desktop/layouts',props,5000),m=useMutation(props);
  const busy=disabled||uploading||m.busy;
+ async function cancelQueued(job:Job){
+  const name=stations.find(s=>s.id===job.agentId)?.name||job.agentId;
+  if(job.state!=='queued'||busy||!window.confirm('Отменить задание «'+(kinds[job.kind]||job.kind)+'» на '+name+'?'))return;
+  await m.run(async()=>{
+   await writeAdmin('/desktop/tasks/'+job.id+'/cancel',props.session,{agentId:job.agentId,confirm:true});
+   data.refresh();m.setNotice('Задание отменено на '+name+'.');
+  });
+ }
  const profiles=data.data?.profiles||[],jobs=data.data?.tasks||[];
  const layout=mode!=='picture'&&gridOn,repair=mode!=='picture'&&fix,picture=mode!=='links';
  const stationList=[...stations].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
@@ -167,7 +175,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
    </div>
   </>}
   {step===2&&(jobs.length?<DataTable listOnly columns={['ПК','Операция','Статус','Результат','Срок задания']}>
-   {[...jobs].reverse().map(j=><tr key={j.id}><td>{stations.find(s=>s.id===j.agentId)?.name||'—'}</td><td>{kinds[j.kind]||j.kind}</td><td>{states[j.state]||j.state}</td><td>{j.summary||'—'}</td><td>{date(j.expiresAt)}</td></tr>)}
+   {[...jobs].reverse().map(j=><tr key={j.id}><td>{stations.find(s=>s.id===j.agentId)?.name||'—'}</td><td>{kinds[j.kind]||j.kind}</td><td>{states[j.state]||j.state} {j.state==='queued'&&<button type="button" className="secondary" disabled={busy} onClick={()=>void cancelQueued(j)}>Отменить</button>}</td><td>{j.summary||'—'}</td><td>{date(j.expiresAt)}</td></tr>)}
   </DataTable>:<p>Заданий пока нет.</p>)}
  </section>;
 }

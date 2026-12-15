@@ -14,7 +14,7 @@ static class LauncherClientUpdate {
         if(!LauncherLocation.Candidate(item)||local==null||item.Version!=local)throw new InvalidDataException("Не удалось определить единственную копию лаунчера на C: или D: и её версию.");
         return local;
     }
-    internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress){
+    internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress,CancellationToken cancel){
         if(job.Origin!="admin-api")throw new InvalidOperationException("Требуется явно подтверждённое задание администратора.");
         var product=LauncherWorkflow.FromKind(job.Kind)??throw new InvalidDataException("Unknown launcher");
         if(!WorkerReady())throw new InvalidOperationException("Новый FlaUI Worker не готов.");
@@ -32,13 +32,13 @@ static class LauncherClientUpdate {
             if(File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("Недопустимый каталог пакетов.");
             progress("Получение утверждённого установщика из кеша клуба или с NAS");
             try{
-                await central.Download(job.Kind,job.Id,null,file,progress,new("",profile.PackageSha256,bytes));
+                await central.Download(job.Kind,job.Id,null,file,progress,new("",profile.PackageSha256,bytes),cancel);
             }catch(HttpRequestException) when(profile.AllowCli||profile.AllowUi){
                 progress("NAS недоступен. Проверяем штатное обновление клиента.");
             }
         }
         if(LauncherWorkflow.ReadProfile(Operations.Root,product.Key).Digest!=digest)throw new InvalidDataException("Профиль изменён при подготовке.");
-        await InteractiveInstall.Run(job.Kind,job.Id,profile.PackageSha256.ToUpperInvariant(),progress,digest,before);
+        await InteractiveInstall.Run(job.Kind,job.Id,profile.PackageSha256.ToUpperInvariant(),progress,digest,before,cancel);
         var result=InstallerProtocol.Read<LauncherWorkflow.ExecutionResult>(resultPath);
         if(LauncherWorkflow.ReadProfile(Operations.Root,product.Key).Digest!=digest)throw new InvalidOperationException("Профиль изменён во время обслуживания.");
         var after=Observe(profile);

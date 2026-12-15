@@ -26,7 +26,10 @@ static partial class VendorUpdates {
             if(!r.IsSuccessStatusCode){var code=r.StatusCode;r.Dispose();throw new IOException($"Производитель: HTTP {(int)code}");}return r;
         }throw new IOException("Слишком много перенаправлений.");
     }
-    static async Task<string> Text(string url,string[] hosts){using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(45));using var r=await Get(new Uri(url),hosts,ct.Token);if(r.Content.Headers.ContentLength>8*1024*1024)throw new IOException("Каталог слишком большой");using var stream=await r.Content.ReadAsStreamAsync(ct.Token);using var mem=new MemoryStream();var b=new byte[32768];int n;while((n=await stream.ReadAsync(b,ct.Token))>0){if(mem.Length+n>8*1024*1024)throw new IOException("Каталог слишком большой");mem.Write(b,0,n);}return System.Text.Encoding.UTF8.GetString(mem.ToArray());}
+    static Task<string> Text(string url,string[] hosts,CancellationToken cancel)=>
+        JobCancellation.Download(TimeSpan.FromSeconds(45),cancel,async ct=>{
+            using var r=await Get(new Uri(url),hosts,ct);if(r.Content.Headers.ContentLength>8*1024*1024)throw new IOException("Каталог слишком большой");using var stream=await r.Content.ReadAsStreamAsync(ct);using var mem=new MemoryStream();var b=new byte[32768];int n;while((n=await stream.ReadAsync(b,ct))>0){if(mem.Length+n>8*1024*1024)throw new IOException("Каталог слишком большой");mem.Write(b,0,n);}return System.Text.Encoding.UTF8.GetString(mem.ToArray());
+        });
     static async Task<Gpu> Detect(){
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_VideoController | Where-Object {$_.PNPDeviceID -like 'PCI\\VEN_10DE&DEV_*'} | Select-Object Name,PNPDeviceID,DriverVersion)"})si.ArgumentList.Add(a);
@@ -38,19 +41,20 @@ static partial class VendorUpdates {
     }
     static Version Installed(Gpu g){if(!Version.TryParse(g.DriverVersion,out var v)||v.Build<0||v.Revision<0||v.Revision>9999)throw new InvalidDataException("Не определена установленная версия NVIDIA");int number=(v.Build%10)*10000+v.Revision;if(number<10000)throw new InvalidDataException("Неизвестный формат версии NVIDIA");return new Version(number/100,number%100);}
     static string Normalize(string s)=>Regex.Replace(Regex.Replace(s.Trim(),@"^NVIDIA\s+","",RegexOptions.IgnoreCase),@"\s+"," ").ToUpperInvariant();
-    static async Task<Driver> Resolve(Action<string> progress){
+    static async Task<Driver> Resolve(Action<string> progress,CancellationToken cancel=default){
+        cancel.ThrowIfCancellationRequested();
         progress("Определение видеокарты и версии Windows");
         if(RuntimeInformation.OSArchitecture!=Architecture.X64||!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new PlatformNotSupportedException("Только Windows 10/11 x64 (1809+)");
-        var g=await Detect();var name=Normalize(g.Name);var current=Installed(g);
+        var g=await Detect();cancel.ThrowIfCancellationRequested();var name=Normalize(g.Name);var current=Installed(g);
         if(!name.StartsWith("GEFORCE ")||name.Contains("LAPTOP")||name.Contains("NOTEBOOK")||Regex.IsMatch(name,@"\dM$"))throw new InvalidOperationException("Автоподбор этой версии ограничен настольными GeForce; модель: "+g.Name);
         progress($"{g.Name} · установлен {current} · поиск Game Ready WHQL");
-        var doc=XDocument.Parse(await Text("https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3",NvidiaHosts));
+        var doc=XDocument.Parse(await Text("https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3",NvidiaHosts,cancel));
         string? Value(XElement x,string field)=>x.Elements().FirstOrDefault(y=>y.Name.LocalName==field)?.Value??x.Attributes().FirstOrDefault(y=>y.Name.LocalName==field)?.Value;
         var matches=doc.Descendants().Where(x=>x.Name.LocalName=="LookupValue"&&Normalize(Value(x,"Name")??"")==name).Select(x=>(Series:Value(x,"ParentID"),Product:Value(x,"Value"))).Distinct().ToArray();
         if(matches.Length!=1||!int.TryParse(matches[0].Series,out var sid)||sid<=0||!int.TryParse(matches[0].Product,out var pid)||pid<=0)throw new InvalidDataException("Нет однозначного совпадения в каталоге NVIDIA: "+g.Name);
         int os=Environment.OSVersion.Version.Build>=22000?135:57;
         var endpoint=$"https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid={sid}&pfid={pid}&osID={os}&languageCode=1033&beta=0&isWHQL=1&dch=1&dtcid=1&sort1=0&numberOfResults=1";
-        using var json=JsonDocument.Parse(await Text(endpoint,NvidiaHosts));var root=json.RootElement;
+        using var json=JsonDocument.Parse(await Text(endpoint,NvidiaHosts,cancel));var root=json.RootElement;
         if(root.GetProperty("Success").ToString()!="1"||root.GetProperty("IDS").GetArrayLength()!=1)throw new InvalidDataException("Каталог не вернул единственный драйвер");
         var d=root.GetProperty("IDS")[0].GetProperty("downloadInfo");string S(string k)=>d.GetProperty(k).ToString();
         if(S("IsDC")!="1"||S("IsCRD")!="0"||S("DownloadTypeID")!="1"||S("IsBeta")!="0"||S("IsWHQL")!="1"||S("IsActive")!="1"||S("Is64Bit")!="1")throw new InvalidDataException("Драйвер не прошёл фильтр WHQL/x64");
@@ -99,9 +103,9 @@ static partial class VendorUpdates {
         if(found.Count>1||detected&&found.Count==0)throw new InvalidDataException("Не удалось однозначно определить установленную версию приложения.");
         return found.SingleOrDefault();
     }
-    static async Task<VendorReleases.Release> Lookup(bool logi){
-        var result=logi?VendorReleases.Logitech(await Text(VendorReleases.GHubNotes,LogitechHosts))
-                       :VendorReleases.Nvidia(await Text(VendorReleases.NvidiaPage,NvidiaHosts));
+    static async Task<VendorReleases.Release> Lookup(bool logi,CancellationToken cancel){
+        var result=logi?VendorReleases.Logitech(await Text(VendorReleases.GHubNotes,LogitechHosts,cancel))
+                       :VendorReleases.Nvidia(await Text(VendorReleases.NvidiaPage,NvidiaHosts,cancel));
         return result??throw new InvalidDataException("Не удалось подтвердить актуальную версию на сайте производителя. Установка отменена.");
     }
     static async Task<string> VerifyDriver(Driver driver){
@@ -127,14 +131,15 @@ static partial class VendorUpdates {
         }
         throw new IOException($"Ожидалась версия {expected} или новее. Обнаружено: {after?.ToString()??"нет данных"}. Обновление не подтверждено.");
     }
-    internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware){
+    internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,CancellationToken cancel){
+        cancel.ThrowIfCancellationRequested();
         var kind=job.Kind;var jobId=job.Id;
         if(!Guid.TryParseExact(jobId,"N",out _))throw new InvalidDataException("Некорректный номер задания.");
         if(RuntimeInformation.OSArchitecture!=Architecture.X64||!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new PlatformNotSupportedException("Поддерживаются Windows 10/11 x64");
         Driver? driver=null;Uri url;bool logi=kind=="update-ghub";
         Version? before=null,expected=null;
         if(kind is "update-nvidia-driver" or "update-nvidia-check"){
-            driver=await Resolve(progress);
+            driver=await Resolve(progress,cancel);
             var info=$"{driver.Model} · установлен {Display(driver.Current)} · доступен {Display(driver.Latest)}";
             if(kind=="update-nvidia-check")return info+" · "+driver.Url;
             if(driver.Current>=driver.Latest)return info+". Обновление не требуется.";
@@ -144,29 +149,30 @@ static partial class VendorUpdates {
             progress(product+" · проверка установленной версии и каталога производителя");
             before=AppVersion(logi);
             VendorReleases.Release release;
-            try{release=await Lookup(logi);}
-            catch(Exception e) when(logi&&before!=null&&e is HttpRequestException or IOException or InvalidDataException or TaskCanceledException or RegexMatchTimeoutException){
-                return await NativeGHub(job,before,null,progress,refreshSoftware);
+            try{release=await Lookup(logi,cancel);}
+            catch(Exception e) when(logi&&before!=null&&!cancel.IsCancellationRequested&&e is HttpRequestException or IOException or InvalidDataException or TaskCanceledException or RegexMatchTimeoutException){
+                return await NativeGHub(job,before,null,progress,refreshSoftware,cancel);
             }
             expected=release.Version;url=release.Installer;
-            if(logi&&CheckGHubClient(before,expected))return await NativeGHub(job,before!,expected,progress,refreshSoftware);
+            if(logi&&CheckGHubClient(before,expected))return await NativeGHub(job,before!,expected,progress,refreshSoftware,cancel);
             if(!logi&&before>=expected)return $"{product} {before} уже установлен. В каталоге {expected}.";
         }else throw new InvalidOperationException("Неизвестный тип обновления.");
         var dir=Path.Combine(Operations.Root,"packages",jobId);
         Directory.CreateDirectory(dir);var file=Path.Combine(dir,"installer.exe");
         try{
-            var sha=await central.Download(kind,jobId,url,file,progress);
+            var sha=await central.Download(kind,jobId,url,file,progress,cancel:cancel);
             LauncherWorkflow.RequireOrdinaryFile(file);
-            await central.FetchScenario(kind,jobId,sha,dir,progress);
+            await central.FetchScenario(kind,jobId,sha,dir,progress,cancel);
+            cancel.ThrowIfCancellationRequested();
             // Downloads can take longer than the interactive Worker lease. Start it only once the package is ready.
             if(driver!=null){
                 var gpu=await Detect();
                 if(!gpu.PNPDeviceID.Equals(driver.HardwareId,StringComparison.OrdinalIgnoreCase))throw new IOException("Состав видеокарт изменился.");
                 if(Installed(gpu)>=driver.Latest)return "Драйвер уже обновлён во время загрузки.";
             }else if(AppVersion(logi)>=expected)return "Приложение уже обновлено во время загрузки.";
-            using var worker=await WorkerLaunch.Prepare(job,progress);
+            using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             progress("Проверка Authenticode и запуск подписанного установщика");
-            var result=await InteractiveInstall.Run(kind,jobId,sha,progress);
+            var result=await InteractiveInstall.Run(kind,jobId,sha,progress,cancel:cancel);
             progress("Проверка установленной версии");
             try{
                 var check=driver!=null?await VerifyDriver(driver):await VerifyApp(logi,before,expected!);

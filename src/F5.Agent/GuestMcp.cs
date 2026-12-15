@@ -106,6 +106,7 @@ internal sealed partial class GuestMcp {
             // Re-evaluate the host-owned permission only after matching the exact approved arguments.
             if(!allowed())return ToolResult(id,new(false,Denied));
             ct.ThrowIfCancellationRequested();
+            if(RegionBlocks(approved.Name))return ToolResult(id,new(false,RegionDenied));
             return ToolResult(id,dryRun?new(true,"OK"):await Execute(approved,ct,allowed));
         }catch(OperationCanceledException){throw;}catch{return Error(id,-32602,"Invalid parameters");}
     }
@@ -114,7 +115,7 @@ internal sealed partial class GuestMcp {
     static JsonElement InitializeRequest()=>Request("initialize",new{protocolVersion=Protocol,capabilities=new{},clientInfo=new{name="F5 Guest",version=ReleaseVersion.Current}});
     static JsonElement Request(string method,object? args=null)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id=1,method,@params=args});
     internal async Task<GuestActionResult> Invoke(GuestAction approved,bool network,Func<bool> allowed,CancellationToken ct){
-        var session=new GuestMcp(); // Each confirmation has its own lifecycle.
+        var session=new GuestMcp(zapret); // Each confirmation has its own lifecycle.
         ct.ThrowIfCancellationRequested();
         if(!(await session.Dispatch(InitializeRequest(),null,network,allowed,ct)).TryGetProperty("result",out _)||
             !(await session.Dispatch(Request("notifications/initialized"),null,network,allowed,ct)).TryGetProperty("result",out _))

@@ -29,7 +29,7 @@ static class RestartOperation {
         if(f.Length>65536)throw new InvalidDataException("Restart marker too large");
         var a=JsonSerializer.Deserialize<Attempt>(f)??throw new InvalidDataException("Missing restart marker");
         if(a.Boot==default||a.Started==default||a.Boot>a.Started.AddMinutes(2)||a.Started>now.AddMinutes(2)||
-            a.Kind!=null&&a.Kind!=kind||a.Result!=null&&(a.Result.State is not ("completed" or "failed" or "declined")||a.Result.Summary==null))
+            a.Kind!=null&&a.Kind!=kind||a.Result!=null&&(a.Result.State is not ("completed" or "failed" or "declined" or "cancelled")||a.Result.Summary==null))
             throw new InvalidDataException("Invalid restart marker");
         return a;
     }
@@ -42,12 +42,12 @@ static class RestartOperation {
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await p.WaitForExitAsync(timeout.Token);return p.ExitCode;
     }
-    internal static Task<JobResult> Run(Job job,Action<string> progress)=>
-        RunCore(job,Path.Combine(Operations.Root,"journal"),progress,BootTime,()=>DateTimeOffset.UtcNow,FirmwareReady,firmware=>RequestWindows(firmware,job.Id),()=>Task.Delay(TimeSpan.FromSeconds(10)),()=>RestartGuestConsent.Ask(job.RestartConsent,job.Kind));
+    internal static Task<JobResult> Run(Job job,Action<string> progress,CancellationToken cancel)=>
+        RunCore(job,Path.Combine(Operations.Root,"journal"),progress,BootTime,()=>DateTimeOffset.UtcNow,FirmwareReady,firmware=>RequestWindows(firmware,job.Id),()=>Task.Delay(TimeSpan.FromSeconds(10)),()=>RestartGuestConsent.Ask(job.RestartConsent,job.Kind),cancel);
 
     /// <summary>Сначала захватывает ID и сохраняет маркер, затем один раз вызывает системную операцию.</summary>
     static async Task<JobResult> RunCore(Job job,string dir,Action<string> progress,Func<DateTimeOffset> boot,
-        Func<DateTimeOffset> now,Func<bool> firmwareReady,Func<bool,Task<int>> request,Func<Task> wait,Func<Task<string>>? consent=null){
+        Func<DateTimeOffset> now,Func<bool> firmwareReady,Func<bool,Task<int>> request,Func<Task> wait,Func<Task<string>>? consent=null,CancellationToken cancel=default){
         if(!Guid.TryParseExact(job.Id,"N",out _)||!MaintenanceJobs.Restart(job.Kind))return new("declined","Недопустимый запрос перезагрузки.");
         try{
             Directory.CreateDirectory(dir);var path=Path.Combine(dir,job.Id+".restart.json");
@@ -68,6 +68,7 @@ static class RestartOperation {
                 a=new(boot(),now(),Kind:job.Kind);
                 if(a.Boot==default||a.Boot>a.Started.AddMinutes(2))throw new InvalidDataException("Invalid boot timestamp");
                 WriteNew(path,a);
+                if(job.CancelRequested||cancel.IsCancellationRequested)return Finish("cancelled","Отменено до запроса перезагрузки Windows.");
                 if(job.RestartConsent=="silent"){
                     if(job.Origin!="admin-api"||string.IsNullOrWhiteSpace(job.RestartReason))return Finish("declined","Не подтверждена причина перезагрузки.");
                     a=a with{Consent="silent"};SaveResult(path,a);
@@ -75,10 +76,12 @@ static class RestartOperation {
                     if(job.RestartConsent is not ("ask" or "urgent")||consent==null)return Finish("declined","Неизвестная политика согласования перезагрузки.");
                     progress(job.RestartConsent=="urgent"?"Срочная перезагрузка: предупреждение гостя":"Ожидание согласия на гостевом ПК (до 30 секунд)");
                     var decision=await consent();a=a with{Consent=decision};SaveResult(path,a);
+                    if(cancel.IsCancellationRequested)return Finish("cancelled","Отменено до запроса перезагрузки Windows.");
                     if(!RestartGuestConsent.Allows(job.RestartConsent,decision))return Finish("declined","Перезагрузка не выполнена.");
                     if(now()-job.Created>TimeSpan.FromMinutes(2))return Finish("declined","Срок подтверждения перезагрузки истёк.");
                 }
                 progress(firmware?"Запрос перезагрузки в настройки UEFI":"Запрос штатной перезагрузки Windows");
+                if(cancel.IsCancellationRequested)return Finish("cancelled","Отменено до запроса перезагрузки Windows.");
                 var exit=await request(firmware);
                 if(exit!=0)return Finish("failed","Windows отклонила перезагрузку: код "+exit);
             }
@@ -125,6 +128,12 @@ static class RestartOperation {
             },()=>Task.CompletedTask,()=>throw new Exception("Unexpected guest prompt"));
             if(silentResult.State!="completed"||invoked!=1||await RunTest(silent,Unexpected)!=silentResult)throw new Exception("Silent restart replay");
             if((await RunTest(silent with{Id=Guid.NewGuid().ToString("N"),Origin="local-service"},Unexpected)).State!="declined")throw new Exception("Silent restart origin");
+            using var cancel=new CancellationTokenSource();
+            var withdrawn=refused with{Id=Guid.NewGuid().ToString("N"),Created=clock};
+            var abort=await RunCore(withdrawn,dir,_=>{},()=>boot,()=>clock,()=>true,Unexpected,()=>Task.CompletedTask,
+                ()=>{cancel.Cancel();return Task.FromResult("accepted");},cancel.Token);
+            if(abort.State!="cancelled"||await RunTest(withdrawn,Unexpected)!=abort||calls!=1)
+                throw new Exception("Cancelled restart replayed");
             RestartGuestConsent.SelfTest();
             var sameBoot=job with{Id=Guid.NewGuid().ToString("N"),Created=clock};
             if((await RunTest(sameBoot,Unexpected)).State!="failed"||(await RunTest(sameBoot,Unexpected)).State!="failed"||calls!=2)throw new InvalidOperationException("Same boot retry");

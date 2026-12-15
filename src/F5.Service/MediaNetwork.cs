@@ -105,29 +105,40 @@ internal static class MediaNetwork {
         return false;
     }
     static void End(){current?.Dispose();current=null;}
-    internal static string Stop(){
+    // The job handle belongs to this service. Never terminate a process by name or by PID.
+    internal static bool StopManaged(){
         var running=current is {Alive:true};
         End();
         if(directory!=null){Directory.Delete(Path.GetDirectoryName(directory)!,true);directory=null;}
+        return running;
+    }
+    internal static bool OtherProfileActive()=>Foreign();
+    internal static string Stop(){
+        var running=StopManaged();
         return running?"Профиль F5 остановлен.":"Активного профиля F5 нет. Другие процессы не изменены.";
     }
-    static OwnedProcess Start(string name){
+    static OwnedProcess Start(string name,Func<bool> zapretAllowed){
         if(!Profiles.Contains(name)||directory==null)throw new InvalidDataException("Неизвестный профиль.");
         var file=Path.Combine(directory,"general ("+name+").bat");
         var bin=Path.Combine(directory,"bin");
         var info=new ProcessStartInfo(Path.Combine(bin,"winws2.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=bin};
         foreach(var arg in Arguments(File.ReadAllText(file),Path.Combine(directory,"lua")))info.ArgumentList.Add(arg);
+        ApexNetwork.RequireRegion(zapretAllowed);
         return new(name,info);
     }
     // A network-only request must not open a browser or start an interactive application.
-    internal static async Task<string> PrepareProfile(bool restart,Action<string> progress,CancellationToken ct){
+    internal static async Task<string> PrepareProfile(bool restart,Action<string> progress,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel){
+        cancel.ThrowIfCancellationRequested();
+        ApexNetwork.RequireRegion(zapretAllowed);
         var kind=WebsitePolicyAgent.AllowsMedia(DesktopApps.Discord)?DesktopApps.Discord:DesktopApps.Youtube;
         if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Оба сайта проверки ограничены правилами клуба.");
         if(restart&&Foreign())throw new InvalidOperationException("Внешний профиль можно перезапустить только через утверждённую службу.");
         if(restart&&current is {Alive:true})End();
-        return await Prepare(kind,progress,()=>WebsitePolicyAgent.AllowsMedia(kind),ct);
+        return await Prepare(kind,progress,()=>WebsitePolicyAgent.AllowsMedia(kind),ct,zapretAllowed,cancel);
     }
-    internal static async Task<string> Prepare(string kind,Action<string> progress,Func<bool> available,CancellationToken ct){
+    internal static async Task<string> Prepare(string kind,Action<string> progress,Func<bool> available,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel){
+        cancel.ThrowIfCancellationRequested();
+        ApexNetwork.RequireRegion(zapretAllowed);
         if(!DesktopApps.Media(kind))throw new InvalidOperationException("Неизвестное приложение.");
         if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Сайт ограничен политикой клуба.");
         var target=kind==DesktopApps.Discord?"Discord":"YouTube";
@@ -140,23 +151,33 @@ internal static class MediaNetwork {
             Remember(kind,running.Name);return target+" доступен · "+running.Name+".";
         }
         var previous=current is {Alive:true}?current.Name:null;
-        if(directory==null)directory=await ZapretPackageStage.MediaPackage(Root,progress,ct);
+        if(directory==null){
+            using var download=CancellationTokenSource.CreateLinkedTokenSource(ct,cancel);
+            try{directory=await ZapretPackageStage.MediaPackage(Root,progress,download.Token);}
+            catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw new OperationCanceledException(cancel);}
+        }
+        cancel.ThrowIfCancellationRequested();
+        ApexNetwork.RequireRegion(zapretAllowed);
         var cached=Cached(kind);
+        bool changing=false;
         try{
             var match=await Select(cached,async name=>{
+                ApexNetwork.RequireRegion(zapretAllowed);
                 if(!available())throw new InvalidOperationException("Сеанс закрыт, подбор прекращён.");
                 if(Foreign())throw new InvalidOperationException("Запущен сторонний сетевой профиль.");
+                changing=true;
                 End();
                 progress("Проверка "+target+" · "+name+(cached==name?" · сохранённый профиль":""));
-                current=Start(name);
+                current=Start(name,zapretAllowed);
                 await Task.Delay(900,ct);
                 return current.Alive&&await Reachable(kind,ct)&&current.Alive;
             },ct);
             if(match==null)throw new InvalidOperationException("Профиль для "+target+" не найден. Проверьте сеть и системные требования Zapret.");
             Remember(kind,match);return target+" доступен · "+match+".";
         }catch{
+            if(!changing)throw;
             End();
-            if(previous!=null&&!Foreign())current=Start(previous);
+            if(previous!=null&&zapretAllowed()&&!Foreign())current=Start(previous,zapretAllowed);
             else Stop();
             throw;
         }

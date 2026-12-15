@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.16','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.17','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.16','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.17','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -56,6 +56,9 @@ with tempfile.TemporaryDirectory() as temp:
             for adapter in traffic2['latest']['sample']['stationNetwork']['adapters']:
                 adapter['id']='f'+adapter['id'][1:]
             network_calls=[]
+            policy_requests, policy_wallpapers = [], []
+            process_pc2='9'*32
+            process_leases, process_stops, process_closes = {}, [], []
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
             fixtures = {
@@ -65,6 +68,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/download-alerts':[{'id':pcid,'name':'LAB-01','game':'Dota 2','reason':'Umbrella','extension':'.exe','at':now,'browserRename':True,'evidence':43,'count':1}],
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
+                'admin/station-policies':[],
                 'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
                 'admin/diagnostics/ai-models':{'state':'ok','models':['local-default','fixture-model']},
                 'admin/diagnostics/ai-settings':{'enabled':False,'configured':True,'revision':0,'provider':'local','canChange':True},
@@ -171,6 +175,31 @@ with tempfile.TemporaryDirectory() as temp:
                         assert req['key']==fixtures['admin/recordings'][0]['key'] and req['revision']==1
                     if req['command']=='start': assert req['target']=='free'
                     return route.fulfill(json={'target':'free','command':req['command'],'frame':frame})
+                process_match=re.fullmatch(r'admin/agents/([a-f0-9]{32})/process-view(/close|/stop)?',path)
+                if method=='POST' and process_match and state.get('process_test'):
+                    target,action=process_match.groups()
+                    assert target in (pcid,process_pc2)
+                    assert route.request.headers.get('authorization')=='Bearer '+token
+                    body=route.request.post_data_json
+                    lease=body['leaseId']
+                    assert re.fullmatch('[a-f0-9]{32}',lease)
+                    ticks='638921345678901234' if target==pcid else '638921345678901235'
+                    if action=='/close':
+                        assert target==process_pc2 and process_leases[target]==lease and state['fresh_process']
+                        assert body=={'leaseId':lease,'pid':815,'startedUtcTicks':ticks}
+                        process_closes.append(body)
+                        return route.fulfill(status=204)
+                    assert body=={'leaseId':lease}
+                    if action=='/stop':
+                        assert process_leases[target]==lease
+                        process_stops.append(target)
+                        return route.fulfill(status=204)
+                    assert process_leases.setdefault(target,lease)==lease
+                    at=datetime.now(timezone.utc)-timedelta(seconds=0 if state['fresh_process'] else 60)
+                    rows=[dict(pid=815,name='First app' if target==pcid else 'Second app',memoryBytes=1048576,
+                               startedUtcTicks=ticks,canClose=True),
+                          dict(pid=4,name='System',memoryBytes=1248576,startedUtcTicks='1234',canClose=False)]
+                    return route.fulfill(json={'at':at.isoformat(),'processes':rows,'result':None,'pending':bool(process_closes)})
                 if path == 'admin/agents/'+pcid+'/process-view' and method=='POST':
                     assert route.request.post_data_json['studioDialog']=='application'
                     if fixtures.get('studio-error'):
@@ -271,10 +300,37 @@ with tempfile.TemporaryDirectory() as temp:
                     station['jobs']=[dict(id='c'*32,kind='preparation-recheck',state='completed',created=now)]
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'c'*32}])
                 if path == 'admin/agents/'+pcid+'/jobs/'+'b'*32+'/cancel' and method == 'POST':
+                    query=urlparse(route.request.url).query
+                    if query:
+                        assert query=='active=true'
+                        job=next(j for j in station['jobs'] if j['id']=='b'*32)
+                        assert job['state']=='delivered' and not job.get('cancelRequested')
+                        job.update(cancelRequested=True,cancelledBy='fixture',progress='Проверка · 62%')
+                        return route.fulfill(json=job)
                     job=next(j for j in station['jobs'] if j['id']=='b'*32)
                     assert job['state']=='queued'
                     job.update(state='cancelled',result='Отменено администратором до доставки.',cancelledBy='fixture')
                     return route.fulfill(json=job)
+                if path == 'admin/station-policies' and method=='POST':
+                    body=route.request.post_data_json
+                    assert body['confirm'] is True and body['agentIds']==[pcid],body
+                    assert sorted((b['key'],b['state']) for b in body['browsers'])==[
+                        ('chrome','forced'),('edge','forced'),('firefox','forced'),('yandex','forced')],body
+                    assert body['pcColor'].lower()=='#38d6ff' and body['mouseColor'].lower()=='#ff405f',body
+                    policy_requests.append(body)
+                    plan_id='f'*32
+                    fixtures[path]=[{'id':pcid,'planId':plan_id,'created':now,'steps':[
+                        {'kind':'browser-all-force','state':'waiting'},
+                        {'kind':'rgb-pc','color':body['pcColor'],'state':'waiting'},
+                        {'kind':'rgb-mouse','color':body['mouseColor'],'state':'waiting'}]}]
+                    return route.fulfill(json=[{'id':pcid,'status':'accepted','planId':plan_id}])
+                if path == 'admin/desktop/rollout' and method=='POST' and route.request.post_data_json.get('waitForAgent') is True:
+                    body=route.request.post_data_json
+                    assert body['agentIds']==[pcid] and body['confirm'] is True
+                    assert not body.get('sourceId') and not body.get('capturedAt') and not body.get('includeContent')
+                    assert body['background']['target']=='desktop' and body['background']['jpeg'].startswith('/9j/')
+                    policy_wallpapers.append(body)
+                    return route.fulfill(status=204)
                 if path == 'admin/desktop/rollout' and method=='POST':
                     body=route.request.post_data_json
                     assert body['agentIds']==['d'*32] and body['sourceId']==pcid
@@ -572,7 +628,7 @@ with tempfile.TemporaryDirectory() as temp:
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==30
+            assert picker.locator('.command-card').count()==32
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -580,6 +636,54 @@ with tempfile.TemporaryDirectory() as temp:
                 page.set_viewport_size({'width':width,'height':850})
                 command_bounds()
             page.set_viewport_size({'width':1440,'height':850})
+            # Window close is a scoped live request, never a queue command or a bulk action.
+            state.update(process_test=True,fresh_process=True)
+            fixtures['admin/agents']=[station,{**station,'id':process_pc2,'name':'LAB-02'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.locator('.compact-station-picker summary').click()
+            first_pc=page.get_by_role('checkbox',name=re.compile('LAB-01'))
+            second_pc=page.get_by_role('checkbox',name=re.compile('LAB-02'))
+            second_pc.check()
+            picker.get_by_role('button',name='Закрыть процесс',exact=True).click()
+            expect(page.get_by_text('В разделе «Выбор ПК» отметьте один компьютер.',exact=True)).to_be_visible()
+            expect(page.get_by_role('button',name=re.compile('^Выполнить ·'))).to_have_count(0)
+            assert not process_leases
+            second_pc.uncheck()
+            first_panel=page.get_by_role('region',name='Активные процессы · LAB-01')
+            first_panel.get_by_role('button',name='Начать просмотр').click()
+            first_panel.get_by_text('First app',exact=True).wait_for()
+            expect(first_panel.get_by_role('button',name=re.compile('^Закрыть окно'))).to_have_count(1)
+            first_panel.get_by_role('searchbox',name='Поиск процесса').fill('815')
+            expect(first_panel.get_by_text('System',exact=True)).to_have_count(0)
+            with page.expect_response(lambda r:r.url.endswith('/'+pcid+'/process-view/stop')):
+                first_pc.uncheck()
+            state['fresh_process']=False
+            second_pc.check()
+            second_panel=page.get_by_role('region',name='Активные процессы · LAB-02')
+            with page.expect_response(lambda r:r.url.endswith('/'+process_pc2+'/process-view')):
+                second_panel.get_by_role('button',name='Начать просмотр').click()
+            assert process_leases[pcid]!=process_leases[process_pc2]
+            expect(second_panel.get_by_role('searchbox',name='Поиск процесса')).to_have_value('')
+            expect(second_panel.get_by_role('button',name=re.compile('^Закрыть окно'))).to_have_count(0)
+            state['fresh_process']=True
+            second_panel.get_by_text('Second app',exact=True).wait_for()
+            expect(page.get_by_text('First app',exact=True)).to_have_count(0)
+            second_panel.get_by_role('button',name='Можно закрыть',exact=True).click()
+            expect(second_panel.get_by_text('System',exact=True)).to_have_count(0)
+            close_window=second_panel.get_by_role('button',name='Закрыть окно Second app · PID 815',exact=True)
+            with page.expect_event('dialog') as close_prompt:
+                close_window.click()
+            assert 'LAB-02' in close_prompt.value.message and 'Second app' in close_prompt.value.message
+            second_panel.get_by_text('Закрытие выполняется',exact=True).wait_for()
+            expect(close_window).to_be_disabled()
+            with page.expect_response(lambda r:r.url.endswith('/'+process_pc2+'/process-view/stop')):
+                picker.get_by_role('button',name='Открыть агент',exact=True).click()
+            assert process_stops==[pcid,process_pc2] and len(process_closes)==1 and not commands
+            state['process_test']=False
+            second_pc.uncheck()
+            first_pc.check()
+            page.locator('.compact-station-picker summary').click()
+            fixtures['admin/agents']=[station]
             picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
             assert picker.locator('.command-card').count()==3
             for action in ('Открыть лаунчер','Сайт лаунчера','Обновить лаунчер'):
@@ -596,16 +700,24 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('option',name='Профиль клуба · пилот',exact=True).click()
             expect(page.locator('.command-selection strong')).to_have_text('Обслужить Battle.net')
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
-            assert picker.locator('.command-card').count()==4
+            assert picker.locator('.command-card').count()==5
             for action in ('Открыть YouTube','Запустить Discord','Остановить профиль F5'):
                 picker.get_by_role('button',name=action,exact=True).click()
                 assert picker.get_by_role('button',name=action,exact=True).get_attribute('aria-pressed')=='true'
+            picker.get_by_role('button',name='Отключение Zapret и WARP',exact=True).click()
+            page.get_by_role('combobox',name='Что отключить',exact=True).click()
+            page.get_by_role('option',name='Отключить WARP и остановить Zapret',exact=True).click()
+            expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_enabled()
             picker.get_by_role('button',name='Zapret и WARP',exact=True).click()
+            expect(page.get_by_role('region',name='Предварительная проверка команды')).to_contain_text('Zapret доступен только в России')
+            expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_disabled()
+            fixtures['admin/agents']=[{**station,'zapretAllowed':True}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             page.get_by_role('combobox',name='Подключение',exact=True).click()
             page.get_by_role('option',name='Zapret → WARP',exact=True).click()
             expect(page.get_by_role('region',name='Предварительная проверка команды').get_by_text('Нет профиля Zapret или пакета клуба',exact=True)).to_be_visible()
             expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_disabled()
-            fixtures['admin/agents']=[{**station,'apexNetworkReady':True,'warpFallbackReady':False,'networkIssues':{'warp':'mismatch'}}]
+            fixtures['admin/agents']=[{**station,'zapretAllowed':True,'apexNetworkReady':True,'warpFallbackReady':False,'networkIssues':{'warp':'mismatch'}}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.get_by_role('region',name='Предварительная проверка команды')).to_contain_text('WARP · версия клиента отличается от пакета клуба',timeout=8000)
             expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_disabled()
@@ -644,6 +756,30 @@ with tempfile.TemporaryDirectory() as temp:
             expect(preflight).to_contain_text('Выполняется',timeout=8000)
             expect(run_selected).to_be_disabled()
             expect(page.get_by_text(re.compile('Недоступно среди выбранных'))).to_have_count(0)
+            # Delivered jobs can be asked to stop. Keep the PC busy until the actual result.
+            cancel_pc='Отменить задание на LAB-01'
+            expect(page.locator('.batch-result').get_by_role('button',name='Отменить задание',exact=True)).to_be_enabled()
+            fleet_tabs.get_by_role('tab',name='Станции',exact=True).click()
+            layout=page.get_by_role('group',name='Вид парка')
+            for mode in ('Карточки','Список'):
+                layout.get_by_role('button',name=mode,exact=True).click()
+                expect(page.locator('.fleet-tile').get_by_role('button',name=cancel_pc,exact=True)).to_be_visible()
+            page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).click()
+            expect(page.get_by_role('button',name=cancel_pc,exact=True)).to_be_enabled()
+            page.get_by_role('tab',name='История команд',exact=True).click()
+            expect(page.get_by_role('button',name='Отменить задание',exact=True)).to_be_enabled()
+            page.get_by_role('button',name='Закрыть',exact=True).first.click()
+            fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
+            with page.expect_event('dialog') as prompt:
+                preflight.get_by_role('button',name=cancel_pc,exact=True).click()
+            assert 'LAB-01' in prompt.value.message and 'Открыть агент' in prompt.value.message
+            page.get_by_text('LAB-01 · Отмена запрошена',exact=True).wait_for()
+            expect(preflight).to_contain_text('Отмена запрошена')
+            expect(preflight.get_by_role('progressbar',name='Отмена запрошена')).to_have_attribute('value','62')
+            expect(page.get_by_role('button',name=re.compile('^Отменить задание'))).to_have_count(0)
+            expect(run_selected).to_be_disabled()
+            assert station['jobs'][0]['cancelRequested'] and station['jobs'][0]['state']=='delivered'
+            # A late stop may race with normal completion on an older station.
             station['jobs']=[{'id':'b'*32,'kind':'agent-fullscreen','state':'completed','created':now,'result':'Fixture terminal result'}]
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             page.get_by_text('Fixture terminal result',exact=True).wait_for()
@@ -685,6 +821,57 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             assert commands[-1]['kind']=='browser-overrides'
+            # The policy editor snapshots selected stations. LAB-04 is outside the mapped zone.
+            policy_pc={**station,'policyBrowsers':['edge','yandex','firefox','chrome'],'policyRgbReady':True,
+                       'remoteCommands':True,'stationToolsReady':True,'desktopAppsReady':True,
+                       'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
+            fixtures['admin/agents']=[policy_pc,{**policy_pc,'id':'d'*32,'name':'LAB-04'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            fleet_tabs.get_by_role('tab',name='Политики',exact=True).click()
+            policy=page.locator('div.policy-workspace')
+            # Wait for the new fleet snapshot before selecting the mapped zone.
+            expect(policy.get_by_text('LAB-04',exact=True)).to_be_visible(timeout=16000)
+            policy.get_by_role('button',name='Снять выбор',exact=True).click()
+            all_pcs=policy.get_by_role('button',name='Все ПК',exact=True)
+            all_pcs.click()
+            all_pcs.click()
+            policy.get_by_role('button',name='Зона карты · Основной зал',exact=True).click()
+            policy.get_by_role('button',name='Все браузеры · Инкогнито',exact=True).click()
+            for device,label,color in [('ПК','ПК','#38D6FF'),('Мышь','мыши','#FF405F')]:
+                toggle=policy.get_by_role('switch',name='Изменить цвет '+label,exact=True)
+                toggle.click()
+                expect(toggle).to_have_attribute('aria-checked','true')
+                field=policy.get_by_role('textbox',name='HEX · '+device,exact=True)
+                field.fill(color)
+                field.press('Tab')
+            # Preview a grid, then remove it so the source itself can receive wallpaper alone.
+            template=policy.get_by_role('combobox',name='Эталон рабочего стола',exact=True)
+            template.click()
+            page.get_by_role('option',name=re.compile('^LAB-01')).click()
+            policy.get_by_role('img',name=re.compile('^Сетка ярлыков')).wait_for()
+            template.click()
+            policy.get_by_role('listbox',name='Эталон рабочего стола').get_by_role('option',name='Не менять',exact=True).click()
+            policy.get_by_label('Файл обоев',exact=True).set_input_files({
+                'name':'policy.png','mimeType':'image/png','buffer':page.screenshot()})
+            expect(policy.get_by_role('combobox',name='Куда применить обои',exact=True)).to_contain_text('Рабочий стол')
+            for width in (320,390,768,1024,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                assert policy.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            policy.get_by_role('button',name='Проверить назначение',exact=True).click()
+            review=page.get_by_role('dialog',name='Проверка назначения',exact=True)
+            review.wait_for()
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert review.evaluate('e=>{const r=e.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&e.scrollWidth<=e.clientWidth+2}'),width
+            assert not policy_requests and not policy_wallpapers
+            with page.expect_response(lambda r:r.url.endswith('/station-policies') and r.request.method=='POST'), \
+                 page.expect_response(lambda r:r.url.endswith('/desktop/rollout') and r.request.method=='POST'):
+                review.get_by_role('button',name='Применить',exact=True).click()
+            review.wait_for(state='hidden')
+            assert len(policy_requests)==len(policy_wallpapers)==1
+            fixtures['admin/agents']=[station]
+            fixtures['admin/station-policies']=[]
             fleet_tabs.get_by_role('tab',name='Группы и зоны',exact=True).click()
             page.get_by_role('heading',name='Группы ПК',exact=True).wait_for()
             profile=fixtures['admin/desktop/layouts']['profiles'][0]

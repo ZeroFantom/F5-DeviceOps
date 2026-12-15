@@ -50,15 +50,17 @@ internal static class WorkerLaunch {
             try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
-    internal static async Task<IDisposable?> Prepare(Job job,Action<string> progress){
+    internal static async Task<IDisposable?> Prepare(Job job,Action<string> progress,CancellationToken cancel=default){
+        cancel.ThrowIfCancellationRequested();
         if(!MaintenanceJobs.NeedsAutomation(job.Kind))return null;
         var state=Status();
         if(state=="ready")return null;
         if(state!="on-demand"||!Guid.TryParseExact(job.Id,"N",out _))
             throw new InvalidOperationException("FlaUI недоступен. Проверьте текущий сеанс Agent и незавершённые задания.");
-        return await AwaitStart(job,progress,Folder,InteractiveInstall.State);
+        return await AwaitStart(job,progress,Folder,InteractiveInstall.State,cancel);
     }
-    static async Task<IDisposable> AwaitStart(Job job,Action<string> progress,string folder,Func<string> status){
+    static async Task<IDisposable> AwaitStart(Job job,Action<string> progress,string folder,Func<string> status,CancellationToken cancel=default){
+        cancel.ThrowIfCancellationRequested();
         Directory.CreateDirectory(folder);
         var demand=new WorkerDemand(job.Id,job.Kind,DateTimeOffset.UtcNow.AddMinutes(50));
         var path=PathFor(folder,job.Id);
@@ -70,12 +72,13 @@ internal static class WorkerLaunch {
             progress("Автозапуск FlaUI Worker. Ожидаем разрешение Windows и проверку UI Automation.");
             var until=Environment.TickCount64+90_000;
             do{
+                cancel.ThrowIfCancellationRequested();
                 if(Volatile.Read(ref declined)==job.Id)
                     throw new InvalidOperationException("Запуск FlaUI отменён или рабочий стол занят. Установщик не запущен.");
                 var current=status();
                 if(current=="ready")return file;
                 if(current is not ("missing" or "stale"))InteractiveInstall.RequireReady();
-                await Task.Delay(350);
+                await Task.Delay(350,cancel);
             }while(Environment.TickCount64<until);
             throw new TimeoutException("FlaUI не подтвердил готовность за 90 секунд. Проверьте локальный сеанс и запрос Windows. Установщик не запущен.");
         }catch{file.Dispose();throw;}
@@ -110,6 +113,12 @@ internal static class WorkerLaunch {
                 throw new Exception("Worker refusal ignored");
             }catch(InvalidOperationException e) when(e.Message.Contains("отменён")){}
             if(File.Exists(path)||Observe(true,null)!=null)throw new InvalidOperationException("Worker refusal leaked");
+            using var cancel=new CancellationTokenSource();
+            try{
+                using var unexpected=await AwaitStart(job,_=>{},folder,()=>{cancel.Cancel();return "missing";},cancel.Token);
+                throw new Exception("Worker demand cancellation ignored");
+            }catch(OperationCanceledException e) when(e.CancellationToken==cancel.Token){}
+            if(File.Exists(path)||Observe(true,null)!=null)throw new InvalidOperationException("Cancelled worker demand leaked");
         }finally{observed=null;declined=null;pending=null;}
     }
 }

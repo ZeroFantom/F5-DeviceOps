@@ -21,7 +21,7 @@ const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfe
 try{
  const a=await create('Layout-A','LAB'),b=await create('Layout-B','LAB'),c=await create('Layout-C','LAB'),d=await create('Layout-D','LAB');
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
- const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.16',...body});
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.17',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
  // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
  const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
@@ -100,6 +100,12 @@ try{
  for(const {kind,maxTargets,executor} of apps){
    assert.equal(maxTargets,1);assert.equal(executor,'service');
    const [result]=await start(kind,{confirmInstallation:true,confirmNetwork:true});
+   if(kind==='app-youtube'||kind==='app-discord'){
+     assert.equal(result.status,'region-blocked',kind);assert.equal(result.jobId,null);
+     const blocked=await serviceState(ready);
+     assert.equal(blocked.zapretAllowed,false);assert.equal(blocked.job,null);
+     continue;
+   }
    assert.equal(result.status,'queued',kind);
    const {job}=await serviceState(ready);
    assert.equal(job.id,result.jobId);assert.equal(job.origin,'admin-api');assert.equal(job.kind,kind);
@@ -107,7 +113,7 @@ try{
    assert.equal(dispatch.serviceJob.id,job.id);assert.equal(dispatch.job,null);
    await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
  }
- console.log('PASS: 27 approved app commands, single target, no custom arguments, revocation and matching desktop delivery');
+ console.log('PASS: 27 app commands, regional start restriction, unrestricted media stop, revocation and matching desktop delivery');
  }
  {
  const rec='admin/agents/'+d.id+'/recording',rx='service/'+d.id+'/recording';
@@ -185,7 +191,7 @@ try{
  // A different station receives the same approved plan. A web stop invalidates its next permit.
  const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
  const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.16',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.17',automationStatus:'on-demand'});
  const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
  const waiting={...step,id:other.frame.id};
  const permit=await call(rxPlay,'POST',receiver.token,waiting);
@@ -217,7 +223,7 @@ try{
  const flow=await call(list,'POST',key,mixed);
  assert.equal(flow.target,'free');
  assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.16',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.17',automationStatus:'on-demand'});
  const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
  const multiPlay=state=>({id:multi.frame.id,state,completed:0});
  assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
@@ -281,7 +287,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.16'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.17'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
@@ -460,3 +466,7 @@ try{
  const cancel=await tx(a,'offer',offer);await tx(b,'cancel',{id:cancel.id},204);await tx(a,'upload',{id:cancel.id,offset:0,data:bytes.toString('base64')},409);
  console.log('PASS: desktop layout authorization, batch scope, capture/repair; file consent, PIN rotation, hash and isolation');
 }finally{for(const p of peers)await call('admin/agents/'+p.id,'DELETE',key,undefined,204);}
+
+await import('./station_policies.mjs');
+// Node 22.18+ supports direct type stripping for the independent target selector.
+if(process.features.typescript)await import('./policy_targets.mjs');

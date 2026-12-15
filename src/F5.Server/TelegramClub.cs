@@ -682,7 +682,11 @@ sealed class TelegramClub
                                 else{
                                     var request=new BatchJob([target.Id],action.Kind,action.Color,ConfirmNetwork:MaintenanceJobs.NetworkFix(action.Kind));
                                     var status=JsonSerializer.SerializeToElement(store.Batch(request,"telegram",account.Id).Single()).GetProperty("status").GetString();
-                                    reply="F5 · "+target.Name+" · "+(status=="queued"?"В очереди. Результат появится в истории станции.":"Задание не принято · "+status);
+                                    reply="F5 · "+target.Name+" · "+(status switch{
+                                        "queued"=>"В очереди. Результат появится в истории станции.",
+                                        "region-blocked"=>"Запуск Zapret доступен только при подтверждённом регионе Россия.",
+                                        _=>"Задание не принято · "+status
+                                    });
                                 }
                             }finally{writes.Release();}
                         }

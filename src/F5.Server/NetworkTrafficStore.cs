@@ -1,11 +1,17 @@
 using System.Net;
 using System.Text.Json;
 using F5.Shared;
-sealed class NetworkTrafficStore(ClubAnalytics analytics) {
+sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
     internal DependencyDiagnostics? Diagnostics {get;set;}
     readonly object gate=new();
     readonly Dictionary<string,Entry> latest=new(StringComparer.Ordinal);
-    readonly Dictionary<string,(DateTimeOffset At,string? Country,string? Region)> geo=new(StringComparer.Ordinal);
+    static readonly TimeSpan SampleLifetime=TimeSpan.FromSeconds(45);
+    static readonly TimeSpan GeoLifetime=TimeSpan.FromHours(12);
+    sealed record Location(DateTimeOffset At,string? Country=null,string? Region=null,string? Code=null){
+        // Retry transient lookup failures earlier. An uncertain country never authorizes a start.
+        internal bool Fresh(DateTimeOffset now)=>At<=now&&now-At<(Code==null?TimeSpan.FromMinutes(5):GeoLifetime);
+    }
+    readonly Dictionary<string,Location> geo=new(StringComparer.Ordinal);
     readonly HashSet<string> resolving=new(StringComparer.Ordinal);
     readonly HttpClient client=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(5)};
     readonly Dictionary<string,NetworkCommand> pending=new();
@@ -13,7 +19,7 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
         if(!request.Valid())return Results.BadRequest();
         lock(gate){
             var now=DateTimeOffset.UtcNow;
-            if(!latest.TryGetValue(id,out var sample)||now-sample.At>TimeSpan.FromSeconds(45)||sample.Sample.StationNetwork is not {} state)
+            if(!latest.TryGetValue(id,out var sample)||now-sample.At>SampleLifetime||sample.Sample.StationNetwork is not {} state)
                 return Results.Conflict(new{error="Обновите Service и дождитесь свежего отчёта."});
             if(pending.TryGetValue(id,out var previous)&&previous.Expires>now)
                 return Results.Conflict(new{error="Предыдущее действие ещё выполняется."});
@@ -55,28 +61,56 @@ sealed class NetworkTrafficStore(ClubAnalytics analytics) {
             if(latest.TryGetValue(id,out var before)&&now-before.At<TimeSpan.FromSeconds(5))return false;
             analytics.Network(id,sample,new(now,sample.DownloadMbps,sample.UploadMbps));
             latest[id]=new(now,source is {IsIPv4MappedToIPv6:true}?source.MapToIPv4().ToString():source?.ToString(),sample with{Applications=sample.Applications.Select(a=>a with{Routing=NetworkRouting.IsTool(a.Name)}).ToArray()});
-            if(sample.PublicIp is {} ip&&!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_GEO"),"false",StringComparison.OrdinalIgnoreCase)&&(!geo.TryGetValue(ip,out var g)||now-g.At>TimeSpan.FromHours(12))&&resolving.Count<8&&resolving.Add(ip))_ = Resolve(ip);
+            if(sample.PublicIp is {} ip&&!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_GEO"),"false",StringComparison.OrdinalIgnoreCase)&&(!geo.TryGetValue(ip,out var g)||!g.Fresh(now))&&resolving.Count<8&&resolving.Add(ip))_ = Resolve(ip);
             return true;
         }
     }
+    static Location ParseLocation(string ip,JsonElement json,DateTimeOffset now){
+        string? Value(string field)=>json.TryGetProperty(field,out var v)&&v.ValueKind==JsonValueKind.String&&Label(v.GetString())?v.GetString():null;
+        if(json.ValueKind!=JsonValueKind.Object||json.TryGetProperty("error",out var error)&&error.ValueKind!=JsonValueKind.False||
+            !IPAddress.TryParse(Value("ip"),out var observed)||!IPAddress.TryParse(ip,out var expected)||!expected.Equals(observed))
+            return new(now);
+        var code=Value("country_code");
+        return new(now,Value("country_name"),Value("region"),code is {Length:2}&&code.All(char.IsAsciiLetterUpper)?code:null);
+    }
+    internal bool ZapretAllowed(string id){
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            return latest.TryGetValue(id,out var e)&&e.At<=now&&now-e.At<=SampleLifetime&&
+                e.Sample.PublicIp is {} ip&&Public(ip)&&geo.TryGetValue(ip,out var location)&&location.Fresh(now)&&location.Code=="RU";
+        }
+    }
     async Task Resolve(string ip){
-        string? country=null,region=null;
-        try{using var resp=await client.GetAsync("https://ipapi.co/"+Uri.EscapeDataString(ip)+"/json/");if(resp.IsSuccessStatusCode){using var json=JsonDocument.Parse(await resp.Content.ReadAsStringAsync());var x=json.RootElement;country=x.TryGetProperty("country_name",out var c)?c.GetString():null;region=x.TryGetProperty("region",out var g)?g.GetString():null;if(!Label(country))country=null;if(!Label(region))region=null;}else Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup);}
-        catch(Exception e){Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup,e);}finally{lock(gate){if(geo.Count>=1024)geo.Remove(geo.OrderBy(x=>x.Value.At).First().Key);geo[ip]=(DateTimeOffset.UtcNow,country,region);resolving.Remove(ip);}}
+        Location? location=null;
+        try{
+            using var resp=await client.GetAsync("https://ipapi.co/"+Uri.EscapeDataString(ip)+"/json/");
+            if(resp.IsSuccessStatusCode){
+                using var json=JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                location=ParseLocation(ip,json.RootElement,DateTimeOffset.UtcNow);
+            }
+            if(location?.Code==null)Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup);
+        }catch(Exception e){Diagnostics?.Report(DependencyDiagnostics.Failure.GeoLookup,e);}
+        finally{
+            lock(gate){
+                if(geo.Count>=1024&&!geo.ContainsKey(ip))geo.Remove(geo.OrderBy(x=>x.Value.At).First().Key);
+                geo[ip]=location??new(DateTimeOffset.UtcNow);
+                resolving.Remove(ip);
+            }
+        }
     }
     internal Dictionary<string,LanLabels.Station> StationNames((string Id,string Name)[] stations){
         lock(gate)return LanLabels.Match(stations.Select(s=>(s.Id,s.Name,latest.GetValueOrDefault(s.Id))),DateTimeOffset.UtcNow);
     }
     public Station Read(AgentView a,bool detailed){
-        lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;var g=e?.Sample.PublicIp is {} ip&&geo.TryGetValue(ip,out var v)?v:default;
-            var fresh=e!=null&&now-e.At<=TimeSpan.FromSeconds(45);
+        lock(gate){latest.TryGetValue(a.Id,out var e);var now=DateTimeOffset.UtcNow;var g=e?.Sample.PublicIp is {} ip&&geo.TryGetValue(ip,out var v)&&v.Fresh(now)?v:null;
+            var fresh=e!=null&&now-e.At<=SampleLifetime;
             // The fleet picker needs each station's own adapter IDs. Keep application
             // and history data on the detail route, and never offer stale inventory.
             if(!detailed&&e!=null)e=e with{Sample=e.Sample with{Applications=[],StationNetwork=fresh?e.Sample.StationNetwork:null}};
-            return new(a.Id,a.Name,fresh,e,detailed?analytics.History(a.Id,now):[],g.Country,g.Region);
+            return new(a.Id,a.Name,fresh,e,detailed?analytics.History(a.Id,now):[],g?.Country,g?.Region);
         }
     }
-    internal string? Target(string id,AgentView[] all){lock(gate){var now=DateTimeOffset.UtcNow;if(!latest.TryGetValue(id,out var e)||now-e.At>TimeSpan.FromSeconds(45)||!IPAddress.TryParse(e.ObservedIp,out var ip)||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork||!e.Sample.LocalIps.Contains(ip.ToString()))return null;var b=ip.GetAddressBytes();if(!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31))return null;if(all.Any(a=>a.Id!=id&&latest.TryGetValue(a.Id,out var other)&&now-other.At<=TimeSpan.FromSeconds(45)&&other.ObservedIp==e.ObservedIp))return null;return ip.ToString();}}
+    internal string? Target(string id,AgentView[] all){lock(gate){var now=DateTimeOffset.UtcNow;if(!latest.TryGetValue(id,out var e)||now-e.At>SampleLifetime||!IPAddress.TryParse(e.ObservedIp,out var ip)||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork||!e.Sample.LocalIps.Contains(ip.ToString()))return null;var b=ip.GetAddressBytes();if(!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31))return null;if(all.Any(a=>a.Id!=id&&latest.TryGetValue(a.Id,out var other)&&now-other.At<=SampleLifetime&&other.ObservedIp==e.ObservedIp))return null;return ip.ToString();}}
     public void Remove(string id){lock(gate){latest.Remove(id);pending.Remove(id);}}
-    internal static void SelfTest(){var s=new NetworkSample(["192.168.1.2"],125,25,[new("steam",100,5,false)],"estimated");if(!Valid(s)||Valid(s with{DownloadMbps=-1})||Valid(s with{LocalIps=["not-ip"]})||Valid(s with{PublicIp="192.168.1.1"}))throw new InvalidOperationException("Network contract");}
+    internal static void SelfTest(){var s=new NetworkSample(["192.168.1.2"],125,25,[new("steam",100,5,false)],"estimated");if(!Valid(s)||Valid(s with{DownloadMbps=-1})||Valid(s with{LocalIps=["not-ip"]})||Valid(s with{PublicIp="192.168.1.1"}))throw new InvalidOperationException("Network contract");ZapretRegionSelfTest();}
 }

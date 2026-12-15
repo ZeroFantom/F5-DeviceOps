@@ -139,7 +139,7 @@ internal static partial class GHubSettings
 
     // Invoked only by the isolated installer worker. Never start the G HUB client from
     // this elevated process. Hold a verified file through each action, not the download.
-    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct)
+    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep)
     {
         if(!OperatingSystem.IsWindows())return "unsupported";
         if(!CentralAssets.HashValid(sha256))return "unverified";
@@ -169,6 +169,7 @@ internal static partial class GHubSettings
                 if(!Ready()||!Automation.FreeWindowPolicy.Allowed(app)||GuestResources.GameRunning())return "blocked";
                 const int ShowNoActivate=4,MinimizeNoActivate=7,Hide=0;
                 bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
+                beforeStep();
                 if((hidden||minimized)&&!ShowWindowAsync(hwnd,ShowNoActivate))return "hidden";
                 try{
                     for(int i=0;i<20&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)
@@ -179,6 +180,7 @@ internal static partial class GHubSettings
                     bool settings=false,updates=false;
                     var watch=Stopwatch.StartNew();
                     while(Ready()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)){
+                        beforeStep();
                         var root=automation.FromHandle(hwnd);
                         var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null);
                         if(step==UpdateStep.Ambiguous)return sent??"blocked";
@@ -203,12 +205,12 @@ internal static partial class GHubSettings
                         failure="uncertain";
                         if(target.ControlType==ControlType.Button&&target.Patterns.Invoke.IsSupported){
                             var invoke=target.Patterns.Invoke.Pattern;
-                            token.ThrowIfCancellationRequested();
+                            token.ThrowIfCancellationRequested();beforeStep();
                             try{invoke.Invoke();}
                             catch when(step==UpdateStep.Download&&app.HasExited){sent="download";return sent;}
                         }else if((step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.SelectionItem.IsSupported){
                             var selection=target.Patterns.SelectionItem.Pattern;
-                            token.ThrowIfCancellationRequested();
+                            token.ThrowIfCancellationRequested();beforeStep();
                             selection.Select();
                         }else return sent??"unsupported";
                         if(step==UpdateStep.Install){sent="install";return sent;}
@@ -229,7 +231,8 @@ internal static partial class GHubSettings
                        GuestUiAutomation.ForegroundPid()!=pid)ShowWindowAsync(hwnd,hidden?Hide:MinimizeNoActivate);
                 }
             }finally{foreach(var p in processes)p.Dispose();}
-        }catch(OperationCanceledException){return sent??"blocked";}
+        }catch(Automation.InstallerCancellation.ReviewRequired){throw;}
+        catch(OperationCanceledException){return sent??"blocked";}
         catch{return sent??failure;}
     }
 

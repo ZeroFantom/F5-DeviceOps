@@ -23,7 +23,7 @@ internal sealed partial class LocalWindow {
         Reveal();
     }
     // A server job exposes only its own controls, never the navigation or local admin pages.
-    async Task<JobResult> RemoteWebTests(Job job){
+    async Task<JobResult> RemoteWebTests(Job job,CancellationToken token){
         if(!RemoteJob(job)||localBusy||GuestResources.GameRunning())return new("declined","Для проверки нужен свободный ПК.");
         var result=new TaskCompletionSource<JobResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var body=new StackPanel{Spacing=12,MaxWidth=650};
@@ -47,12 +47,14 @@ internal sealed partial class LocalWindow {
         ShowRemotePanel(body);
         try{
             foreach(var address in DeviceTests.Urls){
+                token.ThrowIfCancellationRequested();
                 if(!RemoteJob(job))return new("declined","Задание недоступно.");
                 try{Open(address);}catch{status.Text="Не все страницы открылись. Проверьте браузер или отмените задание.";}
             }
             var until=DateTimeOffset.UtcNow.AddMinutes(10);
             while(!result.Task.IsCompleted&&RemoteJob(job)&&DateTimeOffset.UtcNow<until)
-                await Task.WhenAny(result.Task,Task.Delay(500,lifetime.Token));
+                await Task.WhenAny(result.Task,Task.Delay(500,token));
+            if(!result.Task.IsCompleted)token.ThrowIfCancellationRequested();
             return result.Task.IsCompleted?await result.Task:new("declined","Проверка прервана или истекло время.");
         }finally{ClearRemotePanel();}
     }
@@ -66,7 +68,7 @@ internal sealed partial class LocalWindow {
         try{using var response=await Send(System.Net.Http.HttpMethod.Post,"admin-pin/peripheral-report",report);response.EnsureSuccessStatusCode();if(Unlocked&&initialEpoch==lockEpoch)ShowPeripheralStatus("Заключение сохранено на сервере. "+result.Summary);}
         catch(Exception e){if(Unlocked&&initialEpoch==lockEpoch)ShowPeripheralStatus("Заключение не подтверждено сервером. "+result.Summary);WriteLog("Peripheral report: "+e.GetType().Name);}
     }
-    async Task<JobResult> RunPeripheralHealth(Job? job){
+    async Task<JobResult> RunPeripheralHealth(Job? job,CancellationToken token=default){
         if(job==null&&(!Unlocked||!IsActive))return new("declined","Откройте окно Agent и войдите в режим администратора.");
         if(peripheralTest!=null||localBusy||serviceJob!=null||guest.ActionRunning||(job==null?active!=null:active?.Id!=job.Id))
             return new("declined","Дождитесь завершения текущего задания на ПК.");
@@ -80,7 +82,8 @@ internal sealed partial class LocalWindow {
             try{
                 var deadline=DateTimeOffset.UtcNow.AddSeconds(45);
                 while(!IsActive&&RemoteJob(job)&&IsVisible&&DateTimeOffset.UtcNow<deadline)
-                    await Task.Delay(200,lifetime.Token);
+                    await Task.Delay(200,token);
+                token.ThrowIfCancellationRequested();
                 if(!RemoteJob(job))return new("declined","Во время запуска проверки сеанс или задание стали недоступны.");
                 if(!IsActive||!IsVisible)return new("declined","Окно F5 Agent не стало активным. Откройте его на ПК и повторите команду.");
                 if(GuestResources.GameRunning())return new("declined","Закройте игру на ПК и повторите проверку.");
@@ -96,7 +99,7 @@ internal sealed partial class LocalWindow {
             // Do not block all further jobs if the remote test is left open beyond server retention.
             var remaining=job.Created.AddMinutes(120)-DateTimeOffset.UtcNow;
             if(remaining>TimeSpan.Zero){
-                try{return await panel.Result.WaitAsync(remaining,lifetime.Token);}
+                try{return await panel.Result.WaitAsync(remaining,token);}
                 catch(TimeoutException){}
             }
             return new("declined","Истёк срок проверки. Отправьте новое задание.");

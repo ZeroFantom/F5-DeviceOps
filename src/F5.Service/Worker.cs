@@ -33,7 +33,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         FileStream? operationGate=null;
         using var wake=new SemaphoreSlim(0,1);
         void Wake(){try{wake.Release();}catch(SemaphoreFullException){}catch(ObjectDisposedException){}}
-        long lastProgressWake=0;
+        long lastProgressWake=0,zapretUntil=0;
+        bool ZapretAllowed()=>!stoppingToken.IsCancellationRequested&&Environment.TickCount64<Volatile.Read(ref zapretUntil);
         await using var realtime=new JobSignal(cfg.Server,cfg.Id,cfg.Token,true,()=>{Wake();localWake.Pulse();},relay:true,tlsPin:cfg.TlsPin,diagnostic:code=>{log.LogWarning("Optional realtime channel: {Code}",code);journal.Add(code);});
         // Independent monitoring loop; slow WMI does not block the heartbeat or maintenance.
 
@@ -60,7 +61,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var sshRefresh=ServiceBackgroundTasks.RefreshSsh(u,cfg,log,stoppingToken);
         WebsitePolicyReport? webReport=null;DateTimeOffset webChecked=DateTimeOffset.MinValue;
         Task<StationCompatibilityObservation>? compatibilityProbe=null;StationCompatibilityObservation? compatibility=null;long nextCompatibility=0;
-        Job? active=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;var resultRetry=new ResultRetry();
+        Job? active=null;JobCancellation? cancellation=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;var resultRetry=new ResultRetry();
         while(!stoppingToken.IsCancellationRequested){
             bool heartbeatPending=false;
             try {
@@ -68,7 +69,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 if(retryDelay>TimeSpan.Zero)await Task.Delay(retryDelay,stoppingToken);
                 // The updater holds this gate while swapping binaries. Keep it through the entire job.
                 if(operationGate==null){try{operationGate=new FileStream(Path.Combine(Operations.Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){await Task.Delay(1000,stoppingToken);continue;}}
-                if(work is {IsCompleted:true}){try{pending=ResultRetry.Normalize(await work);}catch(Exception e){pending=new("failed","Фоновая операция: "+e.GetType().Name);}work=null;resultRetry.Reset();}
+                if(work is {IsCompleted:true}){try{pending=ResultRetry.Normalize(await work);}catch(Exception e){pending=new("failed","Фоновая операция: "+e.GetType().Name);}work=null;cancellation?.Dispose();cancellation=null;resultRetry.Reset();}
                 if(active!=null&&pending!=null&&resultRetry.Due(Environment.TickCount64)){
                     try{using var r=await Post($"jobs/{active.Id}/result",pending);
                         if(r.StatusCode==HttpStatusCode.NotFound){log.LogWarning("Job {JobId}: result no longer accepted by server",active.Id);}
@@ -101,6 +102,10 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 var automationStatus=migrationPaused?"paused":WorkerLaunch.Status();
                 using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:zapret.CanPrepare,NetworkProbe:new(zapret.Evidence,warp.Evidence),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:warp.CanPrepare,WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
                 heartbeatPending=false;failedHeartbeats=0;connectionRetry.Reset();
+                // Never reuse a previous affirmative answer across an offline or stale session.
+                Volatile.Write(ref zapretUntil,data.ZapretAllowed?Environment.TickCount64+45_000:0);
+                if(work is {IsCompleted:false}&&cancellation?.Observe(data)==true)
+                    Volatile.Write(ref progress,"Запрошена отмена. Ждём безопасной остановки текущего действия.");
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
                 // Includes first enrollment and signed updates performed by an older Updater.
                 // Keep vendor downloads out of the installation and heartbeat critical paths.
@@ -117,14 +122,34 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     try{webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
                     catch(Exception policyError){webChecked=DateTimeOffset.UtcNow;log.LogWarning("Website policy apply: {Type}",policyError.GetType().Name);}
                 }
-                if(active==null&&!migrationPaused&&data?.Job is {} j){active=j;Volatile.Write(ref maintenanceActive,1);journal.Add("job-started",j.Id);Volatile.Write(ref progress,"Подготовка");work=Task.Run(async()=>{var result=await Operations.Run(j,central,message=>{
-                    if(Interlocked.Exchange(ref progress,message)==message)return;
-                    var now=Environment.TickCount64;var last=Interlocked.Read(ref lastProgressWake);
-                    if(now-last>=2000&&Interlocked.CompareExchange(ref lastProgressWake,now,last)==last)Wake();
-                },()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken,j.Kind=="update-software-scan"?j.Id:null),cfg.Id);if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){Volatile.Write(ref progress,"Обновление инвентаризации после установки");try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}}return result;});_=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);}
+                if(active==null&&!migrationPaused&&data.Job is {} j){
+                    active=j;
+                    cancellation=new JobCancellation(j);
+                    cancellation.Observe(data);
+                    var cancel=cancellation.Token;
+                    Volatile.Write(ref maintenanceActive,1);journal.Add("job-started",j.Id);
+                    Volatile.Write(ref progress,cancel.IsCancellationRequested?"Запрошена отмена":"Подготовка");
+                    work=Task.Run(async()=>{
+                        var result=await Operations.Run(j,central,message=>{
+                            if(Interlocked.Exchange(ref progress,message)==message)return;
+                            var now=Environment.TickCount64;var last=Interlocked.Read(ref lastProgressWake);
+                            if(now-last>=2000&&Interlocked.CompareExchange(ref lastProgressWake,now,last)==last)Wake();
+                        },()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken,
+                            j.Kind=="update-software-scan"?j.Id:null,j.Kind=="update-software-scan"?cancel:default),cfg.Id,cancel,ZapretAllowed);
+                        if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){
+                            Volatile.Write(ref progress,"Обновление инвентаризации после установки");
+                            try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}
+                        }
+                        return result;
+                    });
+                    _=work.ContinueWith(_=>Wake(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+                }
             }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception e){
-                if(heartbeatPending)journal.Add(ConnectionRetry.HeartbeatFailure(e,false));
+                if(heartbeatPending){
+                    Volatile.Write(ref zapretUntil,0);
+                    journal.Add(ConnectionRetry.HeartbeatFailure(e,false));
+                }
                 if(Volatile.Read(ref connected)){journal.Add("disconnected");Volatile.Write(ref connected,false);}
                 log.LogWarning("Service communication/operation error: {ExceptionType}",e.GetType().Name);
                 connectionRetry.Failed(Environment.TickCount64,Random.Shared.Next(0,1001));
@@ -152,6 +177,10 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
             if(Volatile.Read(ref connected)&&!stoppingToken.IsCancellationRequested)await journal.Flush(batch=>Post("events",batch));
             try{await wake.WaitAsync(TimeSpan.FromSeconds(10),stoppingToken);}catch(OperationCanceledException){break;}
         }
+        if(cancellation!=null&&work!=null){
+            var remaining=cancellation;
+            _=work.ContinueWith(_=>remaining.Dispose(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+        }else cancellation?.Dispose();
         operationGate?.Dispose();
         session.Cancel();
         await localBridge;

@@ -50,6 +50,91 @@ try{
  assert.equal(view.jobs.find(j=>j.id===queued.id).state,'cancelled');
  await call('admin/agents/'+pc.id+'/jobs/'+job.id+'/cancel','POST',key,undefined,409);
  console.log('PASS: independent JSON fleet snapshot, cancellation and job persistence');
+ {
+  const jobs='admin/agents/'+pc.id+'/jobs/';
+  const cancel=(id,status=200,token=key,query='?active=true')=>call(jobs+id+'/cancel'+query,'POST',token,undefined,status);
+  const pollAgent=()=>call(a+'/heartbeat','POST',pc.token,{snapshot});
+  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.17',...extra});
+  const finish=(channel,id,body,status=200)=>call(channel+'/jobs/'+id+'/result','POST',channel===a?pc.token:pc.serviceToken,body,status);
+  const lookup=async id=>(await call('admin/agents')).find(row=>row.id===pc.id).jobs.find(row=>row.id===id);
+  const stopped={state:'cancelled',summary:'Fixture stopped before changes'};
+  const waiting=await call(jobs+'inventory','POST');
+  for(const query of ['?active=wrong','?active=true&active=false'])await cancel(waiting.id,400,key,query);
+  const immediate=await cancel(waiting.id);
+  assert.equal(immediate.state,'cancelled');
+  assert(!('cancelRequested' in immediate));
+  await finish(a,waiting.id,{state:'cancelled',summary:immediate.result},404);
+  assert.equal((await pollAgent()).job,null);
+
+  const active=await call(jobs+'inventory','POST');
+  const first=await pollAgent();
+  assert.equal(first.job.id,active.id);
+  assert(!('cancelRequested' in first.job || 'cancelJobId' in first));
+  await finish(a,active.id,stopped,404);
+  await cancel(active.id,401,pc.serviceToken);
+  await cancel(active.id,409,key,'?active=false');
+  const requested=await cancel(active.id);
+  checkResponse('post','/api/v1/admin/agents/{id}/jobs/{jobId}/cancel',requested);
+  assert.equal(requested.state,'delivered');
+  assert.equal(requested.cancelRequested,true);
+  assert.equal(requested.cancelledBy,'server-key');
+  assert.deepEqual(await cancel(active.id),requested);
+  await cancel(active.id,409,key,'');
+  assert(!('cancelJobId' in await pollService()));
+  const again=await pollAgent();
+  assert.equal(again.cancelJobId,active.id);
+  assert.deepEqual(again.job,requested);
+  await call(jobs+'inventory','POST',key,undefined,409);
+  await finish(s,active.id,stopped,404);
+  await finish(a,active.id,stopped);
+  await finish(a,active.id,stopped);
+  await finish(a,active.id,{...stopped,summary:'Different result'},404);
+  await finish(a,active.id,result,404);
+  const confirmed=await cancel(active.id);
+  assert.equal(confirmed.state,'cancelled');
+  assert.equal(confirmed.result,stopped.summary);
+  assert(!('cancelJobId' in await pollAgent()));
+  const evt={id:'b'.repeat(32),at:new Date().toISOString(),code:'job-cancelled',jobId:active.id};
+  await call(a+'/events','POST',pc.token,{events:[evt]},204);
+  assert((await call('admin/agents/'+pc.id+'/events')).some(e=>e.code===evt.code&&e.jobId===active.id));
+
+  // A paused or temporarily incompatible client still needs the ID, without reissuing the payload.
+  const [scan]=await call('admin/jobs/batch','POST',key,batch('update-software-scan'));
+  assert.equal(scan.status,'queued');
+  assert.equal((await pollService()).job.id,scan.jobId);
+  await finish(s,scan.jobId,stopped,404);
+  await cancel(scan.jobId);
+  const paused=await pollService({maintenancePaused:true});
+  assert.equal(paused.job,null);
+  assert.equal(paused.cancelJobId,scan.jobId);
+  const desktop=await pollAgent();
+  assert.equal(desktop.job,null);
+  assert(!('cancelJobId' in desktop));
+  const resumed=await pollService({jobId:scan.jobId,progress:'Fixture pending'});
+  assert.equal(resumed.job.id,scan.jobId);
+  assert.equal(resumed.job.cancelRequested,true);
+  assert.equal(resumed.cancelJobId,scan.jobId);
+  await finish(a,scan.jobId,stopped,404);
+  await finish(s,scan.jobId,stopped);
+  await finish(s,scan.jobId,stopped);
+  assert.equal((await lookup(scan.jobId)).state,'cancelled');
+  assert(!('cancelJobId' in await pollService()));
+
+  // A real terminal result wins if the client finished before observing the request.
+  for(const state of ['completed','failed','declined']){
+    const race=await call(jobs+'inventory','POST');
+    await pollAgent();
+    await cancel(race.id);
+    await finish(a,race.id,{state,summary:'Already finished'});
+    await cancel(race.id,409);
+    await finish(a,race.id,stopped,404);
+    const saved=await lookup(race.id);
+    assert.equal(saved.state,state);
+    assert.equal(saved.cancelledBy,'server-key');
+    assert(!('cancelRequested' in saved));
+  }
+  console.log('PASS: cooperative cancellation, role isolation, pause, retries, terminal races and event journal');
+ }
  const rollback='admin/agents/'+pc.id+'/browser-privacy/rollback';
  await call(rollback,'POST',pc.token,{backupId:'0'.repeat(32),confirm:true},401);
  await call(rollback,'POST',key,{backupId:'../invalid',confirm:true},400);
@@ -137,7 +222,11 @@ try{
  const rp=await call(a+'/heartbeat','POST',pc.token,{snapshot:{...snapshot,gameRecoveryReady:true},adminSession:pin,pinProtection:true});
  assert.equal(rp.job.id,recoveryJob.id);
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null,adminSession:pin,pinProtection:true})).job,null);
- await call(a+'/jobs/'+recoveryJob.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture technician report'});
+ await call('admin/agents/'+pc.id+'/jobs/'+recoveryJob.id+'/cancel?active=true','POST');
+ const oneShot=await call(a+'/heartbeat','POST',pc.token,{snapshot:null,adminSession:pin,pinProtection:true});
+ assert.equal(oneShot.job,null);
+ assert.equal(oneShot.cancelJobId,recoveryJob.id);
+ await call(a+'/jobs/'+recoveryJob.id+'/result','POST',pc.token,{state:'cancelled',summary:'Fixture technician stopped'});
  await call(recovery,'POST',key,{confirm:true},409);
  const history='admin/agents/'+pc.id+'/game-recovery-jobs';
  const reviewed=await call(history+'/'+recoveryJob.id+'/review','POST',key,{confirm:true,outcome:'stopped-unverified',note:'Fixture operation stopped'});
@@ -183,7 +272,7 @@ try{
  assert.equal(op.job.id,oj.id);assert.equal(op.job.kind,'rgb-openrgb-device');assert.equal(op.job.color,target+':#112233');
  await call(a+'/jobs/'+oj.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture OpenRGB only'});
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
- const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.16',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
+ const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.17',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
  await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
  for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-pc','#FFFFFF','failed']]){
   const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
@@ -228,16 +317,18 @@ try{
  assert.equal((await enqueue('fix-apex-network',{confirmNetwork:true})).status,'old-service');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true});
  assert.equal((await enqueue('fix-apex-network',{confirmNetwork:true})).status,'network-profile-not-ready');
- await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,apexNetworkReady:true});
+ // An authenticated station cannot self-certify its region or borrow an unrelated address.
+ const networkReady={version:'0.9.9',fixesReady:true,apexNetworkReady:true,zapretAllowed:true};
+ const beforeNetwork=(await call('admin/agents')).find(row=>row.id===pc.id).jobs.length;
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,networkReady)).zapretAllowed,false);
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null,zapretAllowed:true})).zapretAllowed,false);
  for(const kind of ['fix-apex-network','fix-apex-network-restart']){
-  const j=await enqueue(kind,{confirmNetwork:true});assert.equal(j.status,'queued');
-  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
-  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
-  const poll=await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,apexNetworkReady:true});
-  assert.equal(poll.job.id,j.jobId);assert.equal(poll.job.kind,kind);
-  await call(s+'/jobs/'+j.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
-  view=(await call('admin/agents')).find(x=>x.id===pc.id);assert.equal(view.jobs.at(-1).state,'completed');
+  const j=await enqueue(kind,{confirmNetwork:true});
+  assert.equal(j.status,'region-blocked');assert.equal(j.jobId,null);
+  assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,networkReady)).job,null);
  }
+ view=(await call('admin/agents')).find(row=>row.id===pc.id);
+ assert.equal(view.zapretAllowed,false);assert.equal(view.jobs.length,beforeNetwork);
  await call('admin/jobs/batch','POST',key,batch('fix-network-stage-zapret'),400);
  assert.equal((await enqueue('fix-network-stage-zapret',{confirmInstallation:true})).status,'old-service');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,zapretStageReady:true});
@@ -249,12 +340,11 @@ try{
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
- const combined={version:'1.1.16',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
+ const combined={version:'1.1.17',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
  await call(s+'/heartbeat','POST',pc.serviceToken,combined);
- const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});assert.equal(warp.status,'queued');
- assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true})).job,null);
- const wp=await call(s+'/heartbeat','POST',pc.serviceToken,combined);assert.equal(wp.job.kind,'fix-apex-warp');
- await call(s+'/jobs/'+warp.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock only'});
+ const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});
+ assert.equal(warp.status,'region-blocked');assert.equal(warp.jobId,null);
+ assert.equal((await call(s+'/heartbeat','POST',pc.serviceToken,combined)).job,null);
  assert.equal((await enqueue('fix-windows-diagnose')).status,'old-service');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
  const diag=await enqueue('fix-windows-diagnose');assert.equal(diag.status,'queued');
@@ -307,5 +397,5 @@ try{
  await call(s+'/jobs/'+net.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture network only'});
  assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).gameNetworkReady,true);
  await call(s+'/local-job','POST',pc.serviceToken,{kind:'fix-game-network-diagnose'},400);
- console.log('PASS: Apex, WARP and package approvals, stale capability, role isolation and result persistence');
+ console.log('PASS: regional gate on Zapret and WARP, profile readiness and independent package staging');
 }finally{await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

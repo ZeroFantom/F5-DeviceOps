@@ -213,14 +213,14 @@ try {
     Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true} | Out-Null
     $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'network-profile-not-ready') 'Unapproved profile accepted'
     Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true;apexNetworkReady=$true} | Out-Null
-    $r=@(Call $batch 'POST' $Key $body); Assert ($r[0].status -eq 'queued') 'Approved network job not queued'
-    $poll=Call "$ap/heartbeat" 'POST' $apexPc.token @{snapshot=$null}; Assert ($null -eq $poll.job) 'Privileged network job leaked to guest agent'
-    $poll=Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true}; Assert ($null -eq $poll.job) 'Revoked network profile received queued job'
+    $r=@(Call $batch 'POST' $Key $body)
+    Assert ($r[0].status -eq 'region-blocked' -and !$r[0].jobId) 'Unknown region accepted a network job'
+    $poll=Call "$ap/heartbeat" 'POST' $apexPc.token @{snapshot=$null}
+    Assert ($null -eq $poll.job -and !$poll.zapretAllowed) 'Blocked job leaked to guest agent'
     $poll=Call "$sp/heartbeat" 'POST' $apexPc.serviceToken @{version='0.9.9';fixesReady=$true;apexNetworkReady=$true}
-    Assert ($poll.job.kind -eq 'fix-apex-network' -and $poll.job.id -eq $r[0].jobId) 'Apex network job mismatch'
-    Call "$sp/jobs/$($poll.job.id)/result" 'POST' $apexPc.serviceToken @{state='completed';summary='Mock only: service running'} | Out-Null
+    Assert ($null -eq $poll.job -and !$poll.zapretAllowed) 'Service received region-blocked job'
     $view=Call '/api/v1/admin/agents' | Where-Object id -eq $apexPc.id
-    Assert ($view.jobs[-1].state -eq 'completed') 'Apex network result not saved'
+    Assert (!$view.zapretAllowed -and $view.jobs.Count -eq 0) 'Region check created a job or allowed a start'
 } finally { Call "/api/v1/admin/agents/$($apexPc.id)" 'DELETE' | Out-Null }
 
 # Restart jobs: simulate service heartbeats only; never invoke shutdown on CI.

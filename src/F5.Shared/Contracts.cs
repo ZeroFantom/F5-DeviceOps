@@ -7,9 +7,11 @@ public record AdminPinAttempt(string Pin);
 public record AdminPinSession(string Session);
 public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
-public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null,string? OperatorNote=null,string? CancelledBy=null,BrowserChange[]? BrowserChanges=null);
+public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null,string? OperatorNote=null,string? CancelledBy=null,BrowserChange[]? BrowserChanges=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool CancelRequested=false);
 public record RgbTargets(string? Pc=null,string? Mouse=null);
-public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false,bool DeviceUseEnabled=false,RgbTargets? DesiredRgb=null,RecordingOrder? Recording=null);
+public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false,bool DeviceUseEnabled=false,RgbTargets? DesiredRgb=null,RecordingOrder? Recording=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CancelJobId=null,bool ZapretAllowed=false);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null,string? OperatorNote=null);
 public record LocalPeripheralReport(string Id,string Session,JobResult Result);
 public record DiagnosticFinding(string Key,string State,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? Control=null);
@@ -39,7 +41,7 @@ public record RegisterAgent(string Name, string Club="");
 // club's manifest. The server publishes only short issue codes in AgentView.
 public record NetworkProbe(string Zapret,string Warp);
 public record NetworkIssues(string? Zapret,string? Warp);
-public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null,RgbTargets? DesiredRgb=null,bool RemoteCommands=false,string? AutomationStatus=null,bool DesktopAppsReady=false,NetworkIssues? NetworkIssues=null);
+public record AgentView(string Id, string Name, string Club, DateTimeOffset? LastSeen, Snapshot? Snapshot, Job[] Jobs, bool Online, bool ServiceOnline = false, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool AdminPinConfigured = false, bool AdminPinReady = false, bool StationToolsReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, HealthSummary? Health = null, bool BootHealthReady = false, EquipmentSummary? Equipment = null, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null,RgbTargets? DesiredRgb=null,bool RemoteCommands=false,string? AutomationStatus=null,bool DesktopAppsReady=false,NetworkIssues? NetworkIssues=null,bool ZapretAllowed=false,string[]? PolicyBrowsers=null,bool PolicyRgbReady=false);
 public record ServiceHeartbeat(string? Version = null, string? JobId = null, string? Progress = null, bool AutomationReady = false, bool MaintenancePaused = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,WebsitePolicyReport? WebsitePolicyReport=null,StationCompatibilityObservation? Compatibility=null,bool RestartConsentReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null,bool CombinedNetworkReady=false,bool ClubNetworkInstallers=false,bool ExtendedWebsiteRules=false,string? AutomationStatus=null,bool DesktopAppsReady=false,NetworkProbe? NetworkProbe=null,[property:System.Text.Json.Serialization.JsonIgnore]NetworkIssues? NetworkIssues=null);
 public static class DeviceTests
 {
@@ -59,6 +61,8 @@ public static class MaintenanceJobs {
     public static bool Restart(string? kind)=>kind is "restart-pc" or "restart-firmware";
     public static bool ZapretNetworkFix(string? kind)=>kind is "fix-apex-network" or "fix-apex-network-restart";
     public static bool WarpFix(string? kind)=>kind=="fix-apex-warp";
+    public static bool StartsZapret(string? kind)=>kind is "fix-apex-network" or "fix-apex-network-restart" or "fix-apex-warp"||DesktopApps.Media(kind);
+    public static bool NetworkStop(string? kind)=>kind is "network-stop-zapret" or "network-stop-warp" or "network-stop-both";
     public static bool NetworkFix(string? kind)=>ZapretNetworkFix(kind)||WarpFix(kind);
     public static bool PackageStage(string? kind)=>kind=="fix-network-stage-zapret";
     public static bool StorageHealth(string? kind)=>kind is "fix-storage-health" or "fix-windows-chkdsk-read";
@@ -69,7 +73,7 @@ public static class MaintenanceJobs {
     public const string BrowserRollback="fix-browser-privacy-rollback";
     public const string PreparationRecheck="preparation-recheck";
     public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
-    public static bool Privileged(string kind) => DesktopApps.Valid(kind) || kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool Privileged(string kind) => NetworkStop(kind) || DesktopApps.Valid(kind) || kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
     public static bool Valid(string? kind, string? color) => MaintenanceCommandCatalog.Valid(kind,color);
 }
@@ -77,7 +81,7 @@ public static class MaintenanceJobs {
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
     // Only the explicitly reviewed stable release is added; future versions require review.
-    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16";
+    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
     // Package protocol 1 is independent of the runtime API capability whitelist.
     // Canonical 1.x.y releases use the same signed manifest contract; a new major
@@ -173,15 +177,15 @@ public record GameRecoveryReviewRequest(string Outcome,string Note,bool Confirm)
 public static class GameRecoveryEvidence {
     public static bool NeedsReview(Job job)=>GameRecovery.Guide(job.Kind)!=null&&job.GameReview==null&&
         (job.GameDeliveredAt!=null||job.GameMaintenanceWindowId!=null&&job.State is ("delivered" or "completed" or "failed" or "expired"));
-    public static bool CanReview(Job job)=>NeedsReview(job)&&job.State is ("completed" or "failed" or "declined" or "expired");
+    public static bool CanReview(Job job)=>NeedsReview(job)&&job.State is ("completed" or "failed" or "declined" or "cancelled" or "expired");
     public static bool Valid(GameRecoveryReviewRequest? request)=>request!=null&&request.Confirm&&
         request.Outcome is ("verified-working" or "verified-failed" or "stopped-unverified")&&
         !string.IsNullOrWhiteSpace(request.Note)&&request.Note.Trim().Length<=500&&!request.Note.Any(char.IsControl);
     public static void SelfTest(){
         var now=DateTimeOffset.UtcNow;var j=new Job("fixture","game-recovery-pubg",now,GameMaintenanceWindowId:"window");
-        if(NeedsReview(j)||CanReview(j))throw new InvalidOperationException("Queued recovery must not require review");
+        if(NeedsReview(j)||CanReview(j)||CanReview(j with{State="cancelled"}))throw new InvalidOperationException("Queued recovery must not require review");
         j=j with{State="delivered",GameDeliveredAt=now};
-        if(!NeedsReview(j)||CanReview(j))throw new InvalidOperationException("Delivered recovery must await terminal state");
+        if(!NeedsReview(j)||CanReview(j)||!CanReview(j with{State="cancelled"}))throw new InvalidOperationException("Delivered recovery must await terminal state");
         j=j with{State="completed"};
         if(!CanReview(j)||!NeedsReview(j with{State="expired"})||NeedsReview(j with{GameReview=new("verified-working","checked","fixture",now)})||
             !Valid(new("stopped-unverified","Проверка остановлена",true))||Valid(new("verified-working"," ",true))||Valid(new("verified-working","checked",false))||Valid(new("unknown","checked",true)))

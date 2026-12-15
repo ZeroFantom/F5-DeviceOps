@@ -5,3 +5,39 @@
 .station-picker .station-option[data-job][data-selected=false] label{cursor:not-allowed}
 .batch-preflight .command-wait{color:var(--muted);font-size:13px;line-height:1.45}
 .batch-results .batch-result>p:first-child{font-weight:600;overflow-wrap:anywhere}
+
+.station-job-current{
+ display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;min-width:0;
+}
+.station-job-current>.station-job-summary{flex:1 1 124px}
+.station-job-summary{
+ display:grid;gap:3px;min-width:0;width:100%;font-size:12px;line-height:1.35;
+ overflow-wrap:anywhere;text-align:left;
+}
+.station-job-summary strong{color:var(--accent);font-weight:600}
+.station-job-summary[data-pending=true] strong,.batch-preflight [data-job=queued] .station-job-summary strong{color:var(--f5-warn)}
+.station-job-summary small{color:var(--muted);font-size:12px}
+.station-job-summary progress{
+ height:4px;width:100%;min-width:0;margin-top:3px;accent-color:var(--accent);
+}
+.station-job-summary[data-pending=true] progress{accent-color:var(--f5-warn)}
+button.secondary.station-job-cancel{
+ display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;
+ padding:6px 9px;width:fit-content;max-width:100%;font-size:12px;
+ border-color:#ff938939;color:#ffb5ad;background:#f679700d;
+}
+button.secondary.station-job-cancel:hover:not(:disabled){background:#f6797020;border-color:#ff93897a;color:#ffd2ce}
+.fleet-tile .fleet-tile-actions:has(.station-job-cancel){
+ display:flex;flex-wrap:wrap;gap:5px;justify-content:space-between;
+}
+@container (min-width:640px){
+ .compact-fleet .fleet-tile .fleet-tile-actions:has(.station-job-cancel){flex-direction:column}
+}
+@media (max-width:600px){
+ .batch-preflight .record-table:has(.station-job-current) :is(table,tbody){display:block}
+ .batch-preflight .record-table:has(.station-job-current) tr{
+  display:grid;grid-template-columns:1fr 2fr;border-bottom:1px solid var(--line);
+ }
+ .batch-preflight .record-table:has(.station-job-current) :is(td,th):last-child{grid-column:1/-1}
+ .batch-preflight .record-table:has(.station-job-current) th:last-child{display:none}
+}

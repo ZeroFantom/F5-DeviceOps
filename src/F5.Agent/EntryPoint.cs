@@ -46,6 +46,7 @@ internal static class EntryPoint {
                 WindowsSessionBoundary.SelfTest();GuestCapabilityInventory.SelfTest();
             try{
                 if(GuestExperience.ActivityVisible(false,true,false,false,false,false)||!GuestExperience.ActivityVisible(false,true,true,false,false,false)||!GuestExperience.ActivityVisible(false,false,false,false,false,true)||GuestExperience.ActivityVisible(true,true,true,true,true,true)||GuestExperience.ActivityVisible(false,false,true,false,false,false))throw new InvalidOperationException("Activity notice lifecycle failed");
+                JobCancellationTests.Run();
                 GuestSteamLan.SelfTest();GuestScenarioClient.SelfTest();Setup.GuestScenarioTrust.SelfTest();GuestScenarioRecorder.SelfTest();F5.Shared.GuestPresetExchange.SelfTest();return GuestProfile.SelfTest();
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }

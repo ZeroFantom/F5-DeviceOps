@@ -1,0 +1,13 @@
+.settings-card.process-list{display:grid;align-content:start;min-width:0;gap:12px}
+.operations-inspector .settings-card.process-list{background:none;border:0;padding:0;box-shadow:none}
+.process-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.process-controls h3,.process-list p{margin:0}
+.process-controls div{min-width:0;overflow-wrap:anywhere}
+.process-controls strong{font-size:13px;color:var(--accent)}
+.process-list button{font-size:12px;min-height:34px}
+.process-controls input{min-width:0;flex:1 1 152px;max-width:100%}
+.process-controls button[aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:#ad94ff14}
+.process-list small{display:block;color:var(--muted);overflow-wrap:anywhere}
+.process-list td:first-child small{margin-top:3px}
+.process-list .record-table :is(td,th):last-child{width:134px;text-align:right}
+.process-list .record-table button{white-space:normal;padding:6px}

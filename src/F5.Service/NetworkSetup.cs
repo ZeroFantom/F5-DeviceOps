@@ -28,6 +28,7 @@ internal static class NetworkSetup {
         return profile?.GetValue(warp?"WarpMsiSha256":"ZapretMsiSha256")!=null||
                profile?.GetValue(warp?"WarpFallbackSha256":"ServiceImageSha256")!=null;
     }
+    internal static bool LocalWarpPolicy=>ExplicitLocalPolicy(true)||File.Exists(Package(true));
     internal record Readiness(bool CanPrepare,string Evidence);
     static string RuntimeDigest(bool warp){
         if(warp){
@@ -94,6 +95,7 @@ internal static class NetworkSetup {
         using var service=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\zapret");
         return service!=null;
     }
+    internal static bool HasZapretService=>Present(false);
     static void Bind(NetworkInstaller spec){
         var warp=spec.Product=="warp";
         using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
@@ -108,20 +110,22 @@ internal static class NetworkSetup {
         profile.SetValue(field,actual);
     }
     readonly record struct Preparation(bool Media=false,string? VerifiedCli=null);
-    static async Task<Preparation> Prepare(Job job,CentralClient central,bool warp,Action<string> progress){
+    static async Task<Preparation> Prepare(Job job,CentralClient central,bool warp,Action<string> progress,Func<bool> zapretAllowed,CancellationToken cancel){
+        cancel.ThrowIfCancellationRequested();
+        ApexNetwork.RequireRegion(zapretAllowed);
         if(Installed(warp))return default;
         var name=warp?"WARP":"Zapret";
         progress(name+" · проверка пакета станции");
         var file=Package(warp);
         if(File.Exists(file)){
-            await Install(file,Pin(warp),name,null,progress);
+            await Install(file,Pin(warp),name,null,progress,zapretAllowed,cancel);
         }else{
             var folder=Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             if(folder.Attributes.HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("Недопустимый каталог профилей.");
             file=Path.Combine(folder.FullName,Guid.NewGuid().ToString("N")+".msi");
             try{
                 progress(name+" · получение утверждённого установщика клуба");
-                var spec=await central.NetworkPackage(job,warp?"warp":"zapret",file);
+                var spec=await central.NetworkPackage(job,warp?"warp":"zapret",file,cancel);
                 if(spec==null){
                     if(ExplicitLocalPolicy(warp))throw new InvalidOperationException(name+" · проверьте установленный профиль станции.");
                     if(!warp)return new(Media:true);
@@ -137,18 +141,19 @@ internal static class NetworkSetup {
                                 throw new IOException("WARP · версия или подпись установленного клиента не подтверждена. Проверьте пакет Cloudflare.");
                             return new(VerifiedCli:digest);
                         }
-                    }else await CloudflareInstaller.Download(file,progress);
+                    }else await CloudflareInstaller.Download(file,progress,cancel);
                 }
-                if(File.Exists(file))await Install(file,spec.Sha256,name,spec,progress);
+                if(File.Exists(file))await Install(file,spec.Sha256,name,spec,progress,zapretAllowed,cancel);
             }finally{File.Delete(file);}
         }
         if(!Installed(warp))throw new IOException(name+" · установка или профиль не подтверждены.");
         return default;
     }
-    static async Task Install(string file,string expected,string name,NetworkInstaller? spec,Action<string> progress){
+    static async Task Install(string file,string expected,string name,NetworkInstaller? spec,Action<string> progress,Func<bool> zapretAllowed,CancellationToken cancel){
+        cancel.ThrowIfCancellationRequested();
         LauncherWorkflow.RequireOrdinaryFile(file);
         await using var locked=File.OpenRead(file);
-        if(locked.Length is <=0 or >CentralAssets.MaxPackage||!ApexNetworkPolicy.Matches(expected,Convert.ToHexString(await SHA256.HashDataAsync(locked))))
+        if(locked.Length is <=0 or >CentralAssets.MaxPackage||!ApexNetworkPolicy.Matches(expected,Convert.ToHexString(await SHA256.HashDataAsync(locked,cancel))))
             throw new InvalidDataException(name+" · пакет не соответствует утверждённому SHA-256.");
         if(spec!=null){
             await VerifySigner(file,spec);
@@ -157,6 +162,8 @@ internal static class NetworkSetup {
         progress(name+" · установка");
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"msiexec.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(file)!};
         foreach(var arg in new[]{"/i",file,"/qn","/norestart"})si.ArgumentList.Add(arg);
+        cancel.ThrowIfCancellationRequested();
+        ApexNetwork.RequireRegion(zapretAllowed);
         using var p=Process.Start(si)??throw new IOException("Windows Installer недоступен.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
         try{await p.WaitForExitAsync(timeout.Token);}
@@ -165,18 +172,19 @@ internal static class NetworkSetup {
         if(p.ExitCode!=0)throw new IOException(name+" · установка или профиль не подтверждены. Код MSI "+p.ExitCode);
         if(spec!=null)Bind(spec);
     }
-    internal static Task<string> Run(Job job,CentralClient central,Action<string> progress){
+    internal static Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<bool> zapretAllowed,CancellationToken cancel){
         bool media=false;string? verifiedCli=null;
         async Task Stage(bool warp,Action<string> log){
-            var prepared=await Prepare(job,central,warp,log);
+            var prepared=await Prepare(job,central,warp,log,zapretAllowed,cancel);
             if(warp)verifiedCli=prepared.VerifiedCli;else media=prepared.Media;
         }
         async Task<string> Start(bool restart){
-            if(!media)return ApexNetwork.Run(restart,CancellationToken.None);
+            if(!media)return ApexNetwork.Run(restart,cancel,zapretAllowed);
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token);
+            return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token,zapretAllowed,cancel);
         }
         async Task<string> Connect(){
+            cancel.ThrowIfCancellationRequested();
             if(verifiedCli==null)return await WarpFallback.ConnectPrepared(CancellationToken.None);
             // Hold the exact verified file against writes/replacement for the entire CLI exchange.
             LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);
@@ -201,6 +209,8 @@ internal static class NetworkSetup {
     }
     internal static async Task SelfTest(){
         await CloudflareInstaller.SelfTest();
+        await NetworkStop.SelfTest();
+        Operations.NetworkPermissionSelfTest();
         var calls=new List<string>();
         Task Stage(bool warp,Action<string> log){calls.Add(warp?"warp":"zapret");return Task.CompletedTask;}
         Task<string> Connect(){calls.Add("connect");return Task.FromResult("online");}

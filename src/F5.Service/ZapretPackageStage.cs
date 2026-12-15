@@ -112,7 +112,8 @@ internal static class ZapretPackageStage {
         try{
             var archive=Path.Combine(temp,"zapret.zip");var extracted=Path.Combine(temp,"package");Directory.CreateDirectory(extracted);
             progress("Загрузка закреплённого релиза Zapret "+Version);
-            await Download(archive,ct);
+            try{await Download(archive,ct);}
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){throw new OperationCanceledException(ct);}
             progress("Проверка SHA-256 и безопасная распаковка");
             Verify(archive,ArchiveBytes,ArchiveSha);Extract(archive,extracted);
             var managers=Directory.GetFiles(extracted,"service.bat",SearchOption.AllDirectories);

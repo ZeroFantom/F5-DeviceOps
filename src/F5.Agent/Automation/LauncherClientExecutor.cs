@@ -58,10 +58,11 @@ internal static partial class Program {
         var output=stdout.Result;
         return process.ExitCode==0&&output.Length<=16384&&output.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Contains("https://cdn.winget.microsoft.com/cache",StringComparer.OrdinalIgnoreCase);
     }
-    static int RunLauncherCommand(string exe,IEnumerable<string> args,Action pulse,TimeSpan limit){
+    static int RunLauncherCommand(string exe,IEnumerable<string> args,Action pulse,TimeSpan limit,Action beforeStep){
         CheckLauncherDesktop();pulse();
         var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(exe)!};
         foreach(var arg in args)info.ArgumentList.Add(arg);
+        beforeStep(); // Let an already dispatched vendor command report its actual result.
         using var root=Process.Start(info)??throw new IOException("Launcher operation not started");
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};
         var deadline=DateTime.UtcNow+limit;DateTime? quiet=null;
@@ -86,10 +87,11 @@ internal static partial class Program {
         }
         return R.Uncertain;
     }
-    static R TryLauncherUi(LauncherWorkflow.Profile p,string before,Action pulse){
+    static R TryLauncherUi(LauncherWorkflow.Profile p,string before,Action pulse,Action beforeStep){
         if(!p.AllowUi)return R.Unavailable;
         if(!LauncherStopped(p))return R.Uncertain;
         CheckLauncherDesktop();
+        beforeStep();
         using var root=Process.Start(new ProcessStartInfo(p.ClientPath){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(p.ClientPath)!})??throw new IOException("Клиент не запущен.");
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};
         using var automation=new UIA3Automation();
@@ -98,6 +100,7 @@ internal static partial class Program {
             pulse();CheckLauncherDesktop();
             var living=ProcessTree.Update(tracked);
             if(living.Count==0)break;
+            beforeStep();
             var windows=automation.GetDesktop().FindAllChildren(cf=>cf.ByControlType(ControlType.Window))
                 .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&!w.IsOffscreen&&w.Name==p.WindowTitle).ToArray();
             if(windows.Length==1){
@@ -110,14 +113,14 @@ internal static partial class Program {
                     CheckLauncherDesktop();
                     if(!ProcessTree.Update(tracked).Contains(pid)||windows[0].Name!=p.WindowTitle||windows[0].IsOffscreen||
                         button.Name!=p.UpdateButton||button.IsOffscreen||!button.IsEnabled||button.Properties.ProcessId.ValueOrDefault!=pid)return R.Uncertain;
-                    pulse();invoked=true;pattern.Invoke();break;
+                    pulse();beforeStep();invoked=true;pattern.Invoke();break;
                 }
             }
             Thread.Sleep(800);
         }
         if(!invoked){
             // Only close the process that this worker launched; do not terminate an updater or type credentials.
-            if(!root.HasExited&&ProcessTree.Update(tracked).Contains(root.Id))root.CloseMainWindow();
+            if(!root.HasExited&&ProcessTree.Update(tracked).Contains(root.Id)){beforeStep();root.CloseMainWindow();}
         }
         var finish=DateTime.UtcNow.AddSeconds(invoked?180:30);DateTime? quiet=null;
         while(DateTime.UtcNow<finish){
@@ -134,7 +137,7 @@ internal static partial class Program {
         }
         return R.Uncertain;
     }
-    static bool RunLauncherClient(InstallerRequest request,Action<string> progress,Action pulse){
+    static bool RunLauncherClient(InstallerRequest request,Action<string> progress,Action pulse,Action beforeStep){
         var product=LauncherWorkflow.FromKind(request.Kind)??throw new InvalidDataException("Launcher kind");
         var (p,digest)=LauncherWorkflow.ReadProfile(Root,product.Key);
         if(digest!=request.ProfileSha256||!p.PackageSha256.Equals(request.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Профиль изменён.");
@@ -153,7 +156,7 @@ internal static partial class Program {
                 VerifyLauncherFile(winget,["Microsoft Corporation"],null,pulse);
                 if(!OfficialWingetSource(winget,pulse))return Task.FromResult(R.Unavailable);
                 if(LauncherWorkflow.VersionOf(p)!=before||!LauncherStopped(p))return Task.FromResult(R.Uncertain);
-                var exit=RunLauncherCommand(winget,["upgrade","--id",product.WingetId!,"--exact","--source","winget","--version",p.TargetVersion!,"--silent","--disable-interactivity"],pulse,TimeSpan.FromMinutes(10));
+                var exit=RunLauncherCommand(winget,["upgrade","--id",product.WingetId!,"--exact","--source","winget","--version",p.TargetVersion!,"--silent","--disable-interactivity"],pulse,TimeSpan.FromMinutes(10),beforeStep);
                 var observed=ObserveVersion(p,before);
                 if(exit==0)return Task.FromResult(observed==R.Updated||observed==R.Current?observed:R.Uncertain);
                 // Only documented pre-install absence / not-applicable results may advance to UI.
@@ -164,7 +167,7 @@ internal static partial class Program {
             _=>{
                 if(LauncherWorkflow.VersionOf(p)!=before)return Task.FromResult(R.Uncertain);
                 VerifyLauncherFile(p.ClientPath,product.Publishers,null,pulse);
-                return Task.FromResult(TryLauncherUi(p,before,pulse));
+                return Task.FromResult(TryLauncherUi(p,before,pulse,beforeStep));
             },
             ()=>{
                 if(!p.AllowReinstall)return Task.FromResult(R.Unavailable);
@@ -172,15 +175,15 @@ internal static partial class Program {
                 var file=LauncherWorkflow.ApprovedPackage(Root,p);
                 VerifyLauncherFile(file,product.Publishers,p.PackageSha256.ToUpperInvariant(),pulse);
                 bool ok;
-                if(p.PackageType=="msi")ok=RunLauncherCommand(Path.Combine(Environment.SystemDirectory,"msiexec.exe"),["/i",file,"/qn","/norestart"],pulse,TimeSpan.FromMinutes(10))==0;
+                if(p.PackageType=="msi")ok=RunLauncherCommand(Path.Combine(Environment.SystemDirectory,"msiexec.exe"),["/i",file,"/qn","/norestart"],pulse,TimeSpan.FromMinutes(10),beforeStep)==0;
                 else {
                     // Local scenario only; no remotely supplied UI selectors, no removal or credential input.
                     var scenario=LoadScenario(request.Kind,request.Sha256,request.Id,out var central);
                     if(scenario==null||central)return Task.FromResult(R.Unavailable);
-                    ok=Replay(file,scenario,progress,pulse);
+                    ok=Replay(file,scenario,progress,pulse,beforeStep);
                 }
                 return Task.FromResult(ok?ObserveVersion(p,before,true):R.Uncertain);
-            },progress).GetAwaiter().GetResult();
+            },text=>{beforeStep();progress(text);}).GetAwaiter().GetResult();
         var after=LauncherWorkflow.VersionOf(p);
         if(result is R.Updated or R.Current or R.Reinstalled)VerifyLauncherFile(p.ClientPath,product.Publishers,null,pulse);
         InstallerProtocol.Write(Path.Combine(Queue,request.Id+".launcher-result.json"),new LauncherWorkflow.ExecutionResult(result.ToString(),before,after));

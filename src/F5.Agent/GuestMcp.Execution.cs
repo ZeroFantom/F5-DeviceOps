@@ -9,7 +9,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestMcp {
     // Исполняет только фиксированные действия после проверки в основном MCP-диспетчере.
-    static async Task<GuestActionResult> Execute(GuestAction a,CancellationToken ct,Func<bool> allowed){
+    async Task<GuestActionResult> Execute(GuestAction a,CancellationToken ct,Func<bool> allowed){
         try{
             ct.ThrowIfCancellationRequested();
             var pf=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -50,18 +50,23 @@ internal sealed partial class GuestMcp {
                     return new(true,"Запрос на запуск Fixnet отправлен. Проверьте окно приложения.");
                 case "warp_connect":
                 case "apex_warp":
-                    if(!F5.Network.ApexNetwork.Ready())return new(false,"Сетевой профиль не подготовлен. Обратитесь к администратору.");
-                    if(!F5.Network.WarpFallback.Ready())return new(false,"Резервный WARP не утверждён на этом ПК. Обратитесь к администратору.");
-                    await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct);
-                    if(!allowed())return new(false,Denied);
-                    return new(true,await F5.Network.WarpFallback.Run(ct));
                 case "apex_network_fix":
-                    if(!F5.Network.ApexNetwork.Ready())return new(false,"Сетевой профиль Apex не утверждён на этом ПК. Обратитесь к администратору.");
-                    return new(true,await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct));
                 case "zapret_start":
-                    // Same approved installed service as the administrator's network fix.
+                    // Both combined WARP tools explicitly request Zapret. Independent
+                    // operations such as Fixnet do not use this path.
+                    if(!zapret.Allowed())return new(false,RegionDenied);
+                    bool withWarp=a.Name is "warp_connect" or "apex_warp";
                     if(!F5.Network.ApexNetwork.Ready())return new(false,"Профиль Zapret не утверждён на этом ПК. Обратитесь к администратору.");
-                    return new(true,await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct),ct));
+                    if(withWarp&&!F5.Network.WarpFallback.Ready())return new(false,"Резервный WARP не утверждён на этом ПК. Обратитесь к администратору.");
+                    string message;
+                    try{
+                        message=await Task.Run(()=>F5.Network.ApexNetwork.Run(false,ct,zapret.Allowed),ct);
+                    }catch(F5.Network.ApexNetwork.RegionUnavailable){return new(false,RegionDenied);}
+                    if(!withWarp)return new(true,message);
+                    if(!allowed())return new(false,Denied);
+                    if(!zapret.Allowed())return new(false,RegionDenied);
+                    // The profile is already active. Calling WarpFallback.Run would start it twice.
+                    return new(true,await F5.Network.WarpFallback.ConnectPrepared(ct));
                 default:return new(false,Denied);
             }
         }catch(OperationCanceledException){throw;}catch{return new(false,"К сожалению, выполнить действие не удалось. Возможно, потребуется помощь администратора.");}

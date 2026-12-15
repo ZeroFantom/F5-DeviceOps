@@ -19,10 +19,11 @@ static class Maintenance {
     }
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
-    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null) {
+    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null) {
         if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {
+            if(cancelRequested?.Invoke()==true)return F5.AgentInternal.AgentJobControl.Cancelled();
             JobResult result;
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
@@ -37,7 +38,7 @@ static class Maintenance {
                 result=new("completed",summary);
             } catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
             return result;
-        });
+        },beforeClaim:()=>cancelRequested?.Invoke()==true?F5.AgentInternal.AgentJobControl.Cancelled():null);
     }
 }
 
