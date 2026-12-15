@@ -253,6 +253,13 @@ with tempfile.TemporaryDirectory() as temp:
                     assert job['state']=='queued'
                     job.update(state='cancelled',result='Отменено администратором до доставки.',cancelledBy='fixture')
                     return route.fulfill(json=job)
+                if path == 'admin/desktop/rollout' and method=='POST':
+                    body=route.request.post_data_json
+                    assert body['agentIds']==['d'*32] and body['sourceId']==pcid
+                    assert body['confirm'] and not body['applySource'] and not body['quarantineMissing']
+                    assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
+                    state['desktop_sent']=True
+                    return route.fulfill(status=204)
                 if path == 'admin/desktop/edit' and method=='POST':
                     payload=route.request.post_data_json
                     assert payload['sourceId']==pcid and payload['icons'][0]=={'key':'Steam.lnk','x':160,'y':80,'newKey':'Игры.lnk'}
@@ -627,6 +634,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('textbox',name='Имя ярлыка').fill('Игры')
             page.get_by_role('button',name='Сохранить сетку').click()
             page.get_by_text('Сетка сохранена.',exact=False).wait_for()
+            # Combine layout and wallpaper. Only the current, available destination should receive them.
+            target={**station,'id':'d'*32,'name':'LAB-04','stationToolsReady':True,'remoteCommands':True,
+                    'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
+            fixtures['admin/agents']=[station,target,{**target,'id':'e'*32,'name':'LAB-05','online':False}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.get_by_role('button',name='Вместе',exact=True).click()
+            page.get_by_label('Изображение',exact=True).set_input_files({'name':'test.png','mimeType':'image/png','buffer':page.screenshot()})
+            page.get_by_text('test.png',exact=True).wait_for()
+            page.get_by_role('combobox',name='Куда установить').select_option('both')
+            page.get_by_role('button',name='К получателям').click()
+            page.get_by_role('button',name='Все доступные ПК · 1',exact=True).click()
+            page.get_by_text('Назначено на 1 из 1 ПК.',exact=True).wait_for()
+            assert state['desktop_sent']
+            fixtures['admin/agents']=[station]
             fleet_tabs.get_by_role('tab',name='Станции',exact=True).click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
