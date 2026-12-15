@@ -47,7 +47,13 @@ static class LauncherInventory {
             string? version=null;
             string evidence=drive=="ambiguous"?"Несколько исполняемых файлов; расположение и версия неоднозначны":f!=null?"Исполняемый файл":matches.Length>0?"Реестр Windows; файл не подтверждён":"Стандартные места C/D; пользовательские установки могут отсутствовать в отчёте";
             if(f!=null){try{var v=FileVersionInfo.GetVersionInfo(f);version=Short(v.ProductVersion);}catch{}}
-            if(key=="steam"&&f!=null){try{var manifest=Path.Combine(Path.GetDirectoryName(f)!,"package","steam_client_win32.installed");if(SafeFile(manifest)&&new FileInfo(manifest).Length<=1024*1024){var m=Regex.Match(File.ReadAllText(manifest),"\"version\"\\s+\"([0-9]{10})\"",RegexOptions.IgnoreCase);if(m.Success){version=m.Groups[1].Value;evidence="Steam client manifest";}}}catch{}}
+            if(key=="steam"&&f!=null){
+                // The bootstrap executable has its own unrelated version.
+                version=null;
+                try{version=LauncherWorkflow.SteamBuild(f);}
+                catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or RegexMatchTimeoutException){}
+                evidence=version==null?"Сборка клиента Steam не определена":"Steam client manifest";
+            }
             // Preview and Java installers need separate version semantics. Do not treat them as comparable client versions.
             if(key=="epic"&&matches.Any(x=>x.Name.Equals("Epic Games Launcher Preview",StringComparison.OrdinalIgnoreCase))){version=null;evidence+="; обнаружен Epic Preview, версия не подтверждена";}
             if(key=="tlauncher"){version=null;evidence+="; версия Java-клиента не подтверждена";}

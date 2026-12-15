@@ -28,6 +28,11 @@ internal static class AppDispatch {
         finally{Interlocked.CompareExchange(ref pending,null,request);}
     }
 
+    static bool Confirmed(InstalledComponent before,InstalledComponent after)=>
+        before.Key==after.Key&&LauncherLocation.Candidate(before)&&LauncherLocation.Candidate(after)&&
+        string.Equals(before.InstallPath,after.InstallPath,StringComparison.OrdinalIgnoreCase)&&
+        LauncherWorkflow.Increased(before.Key,before.Version!,after.Version!);
+
     internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh){
         if(!DesktopApps.Allowed(job)||!Ready)throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
         if(job.Kind==DesktopApps.Stop)return MediaNetwork.Stop();
@@ -38,11 +43,19 @@ internal static class AppDispatch {
         }
         if(!Ready)throw new InvalidOperationException("Сеанс обслуживания прерван.");
         var upgrade=DesktopApps.Upgrade(job.Kind);
+        var product=DesktopApps.Product(job.Kind);
+        var before=upgrade?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
         progress(network+(upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
         var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(upgrade?16:2));
         if(upgrade){
             progress("Повторная инвентаризация лаунчеров");
-            try{await refresh();}catch{network+="Сбой повторной описи. ";}
+            var after=LauncherInventory.Collect().Single(x=>x.Key==product!.Key);
+            try{await refresh();}catch{network+="Не удалось отправить обновлённую опись. ";}
+            // The session Agent verifies Authenticode. Independently confirm the
+            // installed build in Service. Opening a client or a site is not an update.
+            if(code=="updated"&&Confirmed(before!,after))
+                return network+$"{product!.Name} · {before!.Version} → {after.Version}. Версия и издатель подтверждены.";
+            if(code is "updated" or "opened" or "site" or "youtube" or "browser")code="unverified";
         }
         var summary=network+DesktopApps.Explain(code);
         if(code is "opened" or "site" or "youtube" or "browser" or "updated")return summary;
@@ -50,6 +63,11 @@ internal static class AppDispatch {
     }
 
     internal static async Task SelfTest(){
+        var before=new InstalledComponent("steam","installed","1760000000",null,null,"Steam client manifest","C:",@"C:\Steam\steam.exe");
+        var newer=before with{Version="1760000001"};
+        if(!Confirmed(before,newer)||Confirmed(newer,before)||Confirmed(before,before)||
+            Confirmed(before,newer with{InstallPath=@"C:\Other\steam.exe"})||Confirmed(before,newer with{InstallDrive="ambiguous"}))
+            throw new Exception("Launcher receipt verification");
         if(DesktopApps.Kinds.Distinct().Count()!=27||DesktopApps.Valid("app-open-../steam")||
             DesktopApps.Valid("app-open-")||DesktopApps.Kinds.Any(id=>!MaintenanceJobs.Privileged(id)||
             !MaintenanceJobs.Valid(id,null)||MaintenanceJobs.Valid(id,"url")||MaintenanceCommandCatalog.Find(id)?.MaxTargets!=1))

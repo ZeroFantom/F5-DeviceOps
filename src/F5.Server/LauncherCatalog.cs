@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 // All URLs are fixed vendor endpoints. Versions are compared only within the same scheme.
 static class LauncherCatalog {
     public static readonly (string Key,string Url,string Note)[] Sources=[
-        ("steam","https://cdn.steamstatic.com/client/steam_client_win32","Стабильная сборка Steam Windows; сравнивается только номер клиентского манифеста"),
+        ("steam","https://cdn.steamstatic.com/client/steam_client_win64","Стабильная сборка Steam Windows; сравнивается только номер клиентского манифеста"),
         ("epic","https://launcher.epicgames.com/release-notes","Только Epic Preview; Legacy проверяется встроенным обновлятором"),
         ("riot","https://support.riotgames.com/en-us/riot/client/riot-client-faq","Нет подтверждённого публичного номера сборки Riot Client"),
         ("battlenet","https://download.battle.net/en-us/desktop","Официальный установщик; сопоставимый номер клиентской сборки не подтверждён"),

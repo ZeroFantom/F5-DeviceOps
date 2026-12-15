@@ -52,14 +52,17 @@ internal static class WarpFallback {
         try{
             var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
             await p.WaitForExitAsync(timeout.Token);var text=await output;_ = await errors;
-            if(p.ExitCode!=0||text.Length>65536)throw new IOException("Команда WARP не завершилась успешно. Проверьте регистрацию, разрешения и клиент.");
+            if(p.ExitCode!=0||text.Length>65536)throw new IOException("WARP не подтвердил команду. При первом запуске откройте Cloudflare WARP на ПК, завершите регистрацию и проверьте режим туннеля.");
             return text;
         }catch{try{if(!p.HasExited)p.Kill();}catch{}ct.ThrowIfCancellationRequested();throw;}
     }
     internal static async Task<string> Run(CancellationToken ct){
+        _=await Task.Run(()=>ApexNetwork.Run(false,ct),ct);
+        return await ConnectPrepared(ct);
+    }
+    internal static async Task<string> ConnectPrepared(CancellationToken ct){
         Verify();
         if(!WarpConnectionPolicy.TunnelMode(await Call("settings",ct)))throw new InvalidOperationException("WARP не находится в подтверждаемом туннельном режиме. Режим не изменён; обратитесь к администратору.");
-        _=await Task.Run(()=>ApexNetwork.Run(false,ct),ct);
         var state=WarpConnectionPolicy.State(await Call("status",ct));
         if(state=="connected")return "WARP уже подключён в туннельном режиме. Вход в Apex не проверен.";
         if(state!="disconnected")throw new InvalidOperationException("Состояние WARP не позволяет безопасно начать подключение. Повторите после проверки администратором.");

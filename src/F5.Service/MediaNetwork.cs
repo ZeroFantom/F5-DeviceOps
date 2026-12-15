@@ -119,6 +119,14 @@ internal static class MediaNetwork {
         foreach(var arg in Arguments(File.ReadAllText(file),Path.Combine(directory,"lua")))info.ArgumentList.Add(arg);
         return new(name,info);
     }
+    // A network-only request must not open a browser or start an interactive application.
+    internal static async Task<string> PrepareProfile(bool restart,Action<string> progress,CancellationToken ct){
+        var kind=WebsitePolicyAgent.AllowsMedia(DesktopApps.Discord)?DesktopApps.Discord:DesktopApps.Youtube;
+        if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Оба сайта проверки ограничены правилами клуба.");
+        if(restart&&Foreign())throw new InvalidOperationException("Внешний профиль можно перезапустить только через утверждённую службу.");
+        if(restart&&current is {Alive:true})End();
+        return await Prepare(kind,progress,()=>WebsitePolicyAgent.AllowsMedia(kind),ct);
+    }
     internal static async Task<string> Prepare(string kind,Action<string> progress,Func<bool> available,CancellationToken ct){
         if(!DesktopApps.Media(kind))throw new InvalidOperationException("Неизвестное приложение.");
         if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Сайт ограничен политикой клуба.");

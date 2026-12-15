@@ -8,14 +8,16 @@ sealed class CentralClient(Uri server,string id,string token,string? tlsPin=null
     readonly HttpClient http=new(LocalTls.Handler(server,tlsPin)){Timeout=Timeout.InfiniteTimeSpan};
     HttpRequestMessage Request(HttpMethod method,string path){var r=new HttpRequestMessage(method,$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/service/{id}/{path}");r.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);return r;}
     internal bool CanFetchNetwork=>server.Scheme==Uri.UriSchemeHttps;
-    internal async Task<NetworkInstaller> NetworkPackage(Job job,string product,string destination){
+    internal async Task<NetworkInstaller?> NetworkPackage(Job job,string product,string destination){
         if(!CanFetchNetwork||!NetworkInstaller.InScope(job.Kind,product)||!Guid.TryParseExact(job.Id,"N",out _))
             throw new InvalidOperationException("Для получения сетевых пакетов нужен HTTPS и активное сетевое задание.");
         var route=$"jobs/{job.Id}/network/{product}/";
         using var limit=new CancellationTokenSource(TimeSpan.FromMinutes(6));
         var ct=limit.Token;
         using var meta=Request(HttpMethod.Get,route+"manifest");
+        meta.Headers.Add("X-F5-Network-Defaults","1");
         using var info=await http.SendAsync(meta,HttpCompletionOption.ResponseHeadersRead,ct);
+        if(info.StatusCode==HttpStatusCode.NoContent)return null;
         if(!info.IsSuccessStatusCode||info.Content.Headers.ContentLength>4096)throw new IOException("На сервере нет утверждённого пакета "+product);
         await info.Content.LoadIntoBufferAsync(4096,ct);
         var spec=await info.Content.ReadFromJsonAsync<NetworkInstaller>(cancellationToken:ct);

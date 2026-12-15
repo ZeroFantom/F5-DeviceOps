@@ -22,8 +22,18 @@ internal static class NetworkSetup {
         LauncherWorkflow.RequireOrdinaryFile(Package(warp));
         return pin!;
     }
-    internal static bool Ready(bool warp){
-        try{if(!Installed(warp))_=Pin(warp);return true;}catch{return false;}
+    static bool ExplicitLocalPolicy(bool warp){
+        using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+        using var profile=machine.OpenSubKey(Key);
+        return profile?.GetValue(warp?"WarpMsiSha256":"ZapretMsiSha256")!=null||
+               profile?.GetValue(warp?"WarpFallbackSha256":"ServiceImageSha256")!=null;
+    }
+    internal static bool Ready(bool warp,bool allowDefaults){
+        try{
+            if(Installed(warp))return true;
+            if(allowDefaults&&!File.Exists(Package(warp))&&!ExplicitLocalPolicy(warp))return true;
+            _=Pin(warp);return true;
+        }catch{return false;}
     }
     static async Task VerifySigner(string file,NetworkInstaller spec){
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};
@@ -69,8 +79,9 @@ internal static class NetworkSetup {
         if(!warp)profile.SetValue("Name",spec.Name);
         profile.SetValue(field,actual);
     }
-    static async Task Prepare(Job job,CentralClient central,bool warp,Action<string> progress){
-        if(Installed(warp))return;
+    // True selects the existing isolated F5 media profile instead of a system service.
+    static async Task<bool> Prepare(Job job,CentralClient central,bool warp,Action<string> progress){
+        if(Installed(warp))return false;
         var name=warp?"WARP":"Zapret";
         progress(name+" · проверка пакета станции");
         var file=Package(warp);
@@ -83,10 +94,19 @@ internal static class NetworkSetup {
             try{
                 progress(name+" · получение утверждённого установщика клуба");
                 var spec=await central.NetworkPackage(job,warp?"warp":"zapret",file);
-                await Install(file,spec.Sha256,name,spec,progress);
+                if(spec==null){
+                    if(ExplicitLocalPolicy(warp))throw new InvalidOperationException(name+" · проверьте установленный профиль станции.");
+                    if(!warp)return true;
+                    spec=CloudflareInstaller.Package;
+                    // Never reinstall over a different existing client. Bind only an exact verified match.
+                    if(Present(true))Bind(spec);
+                    else await CloudflareInstaller.Download(file,progress);
+                }
+                if(File.Exists(file))await Install(file,spec.Sha256,name,spec,progress);
             }finally{File.Delete(file);}
         }
         if(!Installed(warp))throw new IOException(name+" · установка или профиль не подтверждены.");
+        return false;
     }
     static async Task Install(string file,string expected,string name,NetworkInstaller? spec,Action<string> progress){
         LauncherWorkflow.RequireOrdinaryFile(file);
@@ -108,24 +128,36 @@ internal static class NetworkSetup {
         if(p.ExitCode!=0)throw new IOException(name+" · установка или профиль не подтверждены. Код MSI "+p.ExitCode);
         if(spec!=null)Bind(spec);
     }
-    internal static Task<string> Run(Job job,CentralClient central,Action<string> progress)=>Execute(job.Kind,progress,(warp,log)=>Prepare(job,central,warp,log),
-        restart=>ApexNetwork.Run(restart,CancellationToken.None),()=>WarpFallback.Run(CancellationToken.None));
+    internal static Task<string> Run(Job job,CentralClient central,Action<string> progress){
+        bool media=false;
+        async Task Stage(bool warp,Action<string> log){
+            var builtIn=await Prepare(job,central,warp,log);
+            if(!warp)media=builtIn;
+        }
+        async Task<string> Start(bool restart){
+            if(!media)return ApexNetwork.Run(restart,CancellationToken.None);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token);
+        }
+        return Execute(job.Kind,progress,Stage,Start,()=>WarpFallback.ConnectPrepared(CancellationToken.None));
+    }
     static async Task<string> Execute(string kind,Action<string> progress,Func<bool,Action<string>,Task> prepare,
-        Func<bool,string> start,Func<Task<string>> connect){
+        Func<bool,Task<string>> start,Func<Task<string>> connect){
         if(!MaintenanceJobs.NetworkFix(kind))throw new InvalidOperationException("Неизвестная сетевая операция.");
         await prepare(false,progress);
-        progress("Проверка службы Zapret");
-        var status=start(kind=="fix-apex-network-restart");
+        progress("Проверка профиля Zapret");
+        var status=await start(kind=="fix-apex-network-restart");
         if(kind!="fix-apex-warp")return status;
         await prepare(true,progress);
         progress("Проверка подключения WARP");
         return status+" "+await connect();
     }
     internal static async Task SelfTest(){
+        await CloudflareInstaller.SelfTest();
         var calls=new List<string>();
         Task Stage(bool warp,Action<string> log){calls.Add(warp?"warp":"zapret");return Task.CompletedTask;}
         Task<string> Connect(){calls.Add("connect");return Task.FromResult("online");}
-        string Start(bool restart){calls.Add(restart?"restart":"start");return "ready";}
+        Task<string> Start(bool restart){calls.Add(restart?"restart":"start");return Task.FromResult("ready");}
         await Execute("fix-apex-warp",_=>{},Stage,Start,Connect);
         if(!calls.SequenceEqual(["zapret","start","warp","connect"]))throw new Exception("WARP order");
         calls.Clear();

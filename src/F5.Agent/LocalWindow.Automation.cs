@@ -36,7 +36,12 @@ internal sealed partial class LocalWindow {
             catch(Exception e){
                 Dispatcher.UIThread.Post(()=>{
                     if(record)recordingDeclined=id;else workerDeclined=id;
-                    detail.Text="Запуск FlaUI отменён или отклонён Windows.";
+                    detail.Text=e switch{
+                        System.ComponentModel.Win32Exception {NativeErrorCode:1223}=>"Запрос Windows на запуск FlaUI отменён.",
+                        IOException=>"FlaUI не подтвердил запуск. Проверьте локальный сеанс и другие задания.",
+                        InvalidOperationException=>"Запускайте автоматизацию из установленного Agent.",
+                        _=>"Windows не удалось запустить FlaUI."
+                    };
                     WriteLog("FlaUI · "+e.GetType().Name);
                     if(!exiting)_=Tick();
                 });

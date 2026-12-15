@@ -24,6 +24,7 @@ internal static partial class Program {
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromMinutes(4));
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(45)};
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("F5-DeviceOps/"+ReleaseVersion.Current);
         var url=new Uri(InstallerUrl(key)!);
         for(int i=0;i<5;i++){
             if(!Official(key,url))throw new InvalidDataException("Переход за пределы сайта издателя.");
@@ -111,17 +112,22 @@ internal static partial class Program {
             VerifyLauncherFile(path,product.Publishers,null,()=>CheckApp(guard));
             return true;
         }
-        async Task<string> Manual(){
-            if(key=="riot")OpenClient(client,product.Publishers,guard);
-            else BrowseSite(DesktopApps.Website(key),guard,"manual");
+        async Task<string> NativeOrSite(){
+            if(key is "riot" or "steam"){
+                if(Running(client))return "busy";
+                if(OpenClient(client,product.Publishers,guard)!="opened")return "failed";
+                // Native launchers can finish without any user action. Do not rely
+                // on a manual "check again" click to notice an installed update.
+                for(int attempt=0;attempt<12;attempt++){
+                    await Task.Delay(TimeSpan.FromSeconds(5),ct);
+                    if(Updated())return "updated";
+                }
+            }else BrowseSite(DesktopApps.Website(key),guard,"manual");
             return await waitForVendor()&&Updated()?"updated":"manual";
         }
-        if(InstallerUrl(key)==null){
-            // Riot updates through the native client. Java wrapper versions cannot prove
-            // a TLauncher upgrade. Give the user the official entry point in either case.
-            return await Manual();
-        }
-        if(!LauncherLocation.Candidate(before))return "missing";
+        if(InstallerUrl(key)==null)return await NativeOrSite();
+        if(!LauncherLocation.Candidate(before)||LauncherWorkflow.CompareVersions(key,before.Version!,before.Version!)!=0)
+            return "version";
         if(Running(client))return "busy";
         VerifyLauncherFile(client,product.Publishers,null,()=>CheckApp(guard));
         var folder=Directory.CreateTempSubdirectory("F5-client-");
@@ -129,14 +135,28 @@ internal static partial class Program {
         var file=Path.Combine(folder.FullName,msi?"EpicInstaller.msi":key+"-setup.exe");
         var canRemove=true;
         try{
-            try{await FetchInstaller(key,file,guard,ct);}
-            catch(HttpRequestException){return await Manual();}
+            // Retry transport failures only, before any installer has run.
+            // A trust, redirect or size rejection must never trigger another source.
+            try{
+                using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                budget.CancelAfter(TimeSpan.FromMinutes(4));
+                try{await FetchInstaller(key,file,guard,budget.Token);}
+                catch(HttpRequestException){
+                    CheckApp(guard);
+                    File.Delete(file);
+                    await Task.Delay(TimeSpan.FromSeconds(2),budget.Token);
+                    await FetchInstaller(key,file,guard,budget.Token);
+                }
+            }catch(HttpRequestException){return await NativeOrSite();}
+            catch(OperationCanceledException) when(!ct.IsCancellationRequested&&guard()){return "download";}
             LauncherWorkflow.RequireOrdinaryFile(file);
             using(var pin=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
                 VerifyLauncherFile(file,product.Publishers,null,()=>CheckApp(guard));
                 if(Running(client))return "busy";
                 var latest=Locate(key);
-                if(latest.File!=client||latest.State.Version!=before.Version)return "unverified";
+                if(!string.Equals(latest.File,client,StringComparison.OrdinalIgnoreCase)||latest.State.Version!=before.Version)return "unverified";
+                VerifyLauncherFile(client,product.Publishers,null,()=>CheckApp(guard));
+                if(Running(client))return "busy";
                 CheckApp(guard);
                 // No silent flags, forced removal, PATH resolution, automatic EULA acceptance or password handling.
                 var info=new ProcessStartInfo(msi?Path.Combine(Environment.SystemDirectory,"msiexec.exe"):file){
@@ -157,6 +177,8 @@ internal static partial class Program {
             }
             if(await waitForVendor()&&Updated()){canRemove=true;return "updated";}
             return "unverified";
+        }catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223){
+            return "declined";
         }finally{
             // A detached updater may still need the package. Never recursively delete a vendor directory.
             if(canRemove)try{File.Delete(file);folder.Delete(false);}catch(IOException){}catch(UnauthorizedAccessException){}

@@ -1035,7 +1035,7 @@ var networkPackages=new NetworkPackages(Path.Combine(dataDir,"network-profiles")
 service.MapGet("/jobs/{jobId}/network/{product}/{item}",(HttpContext ctx,string id,string jobId,string product,string item)=>{
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
     if(!store.ActiveNetworkJob(id,jobId,product))return Results.NotFound();
-    return networkPackages.Get(product,item);
+    return networkPackages.Get(product,item,ctx.Request.IsHttps&&ctx.Request.Headers["X-F5-Network-Defaults"]=="1");
 });
 service.MapPost("/jobs/{jobId}/package", async Task<IResult> (HttpContext ctx,string id,string jobId,PackageRequest req) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();

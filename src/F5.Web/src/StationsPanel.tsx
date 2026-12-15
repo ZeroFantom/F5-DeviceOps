@@ -42,8 +42,8 @@ const commands=[
 const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix-windows-dism-check','fix-windows-dism-scan','fix-windows-dism-restore','fix-windows-sfc-repair']);
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
-const representative=(key:string)=>key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'update-launcher-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
-const groupTitles:Record<string,string>={...appGroups,'fix-apex-network':'Zapret и WARP','update-launcher-steam':'Обновить лаунчер','update-ghub':'G HUB и NVIDIA'};
+const representative=(key:string)=>key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
+const groupTitles:Record<string,string>={...appGroups,'fix-apex-network':'Zapret и WARP','update-ghub':'G HUB и NVIDIA'};
 const commandCards=commands.filter(([,key])=>key!=='fix-network-stage-zapret'&&representative(key)===key).map(([label,key])=>[groupTitles[key]||label,key] as const);
 const groupSearch=Object.fromEntries(Object.keys(groupTitles).map(k=>[k,commands.filter(([,key])=>representative(key)===k).flat().join(' ')]));
 const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
@@ -111,14 +111,17 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const privacy=kind==='browser-overrides';
  const group=representative(kind);
  const serviceCommand=kind.startsWith('app-')||kind==='preparation-recheck'||/^(fix-|update-|restart-|browser-)/.test(kind);
- const needsWorker=vendorUpdates.has(kind)||kind.startsWith('update-launcher-');
+ const clubLauncher=kind.startsWith('update-launcher-');
+ const needsWorker=vendorUpdates.has(kind)||clubLauncher;
+ const launcherSelection=kind.replace(/^(update-launcher-|app-refresh-)/,'');
+ const launcherOrigin=clubLauncher?'club':'vendor';
  function networkIssue(p:Pc){
    if(!networkFix.has(kind))return null;
    if(!p.apexNetworkReady)return 'Нет профиля Zapret или пакета клуба';
    if(kind==='fix-apex-warp'&&!p.warpFallbackReady)return 'Нет подтверждённого WARP или пакета клуба';
    return null;
  }
- const channelIssue=(p:Pc)=>kind.startsWith('app-')&&(!p.online||!p.serviceOnline||!p.desktopAppsReady)?'Проверьте сеанс Windows и обновите Agent и Service':serviceCommand?(!p.serviceOnline?'Служба не в сети':networkFix.has(kind)?networkIssue(p):needsWorker?workerReason(p):privacy&&!p.browserModes?.some(b=>b.clubState)?'Обновите службу':privacy&&browserChanges.some(c=>!browserReady(p,c.key))?'Проверьте политику браузера':null):!p.online?'Агент не в сети':kind.startsWith('rgb-')&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true?'Обновите Agent для удалённого RGB':null;
+ const channelIssue=(p:Pc)=>kind.startsWith('app-')&&(!p.online||!p.serviceOnline||!p.desktopAppsReady)?'Проверьте сеанс Windows и обновите Agent и Service':serviceCommand?(!p.serviceOnline?'Служба не в сети':networkFix.has(kind)?networkIssue(p):clubLauncher&&!p.launcherWorkflowReady?'Нет доступа к профилю клуба':needsWorker?workerReason(p):privacy&&!p.browserModes?.some(b=>b.clubState)?'Обновите службу':privacy&&browserChanges.some(c=>!browserReady(p,c.key))?'Проверьте политику браузера':null):!p.online?'Агент не в сети':kind.startsWith('rgb-')&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true?'Обновите Agent для удалённого RGB':null;
  const availableTargets=targets.filter(p=>!channelIssue(p));
  const idleTargets=availableTargets.filter(p=>!active(p));
  const allReady=idleTargets.length===selected.length&&selected.length>0;
@@ -172,7 +175,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    });
    return;
   }
-  const special=kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Для выхода из UEFI нужен физический доступ или подключённая аппаратная консоль.':networkFix.has(kind)?' Недостающие компоненты будут установлены из утверждённых пакетов станции или сервера клуба. Сетевое соединение может временно измениться.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
+  const special=kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Для выхода из UEFI нужен физический доступ или подключённая аппаратная консоль.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?window.prompt('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.')?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
@@ -219,8 +222,11 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   onSelect={(next,command)=>{setSelected(next);setGroupId('');setFilter('all');setSearch('');if(command){setKind(command);openView('commands');}else openView('fleet');}}/>}
  {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2><p>Выберите действие и проверьте параметры перед запуском.</p></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy} available={p=>!channelIssue(p)&&!active(p)}/></details><div className="operations-workbench">
 <CommandPicker showAll={simple} entries={commandCards} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection"><small>Выбранное действие</small><strong>{names.get(kind)||kind}</strong><p>{commandDescription(kind)}</p></div>
-{groupTitles[group]&&<SelectField label={networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group).map(([label,value])=>({label:label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
-{networkFix.has(kind)&&targets.some(p=>p.serviceOnline&&networkIssue(p))&&<p className="command-help">Добавьте проверенные MSI и JSON в папку network-profiles на сервере. Служба получит их при запуске команды.</p>}
+{groupTitles[group]&&<SelectField label={networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
+ {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
+  options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}
+  onChange={value=>chooseKind((value==='club'?'update-launcher-':'app-refresh-')+launcherSelection)}/>}
+{networkFix.has(kind)&&targets.some(p=>p.serviceOnline&&networkIssue(p))&&<p className="command-help">Проверьте HTTPS и версию Service. Если в клубе используется свой профиль, проверьте его MSI и JSON.</p>}
 {needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
 {privacy&&<div className="browser-exceptions">
  <p>Выберите режимы для нужных браузеров. Остальные настройки останутся прежними.</p>

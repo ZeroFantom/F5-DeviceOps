@@ -16,7 +16,8 @@ static class Operations {
         try {
             if(j.Kind==RgbSdkProvisioning.Command)
                 return j.Origin=="admin-api"?await RgbSdkProvisioning.PrepareMachine(CancellationToken.None,progress,RgbRuntime.Install):new("declined","Загрузку SDK запускает администратор из веб-панели.");
-            using var worker=await WorkerLaunch.Prepare(j,progress);
+            // Vendor updates acquire FlaUI only after the download and signature checks.
+            using var worker=j.Kind is "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" ? null : await WorkerLaunch.Prepare(j,progress);
             if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress);else {var summary=j.Kind switch {
             _ when DesktopApps.Valid(j.Kind)=>await AppDispatch.Run(j,progress,refreshSoftware),
             MaintenanceJobs.PreparationRecheck=>await RecheckPreparation(stationId,progress),
@@ -35,7 +36,7 @@ static class Operations {
             BrowserModes.OverrideCommand=>BrowserPolicy.Change(j.BrowserChanges),
             "browser-normal"=>BrowserPolicy.Club("legacy",0),"browser-private"=>BrowserPolicy.Club("legacy",2),"browser-no-private"=>BrowserPolicy.Club("legacy",1),
             _ when BrowserModes.TryCommand(j.Kind,out var scope,out var mode)=>BrowserPolicy.Club(scope,mode),
-            "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j.Kind,j.Id,central,progress),
+            "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" or "update-nvidia-check"=>await VendorUpdates.Run(j,central,progress,refreshSoftware),
             _=>throw new InvalidOperationException("Unknown operation")};result=new("completed",summary); }}
         catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
             return result;

@@ -28,9 +28,15 @@ sealed class NetworkPackages(string directory){
         try{
             var packages=new NetworkPackages(directory);
             var service=new ServiceHeartbeat(ClubNetworkInstallers:true,CombinedNetworkReady:true);
+            if(packages.Get("warp","manifest",true) is not Microsoft.AspNetCore.Http.HttpResults.NoContent||
+               packages.Get("warp","manifest") is Microsoft.AspNetCore.Http.HttpResults.NoContent||
+               packages.Get("../warp","manifest",true) is Microsoft.AspNetCore.Http.HttpResults.NoContent)
+                throw new Exception("Built-in package opt-in");
             foreach(var product in new[]{"warp","zapret"}){
                 var file=packages.PathFor(product,".msi");
                 File.WriteAllText(file,"fixture");
+                if(packages.Get(product,"manifest",true) is Microsoft.AspNetCore.Http.HttpResults.NoContent)
+                    throw new Exception("Incomplete club package silently ignored");
                 var hash=new string('A',64);
                 InstallerProtocol.Write(packages.PathFor(product,".json"),new NetworkInstaller(product,"Fixture",hash,hash,hash,7));
                 if(packages.Read(product)==null||packages.Capabilities(service).WarpFallbackReady!=(product=="zapret"))
@@ -45,7 +51,19 @@ sealed class NetworkPackages(string directory){
             Console.WriteLine("PASS: club MSI manifest, size, capabilities and network task scope");
         }finally{Directory.Delete(directory,true);}
     }
-    internal IResult Get(string product,string item){
+    // Built-in packages are opt-in per request. Never treat a broken or partial club profile as absent.
+    bool Absent(string product){
+        if(product is not ("zapret" or "warp"))return false;
+        try{
+            foreach(var ext in new[]{".json",".msi"}){
+                try{_ = File.GetAttributes(PathFor(product,ext));return false;}
+                catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+            }
+            return true;
+        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+    }
+    internal IResult Get(string product,string item,bool defaults=false){
+        if(defaults&&item=="manifest"&&Absent(product))return Results.NoContent();
         if(Read(product) is not {} spec)return Results.NotFound();
         if(item=="manifest")return Results.Ok(spec);
         if(item!=spec.Sha256)return Results.Conflict();

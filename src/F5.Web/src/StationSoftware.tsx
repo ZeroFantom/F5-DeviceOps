@@ -126,7 +126,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   const client=names[c.key]||c.key;
   return <div className="toolbar app-actions">
     <button type="button" aria-label={'Открыть '+client} disabled={!enabled||!located} onClick={()=>void desktopApp('app-open-'+c.key)}><Play size={15}/>Открыть</button>
-    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!located||c.installDrive!=='C:'||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{native?'Обновить вручную':'Обновить'}</button>
+    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!located||c.installDrive!=='C:'||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{c.key==='tlauncher'?'Инструкция':'Обновить'}</button>
     <button type="button" className="secondary" aria-label={'Сайт издателя · '+client} disabled={!enabled} onClick={()=>void desktopApp('app-site-'+c.key)}><Globe size={15}/>Сайт</button>
   </div>;
  }
@@ -143,7 +143,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
      <td>{c.version||'—'}</td>
      {launcher?<td>{c.installDrive==='ambiguous'?'Несколько копий':c.installDrive==='unknown'?'—':c.installDrive||'—'}</td>:<td>{label||'—'}</td>}
      {launcher&&<td><div className="client-tools">{launcherControls(c)}
-      <button type="button" className="secondary" aria-label={'Обслужить клиент · '+client} disabled={m.busy||!canUpdate(c)} onClick={()=>void updateLauncher(c)}>Обслужить</button>
+      <button type="button" className="secondary" aria-label={'Обслужить клиент · '+client} disabled={m.busy||!canUpdate(c)} onClick={()=>void updateLauncher(c)}>Профиль клуба</button>
      </div></td>}
      {launcher&&<td><span className="client-path">{c.installPath||'Путь не определён'}</span></td>}
      <td>{c.evidence||'—'}</td><td>{c.activity||'—'}</td>

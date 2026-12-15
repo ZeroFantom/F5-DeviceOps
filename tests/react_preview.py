@@ -520,7 +520,7 @@ with tempfile.TemporaryDirectory() as temp:
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==31
+            assert picker.locator('.command-card').count()==30
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -529,8 +529,8 @@ with tempfile.TemporaryDirectory() as temp:
                 command_bounds()
             page.set_viewport_size({'width':1440,'height':850})
             picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
-            assert picker.locator('.command-card').count()==4
-            for action in ('Открыть лаунчер','Сайт лаунчера','Обновить у издателя'):
+            assert picker.locator('.command-card').count()==3
+            for action in ('Открыть лаунчер','Сайт лаунчера','Обновить лаунчер'):
                 picker.get_by_role('button',name=action,exact=True).click()
                 page.get_by_role('combobox',name='Лаунчер',exact=True).click()
                 assert page.get_by_role('option').count()==8
@@ -539,6 +539,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('combobox',name='Лаунчер',exact=True).click()
             assert page.get_by_role('option').count()==8
             page.get_by_role('option',name='Battle.net',exact=True).click()
+            expect(page.locator('.command-selection strong')).to_have_text('Обновить у издателя · Battle.net')
+            page.get_by_role('combobox',name='Источник обновления').click()
+            page.get_by_role('option',name='Профиль клуба · пилот',exact=True).click()
+            expect(page.locator('.command-selection strong')).to_have_text('Обслужить Battle.net')
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
             assert picker.locator('.command-card').count()==4
             for action in ('Открыть YouTube','Запустить Discord','Остановить профиль F5'):

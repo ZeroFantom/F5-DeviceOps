@@ -18,7 +18,7 @@
 
 | Лаунчер | Официальный источник | Сопоставление |
 |---|---|---|
-| Steam | https://cdn.steamstatic.com/client/steam_client_win32 | 10-значный номер версии из локального steam_client_win32.installed; endpoint требует приёмки |
+| Steam | https://cdn.steamstatic.com/client/steam_client_win64 | Номер сборки из steam_client_win64.installed. Для старых клиентов без файла win64 проверяется steam_client_win32.installed. |
 | Epic | https://launcher.epicgames.com/release-notes | только явно определённый Epic Preview, формат 0.x.y; Legacy не сравнивается |
 | Riot | https://support.riotgames.com/en-us/riot/client/riot-client-faq | проверка доступности официального источника, публичная версия не подтверждена |
 | Battle.net | https://download.battle.net/en-us/desktop | проверка доступности, публичная сопоставимая версия не подтверждена |

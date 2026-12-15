@@ -13,6 +13,12 @@ static partial class SoftwareInventory {
             var full=Path.GetFullPath(path);
             var root=Path.GetPathRoot(full);
             if(root==null||new DriveInfo(root).DriveType!=DriveType.Fixed)return false;
+            return OrdinaryChain(full,directory);
+        }catch{return false;}
+    }
+    // Keep the Windows drive admission rule separate from the filesystem walk.
+    static bool OrdinaryChain(string full,bool directory){
+        try{
             var chain=new Stack<string>();
             for(string? p=Path.TrimEndingDirectorySeparator(full);p!=null;p=Path.GetDirectoryName(p))chain.Push(p);
             while(chain.Count>0){

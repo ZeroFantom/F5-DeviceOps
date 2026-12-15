@@ -28,9 +28,10 @@ internal static partial class Program {
     static RecordedScenario ReadExternal(string path){if(new FileInfo(path).Length>65536)throw new InvalidDataException("Scenario too large");var s=InstallerProtocol.Read<RecordedScenario>(path);ValidateScenario(s);return s;}
     static int ScenarioSelfTest(){
         LocalAdmin.SelfTest();
+        InstallerConsent.SelfTest();
         foreach(var kind in new[]{"update-ghub","update-nvidia-app","update-nvidia-driver"}){
             var steps=Steps(kind);
-            if(!MaintenanceJobs.NeedsAutomation(kind)||steps.Length<2||steps.Any(step=>step.Names.Length==0||
+            if(!MaintenanceJobs.NeedsAutomation(kind)||steps.Length<2||steps.Any(step=>step.Names.Length==0||step.Names.Any(name=>InstallerConsent.Required(name,null))||
                 step.Titles.Any(title=>!AllowedTitle(kind,title))||step.Requires!=null&&!steps.TakeWhile(x=>x!=step).Any(x=>x.Id==step.Requires)))
                 throw new InvalidOperationException("Vendor installer step mismatch");
         }
@@ -51,7 +52,7 @@ internal static partial class Program {
         foreach(var w in InstallerWindows(automation,living,kind)){
             foreach(var b in w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))){
                 if(!living.Contains(b.Properties.ProcessId.ValueOrDefault)||!b.IsEnabled||b.IsOffscreen||!b.Patterns.Invoke.IsSupported)continue;
-                var selector=new RecordedStep(w.Name,b.Name??"",UiaSupport.OptionalId(b));if(!SafeText(selector.Name,160)||!SafeText(selector.AutomationId,256,true)||Forbidden(selector.Name)||Forbidden(selector.AutomationId))continue;
+                var selector=new RecordedStep(w.Name,b.Name??"",UiaSupport.OptionalId(b));if(!SafeText(selector.Name,160)||!SafeText(selector.AutomationId,256,true)||Forbidden(selector.Name)||Forbidden(selector.AutomationId)||InstallerConsent.Required(selector.Name,selector.AutomationId))continue;
                 result.Add((selector,b));
             }
         }return result;
@@ -103,9 +104,30 @@ internal static partial class Program {
         if(!DesktopReady())throw new InvalidOperationException("Сеанс Windows заблокирован.");
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastStep=DateTime.UtcNow;int i=0;
+        bool manual=false;
+        var steps=scenario.Steps.Where(s=>!InstallerConsent.Required(s.Name,s.AutomationId)).ToArray();
         while(DateTime.UtcNow<until){pulse();if(!DesktopReady())throw new InvalidOperationException("Desktop locked");var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
-            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return i==scenario.Steps.Length&&root.HasExited&&(root.ExitCode is 0 or 3010);
-            if(i<scenario.Steps.Length){if(DateTime.UtcNow-lastStep>TimeSpan.FromMinutes(8))throw new TimeoutException("Recorded step did not appear: "+(i+1));var match=Match(Buttons(automation,living,scenario.Kind),scenario.Steps[i]);if(match.Length==1&&DesktopReady()){var pattern=match[0].Button.Patterns.Invoke.Pattern;if(!DesktopReady()||!ProcessTree.Update(tracked).Contains(match[0].Button.Properties.ProcessId.ValueOrDefault))throw new InvalidOperationException("Installer control changed");pulse();pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI scenario: {i}/{scenario.Steps.Length}");Thread.Sleep(2000);}}
+            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return steps.Length>0&&i==steps.Length&&root.HasExited&&(root.ExitCode is 0 or 3010);
+            if(ManualDecision(InstallerWindows(automation,living,scenario.Kind),living)){
+                if(!manual)progress(ConsentMessage);
+                manual=true;
+                Thread.Sleep(900);
+                continue;
+            }
+            if(manual){manual=false;lastStep=DateTime.UtcNow;progress("FlaUI: проверка следующего шага");}
+            if(i<steps.Length){
+                if(DateTime.UtcNow-lastStep>TimeSpan.FromMinutes(8))throw new TimeoutException("Recorded step did not appear: "+(i+1));
+                var match=Match(Buttons(automation,living,scenario.Kind),steps[i]);
+                if(match.Length==1&&DesktopReady()){
+                    var button=match[0].Button;
+                    var pattern=button.Patterns.Invoke.Pattern;
+                    if(!DesktopReady()||!ProcessTree.Update(tracked).Contains(button.Properties.ProcessId.ValueOrDefault)||
+                        !button.IsEnabled||button.IsOffscreen||!string.Equals(button.Name,steps[i].Name,StringComparison.OrdinalIgnoreCase)||
+                        InstallerConsent.Required(button.Name,UiaSupport.OptionalId(button)))
+                        throw new InvalidOperationException("Installer control changed");
+                    pulse();pattern.Invoke();i++;lastStep=DateTime.UtcNow;progress($"FlaUI: шаг {i}/{steps.Length}");Thread.Sleep(2000);
+                }
+            }
             Thread.Sleep(500);
         }return false;
     }

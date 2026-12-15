@@ -61,15 +61,23 @@ public static class LauncherWorkflow {
             if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылки в пути не допускаются.");
     }
     public static string ApprovedPackage(string root,Profile p)=>Path.Combine(root,"launcher-profiles","packages",p.PackageSha256.ToUpperInvariant()+"."+p.PackageType);
+    // Current Windows clients publish a win64 manifest. Do not compare the
+    // bootstrap EXE's product version or a stale win32 manifest to the active build.
+    public static string? SteamBuild(string client){
+        var folder=Path.Combine(Path.GetDirectoryName(client)!,"package");
+        var manifest=Path.Combine(folder,"steam_client_win64.installed");
+        if(!File.Exists(manifest))manifest=Path.Combine(folder,"steam_client_win32.installed");
+        RequireOrdinaryFile(manifest);
+        using var file=new FileStream(manifest,FileMode.Open,FileAccess.Read,FileShare.Read);
+        if(file.Length is <=0 or >1024*1024)return null;
+        using var reader=new StreamReader(file);
+        var m=System.Text.RegularExpressions.Regex.Match(reader.ReadToEnd(),@"""version""\s+""([0-9]{10})""",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1));
+        return m.Success?m.Groups[1].Value:null;
+    }
     public static string? VersionOf(Profile profile){
         RequireOrdinaryFile(profile.ClientPath);
-        if(profile.Key=="steam"){
-            var manifest=Path.Combine(Path.GetDirectoryName(profile.ClientPath)!,"package","steam_client_win32.installed");
-            RequireOrdinaryFile(manifest);
-            if(new FileInfo(manifest).Length>1024*1024)return null;
-            var m=System.Text.RegularExpressions.Regex.Match(File.ReadAllText(manifest),"\"version\"\\s+\"([0-9]{10})\"",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            return m.Success?m.Groups[1].Value:null;
-        }
+        if(profile.Key=="steam")return SteamBuild(profile.ClientPath);
         // TLauncher wrapper metadata is not a verified Java-client version.
         if(profile.Key=="tlauncher")return null;
         var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(profile.ClientPath).ProductVersion?.Trim();
@@ -81,6 +89,17 @@ public static class LauncherWorkflow {
     public static int? CompareVersions(string key,string before,string after){
         if(key=="steam")return before.Length==10&&after.Length==10&&before.All(char.IsAsciiDigit)&&after.All(char.IsAsciiDigit)
             ?string.CompareOrdinal(after,before):null;
+        if(key=="epic"){
+            // Epic ProductVersion may include a numeric changelist and release channel.
+            // Compare only two builds with the same channel and version format.
+            static System.Text.RegularExpressions.Match Build(string v)=>System.Text.RegularExpressions.Regex.Match(
+                v,@"\A([0-9]{1,6}(?:\.[0-9]{1,6}){2,3})-([0-9]{1,10})(\+\+\+Portal\+Release-Live)?\z");
+            var x=Build(before);var y=Build(after);
+            if(x.Success&&y.Success&&x.Groups[3].Value==y.Groups[3].Value){
+                var order=Version.Parse(y.Groups[1].Value).CompareTo(Version.Parse(x.Groups[1].Value));
+                return order!=0?order:string.CompareOrdinal(y.Groups[2].Value.PadLeft(10,'0'),x.Groups[2].Value.PadLeft(10,'0'));
+            }
+        }
         return Version.TryParse(before,out var a)&&Version.TryParse(after,out var b)?b.CompareTo(a):null;
     }
     public static bool Increased(string key,string before,string after)=>CompareVersions(key,before,after)>0;
@@ -100,11 +119,25 @@ public static class LauncherWorkflow {
            CompareVersions("steam","1760000001","1760000000") is not <0||
            CompareVersions("steam","bad","1760000001")!=null||
            CompareVersions("epic","1.2.3","1.2.4") is not >0||
+           CompareVersions("epic","17.1.1-9+++Portal+Release-Live","17.1.1-10+++Portal+Release-Live") is not >0||
+           CompareVersions("epic","17.1.1-9","17.1.1-10+++Portal+Release-Live")!=null||
            !ConfirmedIncrease(profile,"1760000000","1760000001")||
            ConfirmedIncrease(profile,"1760000000","1760000002")||
            ConfirmedIncrease(profile,"1760000001","1760000000")||
            !ConfirmedIncrease(profile with{TargetClientVersion=null},"1760000000","1760000002"))
             throw new Exception("Launcher version ordering or approved target");
+        var temp=Directory.CreateTempSubdirectory("F5-steam-build-");
+        try{
+            var pkg=temp.CreateSubdirectory("package");
+            var client=Path.Combine(temp.FullName,"steam.exe");
+            File.WriteAllText(Path.Combine(pkg.FullName,"steam_client_win32.installed"),"\"version\" \"1760000000\"");
+            if(SteamBuild(client)!="1760000000")throw new Exception("Legacy Steam client build");
+            var modern=Path.Combine(pkg.FullName,"steam_client_win64.installed");
+            File.WriteAllText(modern,"\"version\" \"1790000000\"");
+            if(SteamBuild(client)!="1790000000")throw new Exception("Current Steam client build");
+            File.WriteAllText(modern,"\"version\" \"invalid\"");
+            if(SteamBuild(client)!=null)throw new Exception("Stale Steam build fallback");
+        }finally{temp.Delete(true);}
         int attempts=0,reinstalls=0;
         var result=Execute(()=>Task.FromResult(Result.Unavailable),_=>{attempts++;return Task.FromResult(Result.CleanNoChange);},()=>{reinstalls++;return Task.FromResult(Result.Updated);},_=>{}).GetAwaiter().GetResult();
         if(result!=Result.Updated||attempts!=3||reinstalls!=1)throw new Exception("Launcher fallback sequence");

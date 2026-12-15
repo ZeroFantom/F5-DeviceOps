@@ -39,6 +39,7 @@ static class InteractiveInstall {
         });
     }
     internal static void SelfTest(){
+        VendorUpdates.SelfTest();
         var dir=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
         var now=DateTimeOffset.UtcNow;
         var marker=Path.Combine(dir,"ready.json");
@@ -68,7 +69,11 @@ static class InteractiveInstall {
             throw new InvalidOperationException("Agent больше не подтверждает доступ к рабочему столу. Установщик не запущен.");
         var request=Path.Combine(Queue,id+".request.json");var claim=Path.Combine(Queue,id+".claimed.json");var reply=Path.Combine(Queue,id+".reply.json");var status=Path.Combine(Queue,id+".progress.json");
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
-        InstallerProtocol.Write(request,new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion));
+        var message=new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion);
+        if(!InstallerProtocol.Valid(message))throw new InvalidDataException("Проверьте тип пакета и SHA-256 перед установкой.");
+        if(File.Exists(reply)||File.Exists(status)||File.Exists(request+".expired"))
+            throw new InvalidOperationException("Найден ответ или след предыдущей установки с тем же номером. Требуется проверка.");
+        InstallerProtocol.Write(request,message);
         progress("Ожидание FlaUI Worker в сеансе администратора");
         var finish=DateTimeOffset.UtcNow.AddMinutes(45);
         while(DateTimeOffset.UtcNow<finish){

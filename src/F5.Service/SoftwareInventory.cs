@@ -14,8 +14,13 @@ static partial class SoftwareInventory {
         Directory.CreateDirectory(root);
         try{
             var file=Path.Combine(root,"game.exe");File.WriteAllText(file,"fixture");
-            if(!LocalDirectory(root)||!LocalFile(file)||LocalDirectory(file)||LocalFile(root)
-                ||LocalFile(Path.Combine(root,"missing.exe"))||LocalFile(file+":stream")
+            // A POSIX temp directory is not a Windows fixed drive. Exercise the same file,
+            // directory and reparse-point checks on the host, plus Windows admission separately.
+            bool CheckDirectory(string path)=>OperatingSystem.IsWindows()?LocalDirectory(path):OrdinaryChain(path,true);
+            bool CheckFile(string path)=>OperatingSystem.IsWindows()?LocalFile(path):OrdinaryChain(path,false);
+            if(!CheckDirectory(root)||!CheckFile(file)||CheckDirectory(file)||CheckFile(root)
+                ||CheckFile(Path.Combine(root,"missing.exe"))||LocalFile(file+":stream")
+                ||LocalFile(@"C:\Steam\steam.exe:stream")||(!OperatingSystem.IsWindows()&&LocalDirectory(root))
                 ||LocalDirectory(@"\\server\share")||LocalDirectory(@"\\?\C:\Windows")
                 ||LocalDirectory(@"C:relative")||LocalDirectory("relative"))
                 throw new InvalidOperationException("Software inventory path policy failed");
@@ -24,7 +29,7 @@ static partial class SoftwareInventory {
             catch(UnauthorizedAccessException){return;}
             catch(IOException){return;}
             try{
-                if(LocalDirectory(link)||LocalFile(Path.Combine(link,"game.exe")))
+                if(CheckDirectory(link)||CheckFile(Path.Combine(link,"game.exe")))
                     throw new InvalidOperationException("Software inventory followed a reparse point");
             }finally{Directory.Delete(link);}
         }finally{Directory.Delete(root,true);}
