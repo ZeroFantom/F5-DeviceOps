@@ -9,12 +9,16 @@ internal static partial class ServerDataSafety {
     const string LockName=".server-instance.lock",Backups=".backups",Marker=".backup-complete.json";
     const long MaxMarkerBytes=16*1024*1024;
     sealed record SnapshotFile(string Path,long Bytes,string Sha256);
-    sealed record SnapshotManifest(string version,DateTimeOffset utc,SnapshotFile[] files);
-    static SnapshotFile[] Inventory(string root){
+    sealed record SnapshotManifest(string version,DateTimeOffset utc,SnapshotFile[] files,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string[]? emptyClubFolders=null);
+    static SnapshotFile[] Inventory(string root,List<string> emptyClubFolders){
         var result=new List<SnapshotFile>();
         void Visit(string directory,bool top){
             CheckLink(directory);
+            bool empty=true;
             foreach(var file in Directory.EnumerateFiles(directory)){
+                empty=false;
                 CheckLink(file);
                 if(top&&(Path.GetFileName(file).Equals(LockName,StringComparison.OrdinalIgnoreCase)||
                     Path.GetFileName(file).Equals(Marker,StringComparison.OrdinalIgnoreCase)))continue;
@@ -23,9 +27,16 @@ internal static partial class ServerDataSafety {
                 if(input.Length!=length)throw new IOException("Файл снимка изменился при проверке.");
                 result.Add(new(Path.GetRelativePath(root,file).Replace('\\','/'),length,hash));
             }
-            foreach(var child in Directory.EnumerateDirectories(directory))Visit(child,false);
+            foreach(var child in Directory.EnumerateDirectories(directory)){empty=false;Visit(child,false);}
+            // Files imply all their parent folders. Empty leaves (including a
+            // trashed folder's payload) need a separate authenticated entry.
+            if(empty&&!top){
+                var relative=Path.GetRelativePath(root,directory).Replace(Path.DirectorySeparatorChar,'/');
+                if(relative.StartsWith("club-files/",StringComparison.Ordinal))emptyClubFolders.Add(relative);
+            }
         }
         Visit(root,true);
+        emptyClubFolders.Sort(StringComparer.Ordinal);
         return result.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray();
     }
     /// <summary>Проверяет неизменённый офлайн-снимок перед использованием; старые снимки без описи не считаются проверенными.</summary>
@@ -42,9 +53,11 @@ internal static partial class ServerDataSafety {
             if(input.Length<1||input.Length>MaxMarkerBytes)throw new InvalidDataException("Недопустимый размер описи снимка.");
             manifest=JsonSerializer.Deserialize<SnapshotManifest>(input)??throw new InvalidDataException("Некорректная опись снимка.");
         }
+        var folders=new List<string>();
         if(string.IsNullOrWhiteSpace(manifest.version)||manifest.utc==default||manifest.files==null||
             !manifest.files.Any(x=>x!=null&&x.Path=="deviceops.sqlite3")||
-            !manifest.files.SequenceEqual(Inventory(root)))
+            !manifest.files.SequenceEqual(Inventory(root,folders))||
+            manifest.emptyClubFolders!=null&&!manifest.emptyClubFolders.SequenceEqual(folders,StringComparer.Ordinal))
             throw new InvalidDataException("Целостность снимка не подтверждена: отсутствуют файлы или изменилось содержимое.");
         return manifest;
     }
@@ -111,9 +124,17 @@ internal static partial class ServerDataSafety {
         }else Directory.CreateDirectory(stage,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
         try{
             var manifest=populate(stage);
+            ValidateClubFolders(manifest);
+            foreach(var relative in manifest.emptyClubFolders??[]){
+                var path=Path.GetFullPath(Path.Combine(stage,relative.Replace('/',Path.DirectorySeparatorChar)));
+                if(!Within(path,stage)||path==stage)throw new InvalidDataException("Недопустимый путь папки клуба.");
+                Directory.CreateDirectory(path);
+                CheckAncestors(path);
+            }
             using(var stageLock=Lock(stage)){
                 var copied=VerifyLocked(stage);
-                if(copied.utc!=manifest.utc||copied.version!=manifest.version||!copied.files.SequenceEqual(manifest.files))
+                if(copied.utc!=manifest.utc||copied.version!=manifest.version||!copied.files.SequenceEqual(manifest.files)||
+                    !(copied.emptyClubFolders??[]).SequenceEqual(manifest.emptyClubFolders??[],StringComparer.Ordinal))
                     throw new InvalidDataException("Снимок изменился во время переноса.");
                 // SQLite can create or change WAL/SHM sidecars even on a read-only connection.
                 // Run the integrity check against an isolated copy, never the verified staging tree.
@@ -212,11 +233,14 @@ internal static partial class ServerDataSafety {
                 throw new IOException("SQLite backup integrity check failed");
         }
         // Publish the completion marker only after the copy and integrity check succeeded.
-        var inventory=Inventory(target);
+        var folders=new List<string>();
+        var inventory=Inventory(target,folders);
         var marker=Path.Combine(target,Marker);var temp=marker+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             using(var done=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-                JsonSerializer.Serialize(done,new SnapshotManifest(ReleaseVersion.Current,DateTimeOffset.UtcNow,inventory));
+                var manifest=new SnapshotManifest(ReleaseVersion.Current,DateTimeOffset.UtcNow,inventory,folders.ToArray());
+                ValidateClubFolders(manifest);
+                JsonSerializer.Serialize(done,manifest);
                 if(done.Length>MaxMarkerBytes)throw new IOException("Опись снимка превышает допустимый размер.");
                 done.Flush(true);
             }

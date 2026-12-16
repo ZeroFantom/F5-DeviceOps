@@ -52,6 +52,8 @@ try{
  assert.notEqual(await backup(),0,'live backup was allowed');
  assert.notEqual(await due(),0,'scheduled live backup was allowed');
  await stop();
+ const emptyClubFolder=join('club-files','0123456789ABCDEF','Обои','Пустая папка');
+ await mkdir(join(root,emptyClubFolder),{recursive:true});
  const extraDir=join(root,'restore-test','nested');
  await mkdir(extraDir,{recursive:true});
  const large=randomBytes(1024*1024+57);
@@ -89,6 +91,7 @@ try{
    assert.notEqual(await restore(archive,archive),0,'overwrote input archive');
    assert.equal(await restore(archive,decrypted),0,'encrypted staging failed');
    assert.equal(await verify(decrypted),0,'restored inventory failed verification');
+   assert.deepEqual(await readdir(join(decrypted,emptyClubFolder)),[],'encrypted restore lost empty club folder');
    for(const name of ['deviceops.sqlite3','.backup-complete.json','admin-accounts.json','restore-test/nested/empty.bin','restore-test/nested/large.bin']){
      assert.deepEqual(await readFile(join(decrypted,name)),await readFile(join(snapshot,name)),name+' changed after decryption');
    }
@@ -107,6 +110,10 @@ try{
    const staged=join(stagingParent,'staged');
    assert.equal(await offline(root,'--stage-backup',snapshot,staged),0,'verified snapshot staging failed');
    assert.equal(await verify(staged),0,'staged snapshot failed verification');
+   assert.deepEqual(await readdir(join(staged,emptyClubFolder)),[],'plain restore lost empty club folder');
+   await rm(join(staged,emptyClubFolder),{recursive:true});
+   assert.notEqual(await verify(staged),0,'missing club folder not detected');
+   await mkdir(join(staged,emptyClubFolder));
    assert.deepEqual(await readFile(join(staged,'deviceops.sqlite3')),await readFile(join(snapshot,'deviceops.sqlite3')));
    assert.deepEqual(await readFile(join(staged,'.backup-complete.json')),await readFile(join(snapshot,'.backup-complete.json')),'staging changed the verified manifest');
    assert.equal(await verify(snapshot),0,'staging changed the source snapshot');

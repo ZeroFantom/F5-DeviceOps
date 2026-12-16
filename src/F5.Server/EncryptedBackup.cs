@@ -26,6 +26,7 @@ internal static partial class ServerDataSafety {
         if(string.IsNullOrWhiteSpace(manifest.version)||manifest.utc==default||manifest.files==null||
            manifest.files.Length is <1 or >MaxEncryptedFiles||
            !manifest.files.Any(x=>x!=null&&x.Path=="deviceops.sqlite3"))throw new InvalidDataException("Invalid backup manifest");
+        ValidateClubFolders(manifest);
         long total=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var file in manifest.files){
             if(file==null||string.IsNullOrEmpty(file.Path)||file.Path.Length>4096||!seen.Add(file.Path)||
@@ -99,18 +100,28 @@ internal static partial class ServerDataSafety {
     }
     // The archive can have been created on another OS. Reject Windows device aliases and
     // overly deep trees before creating any files, even when staging on a Unix test host.
-    static void CheckRestoreNames(SnapshotManifest manifest){
-        foreach(var entry in manifest.files){
-            var parts=entry.Path.Split('/');
-            if(parts.Length>128)throw new InvalidDataException("Слишком глубокий каталог снимка.");
-            foreach(var part in parts){
-                var name=part.Split('.',2)[0].TrimEnd(' ').ToUpperInvariant();
-                if(part.Length>255||part.IndexOfAny(['<','>','"','|','?','*'])>=0||
-                   name is "AUX" or "CON" or "PRN" or "NUL" or "CONIN$" or "CONOUT$"||
-                   (name.Length==4&&(name.StartsWith("COM",StringComparison.Ordinal)||name.StartsWith("LPT",StringComparison.Ordinal))&&
-                    "0123456789¹²³".Contains(name[3])))
-                    throw new InvalidDataException("Недопустимое имя файла в снимке.");
-            }
+    static void ValidateClubFolders(SnapshotManifest manifest){
+        if(manifest.emptyClubFolders==null)return; // Older snapshots only recorded files.
+        if(manifest.emptyClubFolders.Length>MaxEncryptedFiles)throw new InvalidDataException("Слишком много папок клуба.");
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var path in manifest.emptyClubFolders){
+            if(path==null||path.Length>4096||!path.StartsWith("club-files/",StringComparison.Ordinal)||
+               !seen.Add(path)||path.Contains('\\')||path.Contains(':')||
+               path.Split('/').Any(p=>p.Length==0||p is "." or ".."||p.EndsWith('.')||p.EndsWith(' ')||p.Any(char.IsControl)))
+                throw new InvalidDataException("Недопустимое имя папки клуба.");
+            CheckRestoreName(path);
+        }
+    }
+    static void CheckRestoreName(string path){
+        var parts=path.Split('/');
+        if(parts.Length>128)throw new InvalidDataException("Слишком глубокий каталог снимка.");
+        foreach(var part in parts){
+            var name=part.Split('.',2)[0].TrimEnd(' ').ToUpperInvariant();
+            if(part.Length>255||part.IndexOfAny(['<','>','"','|','?','*'])>=0||
+               name is "AUX" or "CON" or "PRN" or "NUL" or "CONIN$" or "CONOUT$"||
+               (name.Length==4&&(name.StartsWith("COM",StringComparison.Ordinal)||name.StartsWith("LPT",StringComparison.Ordinal))&&
+                "0123456789¹²³".Contains(name[3])))
+                throw new InvalidDataException("Недопустимое имя файла в снимке.");
         }
     }
     static SnapshotManifest ReadEncrypted(Stream input,byte[] key,string? stage=null){
@@ -125,7 +136,7 @@ internal static partial class ServerDataSafety {
             crypt.Read(input,meta,cipher);
             var manifest=JsonSerializer.Deserialize<SnapshotManifest>(meta)??throw new InvalidDataException("Missing backup manifest");
             CheckEncryptedManifest(manifest);
-            if(stage!=null)CheckRestoreNames(manifest);
+            if(stage!=null)foreach(var entry in manifest.files)CheckRestoreName(entry.Path);
             foreach(var entry in manifest.files){
                 using var output=stage==null?null:CreateStagedFile(stage,entry.Path);
                 using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
