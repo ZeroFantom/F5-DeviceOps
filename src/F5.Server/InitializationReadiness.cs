@@ -19,7 +19,7 @@ internal sealed class InitializationReadiness(Store store,InitializationOwner ow
         var sshPin=await Check(()=>SshDeployment.VerifyInitializationIdentity(ct),ct);
         // Telegram is optional; do not make a network request if no verified link exists.
         var link=selected==null||telegram.StaffBotId()==0?null:await Check(async()=>binding.Verified(telegram.StaffBotId())==null?null:await telegram.VerifyInitializationOwner(club,binding,ct),ct);
-        var nas=await Check<string>(async()=>await storage.VerifyForInitialization(club,ct),ct);
+        var storageRevision=await Check<string>(async()=>await storage.VerifyForInitialization(club,ct),ct);
         ct.ThrowIfCancellationRequested();
         var current=store.ClubState();
         var missing=new List<string>();
@@ -29,9 +29,9 @@ internal sealed class InitializationReadiness(Store store,InitializationOwner ow
         if(tlsPin==null)missing.Add("https");
         if(sshPin==null)missing.Add("ssh");
         if(link!=null&&(link.OwnerId!=selected?.Id||binding.Verified(link.BotId)!=link))link=null;
-        if(nas==null||storage.Revision(club)!=nas)missing.Add("nas");
+        if(storageRevision==null||storage.Revision(club)!=storageRevision)missing.Add("nas");
         if(missing.Count!=0)return new(missing.ToArray(),null);
-        return new([],new ServerInitialization.Evidence(club,selected!.Id,link?.BotId??0,link?.UserId??0,tlsPin!,sshPin!,nas!,
+        return new([],new ServerInitialization.Evidence(club,selected!.Id,link?.BotId??0,link?.UserId??0,tlsPin!,sshPin!,storageRevision!,
             true,true,true,true,link!=null,link!=null,true,pin,true));
     }
 }

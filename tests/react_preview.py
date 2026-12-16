@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.18','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.19','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.18','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.19','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -67,6 +67,7 @@ with tempfile.TemporaryDirectory() as temp:
             process_leases, process_stops, process_closes = {}, [], []
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
+            nas_requests = []
             fixtures = {
                 'admin/download-rules':{'revision':0,'useGitHub':True,'manual':[],'feeds':[
                     {'game':'cs2','names':['TestSource'],'updated':now,'failed':False},
@@ -427,11 +428,20 @@ with tempfile.TemporaryDirectory() as temp:
                         assert payload=={'path':'renamed.txt','action':'delete','destination':None,'expectedModified':now,'directory':False,'confirmed':True},payload
                         fixtures['admin/storage/files']['entries']=[]
                     return route.fulfill(status=204)
+                if path in ('admin/storage/discovery','admin/storage/defaults'):
+                    nas_requests.append(path)
+                if path == 'admin/storage' and method == 'DELETE':
+                    assert parse_qs(urlparse(route.request.url).query) == {'club':['Fixture']}
+                    state['saved'] = False
+                    return route.fulfill(status=204)
                 if path == 'admin/storage/default' and method == 'POST':
                     state['saved'] = True
                     return route.fulfill(status=204)
                 if path == 'admin/storage' and method == 'GET':
-                    return route.fulfill(json=[{'club':'Fixture','root':nasroot,'user':'fixture','updated':now}] if state['saved'] else [])
+                    config = {'club':'Fixture','root':'Диск сервера · club-files/fixture','user':'','local':True,'updated':now}
+                    if state['saved']:
+                        config.update(root=nasroot,user='fixture',local=False)
+                    return route.fulfill(json=[config])
                 if method == 'GET' and path in fixtures:
                     return route.fulfill(json=fixtures[path])
                 unexpected.append(method+' '+path)
@@ -707,7 +717,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.18'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.19'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1210,6 +1220,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('server / NAS_NETWORK_FAILED',exact=True).wait_for()
             page.get_by_text('telegram-health',exact=True).wait_for()
             page.get_by_role('link',name='Хранилище').click()
+            page.get_by_role('heading',name='Файлы сервера').wait_for()
+            page.get_by_role('navigation',name='Папки сервера').get_by_role('button',name='Развернуть Пакеты',exact=True).wait_for()
+            assert not page.get_by_label('Пользователь SMB').count()
+            assert not nas_requests, nas_requests
+            page.get_by_role('button',name='Подключить NAS').click()
+            page.get_by_role('button',name='Найти NAS',exact=True).click()
             page.get_by_text('Найден локальный IP: 192.168.9.252. TCP 445 доступен.').wait_for()
             page.get_by_role('button',name='Использовать серверный пароль').click()
             page.get_by_role('heading',name='Файлы NAS').wait_for()
@@ -1239,6 +1255,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='В корзину · 1',exact=True).click()
             page.get_by_role('button',name='Выполнить для выбранных',exact=True).click()
             page.get_by_text('Обработано: 1 из 1.',exact=False).wait_for()
+            page.get_by_role('button',name='Перейти на диск сервера').click()
+            page.get_by_role('heading',name='Файлы сервера').wait_for()
+            assert not state['saved']
+            assert nas_requests == ['admin/storage/defaults','admin/storage/discovery'], nas_requests
             page.get_by_role('button',name='Простой режим',exact=True).click()
             page.set_viewport_size({'width':1920,'height':1080})
             assert page.locator('.simple-shell .fleet-list').bounding_box()['width']>1800

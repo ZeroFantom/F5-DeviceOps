@@ -14,7 +14,15 @@ static partial class Lighting {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiStyle([MarshalAs(UnmanagedType.BStr)]string type,uint index,[MarshalAs(UnmanagedType.BStr)]string style);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiSet([MarshalAs(UnmanagedType.BStr)]string type,uint index,uint r,uint g,uint b);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiGet([MarshalAs(UnmanagedType.BStr)]string type,uint index,out uint r,out uint g,out uint b);
-    sealed record MsiApi(MsiSet Set,MsiGet Get,MsiNames? Names=null,MsiInfo? Info=null,MsiStyle? Style=null);
+    // The 1.0.0.08 C# sample passes the original SAFEARRAY by reference, plus
+    // one DWORD per LED in each channel. Area IDs are not array offsets.
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int MsiSync([MarshalAs(UnmanagedType.BStr)]string type,
+        [MarshalAs(UnmanagedType.SafeArray,SafeArraySubType=VarEnum.VT_BSTR)]ref string[] names,[In]int[] r,[In]int[] g,[In]int[] b);
+    sealed record MsiApi(MsiSet Set,MsiGet Get,MsiNames? Names=null,MsiInfo? Info=null,MsiStyle? Style=null,MsiSync? Sync=null);
+    sealed class MsiTimeout(string message):TimeoutException(message);
+    static void CheckMsiTimeout(int code,string stage){
+        if(code==-2)throw new MsiTimeout(stage+" · "+MsiError(code));
+    }
     static T? OptionalMsi<T>(IntPtr h,string name) where T:Delegate=>NativeLibrary.TryGetExport(h,name,out var p)
         ?Marshal.GetDelegateForFunctionPointer<T>(p):null;
 
@@ -44,25 +52,23 @@ static partial class Lighting {
 
     // The vendor sample returns "area index:LED name". Several individual LEDs
     // on one ARGB header can have the same index. SetLedColor operates on areas.
-    static SortedSet<uint> NamedAreas(string[]? names){
-        var result=new SortedSet<uint>();
-        foreach(var name in names??[]){
-            if(name==null)continue;
-            var colon=name.IndexOf(':');
-            if(colon>0&&colon<name.Length-1&&uint.TryParse(name.AsSpan(0,colon).Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out var index)&&index<128)
-                result.Add(index);
-        }
-        return result;
+    static uint? NamedArea(string? name){
+        if(name==null)return null;
+        var colon=name.IndexOf(':');
+        return colon>0&&colon<name.Length-1&&uint.TryParse(name.AsSpan(0,colon).Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out var index)&&index<128
+            ?index:null;
     }
     static string? SolidStyle(string[]? styles){
-        foreach(var name in new[]{"No animation","Steady","Static","Static Color","Always On"})
-            if(styles?.FirstOrDefault(style=>name.Equals(style,StringComparison.OrdinalIgnoreCase)) is {} supported)return supported;
+        foreach(var name in new[]{"No animation","Steady","Static","Static Color","Always On","Steady On","Постоянное свечение"})
+            if(styles?.FirstOrDefault(style=>name.Equals(style?.Trim(),StringComparison.OrdinalIgnoreCase)) is {} supported)return supported;
         return null;
     }
-    sealed record MsiZone(string Type,uint Index,string Name,string? Solid);
+    sealed record MsiBatch(string Style,string[] Names);
+    sealed record MsiZone(string Type,uint Index,string Name,string? Solid,MsiBatch? Batch=null);
     static IEnumerable<MsiZone> MsiZones(MsiApi api,string type,string count,Func<bool>? permitted){
         RequirePermission(permitted);
-        var names=api.Names!=null&&api.Names(type,out var raw)==0?NamedAreas(raw):[];
+        var raw=api.Names!=null&&api.Names(type,out var list)==0&&list!=null?list:[];
+        var names=new SortedSet<uint>(raw.Select(NamedArea).OfType<uint>());
         var size=ZoneCount(count,names.Count>0);
         // Fallback for older modules without names. Probe any gaps only via
         // read-only GetLedInfo so a sparse map never triggers a speculative write.
@@ -73,52 +79,91 @@ static partial class Lighting {
             RequirePermission(permitted);
             var label=type+"["+index+"]";
             string? solid=null;
+            MsiBatch? batch=null;
             if(api.Info!=null){
                 int rc=api.Info(type,index,out var name,out var styles);
                 if(rc==0){
                     if(!string.IsNullOrWhiteSpace(name))label+=" "+name.Trim();
                     solid=SolidStyle(styles);
+                    if(index==0&&MsiCategory(type)=="MB"&&styles?.FirstOrDefault(s=>
+                        "Direct All Sync".Equals(s,StringComparison.OrdinalIgnoreCase)) is {} direct)
+                        batch=new(direct,raw);
                 }else if(names.Count>0&&!names.Contains(index)){
                     if(rc is -101 or -102 or -103)continue;
                     throw new InvalidOperationException($"Mystic Light · {label} · опрос зоны · "+MsiError(rc));
                 }
             }
-            yield return new(type,index,label,solid);
+            yield return new(type,index,label,solid,batch);
         }
     }
 
-    static string? ApplyMsiZone(MsiApi api,MsiZone zone,(byte R,byte G,byte B) c,bool repairOnly,Func<bool>? permitted){
-        bool Matches(out int code){
-            RequirePermission(permitted);
-            code=api.Get(zone.Type,zone.Index,out var r,out var g,out var b);
-            return code==0&&r==c.R&&g==c.G&&b==c.B;
+    static bool MsiMatches(MsiApi api,MsiZone zone,(byte R,byte G,byte B) c,Func<bool>? permitted,out int code){
+        RequirePermission(permitted);
+        code=api.Get(zone.Type,zone.Index,out var r,out var g,out var b);
+        return code==0&&r==c.R&&g==c.G&&b==c.B;
+    }
+    static string? VerifyMsiZone(MsiApi api,MsiZone zone,(byte R,byte G,byte B) c,Func<bool>? permitted,int writeCode){
+        int rc=0;
+        for(int attempt=0;attempt<3;attempt++){
+            if(attempt>0)Thread.Sleep(100);
+            if(MsiMatches(api,zone,c,permitted,out rc))return null;
         }
-        if(repairOnly&&Matches(out _))return null;
+        CheckMsiTimeout(writeCode,zone.Name+" · запись");
+        CheckMsiTimeout(rc,zone.Name+" · чтение");
+        return rc==0?"прочитан другой цвет":"чтение · "+MsiError(rc);
+    }
+    static string? ApplyMsiZone(MsiApi api,MsiZone zone,(byte R,byte G,byte B) c,bool repairOnly,Func<bool>? permitted){
+        if(repairOnly&&MsiMatches(api,zone,c,permitted,out _))return null;
         if(api.Style!=null&&zone.Solid!=null){
             RequirePermission(permitted);
             var mode=api.Style(zone.Type,zone.Index,zone.Solid);
+            CheckMsiTimeout(mode,zone.Name+" · режим "+zone.Solid);
             if(mode!=0)return "режим "+zone.Solid+" · "+MsiError(mode);
         }
         RequirePermission(permitted);
         int rc=api.Set(zone.Type,zone.Index,c.R,c.G,c.B);
-        if(rc!=0)return "запись · "+MsiError(rc);
-        for(int attempt=0;attempt<3;attempt++){
-            if(attempt>0)Thread.Sleep(100);
-            if(Matches(out rc))return null;
-        }
-        return rc==0?"прочитан другой цвет":"чтение · "+MsiError(rc);
+        if(rc is not (0 or -2))return "запись · "+MsiError(rc);
+        // A timed-out acknowledgement may still have changed the colour.
+        return VerifyMsiZone(api,zone,c,permitted,rc);
     }
 
-    public static string Msi(string hex,Func<bool>? permitted=null,bool repairOnly=false){
+    static bool ApplyMsiBatch(MsiApi api,MsiZone[] board,(byte R,byte G,byte B) c,Func<bool>? permitted,List<string> errors){
+        // A late reply or a different device may have caused the first timeout.
+        // Do not change the board's effect when the colour is already confirmed.
+        if(board.All(z=>MsiMatches(api,z,c,permitted,out _)))return false;
+        var first=board.FirstOrDefault(z=>z.Index==0);
+        if(first?.Batch is not {} batch||api.Style==null||api.Sync==null)
+            throw new InvalidOperationException("Плата или SDK не сообщает о поддержке режима.");
+        var names=batch.Names;
+        if(names.Length is 0 or >65536||names.Any(n=>NamedArea(n)==null)||
+            !board.Select(z=>z.Index).ToHashSet().SetEquals(names.Select(n=>NamedArea(n)!.Value)))
+            throw new InvalidOperationException("SDK не вернул полную карту светодиодов платы.");
+        var r=Enumerable.Repeat((int)c.R,names.Length).ToArray();
+        var g=Enumerable.Repeat((int)c.G,names.Length).ToArray();
+        var b=Enumerable.Repeat((int)c.B,names.Length).ToArray();
+        RequirePermission(permitted);
+        int mode=api.Style(first.Type,0,batch.Style);
+        if(mode!=0)throw new InvalidOperationException(first.Name+" · режим "+batch.Style+" · "+MsiError(mode));
+        RequirePermission(permitted);
+        int rc=api.Sync(first.Type,ref names,r,g,b);
+        if(rc is not (0 or -2))throw new InvalidOperationException(first.Type+" · групповая запись · "+MsiError(rc));
+        foreach(var zone in board)
+            if(VerifyMsiZone(api,zone,c,permitted,rc) is {} error)errors.Add(zone.Name+" · "+error);
+        return true;
+    }
+
+    static string MsiAttempt(string hex,Func<bool>? permitted,bool repairOnly,bool direct){
         RequirePermission(permitted);
         var c=ParseColor(hex);
         var h=Load("MysticLight_SDK_x64.dll");
         bool initialized=false;
         try{
             int rc=Export<MsiInit>(h,"MLAPI_Initialize")();
+            CheckMsiTimeout(rc,"запуск");
             if(rc!=0)throw new InvalidOperationException("Mystic Light · запуск · "+MsiError(rc));
             initialized=true;
             rc=Export<MsiDevices>(h,"MLAPI_GetDeviceInfo")(out var types,out var counts);
+            CheckMsiTimeout(rc,"список устройств");
             if(rc!=0)throw new InvalidOperationException("Mystic Light · список устройств · "+MsiError(rc));
             if(types==null||counts==null||types.Length!=counts.Length||types.Any(string.IsNullOrWhiteSpace))
                 throw new InvalidOperationException("Mystic Light вернул некорректный список устройств.");
@@ -135,14 +180,29 @@ static partial class Lighting {
                 throw new InvalidOperationException($"Mystic Light обнаружил {string.Join(", ",types)}. "+reason);
             }
             var api=new MsiApi(Export<MsiSet>(h,"MLAPI_SetLedColor"),Export<MsiGet>(h,"MLAPI_GetLedColor"),
-                OptionalMsi<MsiNames>(h,"MLAPI_GetLedName"),OptionalMsi<MsiInfo>(h,"MLAPI_GetLedInfo"),OptionalMsi<MsiStyle>(h,"MLAPI_SetLedStyle"));
+                OptionalMsi<MsiNames>(h,"MLAPI_GetLedName"),OptionalMsi<MsiInfo>(h,"MLAPI_GetLedInfo"),OptionalMsi<MsiStyle>(h,"MLAPI_SetLedStyle"),
+                OptionalMsi<MsiSync>(h,"MLAPI_SetLedColorsSync"));
             var zones=selected.SelectMany(i=>MsiZones(api,types[i],counts[i],permitted)).DistinctBy(x=>(x.Type,x.Index)).ToArray();
             if(zones.Length==0)throw new InvalidOperationException($"Mystic Light не сообщил зон для {string.Join(", ",selected.Select(i=>types[i]))}. Проверьте подсветку платы в MSI Center.");
             var errors=new List<string>();
-            foreach(var zone in zones)
-                if(ApplyMsiZone(api,zone,c,repairOnly,permitted) is {} error)errors.Add(zone.Name+" · "+error);
+            bool batchWritten=false;
+            if(direct){
+                var boards=zones.Where(z=>MsiCategory(z.Type)=="MB").GroupBy(z=>z.Type).ToArray();
+                if(boards.Length==0)throw new InvalidOperationException("Нет разрешённой платы для Direct All Sync.");
+                foreach(var board in boards)batchWritten|=ApplyMsiBatch(api,board.ToArray(),c,permitted,errors);
+            }
+            // Direct All Sync is only for the motherboard. Other selected devices
+            // may have completed before the timeout. Recheck before any repair.
+            foreach(var zone in zones.Where(z=>!direct||MsiCategory(z.Type)!="MB")){
+                try{
+                    if(ApplyMsiZone(api,zone,c,repairOnly||direct,permitted) is {} error)errors.Add(zone.Name+" · "+error);
+                }catch(MsiTimeout ex) when(MsiCategory(zone.Type)!="MB"){
+                    errors.Add(ex.Message);
+                }
+            }
             if(errors.Count>0)throw new InvalidOperationException($"Mystic Light · подтверждено {zones.Length-errors.Count}/{zones.Length}. "+string.Join(". ",errors.Take(8)));
-            return $"Mystic Light SDK подтвердил чтением цвет {hex} для {zones.Length} зон ПК. "+string.Join(", ",zones.Take(8).Select(x=>x.Name))+
+            var method=batchWritten?"Direct All Sync · ":direct?"Плата уже нужного цвета · ":"";
+            return method+$"Mystic Light SDK подтвердил чтением цвет {hex} для {zones.Length} зон ПК. "+string.Join(", ",zones.Take(8).Select(x=>x.Name))+
                 (reserveMemory?" Память оставлена FURY CTRL.":"")+" Проверьте подсветку визуально.";
         }finally{
             try{if(initialized)OptionalMsi<MsiInit>(h,"MLAPI_Release")?.Invoke();}
@@ -151,6 +211,9 @@ static partial class Lighting {
     }
 
     static void MsiContractSelfTest(){
+        if(SolidStyle(["Волна","Радуга","Постоянное свечение"])!="Постоянное свечение"||
+           SolidStyle(["Радуга","Выключено","Волна"])!=null)
+            throw new InvalidOperationException("Mystic Light static style selection");
         var allow=new HashSet<string>{"MB","VGA","DRAM","CUSTOM-ZONE"};
         if(!TargetAllowed("MSI_MB",true,allow)||!TargetAllowed("Motherboard",true,allow)||!TargetAllowed("VGA",true,allow)||
             TargetAllowed("MSI_DRAM",true,allow)||TargetAllowed("custom-zone",true,allow)||!TargetAllowed("DRAM",false,allow)||
@@ -182,6 +245,22 @@ static partial class Lighting {
         if(ApplyMsiZone(delayed,areas[1],(255,128,0),false,null)!=null||reads!=2||
            ApplyMsiZone(delayed,areas[1],(0,0,0),false,null)==null)
             throw new InvalidOperationException("Mystic Light readback contract");
-        Console.WriteLine("PASS: MSI_MB, FURY isolation, zero-based and sparse LED areas, repair, readback and SDK rejection");
+        if(ApplyMsiBatch(api,areas,(255,128,0),null,[]))
+            throw new InvalidOperationException("MSI fallback repeated an already confirmed write");
+        var supported=api with{
+            Info=(string _,uint _,out string name,out string[] styles)=>{name="Header";styles=["Direct All Sync"];return 0;},
+            Style=(_,_,_)=>throw new InvalidOperationException("Invalid MSI map reached SetLedStyle"),
+            Sync=(string _,ref string[] _,int[] _,int[] _,int[] _)=>throw new InvalidOperationException("Invalid MSI map reached SetLedColorsSync")
+        };
+        void MustRejectBatch(MsiApi candidate,string type,string expected){
+            var board=MsiZones(candidate,type,"2",null).ToArray();
+            try{ApplyMsiBatch(candidate,board,(0,0,0),null,[]);}
+            catch(InvalidOperationException e) when(e.Message.Contains(expected)){return;}
+            throw new InvalidOperationException("Unexpected MSI direct capability or area map");
+        }
+        MustRejectBatch(supported,"MSI_MB","карту светодиодов");
+        MustRejectBatch(supported with{Sync=null},"MSI_MB","поддержке режима");
+        MustRejectBatch(supported,"MSI_DRAM","поддержке режима");
+        Console.WriteLine("PASS: MSI_MB, FURY isolation, sparse LED areas, repair, readback, Direct All Sync eligibility and SDK rejection");
     }
 }

@@ -6,7 +6,7 @@ import {useEffect,useRef,useState} from 'react';
 import {readAdmin,writeAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
 
-interface Props {club:string;session:Session;onExpire:()=>void}
+interface Props {club:string;local:boolean;busy:boolean;setBusy:(value:boolean)=>void;session:Session;onExpire:()=>void}
 type Action='rename'|'move'|'copy'|'delete';
 interface TrashEntry {id:string;path:string;directory:boolean;bytes:number|null;deletedAt:string}
 interface Trash {entries:TrashEntry[];truncated:boolean;skipped:number}
@@ -35,10 +35,10 @@ const fileIcon=(e:Entry)=>e.directory?FolderIcon:/\.(zip|rar|7z|gz)$/i.test(e.na
 const copyable=(e:Entry)=>!e.directory&&(e.bytes==null||e.bytes<=2*1024**3);
 const actions={rename:Pencil,move:FolderInput,copy:Copy,delete:Trash2};
 
-export function NasFiles({club,session,onExpire}:Props){
+export function NasFiles({club,local,busy,setBusy,session,onExpire}:Props){
  const [path,setPath]=useState(''),[folder,setFolder]=useState<Folder|null>(null),[filter,setFilter]=useState(''),[name,setName]=useState(''),[epoch,setEpoch]=useState(0);
  const [operation,setOperation]=useState<{entry:Entry;action:Action;destination:string}|null>(null),[directDelete,setDirectDelete]=useState(false),[sort,setSort]=useState('name'),[trashOpen,setTrashOpen]=useState(false),[trash,setTrash]=useState<Trash|null>(null);
- const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [selected,setSelected]=useState<string[]>([]),[batch,setBatch]=useState<{action:BatchAction;destination:string}|null>(null),[results,setResults]=useState<BatchResult[]>([]),[preview,setPreview]=useState<{name:string;data:Preview}|null>(null);
  const [dir,setDir]=useState(''),[creating,setCreating]=useState(false),[showFolders,setShowFolders]=useState(false),[more,setMore]=useState('');
  const [page,setPage]=useState(0),[pageSize,setPageSize]=useState(12),[trashPage,setTrashPage]=useState(0);
@@ -101,7 +101,7 @@ export function NasFiles({club,session,onExpire}:Props){
   if(entries.length!==selected.length||batch.action==='copy'&&entries.some(e=>e.directory))return;
   const destination=batch.destination;
   if(batch.action!=='delete'&&protectedPath(destination))return;
-  if(!window.confirm(actionLabels[batch.action]+' '+entries.length+' объектов'+(batch.action==='delete'?' в корзину': ' в '+(destination||'корень SMB'))+'?\n'+entries.map(e=>e.name).join('\n')))return;
+  if(!window.confirm(actionLabels[batch.action]+' '+entries.length+' объектов'+(batch.action==='delete'?' в корзину': ' в '+(destination||'корень хранилища'))+'?\n'+entries.map(e=>e.name).join('\n')))return;
   const action=batch.action;setResults([]);
   void run(async signal=>{
    const outcomes:BatchResult[]=[];let stop=false;
@@ -201,12 +201,13 @@ export function NasFiles({club,session,onExpire}:Props){
    setCreating(false);setName('');setEpoch(v=>v+1);setNotice('Папка создана.');
   });
  }
- const treeProps={tree,busy,current:path,loading};
+ const treeProps={tree,busy,current:path,loading,local};
+ const filesTitle=local?'Файлы сервера':'Файлы NAS';
  const heading=creating?'Новая папка':action?actionLabels[action]:'';
  const resultLabel={ok:'Готово',error:'Отклонено',unknown:'Не подтверждено',skipped:'Пропущено'};
- return <section className="panel nas-files" aria-label="Файлы NAS">
+ return <section className="panel nas-files" aria-label={filesTitle}>
   <header className="nas-head">
-   <h2>Файлы NAS</h2>
+   <h2>{filesTitle}</h2>
    <div className="nas-actions">
     <button className="secondary" disabled={busy} aria-expanded={trashOpen} onClick={()=>trashOpen?setTrashOpen(false):openTrash()}><Trash2 size={16}/>{trashOpen?'Закрыть корзину':'Корзина'}</button>
     {!readOnly&&<>
@@ -217,7 +218,7 @@ export function NasFiles({club,session,onExpire}:Props){
    </div>
   </header>
   {trashOpen&&<section className="nas-bin">
-   <h3>Корзина SMB</h3>
+   <h3>{local?'Корзина':'Корзина SMB'}</h3>
    {trash?<>{(trash.truncated||trash.skipped>0)&&<p role="status">Неполный список. Пропущено {trash.skipped} записей.</p>}
     {trash.entries.length===0?<p>Корзина пуста.</p>:trash.entries.slice(trashIndex*10,(trashIndex+1)*10).map(e=><article key={e.id} className="nas-trash-row">
      <div><strong>{e.path}</strong><small>{e.directory?'Папка':size(e.bytes)} · {date(e.deletedAt)}</small></div>

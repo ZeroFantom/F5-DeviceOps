@@ -49,6 +49,11 @@ try:
               'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],'diagnostics/stations':[{'id':'b'*32,'stationId':'a'*32,'component':'service','at':'2026-12-08T12:00:00Z','receivedAt':'2026-12-08T12:00:00Z','severity':'warning','code':'ipc-timeout','jobId':None,'recommendation':'Проверьте связь службы'}],'diagnostics/errors':{'entries':[{'at':'2026-12-08T12:00:00Z','severity':'error','code':'API_UNHANDLED','component':'server','context':'GET /api/test','errorId':'a'*32,'recommendation':'Проверьте журнал'}],'retentionDays':7,'maxEntries':5000,'droppedSinceStart':0},'accounts':[{'id':'d'*32,'login':'operator','name':'Администратор смены','role':'admin','enabled':True}],'accounts/me':{'personal':False},'guest-tickets':[{'agentId':'a'*32,'name':'LAB-01','ticket':{'id':'c'*32,'category':'audio','status':'new','created':'2026-12-08T12:00:00Z','updated':'2026-12-08T12:00:00Z'}}],'operations':[{'id':'a'*32,'kind':'remote-deployment','stage':'Сервер перезапущен','percent':45,'status':'unknown','updated':'2026-12-08T12:00:00Z'},{'id':'b'*32,'kind':'storage-upload','stage':'Завершено','percent':100,'status':'completed','updated':'2026-12-08T12:01:00Z'}],
               'server-club':{'name':None,'conflict':False,'existingClubs':[]},'analytics':{'days':7,'from':'2026-01-01T00:00:00Z','stations':0,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},'network-traffic':[],'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
         session={'active':False}
+        local_storage={'club':'Test','root':'Клуб / Локальная папка','user':'','local':True}
+        data.update({'storage':[local_storage],
+                     'storage/defaults':{'root':r'\\fixture\files','user':'fixture','serverPasswordAvailable':True},
+                     'storage/files':{'entries':[{'name':'club.txt','directory':False,'bytes':32,'modified':'2026-01-01T00:00:00Z'}],'truncated':False}})
+        storage_calls=[]
         def api(route):
             path=route.request.url.split('?')[0]
             if path.endswith('/api/openapi.json'): return route.fulfill(json=spec)
@@ -62,6 +67,13 @@ try:
                 elif method!='GET':return route.fulfill(status=401)
                 return route.fulfill(json={'token':'f5-session:demo','expiresAt':(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()})
             if auth!='Bearer f5-session:demo' or not session['active']:return route.fulfill(status=401)
+            if k.startswith('storage'):storage_calls.append((k,route.request.method))
+            if k=='storage/default' and route.request.method=='POST':
+                data['storage']=[{'club':'Test','root':r'\\fixture\files','user':'fixture','local':False}]
+                return route.fulfill(status=204)
+            if k=='storage' and route.request.method=='DELETE':
+                data['storage']=[local_storage]
+                return route.fulfill(status=204)
             if k=='server-club' and route.request.method=='POST':
                 body=route.request.post_data_json
                 data[k]={'name':body['name'],'conflict':False,'existingClubs':[]}
@@ -186,6 +198,26 @@ try:
             for other in screens.values():
                 if other!=screen: assert page.locator('#'+other).is_hidden(),(screen,other)
             assert page.locator('#'+nav).get_attribute('aria-current')=='page'
+        page.locator('#navStorage').click()
+        page.locator('#storageRows').get_by_text('club.txt',exact=False).wait_for()
+        assert page.locator('#storageUser').is_hidden() and page.locator('#storageForget').is_hidden()
+        assert page.locator('#storageRoot').inner_text()==local_storage['root']
+        assert ('storage/defaults','GET') not in storage_calls
+        page.locator('#storageConfigure').click()
+        page.locator('#storageUseDefault').wait_for()
+        assert page.locator('#storageEditRoot').input_value()==data['storage/defaults']['root']
+        assert ('storage/discovery','GET') not in storage_calls
+        page.locator('#storageUseDefault').click()
+        page.locator('#storageForget').wait_for()
+        assert page.locator('#storageUser').inner_text()=='fixture'
+        page.once('dialog',lambda dialog:dialog.dismiss())
+        page.locator('#storageForget').click()
+        assert ('storage','DELETE') not in storage_calls
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#storageForget').click()
+        page.locator('#storageRoot').get_by_text(local_storage['root'],exact=True).wait_for()
+        assert storage_calls.count(('storage','DELETE'))==1
+        assert page.locator('#storageForget').is_hidden()
         page.locator('#navEvents').click()
         page.locator('#stationDiagnosticRows').get_by_text('ipc-timeout',exact=True).wait_for()
         assert page.locator('#stationRecommendationsPanel').is_visible()

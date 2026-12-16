@@ -11,7 +11,7 @@ sealed class AssetStore {
     public Action<string>? Audit {get;set;}
     void Log(string message){try{Audit?.Invoke(message);}catch{}}
     async Task Mirror(string club,string file,Meta m,CancellationToken ct){
-        if(Nas==null||Nas.Revision(club) is not {} revision)return;
+        if(Nas==null||Nas.NasRevision(club) is not {} revision)return;
         var k=club+"\n"+revision+"\n"+m.Sha256;if(mirrored.Contains(k))return;
         try{await using var src=Open(file);if(await Nas.MirrorPackage(club,m.Sha256,m.Size,src,ct)){Interlocked.Increment(ref nasWrites);Log("NAS cache: published "+m.Sha256[..12]);}if(mirrored.Count>=2000)mirrored.Clear();mirrored.Add(k);}
         catch(Exception) when(!ct.IsCancellationRequested){Interlocked.Increment(ref nasFailures);Log("NAS cache: mirror unavailable; using local cache");}
@@ -69,7 +69,7 @@ sealed class AssetStore {
                 if(m!=null&&CentralAssets.HashValid(m.Sha256)&&m.Size>0&&m.Size<=CentralAssets.MaxPackage&&DateTimeOffset.UtcNow-m.Stored<Ttl){
                     if(await Verified(file,m,ct)){await Mirror(club,file,m,ct);return new(Open(file),m.Sha256,true);}
                     if(File.Exists(file))File.Delete(file);
-                    if(Nas?.Revision(club)!=null){MakeRoom(m.Size);if(await Restore(club,file,m,ct))return new(Open(file),m.Sha256,true);}
+                    if(Nas?.NasRevision(club)!=null){MakeRoom(m.Size);if(await Restore(club,file,m,ct))return new(Open(file),m.Sha256,true);}
                 }
             }
             // Expired entries and incomplete publications are never served.

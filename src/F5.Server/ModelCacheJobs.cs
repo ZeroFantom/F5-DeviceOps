@@ -50,7 +50,7 @@ internal sealed class ModelCacheJobs{
     async Task Run(ModelCacheJob job,CancellationTokenSource cancel){
         var last=DateTimeOffset.MinValue;
         try{
-            if(storage==null||storage.Revision(job.Club)!=job.Revision)throw new InvalidDataException("NAS changed");
+            if(storage==null||storage.Revision(job.Club)!=job.Revision)throw new InvalidDataException("Storage changed");
             var report=await storage.FillModels(job.Club,(stage,pct)=>{
                 cancel.Token.ThrowIfCancellationRequested();
                 var now=DateTimeOffset.UtcNow;if(now-last<TimeSpan.FromSeconds(2))return;last=now;
@@ -60,8 +60,8 @@ internal sealed class ModelCacheJobs{
             bool valid=report.Files.All(x=>x.State=="verified");
             Update(job with{State=valid?"completed":"failed",Stage=valid?"Все части проверены":"Не все части прошли проверку",Percent=valid?100:null,Report=report});
         }catch(OperationCanceledException){Update(job with{State=stopping.IsCancellationRequested?"interrupted":"cancelled",Stage="Прервано; повтор использует частичные файлы",Percent=View(job.Club)?.Percent});}
-        catch(InvalidDataException){Update(job with{State="failed",Stage="Не совпадает файл, лицензия или метаданные; проверьте NAS",Percent=View(job.Club)?.Percent});}
-        catch{Update(job with{State="failed",Stage="Ошибка NAS, источника или свободного места",Percent=View(job.Club)?.Percent});}
+        catch(InvalidDataException){Update(job with{State="failed",Stage="Не совпадает файл, лицензия или метаданные. Проверьте хранилище",Percent=View(job.Club)?.Percent});}
+        catch{Update(job with{State="failed",Stage="Проверьте хранилище, источник и свободное место",Percent=View(job.Club)?.Percent});}
         finally{lock(gate){activeId=null;activeCancel=null;cancel.Dispose();}}
     }
     internal static void PersistenceTest(){

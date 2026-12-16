@@ -82,8 +82,8 @@ function BranchRow({path,tree,selected,choose,busy,blocked,current,loading}:Tree
  </li>;
 }
 
-export function NasTree(props:TreeProps){
- return <nav className="nas-tree" aria-label={props.blocked?'Папка назначения':'Папки NAS'}>
+export function NasTree(props:TreeProps&{local:boolean}){
+ return <nav className="nas-tree" aria-label={props.blocked?'Папка назначения':props.local?'Папки сервера':'Папки NAS'}>
   <ul><BranchRow {...props} path=""/></ul>
  </nav>;
 }

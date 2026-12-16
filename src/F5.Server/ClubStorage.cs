@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 using Microsoft.AspNetCore.Http.Features;
 
 // SMB access is confined to the configured share and performed with per-operation outbound credentials.
-sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,DependencyDiagnostics? diagnostics=null) {
+sealed partial class ClubStorage(string dataDir, IDataProtectionProvider protection,DependencyDiagnostics? diagnostics=null) {
     public const long MaxUpload = 2L * 1024 * 1024 * 1024;
     public const long MaxBrowserDownload = 512L * 1024 * 1024;
     const int MaxEntries = 2000;
@@ -150,7 +150,9 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
     }
     readonly object gate = new();
     string Dir => Path.Combine(dataDir,"club-storage");
-    record Saved(string Club,string Root,string User,string Secret,DateTimeOffset Updated);
+    record Saved(string Club,string Root,string User,string Secret,DateTimeOffset Updated){
+        [System.Text.Json.Serialization.JsonIgnore] public bool Local {get;init;}
+    }
     public record Config(string Club,string Root,string User,string Password);
     public record Entry(string Name,bool Directory,long? Bytes,DateTimeOffset Modified);
     public record Folder(string Path,Entry[] Entries,bool Truncated);
@@ -245,7 +247,6 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
     }
     public Task<bool> Modify(string club,FileAction req,CancellationToken ct,Action<string,int?> progress)=>FileWrite(()=>With(club,cfg=>ApplyFileAction(cfg,req,ct,progress),ct),ct);
     static string ClubName(string? club) { if(string.IsNullOrWhiteSpace(club)||club.Trim().Length>80||club.Any(char.IsControl))throw new InvalidDataException("Укажите название клуба (1–80 символов).");return club.Trim(); }
-    string ConfigPath(string club)=>Path.Combine(Dir,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ClubName(club).ToUpperInvariant())))+".json");
     // Only expose fixed messages and numeric Win32 codes, never exception details or credentials.
     internal static string? SmbFailure(int code)=>code switch{
         53 or 67 or 1231 or 1232 or 11001 or 11002 => "SMB: сетевой путь недоступен. Проверьте DNS имени NAS, TCP 445 и маршруты VPN/Fixnet; проверьте автоматическое обнаружение NAS в настройках хранилища.",
@@ -258,18 +259,18 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         (error.HResult & unchecked((int)0xffff0000))==unchecked((int)0x80070000)?error.HResult & 0xffff:0;
     static void WindowsOnly(){if(!OperatingSystem.IsWindows())throw new InvalidDataException("SMB через учётные данные поддерживается сервером F5 на Windows.");}
     static string Segment(string s){if(s.Length is <1 or >255||s is "." or ".."||s.Equals(TrashName,StringComparison.OrdinalIgnoreCase)||s.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase)||s.EndsWith('.')||s.EndsWith(' ')||s.Any(c=>char.IsControl(c)||"<>:\"/\\|?*".Contains(c))||Regex.IsMatch(s,@"\A(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\z)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))throw new InvalidDataException("Недопустимое имя файла или папки.");return s;}
-    static string Root(string? value){if(value==null||!value.StartsWith(@"\\")||value.Length>260)throw new InvalidDataException(@"Укажите UNC-путь: \\server\share.");var parts=value.TrimEnd('\\')[2..].Split('\\');if(parts.Length!=2||!Regex.IsMatch(parts[0],@"\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z")||parts[0].EndsWith('.')||parts[0].Contains("..")||parts[1].EndsWith('$'))throw new InvalidDataException("Разрешён только корень именованного SMB-ресурса (без административных ресурсов).");return @"\\"+parts[0]+"\\"+Segment(parts[1]);}
+    static string Root(string? value){if(value==null||!value.StartsWith(@"\\")||value.Length>260||value.TrimEnd('\\').Length<5)throw new InvalidDataException(@"Укажите UNC-путь: \\server\share.");var parts=value.TrimEnd('\\')[2..].Split('\\');if(parts.Length!=2||!Regex.IsMatch(parts[0],@"\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z")||parts[0].EndsWith('.')||parts[0].Contains("..")||parts[1].EndsWith('$'))throw new InvalidDataException("Разрешён только корень именованного SMB-ресурса (без административных ресурсов).");return @"\\"+parts[0]+"\\"+Segment(parts[1]);}
     static string[] Parts(string? relative){if(string.IsNullOrEmpty(relative))return [];if(relative.Length>1000)throw new InvalidDataException("Слишком длинный путь.");var parts=relative.Split('/');if(parts.Length>20)throw new InvalidDataException("Слишком глубокий путь.");return parts.Select(Segment).ToArray();}
     static void CheckNotLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Переход по ссылкам и точкам повторной обработки запрещён.");}
     static string Resolve(Saved cfg,string? relative){var p=cfg.Root;CheckNotLink(p);foreach(var part in Parts(relative)){p=Path.Combine(p,part);CheckNotLink(p);}return p;}
-    Saved Read(string club){lock(gate){var p=ConfigPath(club);if(!File.Exists(p))throw new InvalidDataException("Настройте сетевой ресурс этого клуба.");return JsonSerializer.Deserialize<Saved>(File.ReadAllText(p))??throw new InvalidDataException("Настройка повреждена.");}}
-    public object[] List(){lock(gate){if(!Directory.Exists(Dir))return [];return Directory.EnumerateFiles(Dir,"*.json").Select(p=>{try{return JsonSerializer.Deserialize<Saved>(File.ReadAllText(p));}catch{return null;}}).Where(s=>s!=null).Select(s=>(object)new {s!.Club,s.Root,s.User,s.Updated}).ToArray();}}
     [DllImport("advapi32.dll",EntryPoint="LogonUserW",CharSet=CharSet.Unicode,SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)]
     static extern bool LogonUser(string user,string? domain,string password,int logonType,int provider,out SafeAccessTokenHandle token);
-    async Task<T> Run<T>(Saved cfg,string password,Func<Saved,Task<T>> action,CancellationToken ct){WindowsOnly();if(!await io.WaitAsync(0,ct))throw new InvalidDataException("Хранилище занято: не более трёх операций одновременно.");
+    async Task<T> Run<T>(Saved cfg,string password,Func<Saved,Task<T>> action,CancellationToken ct){if(!await io.WaitAsync(0,ct))throw new InvalidDataException("Хранилище занято: не более трёх операций одновременно.");
         NasRecoveryGate.Attempt? attempt=null;
         try{
         ct.ThrowIfCancellationRequested();
+        if(cfg.Local)return await RunLocal(cfg,action,ct);
+        WindowsOnly();
         // Updated identifies the saved configuration, not the current DNS answer.
         var key=cfg.Club.ToUpperInvariant()+"|"+cfg.Updated.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture);
         attempt=recovery.Enter(key,Environment.TickCount64);
@@ -301,7 +302,6 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         }
         throw;
     }finally{io.Release();}}
-    Task<T> With<T>(string club,Func<Saved,Task<T>> action,CancellationToken ct){WindowsOnly();var cfg=Read(club);return Run(cfg,protector.Unprotect(cfg.Secret),action,ct);}
     public async Task Save(Config req,CancellationToken ct,Action<string,int?> progress){
         await configWrites.WaitAsync(ct);
         try{await SaveCore(req,ct,progress);}finally{configWrites.Release();}
@@ -309,7 +309,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
     public async Task SaveDefault(string club,CancellationToken ct,Action<string,int?> progress){
         await configWrites.WaitAsync(ct);
         try{
-            if(File.Exists(ConfigPath(club)))throw new InvalidDataException("Хранилище уже настроено. Сохранённые реквизиты не заменены.");
+            if(HasProfile(club))throw new InvalidDataException("Хранилище уже настроено. Сохранённые реквизиты не заменены.");
             var password=DefaultPassword();
             if(string.IsNullOrEmpty(password))throw new InvalidDataException("Пароль NAS не задан на сервере. Введите его при первичной настройке.");
             await SaveCore(new Config(club,ConfiguredDefaultRoot(),DefaultUser,password),ct,progress);
@@ -328,17 +328,13 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         progress("Проверка учётных данных и доступа к SMB",10);
         await Run(cfg,req.Password,effective=>{
             var path=Resolve(effective,"");using(var e=Directory.EnumerateFileSystemEntries(path).GetEnumerator())e.MoveNext();
-            // Club namespace is deterministic and collision-resistant, even if several clubs share one NAS.
-            var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(club.ToUpperInvariant())))[..16];
-            var dirs=new[]{"F5-DeviceOps","F5-DeviceOps/clubs","F5-DeviceOps/clubs/"+slug,"F5-DeviceOps/clubs/"+slug+"/packages","F5-DeviceOps/clubs/"+slug+"/models","F5-DeviceOps/clubs/"+slug+"/scenarios","F5-DeviceOps/clubs/"+slug+"/deployment","F5-DeviceOps/clubs/"+slug+"/shared","F5-DeviceOps/clubs/"+slug+"/exports"};
-            for(int i=0;i<dirs.Length;i++){ct.ThrowIfCancellationRequested();var d=dirs[i];var parts=d.Split('/');var parent=Resolve(effective,string.Join('/',parts[..^1]));var target=Path.Combine(parent,parts[^1]);if(Directory.Exists(target))CheckNotLink(target);else{Directory.CreateDirectory(target);CheckNotLink(target);}progress("Каталог: "+d,20+(i+1)*65/dirs.Length);}
-            // Confirm write access with a unique, temporary probe; never overwrite existing files.
-            var probe=Path.Combine(Resolve(effective,dirs[^1]),".f5-upload-"+Guid.NewGuid().ToString("N")+".part");
+            var exports=PrepareDirectories(effective,ct,progress);
+            var probe=Path.Combine(exports,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");
             ProbeReadWrite(probe,ct);
             progress("Права записи подтверждены",90);return Task.FromResult(true);
         },ct);
         progress("Сохранение защищённой конфигурации",95);
-        lock(gate){Directory.CreateDirectory(Dir);var path=ConfigPath(club);var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(cfg));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
+        lock(gate){RequireIdle();Directory.CreateDirectory(Dir);CheckNotLink(Dir);var path=ConfigPath(club);var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(cfg));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
     }
     // Read back a random marker and delete only the unique file created by this invocation.
     // A failed CreateNew must not delete an existing file.
@@ -357,21 +353,14 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
             }
         }finally{if(created)File.Delete(probe);}
     }
-    /// <summary>Повторно проверяет сохранённый NAS без замены учётных данных.
+    /// <summary>Проверяет выбранное хранилище без замены учётных данных.
     /// Возвращает ревизию только после реального чтения, записи, чтения маркера и удаления.</summary>
     internal async Task<string> VerifyForInitialization(string club,CancellationToken ct){
         await configWrites.WaitAsync(ct);
         try{
-            var expected=Revision(club)??throw new InvalidDataException("Сначала настройте NAS клуба.");
-            await With(club,effective=>{
-                var root=Resolve(effective,"");
-                using(var e=Directory.EnumerateFileSystemEntries(root).GetEnumerator())e.MoveNext();
-                var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(club.ToUpperInvariant())))[..16];
-                var folder=Resolve(effective,"F5-DeviceOps/clubs/"+slug+"/exports");
-                ProbeReadWrite(Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part"),ct);
-                return Task.FromResult(true);
-            },ct);
-            if(Revision(club)!=expected)throw new InvalidDataException("Конфигурация NAS изменилась во время проверки.");
+            var expected=Revision(club)??throw new InvalidDataException("Настройка хранилища недоступна.");
+            await With(club,cfg=>ProbeStorage(cfg,ct),ct);
+            if(Revision(club)!=expected)throw new InvalidDataException("Хранилище изменилось во время проверки.");
             return expected;
         }finally{configWrites.Release();}
     }
@@ -394,7 +383,6 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         var slug=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(cfg.Club.ToUpperInvariant())))[..16];
         return Resolve(cfg,"F5-DeviceOps/clubs/"+slug+"/packages");
     }
-    public string? Revision(string club){try{var p=ConfigPath(club);return File.Exists(p)?File.GetLastWriteTimeUtc(p).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture):null;}catch{return null;}}
     // Open local files outside impersonation; only the NAS leg uses SMB credentials.
     public Task<bool> RestorePackage(string club,string sha,long size,Stream local,CancellationToken ct)=>With(club,async cfg=>{
         if(!F5.Shared.CentralAssets.HashValid(sha)||size<=0||size>F5.Shared.CentralAssets.MaxPackage)throw new InvalidDataException("Invalid package metadata");
@@ -404,6 +392,7 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
     },ct);
     public Task<bool> MirrorPackage(string club,string sha,long size,Stream local,CancellationToken ct)=>With(club,async cfg=>{
         if(!F5.Shared.CentralAssets.HashValid(sha)||size<=0||size>F5.Shared.CentralAssets.MaxPackage)throw new InvalidDataException("Invalid package metadata");
+        if(cfg.Local)return false;
         var folder=PackageFolder(cfg);var p=Path.Combine(folder,sha.ToUpperInvariant()+".exe");
         if(File.Exists(p)){CheckNotLink(p);return false;} // A pre-existing NAS file is never accepted as a trusted receipt.
         const long quota=12L*1024*1024*1024;long total=0;
@@ -551,15 +540,15 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
         return new(state,value.Baseline.At,value.Baseline.Files.Length,value.Baseline.Bytes,value.History);
     }
     internal async Task<BackupIntegrityStatus> GameBackupIntegrity(string club,string game,string build,string action,CancellationToken ct){
-        if(!await configWrites.WaitAsync(0,ct))throw new InvalidDataException("Конфигурация NAS занята.");
+        if(!await configWrites.WaitAsync(0,ct))throw new InvalidDataException("Хранилище занято.");
         try{
-            var revision=Revision(club)??throw new InvalidDataException("NAS не настроен.");
+            var revision=Revision(club)??throw new InvalidDataException("Хранилище недоступно.");
             var path=IntegrityPath(club,game,build);
             var saved=LoadIntegrity(path);
             if(action=="status")return IntegrityStatus(saved,revision);
             if(action!="capture"&&action!="verify")throw new InvalidDataException("Неизвестная операция.");
             if(action=="capture"&&saved!=null)throw new InvalidDataException("Эталон уже существует; замена запрещена.");
-            if(action=="verify"&&(saved==null||saved.Revision!=revision))throw new InvalidDataException("Нет эталона для текущей конфигурации NAS.");
+            if(action=="verify"&&(saved==null||saved.Revision!=revision))throw new InvalidDataException("Нет эталона для текущего хранилища.");
             var observed=await HashGameBackup(club,game,build,ct);
             ct.ThrowIfCancellationRequested();
             if(action=="capture"){
@@ -694,17 +683,16 @@ sealed class ClubStorage(string dataDir, IDataProtectionProvider protection,Depe
             var n=await f.ReadAsync(buffer.AsMemory(0,(int)Math.Min(left,buffer.Length)),ct);if(n==0)throw new IOException("Incomplete GGUF");await ctx.Response.Body.WriteAsync(buffer.AsMemory(0,n),ct);left-=n;}
         return true;
     },ct);
-    public async Task Forget(string club,CancellationToken ct){await configWrites.WaitAsync(ct);try{lock(gate){File.Delete(ConfigPath(club));}}finally{configWrites.Release();}}
     public Task<Folder> Browse(string club,string? relative,CancellationToken ct)=>With(club,cfg=>{var p=Resolve(cfg,relative);var rows=new List<Entry>();bool truncated=false;foreach(var entry in new DirectoryInfo(p).EnumerateFileSystemInfos()){ct.ThrowIfCancellationRequested();if((entry.Attributes&FileAttributes.ReparsePoint)!=0||entry.Name.Equals(TrashName,StringComparison.OrdinalIgnoreCase)||entry.Name.StartsWith(".f5-upload-",StringComparison.OrdinalIgnoreCase))continue;if(rows.Count==MaxEntries){truncated=true;break;}rows.Add(new(entry.Name,entry is DirectoryInfo,entry is FileInfo f?f.Length:null,entry.LastWriteTimeUtc));}return Task.FromResult(new Folder(relative??"",rows.OrderByDescending(x=>x.Directory).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray(),truncated));},ct);
     public Task<bool> Mkdir(string club,CreateFolder req,CancellationToken ct)=>With(club,cfg=>{var p=Path.Combine(Resolve(cfg,req.Path),Segment(req.Name));if(File.Exists(p)||Directory.Exists(p))throw new InvalidDataException("Объект с таким именем уже существует.");Directory.CreateDirectory(p);return Task.FromResult(true);},ct);
     public Task<bool> Upload(string club,string? relative,string name,HttpRequest request,CancellationToken ct,Action<string,int?> progress)=>With(club,async cfg=>{if(request.ContentLength is not long length||length<0||length>MaxUpload)throw new InvalidDataException("Нужен известный размер файла, не более 2 ГиБ.");var folder=Resolve(cfg,relative);var target=Path.Combine(folder,Segment(name));if(File.Exists(target)||Directory.Exists(target))throw new InvalidDataException("Файл уже существует. Перезапись запрещена.");var temp=Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part");try{await using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,128*1024,true)){await Copy(request.Body,file,length,progress,ct);if(file.Length!=length)throw new InvalidDataException("Неполная загрузка.");await file.FlushAsync(ct);}File.Move(temp,target,false);return true;}finally{try{File.Delete(temp);}catch{}}},ct);
-    public Task<bool> Download(string club,string relative,HttpContext ctx,Action<string,int?> progress)=>With(club,async cfg=>{var p=Resolve(cfg,relative);await using var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);if(f.Length>MaxBrowserDownload)throw new InvalidDataException("Лимит скачивания через браузер: 512 МиБ. Для больших файлов используйте SMB-клиент.");ctx.Response.ContentType="application/octet-stream";ctx.Response.ContentLength=f.Length;ctx.Response.Headers.ContentDisposition="attachment; filename*=UTF-8''"+Uri.EscapeDataString(Path.GetFileName(p));await Copy(f,ctx.Response.Body,f.Length,progress,ctx.RequestAborted);return true;},ctx.RequestAborted);
+    public Task<bool> Download(string club,string relative,HttpContext ctx,Action<string,int?> progress)=>With(club,async cfg=>{var p=Resolve(cfg,relative);await using var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,true);if(f.Length>MaxBrowserDownload)throw new InvalidDataException("Лимит скачивания через браузер: 512 МиБ. Для больших файлов используйте прямой доступ к хранилищу.");ctx.Response.ContentType="application/octet-stream";ctx.Response.ContentLength=f.Length;ctx.Response.Headers.ContentDisposition="attachment; filename*=UTF-8''"+Uri.EscapeDataString(Path.GetFileName(p));await Copy(f,ctx.Response.Body,f.Length,progress,ctx.RequestAborted);return true;},ctx.RequestAborted);
     static async Task Copy(Stream src,Stream dst,long total,Action<string,int?> progress,CancellationToken ct){var buffer=new byte[128*1024];long n=0;int last=-1;while(true){var read=await src.ReadAsync(buffer.AsMemory(),ct);if(read==0)break;n+=read;if(n>total)throw new IOException("Size mismatch");await dst.WriteAsync(buffer.AsMemory(0,read),ct);var pct=total==0?100:(int)(n*100/total);if(pct!=last){last=pct;progress($"Передано {n/1048576} / {total/1048576} МиБ",Math.Min(99,pct));}}if(n!=total)throw new IOException("Incomplete transfer");}
     public static void Map(RouteGroupBuilder admin,ClubStorage storage,OperationTracker tracker,Store store,LanDiscovery discovery){
         async Task<IResult> Track(HttpContext ctx,string kind,Func<Action<string,int?>,Task<IResult>> run){var id=ctx.Request.Headers["X-F5-Operation"].ToString();if(string.IsNullOrEmpty(id))id=Guid.NewGuid().ToString("N");if(!tracker.Start(id,kind))return Results.Conflict(new {error="Операция уже существует или лимит операций исчерпан."});bool ok=false;try{var r=await run((stage,pct)=>tracker.Update(id,stage,pct));ok=true;return r;}finally{tracker.End(id,ok);}}
         // Never log exception messages or request bodies: SMB errors can include sensitive identifiers.
         async Task<IResult> Safe(Func<Task<IResult>> run){try{return await run();}catch(NasRecoveryPending e){return Results.Json(new {error=e.Message},statusCode:503);}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}catch(UnauthorizedAccessException){return Results.Json(new {error="SMB: доступ запрещён. Проверьте права и учётные данные."},statusCode:403);}catch(Exception e){var code=SmbCode(e);var message=SmbFailure(code);return Results.Json(new {error=message??"SMB недоступен или операция не завершилась. Проверьте NAS, права, сеть и настройки.",win32Code=code==0?(int?)null:code},statusCode:code is 5 or 65 or 86 or 1326 or 1909?403:502);}}
-        admin.MapGet("/storage",()=>Results.Ok(storage.List()));
+        admin.MapGet("/storage",()=>Safe(()=>Task.FromResult<IResult>(Results.Ok(storage.List(store.ClubState() is {Conflict:false} state?state.Name:null)))));
         admin.MapGet("/storage/defaults",()=>Safe(()=>Task.FromResult<IResult>(Results.Ok(DefaultProfile()))));
         // Discovery hints never receive credentials or change the saved UNC.
         admin.MapGet("/storage/discovery",(string root,HttpContext ctx)=>Safe(async ()=>{

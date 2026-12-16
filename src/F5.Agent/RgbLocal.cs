@@ -31,7 +31,7 @@ internal static class RgbLocal {
         }
         return await apply();
     }
-    static void CheckControllers(string key){
+    internal static void CheckControllers(string key){
         var watch=Observe();
         if(NativeAllowed(watch,key))return;
         var conflicts=watch.Processes.Where(p=>p.Key is ("signalrgb" or "openrgb")&&p.State!="not-observed")

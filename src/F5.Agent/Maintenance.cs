@@ -12,7 +12,7 @@ static class Maintenance {
     internal static async Task<string> Restore(string kind,string hex,Func<bool> permitted){
         if(!MaintenanceJobs.Valid(kind,hex)||!permitted())throw new InvalidOperationException("Нет разрешения RGB.");
         return kind switch{
-            "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.FromResult(Lighting.Msi(hex,permitted,true))),
+            "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.Run(()=>Lighting.Msi(hex,permitted,true))),
             "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(hex,permitted)),
             _=>throw new InvalidOperationException("Неизвестный контроллер")
         };
@@ -28,7 +28,7 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
-                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.FromResult(Lighting.Msi(j.Color!,permitted)),"MysticLight_SDK_x64.dll",permitted),
+                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.Run(()=>Lighting.Msi(j.Color!,permitted)),"MysticLight_SDK_x64.dll",permitted),
                     "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!,permitted),"LogitechLedEnginesWrapper.dll",permitted),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
                     "rgb-signal-off"=>await F5.AgentInternal.RgbLocal.Signal("off",0,permitted),

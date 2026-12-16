@@ -10,7 +10,7 @@ interface Operation {id:string;kind:string;stage:string;percent:number|null;stat
 interface History {rows:Operation[];total:number;offset:number;limit:number;counts:Record<string,number>}
 const statuses:Record<string,string>={running:'В работе',completed:'Завершено',failed:'Ошибка',unknown:'Исход неизвестен'};
 const icons:Record<string,typeof Clock3>={running:Clock3,completed:CheckCircle2,failed:AlertCircle,unknown:HelpCircle};
-const kinds:Record<string,string>={'remote-deployment':'Удалённое развёртывание','storage-init':'Настройка NAS','storage-browse':'Чтение каталога','storage-mkdir':'Создание папки','storage-upload':'Загрузка файла','storage-download':'Скачивание файла'};
+const kinds:Record<string,string>={'remote-deployment':'Удалённое развёртывание','storage-init':'Настройка хранилища','storage-browse':'Чтение каталога','storage-mkdir':'Создание папки','storage-upload':'Загрузка файла','storage-download':'Скачивание файла'};
 const options=[{value:'',label:'Все типы'},...Object.entries(kinds).map(([value,label])=>({value,label}))];
 
 export function OperationsPanel(props:PageProps){

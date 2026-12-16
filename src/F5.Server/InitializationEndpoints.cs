@@ -64,12 +64,14 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
     }
     IResult State(){
         var club=store.ClubState();var selected=owner.Current();
+        var revision=club.Name==null?null:storage.Revision(club.Name);
+        var storageLocal=club.Name==null||ClubStorage.LocalRevision(revision);
         return Results.Ok(new{club,owner=selected,existingAccounts=accounts.List().Length,
             pin=club.Name==null?null:store.InitializationPinRevision(club.Name),
             https=tls==null?null:new{origin=tls.Origin,fingerprint=tls.Fingerprint},
             ssh=DeploymentTrust.Status(),telegram=telegram.List(),
             link=telegram.OwnerLinkStatus(binding),
-            nas=club.Name==null?null:storage.Revision(club.Name)});
+            storageLocal,nas=storageLocal?null:revision});
     }
     internal void Map(WebApplication app){
         var setup=app.MapGroup("/api/v1/setup");
@@ -121,6 +123,11 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
             if(!req.Confirm)return Error("Подтвердите настройку NAS.");
             if(ClubStorage.ConfigurationError(req.Root,req.User,req.Password) is {} reason)return Error(reason);
             await storage.Save(new(store.RequireClub(),req.Root,req.User,req.Password),ct,(_,_)=>{});
+            return Results.NoContent();
+        }));
+        setup.MapPost("/nas/local",(HttpContext ctx,ConfirmRequest req)=>Run(ctx,true,async ct=>{
+            if(!req.Confirm)return Error("Подтвердите переход на диск сервера.");
+            await storage.Forget(store.RequireClub(),ct);
             return Results.NoContent();
         }));
         setup.MapPost("/nas/verify", Task<IResult> (HttpContext ctx)=>Run(ctx,true,async ct=>{
@@ -210,6 +217,13 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                 await Call("complete",HttpMethod.Post,409,new{confirm=true}); // No club: no external calls.
                 if(init.Read()!=null)throw new Exception("Incomplete setup published a receipt");
                 await Call("club",HttpMethod.Post,200,new{name="CI",confirm=true});
+                var local=await Call("state",HttpMethod.Get,200);
+                if(!local.GetProperty("storageLocal").GetBoolean()||local.GetProperty("nas").ValueKind!=JsonValueKind.Null)
+                    throw new Exception("Fresh installation must default to server storage");
+                var verified=await Call("nas/verify",HttpMethod.Post,200);
+                if(!ClubStorage.LocalRevision(verified.GetProperty("revision").GetString()))throw new Exception("Storage proof missing");
+                await Call("nas/local",HttpMethod.Post,400,new{confirm=false});
+                await Call("nas/local",HttpMethod.Post,204,new{confirm=true});
                 await Call("owner",HttpMethod.Post,400,new{login="owner",password="Fixture-password-123",name="Owner",repeatPassword="wrong",existing=false,confirm=true});
                 await Call("owner",HttpMethod.Post,400,new{login="owner",password="short",name="Owner",repeatPassword="short",existing=false,confirm=true});
                 var selected=await Call("owner",HttpMethod.Post,200,new{login="owner",password="Fixture-password-123",name="Owner",repeatPassword="Fixture-password-123",existing=false,confirm=true});
@@ -221,10 +235,10 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                     throw new Exception("Setup state not restored or leaked password");
                 _=await controller.IssueLocalCode(timeout.Token);await Call("state",HttpMethod.Get,401);
                 // Synthetic proof is used ONLY inside this isolated self-test host. No production bypass.
-                var receipt=init.Complete(new ServerInitialization.Evidence("CI",selected.GetProperty("id").GetString()!,123456,123457,
-                    new string('A',64),new string('B',64),"test",true,true,true,true,true,true,true,state.GetProperty("pin").GetString(),true));
+                var receipt=init.Complete(new ServerInitialization.Evidence("CI",selected.GetProperty("id").GetString()!,0,0,
+                    new string('A',64),new string('B',64),verified.GetProperty("revision").GetString()!,true,true,true,true,false,false,true,state.GetProperty("pin").GetString(),true));
                 await worker;
-                if(!workerRan||receipt.Schema!=2)throw new Exception("Operational worker did not resume");
+                if(!workerRan||receipt.Schema!=3||!ClubStorage.LocalRevision(receipt.StorageRevision))throw new Exception("Operational worker did not resume");
                 await Expect("/api/v1/admin/agents",HttpMethod.Get,200);
                 await Expect("/setup",HttpMethod.Get,404);
                 await Expect("/api/v1/setup/state",HttpMethod.Get,404);

@@ -22,7 +22,7 @@ if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,pe
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
 if(args is ["--software-status-self-test"]){NetworkPackages.SelfTest();GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();LauncherWorkflow.SelfTest();Store.LauncherWorkflowSelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();Store.TargetGameUpdateSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--updater-release-self-test"]){UpdaterSelfRelease.SelfTest();return;}
-if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();LanLabels.SelfTest();LanVendor.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();GuestInferencePool.SelfTest();DeviceUseTests.Run();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();DesktopLayouts.OfflineSelfTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();await DownloadPolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
+if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();await ClubStorage.LocalStorageSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();LanLabels.SelfTest();LanVendor.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();GuestInferencePool.SelfTest();DeviceUseTests.Run();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();DesktopLayouts.OfflineSelfTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();await DownloadPolicies.SelfTest();NetworkTrafficStore.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
 
 if(args is ["--configure-guest-scenario-trust"]){Environment.ExitCode=ServerScenarioTrust.Run();return;}
@@ -883,7 +883,7 @@ agent.MapPost("/game-rooms/minecraft-host",(HttpContext ctx,string id)=>PoolGues
 var aiTuning=new AiTuning(database,hardware);
 admin.MapGet("/guest-support/ai-stations",()=>Results.Ok(aiTuning.Stations(store.Views(),guestSupport.Enabled)));
 var aiDownloads=new AiDownloadSlots(database);
-var modelCacheReports=new System.Collections.Concurrent.ConcurrentDictionary<string,ModelCacheReport>(StringComparer.Ordinal);
+var modelCacheReports=new System.Collections.Concurrent.ConcurrentDictionary<string,(string Revision,ModelCacheReport Report)>(StringComparer.Ordinal);
 var modelCacheTransfers=new System.Collections.Concurrent.ConcurrentDictionary<string,byte>(StringComparer.Ordinal);
 var modelCacheJobs=new ModelCacheJobs(database,clubStorage,app.Lifetime.ApplicationStopping);
 guestSupport.Map(admin,agent,store,signals,Bearer,guestAccounts);
@@ -901,7 +901,7 @@ agent.MapPost("/ai-download/claim",(HttpContext ctx,string id,AiDownloadClaim re
         var pc=store.Views().FirstOrDefault(a=>a.Id==id);var policy=aiTuning.Policy(id,guestSupport.State(id));
         if(pc==null||!pc.Online||!pc.ServiceOnline||!policy.Enabled||!policy.AiAutoDownload||policy.AiProfile?.Key!=req.Profile||pc.Jobs.Any(j=>j.State is "queued" or "delivered")){result=Results.StatusCode(403);return;}
         var grant=aiDownloads.Claim(id,pc.Club,req.Profile,DateTimeOffset.UtcNow);
-        result=grant==null?Results.Conflict(new{error="Все слоты заняты"}):Results.Ok(grant with{UseCache=clubStorage.Revision(pc.Club)!=null});
+        result=grant==null?Results.Conflict(new{error="Все слоты заняты"}):Results.Ok(grant with{UseCache=req.Profile=="enhanced"&&clubStorage.UseModelCache(pc.Club)});
     }))return Results.Unauthorized();
     return result;
 });
@@ -911,18 +911,26 @@ agent.MapPost("/ai-download/finish",(HttpContext ctx,string id,AiDownloadFinish 
     return removed?Results.NoContent():Results.NotFound();
 });
 admin.MapGet("/guest-support/{id}/model-cache",(string id)=>{
-    var club=store.ClubOf(id);return club==null?Results.NotFound():Results.Ok(new{configured=clubStorage.Revision(club)!=null,parts=ModelCacheCatalog.Parts,report=modelCacheReports.GetValueOrDefault(club.Trim().ToUpperInvariant()),job=modelCacheJobs.View(club)});
+    var club=store.ClubOf(id);if(club==null)return Results.NotFound();
+    var revision=clubStorage.Revision(club);
+    var last=modelCacheReports.GetValueOrDefault(club.Trim().ToUpperInvariant());
+    var job=modelCacheJobs.View(club);
+    return Results.Ok(new{configured=revision!=null,parts=ModelCacheCatalog.Parts,
+        report=last.Revision==revision?last.Report:null,job=job?.Revision==revision?job:null});
 });
 admin.MapPost("/guest-support/{id}/model-cache/verify",async (HttpContext ctx,string id)=>{
     var club=store.ClubOf(id);if(club==null)return Results.NotFound();try{
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);limit.CancelAfter(TimeSpan.FromMinutes(10));
-        var report=await clubStorage.VerifyModels(club,limit.Token);modelCacheReports[club.Trim().ToUpperInvariant()]=report;return Results.Ok(report);
+        var revision=clubStorage.Revision(club);
+        var report=await clubStorage.VerifyModels(club,limit.Token);
+        if(revision==null||revision!=clubStorage.Revision(club))return Results.Conflict(new{error="Хранилище изменилось. Повторите проверку."});
+        modelCacheReports[club.Trim().ToUpperInvariant()]=(revision,report);return Results.Ok(report);
     }catch(OperationCanceledException) when(ctx.RequestAborted.IsCancellationRequested){throw;}
-    catch(Exception e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.NasVerify,e);return Results.Json(new{error="NAS недоступен или проверка не завершена"},statusCode:502);}
+    catch(Exception e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.NasVerify,e);return Results.Json(new{error="Хранилище недоступно или проверка не завершена"},statusCode:502);}
 });
 admin.MapPost("/guest-support/{id}/model-cache/fill",(string id,ModelCacheFillRequest req)=>{
     if(!req.Confirm)return Results.BadRequest();
-    var club=store.ClubOf(id);if(club==null)return Results.NotFound();if(clubStorage.Revision(club)==null)return Results.Conflict(new{error="NAS клуба не настроен"});
+    var club=store.ClubOf(id);if(club==null)return Results.NotFound();if(clubStorage.Revision(club)==null)return Results.Conflict(new{error="Хранилище клуба недоступно"});
     var job=modelCacheJobs.Start(club);
     return job==null?Results.Conflict(new{error="Уже заполняется кеш модели"}):Results.Json(job,statusCode:202);
 });

@@ -150,11 +150,11 @@ try{
  const [staleSdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(staleSdk.status,'queued');
  assert.equal((await heartbeatSdk('1.1.15')).job,null);
- await heartbeatSdk('1.1.18');
+ await heartbeatSdk('1.1.19');
  const [sdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(sdk.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const {job:serviceSdk}=await heartbeatSdk('1.1.18');
+ const {job:serviceSdk}=await heartbeatSdk('1.1.19');
  assert.equal(serviceSdk.id,sdk.jobId);
  assert.equal(serviceSdk.origin,'admin-api');
  assert.equal(serviceSdk.color,null);
@@ -318,7 +318,11 @@ try{
  await call(claim,'POST',key,{profile:'enhanced'},401);
  await call(claim,'POST',pc.token,{profile:'arbitrary'},400);
  await call(claim,'POST',pc.token,{profile:'balanced'},400);
- const cache='admin/guest-support/'+pc.id+'/model-cache';await call(cache,'GET',pc.token,undefined,401);const catalog=await call(cache);assert.equal(catalog.parts.length,2);assert.equal(catalog.parts[0].sha256.length,64);assert.equal(catalog.parts[0].name,'qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf');await call(cache+'/fill','POST',pc.token,{confirm:true},401);await call(cache+'/fill','POST',key,{confirm:false},400);await call(cache+'/fill','POST',key,{confirm:true},409);assert.equal(catalog.job,null);await call(cache+'/cancel','POST',pc.token,{confirm:true},401);await call(cache+'/cancel','POST',key,{confirm:false},400);await call(cache+'/cancel','POST',key,{confirm:true},409);await call(a+'/ai-model/00000000000000000000000000000000/0','GET',pc.token,undefined,403);await call(a+'/ai-model/00000000000000000000000000000000/2','GET',pc.token,undefined,403);await call(a+'/ai-model/00000000000000000000000000000000/3','GET',pc.token,undefined,400);
+ const cache='admin/guest-support/'+pc.id+'/model-cache';await call(cache,'GET',pc.token,undefined,401);const catalog=await call(cache);assert.equal(catalog.parts.length,2);assert.equal(catalog.parts[0].sha256.length,64);assert.equal(catalog.parts[0].name,'qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf');await call(cache+'/fill','POST',pc.token,{confirm:true},401);await call(cache+'/fill','POST',key,{confirm:false},400);assert.equal(catalog.configured,true);
+ const storage=await call('admin/storage');assert.equal(storage.length,1);assert.equal(storage[0].local,true);assert.equal(storage[0].user,'');assert.equal('secret' in storage[0],false);
+ const checkedCache=await call(cache+'/verify','POST',key);assert.deepEqual(checkedCache.files.map(f=>f.state),['missing','missing']);
+ const localRoot=await call('admin/storage/files?club=LAB');assert.ok(localRoot.entries.some(e=>e.directory&&e.name==='F5-DeviceOps'));
+ assert.equal(catalog.job,null);await call(cache+'/cancel','POST',pc.token,{confirm:true},401);await call(cache+'/cancel','POST',key,{confirm:false},400);await call(cache+'/cancel','POST',key,{confirm:true},409);await call(a+'/ai-model/00000000000000000000000000000000/0','GET',pc.token,undefined,403);await call(a+'/ai-model/00000000000000000000000000000000/2','GET',pc.token,undefined,403);await call(a+'/ai-model/00000000000000000000000000000000/3','GET',pc.token,undefined,400);
  await call(claim,'POST',pc.token,{profile:'enhanced'},403);
  await call(finish,'POST',pc.token,{id:'invalid'},400);
  await call(finish,'POST',pc.token,{id:'00000000000000000000000000000000'},404);

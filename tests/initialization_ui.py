@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'club': {'name': None, 'conflict': False}, 'owner': None,
                      'existingAccounts': 0, 'pin': None, 'https': None,
                      'ssh': {'client': 'missing', 'identity': 'missing', 'reason': 'fixture'},
-                     'telegram': [], 'link': None, 'nas': None}
+                     'telegram': [], 'link': None, 'nas': None, 'storageLocal': True}
             def mock(route):
                 path = route.request.url.split('/api/v1/', 1)[-1]
                 calls.append(path)
@@ -55,6 +55,14 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'setup/club':
                     assert route.request.post_data_json == {'name': 'Fixture', 'confirm': True}
                     state['club']['name'] = 'Fixture'
+                    return route.fulfill(status=204, body='')
+                if path == 'setup/nas':
+                    assert route.request.post_data_json == {'root': r'\\nas\club', 'user': 'fixture', 'password': 'fixture-secret', 'confirm': True}
+                    state.update(nas=r'\\nas\club', storageLocal=False)
+                    return route.fulfill(status=204, body='')
+                if path == 'setup/nas/local':
+                    assert route.request.post_data_json == {'confirm': True}
+                    state.update(nas=None, storageLocal=True)
                     return route.fulfill(status=204, body='')
                 if path == 'setup/check':
                     return route.fulfill(json={'ready': False, 'missing': ['https', 'nas']})
@@ -89,7 +97,15 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('alert').filter(has_text='Пароли не совпадают').wait_for()
             assert 'setup/owner' not in calls
             page.get_by_label('Повтор пароля', exact=True).fill('Fixture-password-123')
-            page.get_by_role('button', name='8 Хранилище NAS').click()
+            storage = page.get_by_role('button', name='8 Хранилище')
+            storage.click()
+            assert not page.get_by_label('Логин SMB',exact=True).count()
+            page.get_by_role('button', name='Продолжить без NAS').click()
+            page.get_by_role('button', name='Проверить готовность').click()
+            page.get_by_text('✕ Диск сервера', exact=True).wait_for()
+            assert not any(path.startswith('setup/nas') for path in calls)
+            storage.click()
+            page.get_by_role('button', name='Подключить NAS').click()
             root_field=page.get_by_label('UNC-путь',exact=True)
             assert root_field.get_attribute('placeholder') == r'\\nas\club'
             root_field.fill(r'\\\\nas\\club')
@@ -100,10 +116,22 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('alert').filter(has_text='только сервер и имя общей папки').wait_for()
             assert 'setup/nas' not in calls
             root_field.fill(r'\\nas\club')
-            page.get_by_role('button', name='9 Завершение').click()
+            page.get_by_role('button',name='Проверить и сохранить NAS').click()
+            page.get_by_text('NAS проверен и сохранён.', exact=True).wait_for()
+            page.get_by_role('button',name='Продолжить с NAS').click()
+            assert 'setup/nas/local' not in calls
             page.get_by_role('button', name='Проверить готовность').click()
             page.get_by_text('Есть незавершённые проверки.', exact=True).wait_for()
             page.get_by_text('✕ NAS', exact=True).wait_for()
+            storage.click()
+            switch = page.get_by_role('button', name='Перейти на диск сервера')
+            page.once('dialog', lambda dialog: dialog.dismiss())
+            switch.click()
+            assert 'setup/nas/local' not in calls
+            page.once('dialog', lambda dialog: dialog.accept())
+            switch.click()
+            page.get_by_role('button', name='Продолжить без NAS').click()
+            assert calls.count('setup/nas/local') == 1
             page.get_by_text('Подтверждаю завершение настройки. Сервер выполнит окончательную проверку.', exact=True).click()
             page.get_by_role('button', name='Завершить инициализацию').click()
             page.get_by_role('alert').filter(has_text='Обязательные проверки не завершены.').wait_for()

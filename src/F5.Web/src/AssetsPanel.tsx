@@ -23,7 +23,7 @@ export function AssetsPanel(props:PageProps){
  function refresh(){stats.refresh();scenarios.refresh();}
  async function choose(file?:File){const id=++generation.current;setDraft(null);setFileName(file?.name||'');m.setError('');if(!file)return;try{if(file.size>65536)throw Error('Максимальный размер — 64 КиБ.');const parsed=parseScenario(JSON.parse(await file.text()));if(id===generation.current)setDraft(parsed);}catch(e){if(id===generation.current)m.setError(messageOf(e));}}
  return <div className="settings-stack"><Metrics items={[{label:'Пакеты',value:String(stats.data?.packages??'—')},{label:'Кеш',value:bytes(stats.data?.bytes),detail:'Лимит '+bytes(stats.data?.quota)},{label:'Срок хранения',value:stats.data?stats.data.ttlHours+' ч':'—'},{label:'Сценарии',value:String(stats.data?.scenarios??'—')}]}/><PanelCard title="Пакеты обслуживания" icon={Boxes}
-  description={'Копии на NAS · '+(stats.data?.nasWrites??'—')+'    /    Восстановления · '+(stats.data?.nasRestores??'—')+'    /    Ошибки · '+(stats.data?.nasFailures??'—')}
+  description={'Копии в хранилище · '+(stats.data?.nasWrites??'—')+'    /    Восстановления · '+(stats.data?.nasRestores??'—')+'    /    Ошибки · '+(stats.data?.nasFailures??'—')}
   >
   <Feedback error={stats.error||scenarios.error||m.error} notice={m.notice}/>
   <div className="scenario-upload" onDragOver={e=>e.preventDefault()} onDrop={e=>{

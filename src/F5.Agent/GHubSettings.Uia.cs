@@ -9,7 +9,12 @@ namespace F5.AgentInternal;
 internal static partial class GHubSettings
 {
     static readonly string[] Settings=["Настройки приложения","Настройки G HUB","App settings","Application settings","G HUB settings"];
+    static readonly string[] Gear=["Настройки","Settings"];
+    static readonly string[] General=["Общие","General"];
+    static readonly string[] GeneralTitles=["Общие настройки","General settings"];
+    static readonly string[] HomeLabels=["Устройства","Профили","Devices","Profiles"];
     static readonly string[] Lighting=["Управление игровой подсветкой","Разрешить играм и приложениям управлять подсветкой",
+        "Управление игровой подсветкой Разрешить играм и приложениям управлять подсветкой",
         "Game lighting control","Allow games & applications to control illumination","Allow games and applications to control illumination"];
     static readonly string[] Profile=["Постоянный профиль","Persistent profile"];
     static readonly string[] Yes=["Да","Yes"];
@@ -25,9 +30,11 @@ internal static partial class GHubSettings
         if(!Available(e,pid))return false;
         // A labelled drop-down may use its current selection for Name. Never export its value.
         var text=e.Properties.LabeledBy.ValueOrDefault;
-        if(text!=null)return text.Properties.ProcessId.ValueOrDefault==pid&&text.ControlType==ControlType.Text&&Named(text.Name,labels);
-        return Named(e.Name,labels);
+        if(text!=null)return text.Properties.ProcessId.ValueOrDefault==pid&&text.ControlType==ControlType.Text&&OptionLabel(text.Name,labels);
+        return OptionLabel(e.Name,labels);
     }
+    // G HUB may expose the option title and description as a single multiline name.
+    static bool OptionLabel(string? text,string[] labels)=>text is {Length:>0 and <=96}&&Named(text.ReplaceLineEndings(" "),labels);
 
     sealed record Controls(AutomationElement Lighting,AutomationElement Profile);
     static Controls? Locate(AutomationElement window,int pid)
@@ -38,6 +45,41 @@ internal static partial class GHubSettings
         var lighting=elements.Where(e=>(e.ControlType==ControlType.ComboBox||e.Patterns.Toggle.IsSupported)&&Labelled(e,pid,Lighting)).ToArray();
         var profile=elements.Where(e=>e.ControlType==ControlType.ComboBox&&Labelled(e,pid,Profile)).ToArray();
         return lighting.Length==1&&profile.Length==1 ? new(lighting[0],profile[0]) : null;
+    }
+
+    // The global gear can also be present on the settings page. Prefer its
+    // General tab, and accept a generic gear name only on the known navigation bar.
+    static string[] SettingsTarget(string[] visible,bool opened){
+        bool Has(string name)=>visible.Any(s=>Same(s,name));
+        if(visible.Any(s=>Named(s,GeneralTitles)))return [];
+        if(visible.Any(s=>Named(s,General))&&visible.Any(s=>Named(s,UpdatePages)))return General;
+        if(opened)return [];
+        bool home=Has("Устройства")&&Has("Профили")||Has("Devices")&&Has("Profiles");
+        return home?[..Settings,..Gear]:Settings;
+    }
+
+    static bool NavigateSettings(AutomationElement root,int pid,bool opened,Action guard,out bool general){
+        general=false;
+        var navigation=root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(Labels(cf,
+            [..Settings,..Gear,..General,..GeneralTitles,..HomeLabels,..UpdatePages])));
+        if(navigation.Length>48)return false;
+        var visible=navigation.Where(e=>!e.IsOffscreen&&!e.Properties.IsPassword.ValueOrDefault).ToArray();
+        var labels=SettingsTarget(visible.Select(e=>e.Name).ToArray(),opened);
+        var targets=visible.Where(e=>e.ControlType is ControlType.Button or ControlType.TabItem or ControlType.ListItem)
+            .Where(e=>Named(e.Name,labels)).ToArray();
+        if(targets.Length!=1)return false;
+        var target=targets[0];
+        general=Named(target.Name,General);
+        guard();
+        if(!Available(target,pid)||!Named(target.Name,labels)||target.Patterns.Toggle.IsSupported)return false;
+        if(target.Patterns.SelectionItem.IsSupported){
+            var selection=target.Patterns.SelectionItem.Pattern;
+            if(selection.IsSelected.Value)return false;
+            selection.Select();
+        }else if(target.ControlType==ControlType.Button&&target.Patterns.Invoke.IsSupported)
+            target.Patterns.Invoke.Pattern.Invoke();
+        else return false;
+        return true;
     }
 
     // Query only the named target beneath this ComboBox. Never enumerate account contents or profile names.
@@ -110,20 +152,16 @@ internal static partial class GHubSettings
             Guard();
             using var automation=new UIA3Automation();
             var root=automation.FromHandle(hwnd);
-            if(!Available(root,pid)||!Title(root.Name))return "unsupported";
+            if(!Available(root,pid)||!Title(root.Name)||UpdateDialog(root)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return "unsupported";
             var pair=Locate(root,pid);
-            if(pair==null){
-                var buttons=root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.Button)).And(Labels(cf,Settings)));
-                if(buttons.Length!=1)return "unsupported";
-                var button=buttons[0];
-                Guard();
-                if(!Available(button,pid)||!Named(button.Name,Settings)||!button.Patterns.Invoke.IsSupported)return "unsupported";
-                button.Patterns.Invoke.Pattern.Invoke();
+            for(int step=0;step<2&&pair==null;step++){
+                if(!NavigateSettings(root,pid,step>0,Guard,out bool general))return "unsupported";
                 for(int i=0;i<8&&pair==null;i++){
                     Thread.Sleep(170);
                     Guard();
                     pair=Locate(root,pid);
                 }
+                if(general)break;
             }
             if(pair==null)return "unsupported";
             Controls Current(){
@@ -155,6 +193,13 @@ internal static partial class GHubSettings
         UpdateSelfTest();
         if(!Title("Logitech G HUB")||Title("Logitech G HUB Installer")||Title("G HUB Settings - Web")||
            !Named("УПРАВЛЕНИЕ ИГРОВОЙ ПОДСВЕТКОЙ",Lighting)||!Named("Allow games & applications to control illumination",Lighting)||
+           !OptionLabel("Управление игровой подсветкой\r\nРазрешить играм и приложениям управлять подсветкой",Lighting)||
+           Named("Автоматически отключать подсветку",Lighting)||Named("Системные уведомления",Lighting)||
+           !Named("Настройки",SettingsTarget(["Устройства","Игры","Сообщество","Профили"],false))||
+           Named("Настройки",SettingsTarget(["Устройства"],false))||SettingsTarget(["Устройства","Профили"],true).Length!=0||
+           !Named("Общие",SettingsTarget(["Общие","Обновления","Настройки"],false))||
+           SettingsTarget(["Настройки","Общие","Обновления","Общие настройки"],false).Length!=0||
+           !Named("Нет",None)||Named("Рабочий стол: По умолчанию",Profile)||
            !Named("Постоянный профиль",Profile)||!Named("PERSISTENT PROFILE",Profile)||Named("Активный профиль",Profile)||
            !Named("ДА",Yes)||Named("Нет",Yes)||!Named("None",None)||Named("Имя · None",None)||Named("Settings",Settings)||
            Report("custom").Ok||Report("custom").Message.Contains("custom")||!Report("ready").Ok||!Report("applied").Ok)

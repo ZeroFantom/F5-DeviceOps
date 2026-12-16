@@ -39,7 +39,7 @@ internal static partial class GHubSettings
     {
         if(type==ControlType.Text)return Named(label,UpToDate)?UpdateStep.Current:UpdateStep.Wait;
         if(toggle||type is not (ControlType.TabItem or ControlType.ListItem or ControlType.Button))return UpdateStep.Wait;
-        if(Named(label,Settings)||Same(label,"Settings")||Same(label,"Настройки"))return UpdateStep.Settings;
+        if(Named(label,Settings)||Named(label,Gear))return UpdateStep.Settings;
         if(Named(label,UpdatePages))return UpdateStep.Updates;
         if(type==ControlType.Button&&Named(label,Downloads))return UpdateStep.Download;
         if(type==ControlType.Button&&Named(label,Installs))return UpdateStep.Install;
@@ -103,7 +103,7 @@ internal static partial class GHubSettings
             .Or(cf.ByControlType(ControlType.ListItem)).Or(cf.ByControlType(ControlType.CheckBox))
             .Or(cf.ByControlType(ControlType.RadioButton))
             .Or(cf.ByControlType(ControlType.Text).Or(cf.ByControlType(ControlType.Header))
-                .And(Labels(cf,[..Settings,..UpToDate]).Or(VersionLabels(cf)))));
+                .And(Labels(cf,[..Settings,..GeneralTitles,..UpToDate]).Or(VersionLabels(cf)))));
         if(controls.Length>256)return (UpdateStep.Ambiguous,null);
         var matches=new List<(UpdateStep Step,AutomationElement Target)>();
         bool appScope=false; // Re-establish from the current view, never from a previous click.
@@ -117,7 +117,7 @@ internal static partial class GHubSettings
             if(Automation.InstallerConsent.Required(name,Automation.UiaSupport.OptionalId(e)))return (UpdateStep.Ambiguous,null);
             if(type is ControlType.Text or ControlType.Header){
                 appScope|=SoftwareVersion(name)||Named(name,UpToDate);
-                settings|=Named(name,Settings);
+                settings|=Named(name,Settings)||Named(name,GeneralTitles);
             }
             if(!e.IsEnabled)continue;
             var step=UpdateControl(type,name,e.Patterns.Toggle.IsSupported);
@@ -242,6 +242,8 @@ internal static partial class GHubSettings
         if(Button("ЗАГРУЗИТЬ ОБНОВЛЕНИЕ")!=UpdateStep.Download||Button("Download update")!=UpdateStep.Download||
            Button("Установить обновление")!=UpdateStep.Install||Button("INSTALL UPDATE")!=UpdateStep.Install||
            Button("Настройки")!=UpdateStep.Settings||Button("G HUB Settings")!=UpdateStep.Settings||
+           !Named("Общие настройки",GeneralTitles)||Named("Общие настройки устройства",GeneralTitles)||
+           NextUpdate([UpdateStep.Settings,UpdateStep.Updates],Named("Общие настройки",GeneralTitles),false,false,false)!=UpdateStep.Updates||
            UpdateControl(ControlType.TabItem,"ОБНОВЛЕНИЯ",false)!=UpdateStep.Updates||
            UpdateControl(ControlType.Text,"G HUB is up to date",false)!=UpdateStep.Current||
            UpdateControl(ControlType.CheckBox,"Download update",false)!=UpdateStep.Wait||

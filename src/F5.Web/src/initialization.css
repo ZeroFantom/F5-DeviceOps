@@ -21,6 +21,9 @@
 .setup-confirm input{margin-top:3px}
 .setup-fingerprint,.setup-proof{padding:12px;background:var(--inset);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
 .setup-proof pre{user-select:all;color:var(--fg)}
+.setup-storage{margin:18px 0;padding:16px}
+.setup-storage strong{display:flex;align-items:center;gap:8px}
+.setup-storage svg{color:var(--accent)}
 .setup-checks{list-style:none;padding:0;display:grid;gap:6px}
 .setup-checks li{padding:8px 12px;border-radius:8px;background:var(--inset)}
 .setup-actions{display:flex;flex-wrap:wrap;gap:9px;border-top:1px solid var(--line);padding-top:18px;margin-top:24px}
