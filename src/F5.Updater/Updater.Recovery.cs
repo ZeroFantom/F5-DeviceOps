@@ -137,7 +137,7 @@ sealed partial class Updater {
         ValidateTransaction(t);if(Package.ReadText(Current,256).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
         foreach(var p in Parts){CheckTree(p.Live);if(t.RepairId==null||t.Replacements==null||p.Name=="service"&&t.OriginalServiceRunning==null)Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
     }
-    static void RestoreLocal(Transaction t){
+    static async Task RestoreLocal(Transaction t){
         ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
         using var gate=Lock(Path.Combine(Root,"operation.lock"));
         if(t.RepairId!=null)RequireRepairSessionClear();
@@ -151,7 +151,9 @@ sealed partial class Updater {
             }
         }
         if(t.RepairId!=null)RequireRepairSessionClear();
-        Service(false);RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements,t.OriginalServiceRunning!=null,t.RepairId==null);
+        Service(false);
+        if(Parts.Any(p=>Directory.Exists(Path.Combine(Backup,p.Name))))await WaitForStationFiles();
+        RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements,t.OriginalServiceRunning!=null,t.RepairId==null);
         if(Directory.Exists(Agent))AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
         // Commit the local restore before waiting for remote confirmation. A later run
         // must not stop or swap the already restored service merely because the server is offline.
@@ -159,7 +161,7 @@ sealed partial class Updater {
     }
     static async Task ConfirmRollback(Transaction t,string detail){
         ValidateTransaction(t);
-        if(!t.Restored)RestoreLocal(t);
+        if(!t.Restored)await RestoreLocal(t);
         else VerifyRestored(t);
         // The restored journal can survive a disconnected server; require a new
         // heartbeat on this attempt without restarting an already running service.

@@ -7,6 +7,7 @@ internal static class OpenSshClientSetup
 {
     internal static string State()
     {
+        if(LinuxServerPackage.Bundled)return LinuxServer.OpenSshAvailable?"ready":"missing";
         if(!OperatingSystem.IsWindows())return "unsupported";
         try
         {

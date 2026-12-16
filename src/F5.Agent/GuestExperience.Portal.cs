@@ -9,8 +9,9 @@ internal sealed partial class GuestExperience {
     internal Action? GuestViewChanged {get;set;}
     internal Action? GuestPolicyApplied {get;set;}
     Control? assistantPage;
-    bool IsAssistantVisible=>assistantPage?.IsEffectivelyVisible==true;
-    bool IsAssistantActive=>IsAssistantVisible&&assistantPage!.IsEffectivelyEnabled&&TopLevel.GetTopLevel(assistantPage) is Window{IsActive:true};
+    Control? VisibleAssistant=>AdminChatOpen?AdminChatHost.Child:assistantPage;
+    bool IsAssistantVisible=>VisibleAssistant?.IsEffectivelyVisible==true;
+    bool IsAssistantActive=>IsAssistantVisible&&VisibleAssistant!.IsEffectivelyEnabled&&TopLevel.GetTopLevel(VisibleAssistant) is Window{IsActive:true};
     internal bool IsAccountPage=>accountPage?.IsVisible==true;
     enum Destination { Profile, Rooms, GameHub, Assistant }
     Destination afterLogin;
@@ -37,7 +38,7 @@ internal sealed partial class GuestExperience {
         else UpdateGuestHost();
     }
     internal void CloseGuestPages(){
-        accountEpoch++;CloseTools();ForgetChat();CloseAccount();CloseLanPage();UpdateGuestHost();
+        CloseAdminChat();accountEpoch++;CloseTools();ForgetChat();CloseAccount();CloseLanPage();UpdateGuestHost();
     }
     void OpenAssistant(){
         if(!GuestEntryAvailable)return;

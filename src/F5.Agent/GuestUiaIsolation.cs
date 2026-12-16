@@ -304,17 +304,20 @@ internal static class GuestUiaIsolation
                 using var target = Process.GetProcessById(request.Pid);
                 if (target.StartTime.ToUniversalTime().Ticks != request.Started || target.SessionId != self.SessionId) return 4;
                 Message result;
-                if (request.Operation == "inspect" && request.Kind is "sound" or "mouse" or "application" && request.Snapshot == null && request.Candidate == null)
+                var app = mode == Mode.Guest && GuestAppPilot.Supports(request.Kind);
+                if (request.Operation == "inspect" && (app || request.Kind is "sound" or "mouse" or "application") && request.Snapshot == null && request.Candidate == null)
                 {
-                    var snapshot = request.Kind=="application"
+                    var snapshot = app ? GuestAppPilot.Inspect(target, request.Kind, Guard, ct) : request.Kind=="application"
                         ?GuestWindowExplorer.InspectApplication(target,Guard,ct)
                         :GuestWindowExplorer.Inspect(target, request.Kind, Guard, ct, recorder);
                     result = new("result", snapshot == null ? null : SnapshotWire.From(snapshot));
                 }
-                else if (request.Operation == "invoke" && request.Kind is "sound" or "mouse" &&
+                else if (request.Operation == "invoke" && (app || request.Kind is "sound" or "mouse") &&
                     request.Snapshot is {} wire && request.Candidate is {} candidate && wire.Kind == request.Kind &&
                     wire.Pid == target.Id && wire.Items is {Length: <= GuestScenarioCatalog.MaxCandidates})
-                    result = new("result", Result: GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct, recorder));
+                    result = new("result", Result: app
+                        ? GuestAppPilot.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct)
+                        : GuestWindowExplorer.Invoke(target, wire.ToSnapshot(), candidate, Guard, ct, recorder));
                 else if (request.Operation == "select" && request.Kind is GuestPlanner.Recording or GuestPlanner.Playback &&
                     request.Snapshot == null && request.Candidate == null)
                     result = new("result", Result: GuestUiAutomation.Select(target, request.Kind, Guard, ct));

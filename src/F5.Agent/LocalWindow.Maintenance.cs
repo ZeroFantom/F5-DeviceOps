@@ -116,12 +116,15 @@ internal sealed partial class LocalWindow {
         catch(Exception e){return new(job.Id,false,summary+$"Не удалось подтвердить позиции (0x{e.HResult:X8}). Проверьте совпадение имён и свободное место в сетке.");}
     }
     bool TryPauseForUpdate(){
-        if(replay is {IsCompleted:false}||!EntryPoint.Managed||exiting||busy||localBusy||testing||Unlocked||active!=null||serviceJob!=null||pending!=null||work!=null||desktopPending!=null||guest.ActionRunning||transfers?.Working==true||scanWork is {IsCompleted:false})return false;
+        if(replay is {IsCompleted:false}||exiting||busy||localBusy||testing||active!=null||serviceJob!=null||pending!=null||work!=null||desktopPending!=null||guest.ActionRunning||transfers?.Working==true||scanWork is {IsCompleted:false})return false;
         try{
             var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent");
             if(!Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar).Equals(installed,StringComparison.OrdinalIgnoreCase))return false;
             var marker=Path.Combine(installed,UpdatePause.FileName);if(!File.Exists(marker)||new FileInfo(marker).Length>1024||(File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0)return false;
-            var request=System.Text.Json.JsonSerializer.Deserialize<UpdatePause>(File.ReadAllText(marker));if(request==null||!request.Valid(DateTimeOffset.UtcNow)||!DesktopShell.Idle())return false;
+            var request=System.Text.Json.JsonSerializer.Deserialize<UpdatePause>(File.ReadAllText(marker));
+            if(request==null||!request.Valid(DateTimeOffset.UtcNow)||
+                !request.AllowsExit(EntryPoint.Managed,Unlocked,!request.Installer&&DesktopShell.Idle(),
+                    request.Installer&&GuestResources.GameRunning()))return false;
             StopForShutdown();desktop.Shutdown();return true;
         }catch{return false;}
     }

@@ -116,10 +116,11 @@ export function BootstrapPanel(props:PageProps&{club:string}){
      <Download aria-hidden size={16}/> {policy?'Скачать Updater клуба':'Скачать без SSH'}
     </button></div>
     <BlockReason reason={blocked}/>
-    <small>До 100 ПК за 24 часа. После перезапуска сервера или выпуска нового комплекта старое приглашение перестаёт действовать.</small>
+    <small>До 100 ПК за 24 часа. Новый комплект отзывает предыдущее приглашение. Перезапуск сервера с прежними настройками его сохраняет.</small>
    </div>
   </div>
-  <small>Распакуйте ZIP целиком. Из обычного сеанса Windows запустите EXE рядом с F5-enrollment.json и подтвердите запрос Windows. Если Agent уже запущен, закройте игры и оставьте ПК без ввода на две минуты.</small>
+  <small><strong>Windows.</strong> Распакуйте ZIP целиком. Из обычного сеанса Windows запустите EXE рядом с F5-enrollment.json и подтвердите запрос Windows. Закройте игры и завершите задания. Установщик сам остановит Agent и службу F5 перед заменой файлов.</small>
+  <small><strong>Linux и Ubuntu x64.</strong> Запустите Agent для Linux, нажмите «Выбрать комплект» и укажите скачанный ZIP. В терминале передайте путь к ZIP через <code>--enroll</code>. Распаковывать архив не нужно.</small>
   <details><summary>Установка на сервере и журнал ошибок</summary>
    <p>На ПК с F5 Server запустите тот же комплект. В «Рабочих станциях» появится метка «Сервер». Подключение к самому себе по SSH не требуется.</p>
    <p>При сбое установщик покажет последние строки журнала. Полный журнал последнего запуска хранится в <code>{String.raw`%ProgramFiles%\F5 DeviceOps Bootstrap\Current\install.log`}</code>.</p>

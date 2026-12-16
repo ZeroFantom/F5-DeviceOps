@@ -15,10 +15,11 @@ sealed record DirectRemoteDeployment(string Ip,string Club,string Channel,Remote
 sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap,SemaphoreSlim single,Database database,Releases releases,BundledStationRelease stationRelease) {
     static readonly string[] Parts=["agent","service","updater"];
     // Standalone Server ships a passive client payload; the full kit uses sibling directories.
-    internal static readonly string Kit=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"deployment-kit"))?Path.Combine(AppContext.BaseDirectory,"deployment-kit"):Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
+    internal static string Kit=>LinuxServerPackage.Kit??(Directory.Exists(Path.Combine(AppContext.BaseDirectory,"deployment-kit"))?Path.Combine(AppContext.BaseDirectory,"deployment-kit"):Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..")));
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool HostValid(string? host,string machine)=>host is {Length:>0 and <=253}&&Uri.CheckHostName(host)==UriHostNameType.Dns&&host.Split('.')[0].Equals(machine,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(host,@"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\z");
-    internal static bool Ready(){try{return OperatingSystem.IsWindows()&&Parts.All(p=>File.Exists(Path.Combine(Kit,p,"F5."+p+".exe"))&&AssemblyName.GetAssemblyName(Path.Combine(Kit,p,"F5.Shared.dll")).Version?.ToString(3)==ReleaseVersion.Current);}catch{return false;}}
+    internal static bool Ready()=>OperatingSystem.IsWindows()&&ClientKitReady();
+    internal static bool ClientKitReady(){try{return (OperatingSystem.IsWindows()||LinuxServerPackage.Kit!=null)&&Parts.All(p=>File.Exists(Path.Combine(Kit,p,"F5."+char.ToUpperInvariant(p[0])+p[1..]+".exe"))&&AssemblyName.GetAssemblyName(Path.Combine(Kit,p,"F5.Shared.dll")).Version?.ToString(3)==ReleaseVersion.Current);}catch{return false;}}
     internal static string? TrustedKey(){
         var path=Environment.GetEnvironmentVariable("F5_RELEASE_PUBLIC_KEY_FILE");
         if(string.IsNullOrWhiteSpace(path))return null;

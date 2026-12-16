@@ -5,7 +5,21 @@ using System.Text.Json;
 using F5.Shared;
 
 internal static partial class ServerDataSafety {
-    internal static string DataDirectory()=>Path.GetFullPath(Environment.GetEnvironmentVariable("F5_DATA_DIR")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","server"));
+    internal static string DataDirectory(){
+        var custom=Environment.GetEnvironmentVariable("F5_DATA_DIR");
+        if(custom!=null){
+            if(LinuxServerPackage.Bundled&&!Path.IsPathFullyQualified(custom))
+                throw new InvalidDataException("Для F5_DATA_DIR укажите абсолютный путь.");
+            return Path.GetFullPath(custom);
+        }
+        // GetFolderPath can return an empty string on a fresh Linux account
+        // before ~/.local/share exists. Never use the launch directory as data.
+        var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            LinuxServerPackage.Bundled?Environment.SpecialFolderOption.DoNotVerify:Environment.SpecialFolderOption.None);
+        if(LinuxServerPackage.Bundled&&!Path.IsPathFullyQualified(local))
+            throw new InvalidDataException("Не найден домашний каталог F5. Укажите F5_DATA_DIR.");
+        return Path.GetFullPath(Path.Combine(local,"F5-DeviceOps","server"));
+    }
     const string LockName=".server-instance.lock",Backups=".backups",Marker=".backup-complete.json";
     const long MaxMarkerBytes=16*1024*1024;
     sealed record SnapshotFile(string Path,long Bytes,string Sha256);
@@ -178,14 +192,14 @@ internal static partial class ServerDataSafety {
         CheckLink(source);
         foreach(var file in Directory.EnumerateFiles(source)){
             CheckLink(file);var name=Path.GetFileName(file);
-            if(top&&new[]{LockName,".backup-complete.json","deviceops.sqlite3","deviceops.sqlite3-wal","deviceops.sqlite3-shm","deviceops.sqlite3-journal"}.Contains(name,StringComparer.OrdinalIgnoreCase))continue;
+            if(top&&new[]{LockName,BootstrapBundles.SessionName,BootstrapBundles.SessionName+".tmp",".backup-complete.json","deviceops.sqlite3","deviceops.sqlite3-wal","deviceops.sqlite3-shm","deviceops.sqlite3-journal"}.Contains(name,StringComparer.OrdinalIgnoreCase))continue;
             var destination=Path.Combine(target,name);
             using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
             using var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None);
             input.CopyTo(output);output.Flush(true);
         }
         foreach(var dir in Directory.EnumerateDirectories(source)){
-            var name=Path.GetFileName(dir);if(top&&name.Equals(Backups,StringComparison.OrdinalIgnoreCase))continue;
+            var name=Path.GetFileName(dir);if(top&&(name.Equals(Backups,StringComparison.OrdinalIgnoreCase)||name==LinuxServer.IdentityName))continue;
             CheckLink(dir);var dest=Path.Combine(target,name);Directory.CreateDirectory(dest);Copy(dir,dest,false);
         }
     }

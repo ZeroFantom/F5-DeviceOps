@@ -6,8 +6,9 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.20-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.21-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
+![Linux](https://img.shields.io/badge/Linux%20%2F%20Ubuntu-x64-E95420?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
 
@@ -19,13 +20,17 @@
 
 ---
 
-## [Версия 1.1.20](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.20)
+## [Версия 1.1.21](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.21)
+
+- **Linux и Ubuntu x64**. [Сервер с веб-панелью](docs/LINUX-SERVER.md) и [агент](docs/LINUX-AGENT.md) доступны по одному файлу на компонент. Сервер обслуживает и Windows-станции. Linux Agent поддерживает регистрацию, инвентаризацию и обычные уведомления в графическом режиме.
+- **[ИИ-помощник в Windows](docs/GUEST-SUPPORT.md)**. Гость и администратор могут попросить помощника найти кнопку в MSI Center, G HUB или Steam и выбрать ссылку в отдельном окне Chrome. Каждый переход требует подтверждения.
+- **[Повторная установка](docs/SSH-DEPLOYMENT.md)**. Updater дожидается остановки прежнего Agent и Service и проверяет, свободны ли файлы. Приглашение сохраняется при перезапуске сервера. Для ошибок регистрации HTTP 403 в журнале указана причина.
+
+### Из предыдущих выпусков
 
 - **[Установка станции](docs/SSH-DEPLOYMENT.md)**. Один комплект подходит для игрового ПК и самого сервера. В «Рабочих станциях» роль «Сервер» видна отдельно от статуса связи.
 - **Повторная установка**. Клиентская служба F5 заменяется автоматически. У подключённой станции сохраняется регистрация. Ошибки остаются в диалоге и в `%ProgramFiles%\F5 DeviceOps Bootstrap\Current\install.log`.
 - **Удалённое обновление**. Для действующей станции доступно назначение подписанного выпуска через «Обновить через F5».
-
-### Из предыдущих выпусков
 
 - **[Хранилище клуба](docs/CLUB-STORAGE-LOGS-LAUNCHERS.md)**. NAS и Telegram подключаются по желанию. По умолчанию сервер создаёт папку `club-files/<id>` в каталоге данных. Уже подключённый NAS сохраняется. При смене хранилища файлы остаются на прежнем месте.
 - **[MSI Mystic Light](docs/MAINTENANCE.md)**. Если обычная запись не подтверждается за 10 секунд, агент проверяет цвет и пробует Direct All Sync на совместимых платах. Добавлено распознавание режима «Постоянное свечение».
@@ -252,7 +257,7 @@ Agent читает локальные манифесты и проверяет �
 
 **Сегодня** один Server обслуживает одну площадку. В интерфейсе Local обозначает этот локальный узел. Имена EXE, службы и задач сохранены. В 1.1.11 удалены адаптеры клубных систем и их маршруты API. Опрос SmartShell прекращён.
 
-**План развития** — Global → Local → Agent. Облачный Global будет координировать несколько Local. Регистрация, ключи и исполнение команд останутся на уровне площадки. Предполагаются профили возможностей для клубных и офисных ПК, средств разработки и документации, а также интеграция Agent с MysticEgo. В 1.1.20 нет облачного управления или межплощадочного доступа.
+**План развития** — Global → Local → Agent. Облачный Global будет координировать несколько Local. Регистрация, ключи и исполнение команд останутся на уровне площадки. Предполагаются профили возможностей для клубных и офисных ПК, средств разработки и документации, а также интеграция Agent с MysticEgo. В 1.1.21 нет облачного управления или межплощадочного доступа.
 
 ```mermaid
 flowchart TD
@@ -292,16 +297,20 @@ flowchart TD
 
 ## Установка
 
-### 1. Скачать установщик Server
+### 1. Выбрать файлы для своей системы
 
-Для версии 1.1.20 скачайте из [одного выпуска](https://github.com/ZeroFantom/F5-DeviceOps/releases) установщик Windows x64 и контрольную сумму.
+Для версии 1.1.21 скачайте из [одного выпуска](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.21) нужные файлы и контрольные суммы.
 
 | Файл | Назначение |
 | :--- | :--- |
-| `F5-DeviceOps-1.1.20-win-x64-Server.exe` | Административный ПК |
-| `SHA256SUMS.txt` | Контрольная сумма установщика |
+| `F5-DeviceOps-1.1.21-win-x64-Server.exe` | Административный ПК |
+| `F5-DeviceOps-1.1.21-linux-x64-Server` | [Сервер Linux и Ubuntu](docs/LINUX-SERVER.md) |
+| `F5-DeviceOps-1.1.21-linux-x64-Agent` | [Станция Linux и Ubuntu](docs/LINUX-AGENT.md) |
+| `SHA256SUMS.txt` | Контрольные суммы выпуска |
 
-Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.20-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
+На Linux проверьте файлы командой `sha256sum --ignore-missing -c SHA256SUMS.txt` и дайте им право на запуск. Сначала запустите Server в терминале и откройте [локальный мастер](http://127.0.0.1:5275/setup). Для входа используйте код из терминала. В Agent нажмите «Выбрать комплект» и укажите ZIP из панели. Следующие шаги относятся к Windows.
+
+Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.21-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
 
 ### 2. Установить сервер на административном ПК
 
@@ -424,7 +433,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows x64 · 1.1.20 · [PolyForm Noncommercial](LICENSE)
+F5 DeviceOps · Windows и Linux x64 · 1.1.21 · [PolyForm Noncommercial](LICENSE)
 
 </div>
 

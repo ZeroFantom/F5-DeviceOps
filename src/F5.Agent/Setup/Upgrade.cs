@@ -10,7 +10,7 @@ sealed partial class SetupForm {
     static string UpdaterRoot=>Path.Combine(Root,"updater");
     static string UpdaterVersion=>Path.Combine(UpdaterRoot,"version.txt");
     const string UpdaterTask="F5DeviceOpsUpdater";
-    sealed record UpgradePlan(string Id,string Previous,string Target,bool HasUpdater,bool? UpdaterEnabled,bool? WorkerEnabled,bool LegacyAutomation,bool AgentAbsent=false);
+    sealed record UpgradePlan(string Id,string Previous,string Target,bool HasUpdater,bool? UpdaterEnabled,bool? WorkerEnabled,bool LegacyAutomation,bool AgentAbsent=false,bool? AgentEnabled=null);
     static string VersionAt(string path)=>AssemblyName.GetAssemblyName(Path.Combine(path,"F5.Shared.dll")).Version?.ToString(3)??throw new InvalidDataException("Версия не определена");
     static string BackupOf(UpgradePlan p)=>Path.Combine(Root,"migration-"+p.Id);
     static (string Name,string Live)[] UpgradeParts(UpgradePlan p)=>p.HasUpdater?[("service",Path.Combine(Root,"bin")),("agent",Agent),("updater",Path.Combine(UpdaterRoot,"bin"))]:[("service",Path.Combine(Root,"bin")),("agent",Agent)];
@@ -143,36 +143,10 @@ sealed partial class SetupForm {
             await ProvisionInitialUpdater(key);Say("Задача обновления активна. Проверка выполняется каждые пять минут.");
         }
     }
-    // Cooperative pause used only by the managed, non-elevated tray Agent.
-    // The Agent checks two minutes of desktop inactivity, games and pending work.
+    // Explicit, elevated Setup. Background signed updates retain their idle-session policy.
     sealed class MaintenancePause : IDisposable {
-        readonly string marker=Path.Combine(Agent,UpdatePause.FileName);
         bool requested;
-        public async Task Wait(Action<string> notify){
-            if(WorkerBusy())throw new InstallationFailure("Закройте Worker и дождитесь завершения заданий.");
-            if(!RunningOther("F5.Agent"))return;
-            dynamic? task=ExistingTask(AgentTask);
-            if(task is null||!(bool)task.Enabled||(int)task.GetInstances(0).Count!=1||
-                (int)task.Definition.Actions.Count!=1||(int)task.Definition.Principal.LogonType!=3||
-                (int)task.Definition.Principal.RunLevel!=0)
-                throw new InstallationFailure("Закройте запущенные вручную Agent и Worker.");
-            dynamic action=task.Definition.Actions.Item(1);
-            if((int)action.Type!=0||!string.Equals((string)action.Path,Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)||
-               (string)action.Arguments!="--tray --managed"||File.Exists(marker))
-                throw new InstallationFailure("Проверьте задачу запуска Agent и дождитесь завершения других обновлений.");
-            notify("Ожидание паузы Agent. Закройте игры, выйдите из режима администратора и оставьте ПК без ввода на две минуты.");
-            var pause=new UpdatePause(Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddSeconds(165));
-            WriteMigration(marker,pause);
-            requested=true;
-            try{
-                for(int n=0;n<75;n++){
-                    await Task.Delay(2000);
-                    if(Idle())return;
-                    if(WorkerBusy())break;
-                }
-                throw new InstallationFailure("Agent или Worker занят. Компоненты не изменены. Закройте их и повторите.");
-            }finally{File.Delete(marker);}
-        }
+        public Task Wait(Action<string> notify)=>StationAgent.Stop(notify,()=>requested=true);
         public void Resume(){
             requested=false;
             TryStartManagedAgent();
@@ -222,7 +196,7 @@ sealed partial class SetupForm {
         if(updaterEnabled!=null&&!hasUpdater)throw new InstallationFailure("Обнаружен старый ненативный Updater. Сначала завершите переход на C# Updater.");
         if(hasUpdater&&(!File.Exists(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"))||!File.Exists(UpdaterVersion)||!File.Exists(Path.Combine(UpdaterRoot,"release-public.xml"))))throw new InstallationFailure("Неполная установка Updater; требуется диагностика.");
         if(hasUpdater&&ReadMigrationText(UpdaterVersion,256).Trim()!=previous)throw new InstallationFailure("Маркер установленной версии не соответствует компонентам; требуется диагностика.");
-        var p=new UpgradePlan(Guid.NewGuid().ToString("N"),previous,ReleaseVersion.Current,hasUpdater,updaterEnabled,workerEnabled,Directory.Exists(Path.Combine(Root,"automation-bin")),agentAbsent);
+        var p=new UpgradePlan(Guid.NewGuid().ToString("N"),previous,ReleaseVersion.Current,hasUpdater,updaterEnabled,workerEnabled,Directory.Exists(Path.Combine(Root,"automation-bin")),agentAbsent,TaskEnabled(AgentTask));
         var parts=UpgradeParts(p);
         foreach(var part in parts){
             var source=Path.Combine(Kit,part.Name);CheckTree(source);
@@ -243,9 +217,9 @@ sealed partial class SetupForm {
         try{
             await Task.Run(()=>{foreach(var part in parts)CopyTree(Path.Combine(Kit,part.Name),Path.Combine(stage,part.Name));if(hasUpdater)File.Copy(UpdaterVersion,Path.Combine(backup,"version.old"));});
             CheckMigrationRestore(p);
-            await pause.Wait(Report);
-            // A busy service must not leave the migration marker or disabled startup tasks.
+            // Never interrupt the running client if the service is still executing a job.
             gate=await WaitForOperationLock();
+            await pause.Wait(Report);
             CheckUpdaterIdle();ClientReplacement.CheckTasks();
             if(!Idle()||!OriginalComponents())
                 throw new InstallationFailure("Состояние станции изменилось до начала перехода.");
@@ -259,7 +233,10 @@ sealed partial class SetupForm {
             ComponentEventSpool.Add(Root,"updater","migration-started");
             Step(1,"2/6. Приостановка фонового обновления и автоматизации…");SetTask(UpdaterTask,updaterEnabled==null?null:false);SetTask(WorkerTask,workerEnabled==null?null:false);
             CheckUpdaterIdle();if(!Idle()||!OriginalComponents()||!RegisteredStationSettingsValid())throw new InstallationFailure("Активные процессы F5 или станция изменилась во время подготовки");
-            Step(2,"3/6. Остановка службы…");await StopStationService();
+            if(p.AgentEnabled==true)SetTask(AgentTask,false);
+            Step(2,"3/6. Остановка службы…");
+            await StopStationService();
+            await WaitForClientFiles();
             Step(3,"4/6. Замена компонентов с резервированием…");
             await Task.Run(()=>{
                 foreach(var part in parts){
@@ -276,7 +253,7 @@ sealed partial class SetupForm {
             Step(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
             Step(5,"6/6. Завершение перехода…");
             if(!p.LegacyAutomation)SetTask(WorkerTask,workerEnabled);
-            SetTask(UpdaterTask,updaterEnabled);File.Delete(MigrationMarker);
+            SetTask(UpdaterTask,updaterEnabled);SetTask(AgentTask,p.AgentEnabled);File.Delete(MigrationMarker);
             if(ui!=null)ui.progress.Value=6;
             ComponentEventSpool.Add(Root,"updater","migration-completed");
             pause.Resume();
@@ -320,8 +297,10 @@ sealed partial class SetupForm {
         using(var gate=await WaitForOperationLock()){
             if(!Idle())throw new InstallationFailure("Активные процессы F5");
             CheckMigrationRestore(p);report("Остановка службы и восстановление прежних файлов…");
+            if(p.AgentEnabled==true)SetTask(AgentTask,false);
             await StopStationService();
             var backup=BackupOf(p);
+            if(UpgradeParts(p).Any(part=>Directory.Exists(Path.Combine(backup,part.Name))))await WaitForClientFiles();
             await Task.Run(()=>{
                 foreach(var part in UpgradeParts(p).Reverse()){
                     var failed=Path.Combine(backup,"failed-"+part.Name);
@@ -337,11 +316,12 @@ sealed partial class SetupForm {
             if(!StationServiceExists())await CreateStationService();
             File.Delete(Path.Combine(Root,"service-health.json"));
         }
-        report("Проверка связи прежней версии…");await StartService();await WaitVersion(p.Previous);SetTask(WorkerTask,p.WorkerEnabled);SetTask(UpdaterTask,p.UpdaterEnabled);File.Delete(MigrationMarker);ComponentEventSpool.Add(Root,"updater","migration-restored");report("Прежняя версия восстановлена; heartbeat подтверждён.");
+        report("Проверка связи прежней версии…");await StartService();await WaitVersion(p.Previous);SetTask(WorkerTask,p.WorkerEnabled);SetTask(UpdaterTask,p.UpdaterEnabled);SetTask(AgentTask,p.AgentEnabled);File.Delete(MigrationMarker);ComponentEventSpool.Add(Root,"updater","migration-restored");report("Прежняя версия восстановлена; heartbeat подтверждён.");
     }
 
     internal static void MigrationMetadataSelfTest(){
         StationServiceSelfTest();
+        StationAgent.SelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-migration-metadata-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{
             var marker=Path.Combine(root,"marker.json");var now=DateTimeOffset.UtcNow;
@@ -350,6 +330,15 @@ sealed partial class SetupForm {
             var received=ReadMigration<UpdatePause>(marker);
             if(received!=pause||!received.Valid(now)||!received.Valid(now.AddSeconds(150))||received.Valid(now.AddSeconds(165)))
                 throw new Exception("Managed pause request lifetime");
+            var install=received with{Installer=true};
+            WriteMigration(marker,install);
+            if(ReadMigration<UpdatePause>(marker)!=install||!install.AllowsExit(false,true,false,false)||
+                install.AllowsExit(true,false,true,true)||received.AllowsExit(false,false,true,false)||
+                received.AllowsExit(true,false,false,false)||received.AllowsExit(true,true,true,false)||
+                !received.AllowsExit(true,false,true,false))
+                throw new Exception("Explicit setup and scheduled idle policy mixed");
+            File.WriteAllText(marker,JsonSerializer.Serialize(new{pause.Id,pause.ExpiresAt}));
+            if(ReadMigration<UpdatePause>(marker).Installer)throw new Exception("Old marker bypassed idle policy");
             WriteMigration(marker,new{version="1.0.0",utc=now});
             if(!MigrationHealthMarker(marker,"1.0.0",now)||MigrationHealthMarker(marker,"1.1.0",now))throw new Exception("Migration heartbeat version");
             WriteMigration(marker,new{version="1.0.0",utc=now.AddSeconds(20)});

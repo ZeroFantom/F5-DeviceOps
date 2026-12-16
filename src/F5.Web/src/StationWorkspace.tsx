@@ -44,7 +44,7 @@ const features=[
  ['uiAutomation','ui-automation','Гостевые сценарии','Действия в окнах с согласия гостя.','enabled',AppWindow],
  ['displayChanges','display-changes','Настройки экрана','Изменение поддерживаемых параметров дисплея.','uiAutomation',Monitor],
  ['peripheralChanges','peripheral-changes','Периферия','Настройка мыши и других устройств.','uiAutomation',Mouse],
- ['windowExploration','window-exploration','Структура окон','Чтение элементов интерфейса для сценариев.','uiAutomation',ScanSearch]
+ ['windowExploration','window-exploration','Окна и браузер','FlaUI и ChromeDriver. Помощник предлагает переходы в приложениях и ссылки в отдельном Chrome. Каждый шаг требует подтверждения.','uiAutomation',ScanSearch]
 ] as const;
 const aiSections=[['access','Разрешения',SlidersHorizontal],['model','Модель и ресурсы',Cpu],['request','Запрос гостю',Globe]] as const;
 export function StationFeatures({pc,...props}:PageProps&{pc:StationDetails}){
@@ -62,7 +62,7 @@ export function StationFeatures({pc,...props}:PageProps&{pc:StationDetails}){
  const locked=m.busy||!!guest.error||guest.loading;
  return <div className="settings-stack guest-ai">
   <PanelCard icon={Bot} title={'Гостевой AI · '+pc.name} className="ai-control"
-   description={pc.online?'После входа гостя Agent сможет подготовить локальную модель.':'Агент не в сети. Изменения вступят в силу при подключении.'}
+   description={pc.online?'Чат доступен гостю после входа и администратору после ввода PIN.':'Агент не в сети. Изменения вступят в силу при подключении.'}
    action={g&&<FeatureSwitch label="Гостевой AI" checked={g.enabled} disabled={locked} onChange={v=>void change('config',v,'Гостевой AI')}/>}>
    <Feedback error={guest.error||m.error} notice={m.notice}/>
    {!g&&!guest.error&&<p role="status">Чтение настроек…</p>}

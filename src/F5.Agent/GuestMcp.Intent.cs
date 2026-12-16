@@ -9,6 +9,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestMcp {
     // Разбор намерений и проверка адресов; не выдаёт разрешения на действие.
+    internal static bool NavigationBlocked(string text)=>Block.IsMatch(text);
     internal static bool ValidUrl(string? value)=>GuestBrowserCommands.ValidUrl(value);
     internal static bool Network(string name)=>name is "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp";
     internal static (GuestAction? Action,string? Message) Interpret(string text){

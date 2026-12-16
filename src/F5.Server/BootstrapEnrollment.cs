@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -73,21 +74,28 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         return new{agentUser=User(agent)?agent:"USER",adminUser=User(admin)?admin:null,releasePublicKey,sshPublicKey=SshDeployment.SuggestedPublicKey()};
     }
     internal void Map(WebApplication app,RouteGroupBuilder admin){
+        // The installed hosts provide a protected, persistent key ring.
+        if((OperatingSystem.IsWindows()||LinuxServerPackage.Bundled)&&origin!=null)
+            bundles.EnablePersistence(ServerDataSafety.DataDirectory(),app.Services.GetRequiredService<IDataProtectionProvider>());
         admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,automaticSshReady=RemoteDefaults()!=null,sshPublicKey=SshDeployment.SuggestedPublicKey(),tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
         admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(r.Id!=null&&pending.TryGetValue(r.Id,out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
         // Bind as a typed route handler: RequestDelegate would discard Task<IResult>.
-        admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)(ctx=>
-            bundles.Download(ctx,AutomaticPolicy().Waiting)));
+        admin.MapPost("/bootstrap/bundle",(Func<HttpContext,Task<IResult>>)(ctx=>{
+            var signingKey=EffectiveReleaseKey();
+            if(signingKey==null&&BundledStationRelease.Installed)
+                return Task.FromResult(Results.Conflict(new{error="Сервер готовит ключ выпуска. Повторите загрузку через минуту."}));
+            return bundles.Download(ctx,AutomaticPolicy().Waiting,signingKey);
+        }));
         admin.MapPost("/bootstrap/bundle/revoke",(HttpContext c)=>bundles.Revoke(c));
         app.MapPost("/api/bootstrap/auto",(HttpContext c,BootstrapAutoRequest r)=>{
             var (policy,waiting)=AutomaticPolicy();var signingKey=EffectiveReleaseKey();
             if(signingKey==null&&BundledStationRelease.Installed)return Results.StatusCode(503);
             return bundles.Register(c,r,signingKey,policy,waiting);
         });
-        app.MapGet("/api/bootstrap/kit/{id}",(HttpContext c,string id)=>bundles.Kit(c,id));
+        app.MapGet("/api/bootstrap/kit/{id}",(HttpContext c,string id)=>bundles.Kit(c,id,EffectiveReleaseKey()));
         app.MapPost("/api/bootstrap/hello",(HttpContext c,BootstrapHello r)=>Hello(c,r));
     }
     async Task PrepareTrust(CancellationToken ct){

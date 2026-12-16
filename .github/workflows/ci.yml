@@ -302,6 +302,15 @@ jobs:
       - name: Build Server with embedded Updater and isolated installer test kit
         shell: pwsh
         run: ./scripts/Package-Windows.ps1 -IncludeTestKit
+      - name: Stage validated web UI and Windows station kit for the Linux server
+        run: python scripts/Package-Linux.py --stage-from out --assets linux-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F5-linux-server-assets
+          path: linux-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Verify signed Updater reference packaging with disposable key
         shell: pwsh
         run: |
@@ -351,6 +360,44 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: F5-DeviceOps-win-x64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  linux:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: F5-linux-server-assets
+          path: linux-assets
+      - name: Package Linux x64 single-file Server and Agent
+        run: python3 scripts/Package-Linux.py --assets linux-assets --dist dist
+      - name: Verify standalone binaries and first-run web access on Ubuntu
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --strict -c SHA256SUMS.txt)
+          export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$(mktemp -d)"
+          export F5_DATA_DIR="$(mktemp -d)"
+          export XDG_STATE_HOME="$(mktemp -d)"
+          dist/F5-DeviceOps-*-linux-x64-Server --linux-server-self-test
+          dist/F5-DeviceOps-*-linux-x64-Agent --self-test
+          dist/F5-DeviceOps-*-linux-x64-Agent --inventory | jq -e '(.os | contains("Linux")) and (.devices | type == "array")' >/dev/null
+          node tests/initialization_gate.mjs dist/F5-DeviceOps-*-linux-x64-Server
+          python3 tests/linux_station.py dist/F5-DeviceOps-*-linux-x64-Server dist/F5-DeviceOps-*-linux-x64-Agent
+          (cd dist && sha256sum --strict -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F5-DeviceOps-linux-x64
           path: dist/
           if-no-files-found: error
           compression-level: 0

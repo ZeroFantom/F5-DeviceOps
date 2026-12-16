@@ -16,20 +16,38 @@ namespace F5.AgentInternal;
 internal sealed partial class GuestExperience {
     // A reply belongs to one guest and one chat surface. Renewing a grant keeps both,
     // but logging out or replacing the chat invalidates pending replies.
-    readonly record struct ChatTarget(int Epoch,TextBox? View);
+    readonly record struct ChatTarget(int Epoch,ChatLog? View);
     ChatTarget CaptureChat()=>new(accountEpoch,history);
     bool SameChat(ChatTarget chat)=>chat.Epoch==accountEpoch&&chat.View!=null&&
-        ReferenceEquals(chat.View,history)&&expanded&&LanAvailable;
+        ReferenceEquals(chat.View,history)&&expanded&&ChatAvailable;
     void Reply(ChatTarget chat,string message){
         if(SameChat(chat)&&chat.View is {} view)view.Text+="\n\n"+message;
     }
 
     // Обработка вопроса и маршрутизация разрешённых намерений.
-    async Task Ask(){if(!LanAvailable||!expanded||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;
+    async Task Ask(){if(!ChatAvailable||!expanded||question==null||history==null)return;var q=question.Text?.Trim();if(string.IsNullOrEmpty(q))return;
         var chat=CaptureChat();
-        if(GuestTimer.Parse(q) is {} timerCommand){question.Text="";history.Text+="\n\nВы: "+q;try{history.Text+="\n\nF5 · "+guestTimer.Handle(timerCommand);}catch{history.Text+="\n\nF5 · Не удалось выполнить команду таймера.";}if(history.Text.Length>8000)history.Text=history.Text[^8000..];return;}
+        if(!AdminChatOpen&&GuestTimer.Parse(q) is {} timerCommand){question.Text="";history.Text+="\n\nВы: "+q;try{history.Text+="\n\nF5 · "+guestTimer.Handle(timerCommand);}catch{history.Text+="\n\nF5 · Не удалось выполнить команду таймера.";}if(history.Text.Length>8000)history.Text=history.Text[^8000..];return;}
         if(manualPaused||working||preparing||unloading||pendingAction!=null)return;
-        question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}
+        question.Text="";history.Text=(history.Text+"\n\nВы: "+q);if(history.Text.Length>8000)history.Text=history.Text[^8000..];
+        if(OfferNavigation(q))return;
+        if(AdminChatOpen){
+            if(GuestWindowExplorer.Offer(q) is {} explore){
+                if(CanExecute(explore))Offer(explore);
+                else Reply(chat,"F5 · "+NavigationHelp());
+                return;
+            }
+            working=true;activityStage="Анализируем запрос";active=new();UpdateButtons();
+            try{
+                if(!model.Prepared)await model.Prepare(Set,active.Token);
+                if(!SameChat(chat)||!AdminChatActive)return;
+                Reply(chat,"F5 · AI · "+await model.Ask(q,knowledge,profile,Set,active.Token));
+            }catch(OperationCanceledException){}
+            catch{Reply(chat,"Локальная модель недоступна. Проверьте LM Studio и свободную память.");}
+            finally{working=false;active.Dispose();active=null;UpdateButtons();}
+            return;
+        }
+        if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}
         if(q.TrimEnd('?','!','.').Equals("Возможности AI",StringComparison.OrdinalIgnoreCase)){
             var policy=CurrentAvailability();
             var options=GuestMcp.AvailableDescriptions(policy).Concat(GuestPlanner.AvailableDescriptions(policy)).ToArray();

@@ -375,7 +375,7 @@ sealed partial class Store {
     }
     // LAN refresh needs only names. Avoid collecting job histories or expiring jobs here.
     internal (string Id,string Name)[] LanStations(){lock(gate)return records.Select(a=>(a.Id,a.Name)).ToArray();}
-    static bool ServerName(string name)=>string.Equals(name,Environment.MachineName,StringComparison.OrdinalIgnoreCase);
+    static bool ServerName(string name)=>string.Equals(name,BootstrapPairing.LocalStationName,StringComparison.OrdinalIgnoreCase);
     public AgentView[] Views() {
         lock(gate){
             for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]);

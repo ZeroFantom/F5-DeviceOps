@@ -7,7 +7,7 @@ using OpenQA.Selenium.Chrome;
 
 namespace F5.AgentInternal;
 
-/// <summary>Ограниченный браузерный контроллер: поиск, чтение оглавления и переход к разделу публичной Википедии.</summary>
+/// <summary>Установленный администратором драйвер для изолированных сеансов Chrome.</summary>
 internal static class GuestBrowserPilot {
     static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5","BrowserPilot");
     static string Driver=>Path.Combine(Root,"chromedriver.exe");
@@ -54,6 +54,25 @@ internal static class GuestBrowserPilot {
         catch{return new(false,"Поиск через Selenium не подтверждён. Проверьте Chrome, ChromeDriver и политики клуба.");}
     }
 
+    // A visible assistant session owns its driver, temporary profile and window.
+    internal static ChromeDriver StartInteractive(Action guard){
+        guard();
+        if(!Ready||!HashMatches(Driver,Digest)||!Ordinary(Chrome))throw new InvalidOperationException();
+        var service=ChromeDriverService.CreateDefaultService(Root,"chromedriver.exe");
+        try{
+            service.HideCommandPromptWindow=true;
+            service.InitializationTimeout=TimeSpan.FromSeconds(10);
+            var options=new ChromeOptions{BinaryLocation=Chrome,PageLoadStrategy=PageLoadStrategy.Eager,UnhandledPromptBehavior=UnhandledPromptBehavior.Ignore};
+            options.AddExcludedArgument("disable-popup-blocking");
+            options.AddUserProfilePreference("credentials_enable_service",false);
+            options.AddUserProfilePreference("profile.password_manager_enabled",false);
+            options.AddUserProfilePreference("profile.default_content_setting_values.notifications",2);
+            options.AddUserProfilePreference("profile.default_content_setting_values.automatic_downloads",2);
+            guard();
+            return new ChromeDriver(service,options,TimeSpan.FromSeconds(12));
+        }catch{service.Dispose();throw;}
+    }
+
     internal static bool VerifyYouTube(Func<bool> guard){
         if(!guard()||!Ready||!HashMatches(Driver,Digest)||!Ordinary(Chrome))return false;
         using var service=ChromeDriverService.CreateDefaultService(Root,"chromedriver.exe");
@@ -91,6 +110,7 @@ internal static class GuestBrowserPilot {
 
     // Не запускает браузер и не использует сеть. Физический пилот отдельный.
     internal static void SelfTest(){
+        GuestWebSession.SelfTest();
         if(WikiBrowser.CleanHeading("  История\n   игры  ")!="История игры"||WikiBrowser.ValidHeading("x","bad\u0001")||WikiBrowser.ValidHeading("", "ok"))throw new InvalidOperationException("Browser headings fixture");
         var root=Directory.CreateTempSubdirectory("f5-browser-hash-");
         try{

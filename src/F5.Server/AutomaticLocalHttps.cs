@@ -11,7 +11,7 @@ internal sealed record AutomaticLocalHttps(IPAddress Address,X509Certificate2 Ce
     internal const int Port=5275;
     internal string Origin=>new UriBuilder("https",Address.ToString(),Port).Uri.GetLeftPart(UriPartial.Authority);
     internal string Pin=>LocalTls.Pin(Certificate);
-    static IPAddress? SelectAddress(){
+    internal static IPAddress? SelectAddress(){
         return NetworkInterface.GetAllNetworkInterfaces()
             .Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType is (NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.Wireless80211))
             .Where(n=>!new[]{"vpn","fixnet","virtual","hyper-v","vethernet","wintun","tap-windows","wireguard","warp"}.Any(x=>(n.Name+" "+n.Description).Contains(x,StringComparison.OrdinalIgnoreCase)))
@@ -21,7 +21,7 @@ internal sealed record AutomaticLocalHttps(IPAddress Address,X509Certificate2 Ce
     [SupportedOSPlatform("windows")]
     internal static AutomaticLocalHttps? Prepare(string dataDir){
         var ip=SelectAddress();if(ip==null)return null;
-        var scope=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(dataDir).ToUpperInvariant())))[..24];
+        var scope=Scope(dataDir);
         var label="F5 DeviceOps LAN "+scope;
         using var store=new X509Store(StoreName.My,StoreLocation.CurrentUser);store.Open(OpenFlags.ReadWrite);
         var now=DateTime.UtcNow;
@@ -31,17 +31,21 @@ internal sealed record AutomaticLocalHttps(IPAddress Address,X509Certificate2 Ce
             c.NotBefore.ToUniversalTime()<=now&&c.NotAfter.ToUniversalTime()>now&&LocalTls.IsAutomaticLanCertificate(c))
             .OrderByDescending(c=>c.NotAfter).ThenBy(c=>c.Thumbprint,StringComparer.Ordinal).FirstOrDefault();
         if(cert!=null)return new(ip,cert);
+        using var generated=Generate(ip,scope);
+        var password=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var pfx=generated.Export(X509ContentType.Pkcs12,password);
+        try{
+            cert=X509CertificateLoader.LoadPkcs12(pfx,password,X509KeyStorageFlags.UserKeySet|X509KeyStorageFlags.PersistKeySet);
+            cert.FriendlyName=label;store.Add(cert);return new(ip,cert);
+        }finally{CryptographicOperations.ZeroMemory(pfx);}
+    }
+    internal static string Scope(string dataDir)=>Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(dataDir).ToUpperInvariant())))[..24];
+    internal static X509Certificate2 Generate(IPAddress ip,string scope){
         using var rsa=RSA.Create(3072);
         var req=new CertificateRequest("CN=F5 DeviceOps "+scope,rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
         var san=new SubjectAlternativeNameBuilder();san.AddIpAddress(ip);req.CertificateExtensions.Add(san.Build());
         req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false,false,0,true));
         req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature|X509KeyUsageFlags.KeyEncipherment,true));
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection{new Oid("1.3.6.1.5.5.7.3.1")},false));
-        using var generated=req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5),DateTimeOffset.UtcNow.AddYears(10));
-        var password=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var pfx=generated.Export(X509ContentType.Pkcs12,password);
-        try{
-            cert=X509CertificateLoader.LoadPkcs12(pfx,password,X509KeyStorageFlags.UserKeySet|X509KeyStorageFlags.PersistKeySet);
-            cert.FriendlyName=label;store.Add(cert);return new(ip,cert);
-        }finally{CryptographicOperations.ZeroMemory(pfx);}
+        return req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5),DateTimeOffset.UtcNow.AddYears(10));
     }
 }

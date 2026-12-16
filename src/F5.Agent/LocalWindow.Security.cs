@@ -31,7 +31,9 @@ using VerticalAlignment = Avalonia.Layout.VerticalAlignment;
 namespace F5.AgentInternal;
 /// <summary>PIN-сеанс, разрешения и отзыв локального административного доступа.</summary>
 internal sealed partial class LocalWindow {
-    bool Unlocked=>desktopAvailable&&adminSession!=null&&DateTimeOffset.UtcNow<adminExpires;
+    bool PinValid=>desktopAvailable&&adminSession!=null&&DateTimeOffset.UtcNow<adminExpires;
+    // The assistant may have a live PIN lease, but no access to the console.
+    bool Unlocked=>PinValid&&!guest.AdminChatOpen;
     void RequirePin(){if(!Unlocked){LockAdmin();throw new InvalidOperationException("Требуется PIN администратора.");}}
 
     async Task RevokePin(string token){try{using var response=await Send(HttpMethod.Post,"admin-pin/logout",new AdminPinSession(token));}catch{/* local lock is already effective; server lease expires independently */}}

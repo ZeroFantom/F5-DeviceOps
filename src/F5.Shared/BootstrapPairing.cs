@@ -33,11 +33,20 @@ public static class BootstrapPairing {
     static byte[] Key(string code)=>SHA256.HashData(Convert.FromHexString(code).Concat(Encoding.ASCII.GetBytes("F5-bootstrap-v1")).ToArray());
     public static bool StationName(string? name)=>name is {Length:>0 and <=15}&&
         System.Text.RegularExpressions.Regex.IsMatch(name,@"\A[\p{L}\p{Nd}_-]+\z");
+    // Linux permits long and dotted hostnames. The local agent and the server
+    // must independently derive the same station name for same-host validation.
+    public static string LocalStationName=>OperatingSystem.IsLinux()?LinuxStationName(Environment.MachineName):Environment.MachineName;
+    static string LinuxStationName(string host){
+        if(StationName(host))return host;
+        var prefix=new string(host.Where(char.IsAsciiLetterOrDigit).Take(8).ToArray());
+        var tag=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(host)))[..6];
+        return (prefix.Length>0?prefix:"Linux")+"-"+tag;
+    }
     // A station may be installed on the actual server. SSH and UDP discovery remain peer-only.
-    public static bool ServerAddress(IPAddress address)=>SshManagement.PrivateIp(address.ToString())&&
-        (NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.OperationalStatus==OperationalStatus.Up&&
-            n.NetworkInterfaceType!=NetworkInterfaceType.Loopback&&n.GetIPProperties().UnicastAddresses.Any(u=>u.Address.Equals(address)))||
-         SshManagement.OnLink(address.ToString()));
+    public static bool OwnLanAddress(IPAddress address)=>SshManagement.PrivateIp(address.ToString())&&
+        NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.OperationalStatus==OperationalStatus.Up&&
+            n.NetworkInterfaceType!=NetworkInterfaceType.Loopback&&n.GetIPProperties().UnicastAddresses.Any(u=>u.Address.Equals(address)));
+    public static bool ServerAddress(IPAddress address)=>OwnLanAddress(address)||SshManagement.OnLink(address.ToString());
     public static Uri? Origin(string? s){
         if(!Uri.TryCreate(s,UriKind.Absolute,out var u)||u.Scheme!="https"||u.IsLoopback||u.UserInfo.Length!=0||u.AbsolutePath!="/"||u.Query.Length!=0||u.Fragment.Length!=0||u.Host.Length>253)return null;
         return u;
@@ -54,7 +63,9 @@ public static class BootstrapPairing {
         finally{CryptographicOperations.ZeroMemory(key);CryptographicOperations.ZeroMemory(plain);}
     }
     public static void SelfTest(){
-        if(!StationName("ПК_4")||StationName("pc.local")||StationName("pc\\test")||StationName("1234567890123456")||
+        if(LinuxStationName("PC-01")!="PC-01"||!StationName(LinuxStationName("station-01.lan.local"))||
+            LinuxStationName("long-machine-name-one")==LinuxStationName("long-machine-name-two")||
+            !StationName("ПК_4")||StationName("pc.local")||StationName("pc\\test")||StationName("1234567890123456")||
             ServerAddress(IPAddress.Loopback)||ServerAddress(IPAddress.Parse("8.8.8.8"))||ServerAddress(IPAddress.IPv6Loopback))
             throw new InvalidOperationException("Bootstrap station or server address validation failed");
         if(!CanAdvertise(Encoding.ASCII.GetBytes(RecoveryQuery),false)||

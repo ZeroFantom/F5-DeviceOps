@@ -79,7 +79,7 @@ internal sealed partial class LocalWindow : Window {
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1210;Height=796;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
-        Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!Unlocked&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
+        Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!PinValid&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
         var root=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};shell=new Border{Background=Portal.Background,CornerRadius=new CornerRadius(18),BorderBrush=Brush.Parse("#292A32"),BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new("Auto,*,Auto"),RowDefinitions=new("54,Auto"),Margin=new(12,0),Background=Brushes.Transparent};
         var badge=Portal.Text("F5",14,Portal.Background,true);badge.HorizontalAlignment=HorizontalAlignment.Center;badge.VerticalAlignment=VerticalAlignment.Center;
@@ -131,6 +131,7 @@ internal sealed partial class LocalWindow : Window {
         SizeChanged+=(_,_)=>AdaptLayout(Bounds.Width);
         Opened+=(_,_)=>{Ui.FitWindow(this);AdaptLayout(Width);};
         var footer=new StackPanel{Spacing=5,Margin=new Thickness(18,8,18,10),MinHeight=38};var labels=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};stage.TextAlignment=TextAlignment.Right;stage.MaxLines=2;stage.TextTrimming=TextTrimming.CharacterEllipsis;status.MaxLines=2;status.TextTrimming=TextTrimming.CharacterEllipsis;labels.Children.Add(status);Grid.SetColumn(stage,1);labels.Children.Add(stage);footer.Children.Add(labels);footer.Children.Add(progress);Grid.SetRow(footer,2);root.Children.Add(footer);
+        Grid.SetRow(guest.AdminChatHost,1);Grid.SetRowSpan(guest.AdminChatHost,2);root.Children.Add(guest.AdminChatHost);
         var unlockButton=Portal.Button("Войти",primary:true);
         unlockButton.Click+=async(_,_)=>await Unlock();
         pinBox.KeyDown+=async(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;await Unlock();}};
@@ -148,8 +149,8 @@ internal sealed partial class LocalWindow : Window {
             pinCard.IsVisible=pinCard.IsEnabled=!guestPage;
             if(guestPage)pinBox.Text="";
             notices.IsVisible=!guestPage||guest.IsAccountPage;
-            role.Content=Unlocked?"Завершить сеанс":guestPage?"Администратор":"Гостевой режим";
-            role.IsVisible=!remotePanel.IsVisible&&(Unlocked||guestPage||guest.GuestEntryAvailable);
+            role.Content=PinValid?"Завершить сеанс":guestPage?"Администратор":"Гостевой режим";
+            role.IsVisible=!remotePanel.IsVisible&&(PinValid||guestPage||guest.GuestEntryAvailable);
         }
         void DefaultGuest(){
             if(!InteractionOpen&&!preferPin&&IsVisible&&WindowState!=WindowState.Minimized&&!guest.GuestHost.IsVisible&&
@@ -178,6 +179,7 @@ internal sealed partial class LocalWindow : Window {
         Grid.SetRow(remotePanel,1);Grid.SetRowSpan(remotePanel,2);root.Children.Add(remotePanel);
         Grid.SetRowSpan(interactionLayer,3);root.Children.Add(interactionLayer);
         BuildDashboard();
+        AddNavigation(AssistantTitle);
         var devices=New("Периферия");
         var methods=new WrapPanel();methods.Children.Add(Btn("Проверить в Agent",OpenPeripheralHealth,true));methods.Children.Add(Btn("Открыть веб-тесты",OpenTests));
         devices.Children.Add(NeonUi.Section("Проверка устройств",methods));peripheralStatus.IsVisible=false;devices.Children.Add(peripheralStatus);devices.Children.Add(webResults);
@@ -223,7 +225,7 @@ internal sealed partial class LocalWindow : Window {
         Navigate("Обзор");LockAdmin();TryLoadRegistration();
         sessionBoundary=new WindowsSessionBoundary(available=>Dispatcher.UIThread.Post(()=>{if(exiting)return;desktopAvailable=available;LockAdmin();guest.SetDesktopSessionAvailable(available);if(!available)MinimizeToTray();}));
         if(!sessionBoundary.Start())WriteLog("Windows session notifications unavailable; club session state remains unverified.");
-        timer.Tick+=async(_,_)=>{if(!Unlocked&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(!e.Handled&&!InteractionOpen&&e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
+        timer.Tick+=async(_,_)=>{if(!PinValid&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(!e.Handled&&!InteractionOpen&&e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
         Deactivated+=(_,_)=>Dispatcher.UIThread.Post(HandleFocusLoss);
         PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){preferPin=false;guest.CloseGuestPages();LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible){preferPin=false;guest.CloseGuestPages();LockAdmin();}};RefreshActivity();
     }

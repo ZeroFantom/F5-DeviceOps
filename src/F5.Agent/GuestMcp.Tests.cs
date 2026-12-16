@@ -42,6 +42,7 @@ internal sealed partial class GuestMcp {
         Assert(Interpret("Покажи разделы статьи "+article).Action?.Name=="browser_wiki_sections");
         Assert(Interpret("Открой раздел "+article+" | History").Action?.Name=="browser_wiki_section");
         GuestBrowserPilot.SelfTest();
+        GuestAppPilot.SelfTest();AssistantNavigation.SelfTest();GuestExperience.AdminChatSelfTest();
         Assert(GuestBrowserCommands.Url("browser_search","a & b")=="https://www.google.com/search?q=a%20%26%20b");
         Assert(!GuestBrowserCommands.ValidSearch(new string('x',161))&&!GuestBrowserCommands.ValidSearch("a\nb"));
         Assert(Interpret("Запусти Apex").Action?.Name=="apex_launch");

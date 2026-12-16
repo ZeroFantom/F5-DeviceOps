@@ -12,7 +12,7 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
     internal volatile string? LocalKey;
     internal volatile string? VerifiedKey;
     internal volatile string Status = "Ожидается проверка пакета";
-    internal static bool Installed => OperatingSystem.IsWindows() &&
+    internal static bool Installed => LinuxServerPackage.Kit != null || OperatingSystem.IsWindows() &&
         Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
         File.Exists(Path.Combine(AppContext.BaseDirectory, Archive));
 
@@ -21,6 +21,7 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
             try {
                 var configured = configuredKey();
                 if (Installed && OperatingSystem.IsWindows()) PrepareInstalled(configured, ct);
+                else if (LinuxServerPackage.Kit != null) PrepareLinux(configured, ct);
                 var effective = configured ?? LocalKey;
                 if (effective != VerifiedKey || !releases.Exists(version)) VerifiedKey = null;
                 if (effective != null && VerifiedKey == null && releases.ReadExecutableReference(version, effective, ct) != null)
@@ -49,13 +50,24 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
             new CngKeyCreationParameters { Provider = provider, ExportPolicy = CngExportPolicies.None,
                 Parameters = { new CngProperty("Length", BitConverter.GetBytes(3072), CngPropertyOptions.None) } });
         using var rsa = new RSACng(key);
+        Publish(rsa, configured, ct);
+    }
+
+    internal void PrepareLinux(string? configured, CancellationToken ct) {
+        if (LinuxServerPackage.Kit == null) throw new InvalidOperationException("No verified Linux package");
+        if (LocalKey != null && releases.Exists(version) && updater.Ready(version, LocalKey)) return;
+        using var rsa = LinuxServer.SigningKey(data, configured == null);
+        if (rsa != null) Publish(rsa, configured, ct);
+    }
+
+    void Publish(RSA rsa, string? configured, CancellationToken ct) {
         var pub = ReleaseTrust.PublicKey(rsa.ToXmlString(false));
         if (configured != null && configured != pub) return;
         if (!releases.Exists(version)) {
             var root = Path.Combine(data, "releases");
             var stage = Directory.CreateDirectory(Path.Combine(root, ".bundled-" + Guid.NewGuid().ToString("N"))).FullName;
             try {
-                var source = Path.Combine(AppContext.BaseDirectory, Archive);
+                var source = Path.Combine(LinuxServerPackage.Kit ?? AppContext.BaseDirectory, Archive);
                 for (string? p = source; p != null; p = Path.GetDirectoryName(p))
                     if (File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("Linked installer package");
                 using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -75,8 +87,8 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
         // A separate self-update failure must not block Agent and Service delivery.
         // Never sign the fallback sibling tree accepted for manual deployment.
         try {
-            var kit = Path.Combine(AppContext.BaseDirectory, "deployment-kit");
-            if (Directory.Exists(kit) && RemoteDeployment.Ready()) updater.PublishInstalled(kit, rsa, ct);
+            var kit = LinuxServerPackage.Kit ?? Path.Combine(AppContext.BaseDirectory, "deployment-kit");
+            if (Directory.Exists(kit) && RemoteDeployment.ClientKitReady()) updater.PublishInstalled(kit, rsa, ct);
         } catch (Exception e) when (e is not OperationCanceledException) {
             Console.Error.WriteLine("Updater self-release: " + e.Message);
         }

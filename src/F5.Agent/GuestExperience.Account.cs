@@ -54,6 +54,7 @@ internal sealed partial class GuestExperience {
     }
     internal void SetAdministratorMode(bool value){
         if(adminMode==value)return;
+        if(!value)CloseAdminChat();
         adminMode=value;
         if(value){
             // Temporary technician overlay: preserve the existing guest grant, room and timer.

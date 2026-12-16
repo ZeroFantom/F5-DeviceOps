@@ -12,7 +12,7 @@ internal static class DeploymentTrust
     static readonly Lazy<string> FirstRoot=new(SelectRoot);
     static string? recoveredRoot;
     static string LegacyRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps-SshTrust");
-    static string Root=>Volatile.Read(ref recoveredRoot)??FirstRoot.Value;
+    static string Root=>LinuxServerPackage.Bundled?LinuxServer.SshRoot:Volatile.Read(ref recoveredRoot)??FirstRoot.Value;
     internal static string? IdentityPath=>Path.Combine(Root,"id_ed25519");
     internal static string? KnownHostsPath=>Environment.GetEnvironmentVariable("F5_SSH_KNOWN_HOSTS_FILE") is {Length:>0} p?p:Path.Combine(Root,"known_hosts");
 
@@ -143,7 +143,11 @@ internal static class DeploymentTrust
             }
             catch{hostTrust="review";}
         }
-        if(!OperatingSystem.IsWindows())reason="windows-required";
+        if(LinuxServerPackage.Bundled){
+            identity=SshDeployment.SuggestedPublicKey()!=null?"available":Directory.Exists(Root)?"review":"missing";
+            hostTrust=identity=="available"?"empty":"missing";
+            reason=client!="ready"?"openssh-client-missing":identity=="review"?"managed-key-unavailable":"ready";
+        }else if(!OperatingSystem.IsWindows())reason="windows-required";
         return new{client,identity,hostTrust,reason};
     }
 
@@ -153,6 +157,13 @@ internal static class DeploymentTrust
     internal static async Task<IResult> Prepare(bool confirmed,CancellationToken ct)
     {
         if(!confirmed)return Results.BadRequest(new{error="Подтвердите подготовку ключа SSH."});
+        if(LinuxServerPackage.Bundled){
+            await Gate.WaitAsync(ct);
+            try{return await LinuxServer.PrepareSsh(ct);}
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+            catch{return Conflict("key-generation-failed","Проверьте OpenSSH Client и права на каталог F5. Существующие ключи сохранены.");}
+            finally{Gate.Release();}
+        }
         if(!OperatingSystem.IsWindows())return Conflict("windows-required","Подготовка ключа требует F5 Server на Windows.");
         await Gate.WaitAsync(ct);
         string? stage=null;

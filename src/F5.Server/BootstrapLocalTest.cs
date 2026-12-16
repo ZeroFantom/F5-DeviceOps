@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using F5.Shared;
-using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 
@@ -18,7 +18,7 @@ internal static class BootstrapLocalTest {
         try{
             Environment.SetEnvironmentVariable("F5_DATA_DIR",root);
             TestRole(Path.Combine(root,"existing"));
-            if(!OperatingSystem.IsWindows()||!RemoteDeployment.Ready()){
+            if(!RemoteDeployment.ClientKitReady()){
                 Console.WriteLine("SKIP: same-PC bootstrap requires the published Windows client kit.");
                 return;
             }
@@ -38,7 +38,7 @@ internal static class BootstrapLocalTest {
 
     static void TestRole(string path){
         var store=new Store(new Database(path));store.ConfigureClub("TEST");
-        var host=Environment.MachineName;
+        var host=BootstrapPairing.LocalStationName;
         var pc=store.CreateBatch([new(host,host,"TEST")])[0];
         void Contact(string token,bool local)=>store.ServiceWrite(pc.Id,token,()=>{
             store.Poll(pc.Id,null,true,new(ReleaseVersion.Current),fromServerHost:local);
@@ -88,12 +88,27 @@ internal static class BootstrapLocalTest {
         try{
             var origin=new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
             var store=new Store(new Database(root));store.ConfigureClub("TEST");
-            bundles=new BootstrapBundles(store,origin,LocalTls.Pin(cert));
+            var keyDir=Directory.CreateDirectory(Path.Combine(root,"test-keys"));
+            BootstrapBundles NewInstance(){
+                var instance=new BootstrapBundles(store,origin,LocalTls.Pin(cert));
+                var keys=DataProtectionProvider.Create(keyDir,b=>{
+                    b.SetApplicationName("F5.Bootstrap.Test");
+                    if(OperatingSystem.IsWindows())b.ProtectKeysWithDpapi(protectToLocalMachine:false);
+                });
+                instance.EnablePersistence(root,keys);
+                return instance;
+            }
+            bundles=NewInstance();
             // Issue the ticket entirely in-process. No administrative endpoints are exposed.
             var admin=new DefaultHttpContext();admin.Connection.RemoteIpAddress=IPAddress.Loopback;
-            if(await bundles.Download(admin) is not FileStreamHttpResult file)throw new Exception("Cannot issue local bundle");
+            using var output=new FileStream(Path.Combine(root,"bundle.zip"),FileMode.CreateNew,FileAccess.ReadWrite,
+                FileShare.None,65536,FileOptions.Asynchronous|FileOptions.DeleteOnClose);
+            admin.RequestAborted=ct;admin.Response.Body=output;
+            await (await bundles.Download(admin)).ExecuteAsync(admin);
+            if(admin.Response.StatusCode!=200||output.Length==0)throw new Exception("Cannot issue local bundle");
+            output.Position=0;
             BootstrapBundle bundle;
-            using(var zip=new ZipArchive(file.FileStream,ZipArchiveMode.Read)){
+            using(var zip=new ZipArchive(output,ZipArchiveMode.Read,true)){
                 if(!zip.Entries.Any(e=>e.FullName.StartsWith("updater/",StringComparison.Ordinal)
                     &&e.FullName.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&e.Length>0))
                     throw new Exception("Missing updater executable");
@@ -102,12 +117,13 @@ internal static class BootstrapLocalTest {
             }
             if(bundle.Server!=origin.AbsoluteUri||bundle.TlsPin!=LocalTls.Pin(cert)||bundle.Version!=ReleaseVersion.Current)
                 throw new Exception("Unexpected local bundle metadata");
+            bundles=NewInstance(); // Restart before first use of the downloaded invitation.
             using var client=new HttpClient(LocalTls.Handler(origin,bundle.TlsPin)){BaseAddress=origin,Timeout=Timeout.InfiniteTimeSpan};
             var enroll=new BootstrapAutoRequest(bundle.Ticket,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
-                Environment.MachineName,bundle.Version,"Tester");
+                BootstrapPairing.LocalStationName,bundle.Version,"Tester");
             var other=enroll.Machine.Equals("OTHER-PC",StringComparison.OrdinalIgnoreCase)?"SECOND-PC":"OTHER-PC";
             using var spoof=await client.PostAsJsonAsync("/api/bootstrap/auto",enroll with{Machine=other},ct);
-            if(spoof.StatusCode!=HttpStatusCode.Forbidden||store.Views().Length!=0)
+            if(spoof.StatusCode!=HttpStatusCode.Forbidden||spoof.Headers.GetValues("X-F5-Bootstrap-Reason").Single()!="host-name"||store.Views().Length!=0)
                 throw new Exception("Local enrollment accepted an unrelated station name");
             using var response=await client.PostAsJsonAsync("/api/bootstrap/auto",enroll,ct);
             response.EnsureSuccessStatusCode();
@@ -115,6 +131,7 @@ internal static class BootstrapLocalTest {
             if(grant.Machine!=enroll.Machine||grant.Ssh!=null||!store.Auth(grant.Id,grant.AgentToken)||
                !store.Auth(grant.Id,grant.ServiceToken,true)||store.Auth(grant.Id,grant.ServiceToken))
                 throw new Exception("Incorrect same-PC grant or role separation");
+            bundles=NewInstance(); // Restart between registration and authenticated kit transfer.
             using var repair=await client.PostAsJsonAsync("/api/bootstrap/auto",enroll with{InstalledId=grant.Id},ct);
             if(repair.StatusCode!=HttpStatusCode.NoContent)throw new Exception("Local repair tried to create another station");
             using var resumed=await client.PostAsJsonAsync("/api/bootstrap/auto",enroll,ct);
@@ -143,7 +160,7 @@ internal static class BootstrapLocalTest {
             foreach(var part in new[]{"agent","service","updater"})
                 if(!payload.Entries.Any(e=>e.FullName.Equals($"{part}/F5.{part}.exe",StringComparison.OrdinalIgnoreCase)&&e.Length>0))
                     throw new Exception($"Missing {part} executable in download");
-            Console.WriteLine("PASS: same-PC pinned LAN HTTPS, local enrollment, role isolation and client kit SHA-256");
+            Console.WriteLine("PASS: same-PC pinned LAN HTTPS, protected invitation and grant restart, role isolation and client kit SHA-256");
         }finally{await app.StopAsync(CancellationToken.None);}
     }
 }

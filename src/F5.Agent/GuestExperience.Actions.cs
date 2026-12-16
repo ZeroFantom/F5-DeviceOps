@@ -20,14 +20,19 @@ internal sealed partial class GuestExperience {
         GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct(),
         profile.Gaming,networkTools,CanPlan(),displayChanges,peripheralChanges,GuestBrowserPilot.Ready);
     bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
-    bool CanExecute(GuestAction a)=>GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestBrowserCommands.Pilot(a.Name)||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
+    bool CanExecute(GuestAction a)=>AssistantNavigation.IsWorker(a.Name)
+        ? a.RemoteId==null&&NavigationAvailable&&AssistantActive&&(a.Name!=AssistantNavigation.Web||GuestBrowserPilot.Ready)
+        : AdminChatOpen ? a.RemoteId==null&&a.Name==GuestWindowExplorer.ActionName&&NavigationAvailable&&AssistantActive
+        : GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestBrowserCommands.Pilot(a.Name)||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
     void Offer(GuestAction action){
         if(mcp.RegionBlocks(action.Name)){
             if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;
             return;
         }
         pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(action.Name==GuestFaceitRepair.ActionName?"Сохраните прогресс и закройте игры и документы: Windows начнёт обычную перезагрузку. ":GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
-    bool UiHandoffAllowed(int pid)=>GuestSignedIn&&uiTargetPid==pid&&uiAutomation&&(!explorationRunning||windowExploration)&&enabled&&expanded&&!manualPaused&&!stopping&&!profile.Gaming&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(AssistantActive||GuestUiAutomation.ForegroundPid()==pid);
+    bool UiHandoffAllowed(int pid)=>pid>0&&uiTargetPid==pid&&ChatAvailable&&(!AdminChatOpen||AssistantHandoff&&!HasGuestSession)&&
+        uiAutomation&&(!explorationRunning||windowExploration)&&expanded&&!manualPaused&&!profile.Gaming&&
+        (AssistantActive||GuestUiAutomation.ForegroundPid()==pid||explorationRunning&&GuestAppPilot.ForegroundMatches(pid));
     bool CheckUiOnDispatcher(int pid,CancellationToken ct){
         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatcher.UIThread.Post(()=>check.TrySetResult(UiHandoffAllowed(pid)));
@@ -52,9 +57,9 @@ internal sealed partial class GuestExperience {
         }finally{audioActionRunning=false;}
     }
     async Task<GuestActionResult> RunExplorer(GuestAction action,CancellationToken ct){
-        if(action.Value==null||GuestWindowExplorer.Parse(action.Value) is not {} request||!windowExploration||!CanPlan()||AssistantOwner==null)return new(false,GuestMcp.Denied);
+        if(action.Value==null||GuestWindowExplorer.Parse(action.Value) is not {} request||!CanExecute(action)||AssistantOwner==null)return new(false,GuestMcp.Denied);
         var chat=CaptureChat();
-        explorationRunning=true;var window=AssistantOwner!;var oldTop=window.Topmost;window.Topmost=true;
+        explorationRunning=true;var window=AssistantOwner!;var oldTop=window.Topmost;if(!embeddedAssistant)window.Topmost=true;
         try{
             using var target=GuestWindowExplorer.Start(request.Kind);uiTargetPid=target.Id;var pid=uiTargetPid;
             bool Allowed()=>CheckUiOnDispatcher(pid,ct);
@@ -193,14 +198,14 @@ internal sealed partial class GuestExperience {
                 Reply(chat,"F5 · Запрос администратора больше не доступен.");
                 return;
             }
-            if(action.RemoteId==null&&action.Name is not ("ticket_create" or "ticket_status" or "guest_idea")&&!action.Name.StartsWith("lan_",StringComparison.Ordinal)){
+            if(!AdminChatOpen&&!AssistantNavigation.IsWorker(action.Name)&&action.RemoteId==null&&action.Name is not ("ticket_create" or "ticket_status" or "guest_idea")&&!action.Name.StartsWith("lan_",StringComparison.Ordinal)){
                 if(!await ApproveLocalMaintenance(action,expires,active.Token)){
                     Reply(chat,"F5 · Для обслуживания на станции нужен PIN администратора. Действие отменено.");
                     return;
                 }
             }
             if(!SameChat(chat))return;
-            var result=action.Name==GuestFaceitRepair.ActionName?await GuestFaceitRepair.Run(action,()=>CanExecute(action),active.Token):action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action,chat):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.GraphPlaybackAction?await RunSignedGraph(action,active.Token):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);
+            var result=AssistantNavigation.IsWorker(action.Name)?await Navigate(action,chat,active.Token):action.Name==GuestFaceitRepair.ActionName?await GuestFaceitRepair.Run(action,()=>CanExecute(action),active.Token):action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action,chat):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.GraphPlaybackAction?await RunSignedGraph(action,active.Token):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);
             if(SameChat(chat)&&(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(action.Name))){
                 lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;
             }

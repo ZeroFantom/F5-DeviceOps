@@ -85,7 +85,7 @@ jobs:
           disclaimer='Предварительный релиз. Физический пилот необходим.' if prerelease else 'Стабильный выпуск по решению владельца; физическая приёмка отложена и не подтверждена. Перед массовым развёртыванием необходим пилот.'
           (root/'release-tag').write_text(tag,encoding='ascii')
           (root/'notes.md').write_text(notes+'\n\nПроверенный коммит: `'+os.environ['SOURCE_SHA']+'`.\nCI: https://github.com/'+os.environ['GH_REPO']+'/actions/runs/'+os.environ['RUN_ID']+'\n\n'+disclaimer+' Установщик без подписи Authenticode.\n',encoding='utf-8')
-          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f: f.write('TAG='+tag+'\nBASE=F5-DeviceOps-'+version+'-win-x64\nPRERELEASE='+str(prerelease).lower()+'\n')
+          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f: f.write('TAG='+tag+'\nBASE=F5-DeviceOps-'+version+'-win-x64\nLINUX=F5-DeviceOps-'+version+'-linux-x64\nPRERELEASE='+str(prerelease).lower()+'\n')
           PY
           tag=$(cat "$RUNNER_TEMP/release-tag")
           # Read all release pages; a network or permission failure must not look like a missing release.
@@ -107,31 +107,46 @@ jobs:
             sleep 10
           done
           echo 'No successful audit for the tested commit'; exit 1
-      - name: Download successful CI artifact
+      - name: Download verified CI artifacts
         if: steps.request.outputs.publish == 'true'
-        run: gh run download "$RUN_ID" --name F5-DeviceOps-win-x64 --dir "$RUNNER_TEMP/package"
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --name F5-DeviceOps-win-x64 --dir "$RUNNER_TEMP/windows"
+          gh run download "$RUN_ID" --name F5-DeviceOps-linux-x64 --dir "$RUNNER_TEMP/linux"
       - name: Verify release files and checksums
         if: steps.request.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP"
           python - <<'PY'
           import os, hashlib, re
           from pathlib import Path
-          base=os.environ['BASE']; expected={base+'-Server.exe'}
-          assert {p.name for p in Path('.').iterdir()}==expected|{'SHA256SUMS.txt'}, 'Unexpected artifact contents'
-          manifest=Path('SHA256SUMS.txt'); assert manifest.is_file() and not manifest.is_symlink()
-          seen=set()
-          for line in manifest.read_text(encoding='ascii').splitlines():
-              digest,name=line.split('  ',1)
-              assert name in expected and name not in seen and re.fullmatch('[a-fA-F0-9]{64}',digest), 'Invalid manifest'
-              p=Path(name); assert p.is_file() and not p.is_symlink() and p.stat().st_size>0
-              with p.open('rb') as f: assert hashlib.file_digest(f,'sha256').hexdigest()==digest.lower(), 'Checksum mismatch: '+name
-              seen.add(name)
-          assert seen==expected, 'Incomplete checksums'
-          print('Verified Server installer and SHA256SUMS.txt')
+          package=Path("package")
+          package.mkdir()
+          lines=[]
+          def verify(folder,expected):
+              root=Path(folder)
+              assert {p.name for p in root.iterdir()}==expected|{'SHA256SUMS.txt'}, 'Unexpected artifact contents'
+              manifest=root/'SHA256SUMS.txt'
+              assert manifest.is_file() and not manifest.is_symlink()
+              seen=set()
+              for line in manifest.read_text(encoding='ascii').splitlines():
+                  digest,name=line.split('  ',1)
+                  assert name in expected and name not in seen and re.fullmatch('[a-fA-F0-9]{64}',digest), 'Invalid manifest'
+                  p=root/name
+                  assert p.is_file() and not p.is_symlink() and p.stat().st_size>0
+                  with p.open('rb') as f:
+                      assert hashlib.file_digest(f,'sha256').hexdigest()==digest.lower(), 'Checksum mismatch: '+name
+                  p.rename(package/name)
+                  lines.append(digest.lower()+'  '+name)
+                  seen.add(name)
+              assert seen==expected, 'Incomplete checksums'
+          verify('windows',{os.environ['BASE']+'-Server.exe'})
+          verify('linux',{os.environ['LINUX']+'-Server',os.environ['LINUX']+'-Agent'})
+          (package/'SHA256SUMS.txt').write_text('\n'.join(lines)+'\n',encoding='ascii')
           PY
+          (cd package && sha256sum --strict -c SHA256SUMS.txt)
       - name: Publish requested release from current tested main
         if: steps.request.outputs.publish == 'true'
         shell: bash
@@ -147,6 +162,6 @@ jobs:
           else
             echo 'Invalid release type'; exit 1
           fi
-          gh release create "$TAG" "$BASE-Server.exe" SHA256SUMS.txt \
+          gh release create "$TAG" "$BASE-Server.exe" "$LINUX-Server" "$LINUX-Agent" SHA256SUMS.txt \
             --target "$SOURCE_SHA" --title "F5 DeviceOps $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
-          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" --argjson pre "$PRERELEASE" '.tagName==$tag and .isDraft==false and .isPrerelease==$pre and ([.assets[].name]|sort)==([$base+"-Server.exe","SHA256SUMS.txt"]|sort)'
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" --arg linux "$LINUX" --argjson pre "$PRERELEASE" '.tagName==$tag and .isDraft==false and .isPrerelease==$pre and ([.assets[].name]|sort)==([$base+"-Server.exe",$linux+"-Server",$linux+"-Agent","SHA256SUMS.txt"]|sort)'

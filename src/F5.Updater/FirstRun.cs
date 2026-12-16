@@ -33,13 +33,44 @@ internal static class FirstRun {
     }
     static bool Secret(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
     static HttpClient Client(Uri origin,IPAddress address,string? pin){
+        // Keep both ends of a same-PC connection on the advertised LAN interface, including retries.
+        var local=BootstrapPairing.OwnLanAddress(address);
+        Write(local?"Подключение к F5 Server на этом ПК через его сетевой адрес":"Подключение к F5 Server по локальной сети");
         var handler=new SocketsHttpHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false,ConnectCallback=async(ctx,cancel)=>{
             var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
-            try{await socket.ConnectAsync(address,ctx.DnsEndPoint.Port,cancel);return new NetworkStream(socket,true);}catch{socket.Dispose();throw;}
+            try{
+                if(local)socket.Bind(new IPEndPoint(address,0));
+                await socket.ConnectAsync(address,ctx.DnsEndPoint.Port,cancel);
+                return new NetworkStream(socket,true);
+            }catch{socket.Dispose();throw;}
         }};
         if(pin!=null)handler.SslOptions.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.VerifyForOrigin(copy,errors,pin,origin);};
         // The F5 pin is scoped to this fixed local server; normal TLS applies otherwise.
         return new HttpClient(handler){Timeout=Timeout.InfiniteTimeSpan};
+    }
+    // Only display known diagnostics. Never copy a response header or body into a privileged dialog.
+    static string Denied(HttpResponseMessage response){
+        var reason=response.Headers.TryGetValues("X-F5-Bootstrap-Reason",out var values)?values.FirstOrDefault():null;
+        return "HTTP 403. "+(reason switch{
+            "network"=>"F5 Server отклонил сетевой адрес. Проверьте локальный IPv4 и интерфейс, на котором запущен сервер.",
+            "host-name"=>"Локальное подключение пришло с другим именем ПК. Проверьте имя Windows и перезапустите F5 Server после переименования.",
+            "invitation"=>"Сервер не распознал приглашение. Скачайте новый архив на этом сервере и распакуйте оба файла в пустую папку.",
+            "address-changed"=>"С регистрации изменился IP станции. Повторите запуск с прежним сетевым адресом.",
+            "download"=>"Разрешение на загрузку комплекта истекло или отозвано. Проверьте регистрацию в «Рабочих станциях».",
+            _=>"Сервер не сообщил причину отказа. Проверьте версию F5 Server и скачайте действующий комплект на этом сервере."
+        });
+    }
+    internal static void SelfTest(){
+        using var denied=new HttpResponseMessage(HttpStatusCode.Forbidden);
+        var reasons=new HashSet<string>{Denied(denied)};
+        foreach(var code in new[]{"network","host-name","invitation","address-changed","download"}){
+            denied.Headers.Add("X-F5-Bootstrap-Reason",code);
+            if(!reasons.Add(Denied(denied)))throw new Exception("Missing HTTP 403 diagnostic");
+            denied.Headers.Clear();
+        }
+        denied.Headers.Add("X-F5-Bootstrap-Reason","untrusted-header");
+        if(Denied(denied).Contains("untrusted-header"))throw new Exception("Untrusted header in installation log");
+        Console.WriteLine("PASS: fixed bootstrap denial messages and no raw response text");
     }
     static string ProtectedStage(){
         var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-bootstrap-"+Guid.NewGuid().ToString("N"));
@@ -116,7 +147,7 @@ internal static class FirstRun {
                     if(i==4)return Fail(5,"HTTP 503. Сервер не подготовил ключ выпуска или OpenSSH. Проверьте «Развёртывание».");
                     await Task.Delay(TimeSpan.FromSeconds(10),ct.Token);continue;
                 }
-                if(response.StatusCode==HttpStatusCode.Forbidden)return Fail(5,"HTTP 403. Проверьте локальную сеть. После перезапуска сервера или перевыпуска комплекта скачайте новый архив.");
+                if(response.StatusCode==HttpStatusCode.Forbidden)return Fail(5,Denied(response));
                 if(response.StatusCode==HttpStatusCode.Conflict)return Fail(5,"HTTP 409. Проверьте существующую регистрацию ПК, повтор имени или IP и совпадение пользователя с администратором SSH.");
                 if(response.StatusCode==HttpStatusCode.BadRequest)return Fail(5,"HTTP 400. Проверьте версию сервера, имя ПК и локального пользователя.");
                 response.EnsureSuccessStatusCode();
@@ -137,6 +168,7 @@ internal static class FirstRun {
             for(int i=0;i<5&&!downloaded;i++){
                 using var req=new HttpRequestMessage(HttpMethod.Get,new Uri(origin,"/api/bootstrap/kit/"+grant.Id));req.Headers.Authorization=new("Bearer",grant.ServiceToken);
                 using var response=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct.Token);
+                if(response.StatusCode==HttpStatusCode.Forbidden)return Fail(6,Denied(response));
                 if(response.StatusCode==HttpStatusCode.TooManyRequests){await Task.Delay(2000,ct.Token);continue;}
                 response.EnsureSuccessStatusCode();
                 if(response.Content.Headers.ContentLength is not long length||length<=0||length>Package.MaxArchive||!response.Headers.TryGetValues("X-F5-SHA256",out var values)||!Secret(values.SingleOrDefault()))throw new InvalidDataException("Invalid package metadata");

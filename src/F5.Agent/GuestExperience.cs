@@ -42,7 +42,7 @@ internal sealed partial class GuestExperience {
     TextBlock? activityText; string activityStage="Выполняем запрос"; bool maintenanceActive;
     Button? pause,ask;
     TextBlock? status;
-    TextBox? history,question;
+    ChatLog? history;TextBox? question;
     ProgressBar? progress;
     CancellationTokenSource? active,preparation;
     GuestProfile profile=GuestProfile.Game;
@@ -87,8 +87,8 @@ internal sealed partial class GuestExperience {
         if(!peripheralChanges&&peripheralRunning)active?.Cancel();
         if(!displayChanges&&displayRunning){displayConsent?.TrySetResult(false);active?.Cancel();}
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
-        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||(a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
-        if(!state.Enabled){CloseGuestPages();lastUiResult=null;lastUiResultAt=default;guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
+        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||(AssistantNavigation.IsWorker(a.Name)||a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
+        if(!state.Enabled){CloseAdminChat();CloseGuestPages();lastUiResult=null;lastUiResultAt=default;guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
         if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         GuestPolicyApplied?.Invoke();
         await PollBrowserRequest();
@@ -97,6 +97,7 @@ internal sealed partial class GuestExperience {
         if(!enabled||stopping||!desktopSessionAvailable)return;
         if(DateTimeOffset.UtcNow-policyAt>=TimeSpan.FromSeconds(30)){
             preparation?.Cancel();extraCancel?.Cancel();active?.Cancel();
+            CloseAdminChat();
             if(guestAccount!=null||GuestHost.IsVisible||widget?.IsVisible==true)RevokeGuestAccess();
             else if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}
             return;
@@ -104,9 +105,16 @@ internal sealed partial class GuestExperience {
         SyncActivityNotice();
         CheckGuestAccount();
         if(gameHub!=null){HideDesktopChat();if(!LanAvailable)CloseGameHub();return;}
-        if(adminMode)return;
-        CheckLanInvitations();
+        if(AdminChatOpen&&!AdminChatActive){CloseAdminChat();return;}
+        if(adminMode&&!AdminChatOpen)return;
+        if(!adminMode)CheckLanInvitations();
         if(!GuestSignedIn&&expanded&&!embeddedAssistant){animationEpoch++;chatAnimating=false;Render(false);PlaceChat();}
+        // Keep this chat (including a floating chat) alive during the explicit foreground handoff.
+        // The worker still verifies the actual process before reading or clicking.
+        if(waitingForApp||webSession!=null){
+            if(!NavigationAvailable||webSession is {BrowserPid:>0} browsing&&!BrowserAllowed(browsing))active?.Cancel();
+            return;
+        }
         if(uiTargetPid!=0){if(!UiHandoffAllowed(uiTargetPid))active?.Cancel();return;}
         if(pendingAction!=null&&DateTimeOffset.UtcNow>=pendingUntil)ClearAction();
         var desktop=DesktopForeground();
@@ -134,7 +142,7 @@ internal sealed partial class GuestExperience {
             if(!widget.IsVisible){Render(false);widget.Show();PlaceChat();}
             if(desktop&&widget.WindowState==WindowState.Minimized){widget.WindowState=WindowState.Normal;PlaceChat();}
         }
-        if(!poolEnabled&&LanAvailable&&!profile.Gaming&&!attempted&&!preparing){attempted=true;_ = Prepare();}
+        if(!poolEnabled&&ChatAvailable&&!profile.Gaming&&!attempted&&!preparing&&!working){attempted=true;_ = Prepare();}
         if(!poolEnabled&&GuestSignedIn&&autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
     }
     [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Tick;}
@@ -200,6 +208,6 @@ internal sealed partial class GuestExperience {
             _=>"Подготавливаем помощника…"
         };
     }
-    void UpdateButtons(){SyncActivityNotice();if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=LanAvailable&&expanded&&(GuestTimer.Parse(question?.Text)!=null||!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);if(progress!=null)progress.IsVisible=working||preparing||unloading;}
+    void UpdateButtons(){SyncActivityNotice();if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=ChatAvailable&&expanded&&(!AdminChatOpen&&GuestTimer.Parse(question?.Text)!=null||!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);if(progress!=null)progress.IsVisible=working||preparing||unloading;}
     public async Task Stop(){stopping=true;hostLoop?.Cancel();_=LeaveGuestAccount();CloseLanSurfaces();animationEpoch++;chatAnimating=false;SyncActivityNotice();desktopTimer.Stop();noticeInbox.Clear();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();displayNotice?.Close();await Suspend();}
 }

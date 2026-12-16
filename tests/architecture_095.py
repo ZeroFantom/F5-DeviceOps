@@ -3,7 +3,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 p=Path(__file__).resolve().parents[1]
 projects={Path(x.attrib['Path']).parent.name for x in ET.parse(p/'F5.DeviceOps.slnx').getroot().findall('Project')}
-assert projects=={'F5.Shared','F5.Server','F5.Agent','F5.Service','F5.Updater'},projects
+assert projects=={'F5.Shared','F5.Server','F5.Agent','F5.Service','F5.Updater','F5.LinuxAgent'},projects
 for name in ['F5.ControlCenter','F5.Setup','F5.Automation']: assert not (p/'src'/name).exists()
 for file in ['scripts/Build.ps1','scripts/Package-Windows.ps1']:
  s=(p/file).read_text();assert "@('Server','Agent','Service','Updater')" in s
@@ -61,7 +61,7 @@ assert 'static void Service(bool start)' in (updater/'Updater.Windows.cs').read_
 assert 'static void Atomic(' in (updater/'Updater.Files.cs').read_text()
 assert 'WindowsPrincipal' in (p/'src/F5.Service/LocalAgentBridge.cs').read_text()
 assert not list(p.rglob('*.bat'))
-print('PASS: unified source/packaging contract (4 runtime projects + shared library; standalone server; IPC relay; no BAT)')
+print('PASS: unified source/packaging contract (5 runtime projects + shared library; standalone server; IPC relay; no BAT)')
 
 # Desktop repair mode is explicit across both admin UIs and the agent dispatcher.
 import json

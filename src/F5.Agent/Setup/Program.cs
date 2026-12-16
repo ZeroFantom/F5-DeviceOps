@@ -333,7 +333,7 @@ sealed partial class SetupForm : F5Dialog {
         var q=Path.Combine(Root,"automation");
         return Directory.Exists(q)&&Directory.EnumerateFiles(q).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");
     }
-    static bool Idle()=>!RunningOther("F5.Agent")&&!WorkerBusy();
+    static bool Idle()=>!StationAgent.Running()&&!WorkerBusy();
     static void RequireExternalKit(){if(Path.GetFullPath(Self).StartsWith(Agent+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Для ремонта или удаления откройте F5 Agent из доверенного установочного комплекта этой версии и закройте установленный агент.");}
     static bool IsStopped(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);return sc.Status==System.ServiceProcess.ServiceControllerStatus.Stopped;}
     static async Task StopService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Stopped){sc.Stop();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30)));}}

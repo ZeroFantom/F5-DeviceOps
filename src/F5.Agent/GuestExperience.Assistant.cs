@@ -13,8 +13,23 @@ internal sealed partial class GuestExperience {
     bool desktopWidget=true;
     bool embeddedAssistant;
     Window? AssistantOwner=>embeddedAssistant?
-        (IsAssistantVisible&&assistantPage!=null?TopLevel.GetTopLevel(assistantPage) as Window:null):widget;
+        (IsAssistantVisible&&VisibleAssistant!=null?TopLevel.GetTopLevel(VisibleAssistant) as Window:null):widget;
     bool AssistantActive=>embeddedAssistant?IsAssistantActive:widget?.IsActive==true;
+
+    // Avalonia 11 can repeatedly measure a completely empty paragraph inside a
+    // wrapping text control. Supply one space on blank lines only in the view.
+    sealed class ChatLog(SelectableTextBlock view) {
+        string text="";
+        public string Text {
+            get=>text;
+            set{
+                text=value;
+                view.Text=DisplayText(text);
+            }
+        }
+        internal static string DisplayText(string text)=>text.Length==0?"":
+            string.Join("\n",text.ReplaceLineEndings("\n").Split('\n').Select(line=>line.Length==0?" ":line));
+    }
 
     // Keep only this guest's visible conversation in memory, never pending approvals.
     string? transcript,draftQuestion;
@@ -27,8 +42,9 @@ internal sealed partial class GuestExperience {
         }
         history.Text="";
         if(question!=null)question.Text="";
-        question=history=null;
+        question=null;history=null;
         pause=ask=confirmAction=cancelAction=null;
+        workerPicker=null;
         progress=null;
         status=tariffNote=null;
     }
@@ -48,10 +64,12 @@ internal sealed partial class GuestExperience {
         embeddedAssistant=true;
         expanded=true;
         var panel=CreateChat(back);
-        return new Border{
+        var page=new Border{
             HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,
             MaxWidth=900,Padding=new Thickness(26,18),Child=panel
         };
+        page.SizeChanged+=(_,_)=>page.Padding=page.Bounds.Height<410?new Thickness(14,8):new Thickness(26,18);
+        return page;
     }
 
     void CleanupAssistantPage(){
@@ -93,10 +111,10 @@ internal sealed partial class GuestExperience {
     }
 
     Control CreateChat(Action? back){
-        bool floating=back==null;
+        bool floating=back==null,administrator=AdminChatOpen;
         var body=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto,Auto,Auto,Auto")};
         var head=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto")};
-        var title=Text("ИИ-помощник",floating?19:25);
+        var title=Text(administrator?"ИИ-помощник · Администратор":"ИИ-помощник",floating?19:25);
         title.FontWeight=FontWeight.SemiBold;
         var dragHeader=new Border{Background=Brushes.Transparent,Child=title,Padding=new Thickness(0,4)};
         head.Children.Add(dragHeader);
@@ -113,17 +131,27 @@ internal sealed partial class GuestExperience {
         status=Text(manualPaused?"Помощник на паузе":preparing?"Готовим модель…":"Можно задать вопрос",13);
         status.Foreground=Violet;
         Grid.SetRow(status,1);body.Children.Add(status);
-        var log=new TextBox{
-            IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,FontSize=floating?14:16,
-            Text=transcript??GuestPrompt.Greeting+" Не присылайте личные данные."+
-                (lastUiResult!=null&&DateTimeOffset.UtcNow-lastUiResultAt<TimeSpan.FromMinutes(1)?"\n\nПоследнее действие · "+lastUiResult:""),
-            Padding=new Thickness(floating?12:20),Margin=new Thickness(0,14,0,10),CornerRadius=new CornerRadius(12),
-            BorderThickness=new Thickness(0),Background=Brush.Parse("#191D27"),VerticalAlignment=VerticalAlignment.Stretch
+        var messageView=new SelectableTextBlock{
+            TextWrapping=TextWrapping.Wrap,FontSize=floating?14:16,Focusable=true,Foreground=NeonUi.Ink
+        };
+        var log=new ChatLog(messageView){
+            Text=administrator?AdminGreeting():transcript??GuestPrompt.Greeting+" Не присылайте личные данные."+
+                (lastUiResult!=null&&DateTimeOffset.UtcNow-lastUiResultAt<TimeSpan.FromMinutes(1)?"\n\nПоследнее действие · "+lastUiResult:"")
         };
         history=log;
-        log.TextChanged+=(_,_)=>log.CaretIndex=log.Text?.Length??0;
-        AutomationProperties.SetName(log,"Ответы помощника");
-        Grid.SetRow(log,2);body.Children.Add(log);
+        AutomationProperties.SetName(messageView,"Ответы помощника");
+        var scroller=new ScrollViewer{
+            Content=messageView,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+        };
+        var conversation=new Border{Child=scroller,Padding=new Thickness(floating?12:20),Margin=new Thickness(0,14,0,10),
+            CornerRadius=new CornerRadius(12),Background=Brush.Parse("#191D27")};
+        void ScrollToLatest()=>Dispatcher.UIThread.Post(()=>{
+            if(ReferenceEquals(history,log)&&messageView.IsEffectivelyVisible)scroller.ScrollToEnd();
+        },DispatcherPriority.Loaded);
+        if(transcript!=null)messageView.Loaded+=(_,_)=>ScrollToLatest();
+        messageView.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)ScrollToLatest();};
+        Grid.SetRow(conversation,2);body.Children.Add(conversation);
         var compose=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto")};
         var input=new TextBox{Watermark="Напишите вопрос…",MaxLength=profile.QuestionChars,MinHeight=42,
             CornerRadius=new CornerRadius(9),VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,6,0)};
@@ -137,7 +165,7 @@ internal sealed partial class GuestExperience {
         input.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;_ = Ask();}};
         input.TextChanged+=(_,_)=>UpdateButtons();
         compose.Children.Add(input);
-        ask=Btn(poolEnabled?"В пул клуба":"Отправить",()=>_ = Ask());ask.Background=Violet;ask.Foreground=Bg;
+        ask=Btn(!administrator&&poolEnabled?"В пул клуба":"Отправить",()=>_ = Ask());ask.Background=Violet;ask.Foreground=Bg;
         ask.MinHeight=42;Grid.SetColumn(ask,1);compose.Children.Add(ask);
         Grid.SetRow(compose,3);body.Children.Add(compose);
         var actions=new WrapPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,6,0,0)};
@@ -152,6 +180,7 @@ internal sealed partial class GuestExperience {
             else if(displayConsent!=null)displayConsent.TrySetResult(false);
             else ClearAction();
         });
+        actions.Children.Add(BuildWorkerPicker());
         actions.Children.Add(confirmAction);actions.Children.Add(cancelAction);
         actions.Children.Add(pause);
         var quick=new ComboBox{PlaceholderText="Быстрые действия",MinWidth=152,MaxWidth=235,HorizontalAlignment=HorizontalAlignment.Left};
@@ -160,7 +189,14 @@ internal sealed partial class GuestExperience {
             input.Text=query;input.CaretIndex=query.Length;input.Focus();
             if(submit)_ = Ask();
         }
-        (string Name,Action Run)[] options=[
+        (string Name,Action Run)[] examples=[
+            ("Возможности ИИ",()=>Fill("Возможности AI",true)),
+            ("Библиотека Steam",()=>Fill("В Steam открой библиотеку")),
+            ("Поиск в интернете",()=>Fill("Найди в интернете поддержку Steam")),
+            ("Окно звука",()=>Fill("Изучи окно звука"))
+        ];
+        (string Name,Action Run)[] options=administrator?examples:[
+            ..examples,
             ("Позвать администратора",()=>Fill("Позови администратора",true)),
             ("Таймер",()=>Fill("Поставь таймер на ")),
             ("Играть вместе",()=>{Fill("Приглашения",true);log.Text+="\n\n"+GameHelp;}),
@@ -176,12 +212,24 @@ internal sealed partial class GuestExperience {
             int index=quick.SelectedIndex;
             if(index<0||index>=options.Length)return;
             quick.SelectedIndex=-1;
-            if(LanAvailable&&expanded&&ReferenceEquals(question,input))options[index].Run();
+            if(ChatAvailable&&expanded&&ReferenceEquals(question,input))options[index].Run();
         };
+        var confirmation=confirmAction;
+        confirmation.PropertyChanged+=(_,e)=>{if(e.Property==Control.IsVisibleProperty)quick.IsVisible=!confirmation.IsVisible;};
         actions.Children.Add(quick);
         Grid.SetRow(actions,4);body.Children.Add(actions);
-        tariffNote=Text(TariffText(),12);tariffNote.Foreground=Brush.Parse("#ADAFC2");
-        Grid.SetRow(tariffNote,5);body.Children.Add(tariffNote);
+        var note=Text(administrator?"После перехода в другое окно для возврата к управлению потребуется PIN.":TariffText(),12);
+        if(!administrator)tariffNote=note;
+        note.Foreground=Brush.Parse("#ADAFC2");
+        Grid.SetRow(note,5);body.Children.Add(note);
+        body.SizeChanged+=(_,_)=>{
+            bool compact=body.Bounds.Height<365;
+            title.FontSize=compact||floating?19:25;
+            note.IsVisible=!compact;
+            conversation.Margin=compact?new Thickness(0,4):new Thickness(0,14,0,10);
+            conversation.Padding=new Thickness(compact?8:floating?12:20);
+            messageView.FontSize=compact||floating?14:16;
+        };
         progress=new ProgressBar{IsIndeterminate=true,IsVisible=working||preparing||unloading,Height=3};
         Grid.SetRow(progress,6);body.Children.Add(progress);
         Dispatcher.UIThread.Post(()=>{if(input.IsEffectivelyVisible&&ReferenceEquals(question,input))input.Focus();},DispatcherPriority.Loaded);

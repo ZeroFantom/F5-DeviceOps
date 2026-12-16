@@ -12,4 +12,11 @@ assert 'migration.json' in (p/'src/F5.Updater/Updater.cs').read_text()
 assert 'req.MaintenancePaused||' in (p/'src/F5.Server/Program.cs').read_text()
 assert 'active==null&&!migrationPaused&&data.Job is {} j' in (p/'src/F5.Service/Worker.cs').read_text()
 assert '--migration-self-test' in (p/'.github/workflows/ci.yml').read_text()
+# A service can report Stopped while its process still owns the executable.
+steps=['gate=await WaitForOperationLock()', 'await pause.Wait(Report)', 'SetTask(AgentTask,false)',
+       'await StopStationService()', 'await WaitForClientFiles()', 'DirectorySwap.Apply(']
+upgrade=a[a.index("static async Task<bool> Upgrade("):]
+assert all(upgrade.index(x)<upgrade.index(y) for x,y in zip(steps,steps[1:]))
+assert 'StationAgent.Stop(' in a and 'await StationFileRelease.SelfTestAsync()' in (p/'src/F5.Updater/Program.cs').read_text()
+assert 'await WaitForStationFiles()' in (p/'src/F5.Updater/Updater.Recovery.cs').read_text()
 print('PASS: migration source contract; journal, backups, rollback, maintenance pause, CI self-test')

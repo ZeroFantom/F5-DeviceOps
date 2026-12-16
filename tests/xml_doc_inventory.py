@@ -10,13 +10,14 @@ import re
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECTS = ["F5.Shared", "F5.Server", "F5.Agent", "F5.Service", "F5.Updater"]
+PROJECTS = ["F5.Shared", "F5.Server", "F5.Agent", "F5.Service", "F5.Updater", "F5.LinuxAgent"]
 # Prefixes refer to compiler documentation IDs, not approximate source matches.
 REQUIRED = {
     "F5.Shared": ["M:F5.Shared.DurableJobJournal.Run(", "M:F5.Shared.LocalTransport.Read``1(", "M:F5.Shared.LocalTransport.Write``1("],
     "F5.Server": ["M:Store.Auth(", "M:Store.Poll(", "M:Store.Complete(", "M:StationRecommendations.Evaluate("],
     "F5.Agent": ["M:F5.AgentInternal.GuestUiaIsolation.VerifyGame(", "M:F5.AgentInternal.GuestUiaIsolation.Worker("],
     "F5.Service": ["M:ServiceTransport.Load(", "M:ServiceTransport.Validate(", "M:ServiceTransport.Post("],
+    "F5.LinuxAgent": ["M:F5.LinuxAgent.Enrollment.Register("],
     "F5.Updater": ["M:Package.Verify(", "M:Package.Extract(", "M:Package.RequireComponent("],
 }
 def main():

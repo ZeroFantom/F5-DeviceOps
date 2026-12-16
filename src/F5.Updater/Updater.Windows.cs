@@ -25,7 +25,7 @@ sealed partial class Updater {
         return false;
     }
     // Never recreate or rewrite SCM registration from a repair package.
-    static bool RepairServiceRunning(){
+    static void RequireServiceIdentity(){
         using var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\F5DeviceOpsService",false)
             ??throw new IOException("Registered F5 service required");
         var expected=Path.Combine(Root,"bin","F5.Service.exe");
@@ -34,10 +34,14 @@ sealed partial class Updater {
            !string.Equals(key.GetValue("ObjectName") as string,"LocalSystem",StringComparison.OrdinalIgnoreCase)||
            key.GetValue("Type") is not int type||type!=16||key.GetValue("Start") is not int start||start is not (2 or 3))
             throw new IOException("Unexpected F5 service registration; manual review required");
+    }
+    static bool RepairServiceRunning(){
+        RequireServiceIdentity();
         using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();
         return sc.Status switch{ServiceControllerStatus.Running=>true,ServiceControllerStatus.Stopped=>false,_=>throw new IOException("F5 service transition in progress")};
     }
     static void Service(bool start){
+        RequireServiceIdentity();
         using var sc=new ServiceController("F5DeviceOpsService");sc.Refresh();var desired=start?ServiceControllerStatus.Running:ServiceControllerStatus.Stopped;
         if(sc.Status==desired)return;
         if(start){
@@ -46,10 +50,13 @@ sealed partial class Updater {
             sc.Start();
         }else{
             if(sc.Status==ServiceControllerStatus.StartPending)sc.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(30));
-            sc.Refresh();if(sc.Status==ServiceControllerStatus.Stopped)return;if(sc.Status!=ServiceControllerStatus.StopPending)sc.Stop();
+            sc.Refresh();if(sc.Status==ServiceControllerStatus.Stopped)return;if(sc.Status!=ServiceControllerStatus.StopPending)sc.Stop(stopDependentServices:false);
         }
         sc.WaitForStatus(desired,TimeSpan.FromSeconds(30));
     }
+    // Signed background releases continue to require a cooperative Agent pause and idle session.
+    static Task WaitForStationFiles()=>StationFileRelease.WaitAsync(Path.Combine(Root,"bin"),Agent,null,
+        ()=>!Busy()&&!RepairServiceRunning());
     static void AgentAcl(){var acl=new DirectorySecurity();acl.SetAccessRuleProtection(true,false);foreach(var (sid,rights) in new[]{("S-1-5-18",FileSystemRights.FullControl),("S-1-5-32-544",FileSystemRights.FullControl),("S-1-5-32-545",FileSystemRights.ReadAndExecute)})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),rights,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(Agent).SetAccessControl(acl);}
     static bool HealthMarker(string version,DateTimeOffset now,string path,DateTimeOffset? notBefore=null){
         try{using var doc=JsonDocument.Parse(Package.ReadText(path,8192));var h=doc.RootElement;return h.GetProperty("version").GetString()==version&&h.GetProperty("utc").GetDateTimeOffset() is var utc&&utc<=now.AddSeconds(5)&&utc>=now.AddSeconds(-45)&&(notBefore==null||utc>=notBefore.Value);}

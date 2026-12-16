@@ -1,4 +1,4 @@
-# Engineering/CI only. Only Server and its checksum are public release artifacts.
+# Engineering/CI only. Windows releases contain the Server installer and its checksum.
 param([switch]$VerifyOnly,[switch]$IncludeTestKit,[string]$ReleasePrivateKeyFile,[string]$UpdaterReferenceOutputDirectory)
 $ErrorActionPreference = 'Stop'
 if([bool]$ReleasePrivateKeyFile -ne [bool]$UpdaterReferenceOutputDirectory){throw 'Provide both signing key path and reference output directory, or neither'}

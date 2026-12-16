@@ -3,6 +3,7 @@ import {ArrowLeft,Check,LockKeyhole,RotateCcw,Send,X} from 'lucide-react';
 import {writeAdmin,type Session} from './api';
 import type {useMutation} from './AdminUi';
 import type {Station} from './TelemetryUi';
+import {linuxIssue} from './LinuxStation';
 import {DataTable} from './DataTable';
 import './station-notices.css';
 
@@ -11,7 +12,7 @@ const modes={
  center:{label:'Важное уведомление',hint:'По центру · с блокировкой ввода',max:30}
 };
 export type NoticeKind=keyof typeof modes;
-interface Recipient extends Station {snapshot?:{agentVersion?:string}|null}
+interface Recipient extends Station {snapshot?:{agentVersion?:string;os?:string}|null}
 interface Props {
  value:NoticeKind|null;change:(mode:NoticeKind|null)=>void;session:Session;
  targets:Recipient[];fresh:boolean;missing:number;action:ReturnType<typeof useMutation>;
@@ -19,7 +20,7 @@ interface Props {
 type Outcome={id:string;status:string};
 type Report={mode:NoticeKind;seconds:number;rows:(Outcome&{name:string})[]};
 const statuses:Record<string,string>={
- queued:'В очереди',offline:'Агент не в сети',busy:'Очередь уведомлений заполнена',
+ linux:'Режим агента Linux не поддерживает показ',queued:'В очереди',offline:'Агент не в сети',busy:'Очередь уведомлений заполнена',
  cooldown:'Важное уведомление уже отправляли за последнюю минуту',
  'skipped':'Обновите агент до 1.1.18',unknown:'Нет подтверждения сервера'
 };
@@ -78,8 +79,8 @@ function NoticeComposer({mode,change,targets,fresh,missing,session,action}:Props
  const max=modes[mode].max,raw=times[mode],seconds=/^[1-9]\d{0,2}$/.test(raw)&&Number(raw)<=max?Number(raw):0;
  const text=draft.trim();
  const invalid=/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/.test(text);
- const recipients=targets.map(p=>({id:p.id,name:p.name,legacy:!supportsDuration(p.snapshot?.agentVersion),online:p.online}));
- const rows=recipients.map(p=>({...p,skip:!p.online?'offline':p.legacy&&seconds>0&&seconds!==5?'skipped':''}));
+ const recipients=targets.map(p=>({id:p.id,name:p.name,unsupported:linuxIssue(p,mode),legacy:!supportsDuration(p.snapshot?.agentVersion),online:p.online}));
+ const rows=recipients.map(p=>({...p,skip:!p.online?'offline':p.unsupported?'linux':p.legacy&&seconds>0&&seconds!==5?'skipped':''}));
  const ready=rows.filter(r=>!r.skip),legacy=rows.filter(r=>r.online&&r.legacy),offline=rows.filter(r=>!r.online);
  const eligible=ready.map(p=>p.id);
  const reason=!fresh?'Нет свежих данных о станциях.':missing?'Снимите выбор удалённых ПК.':
@@ -125,6 +126,7 @@ function NoticeComposer({mode,change,targets,fresh,missing,session,action}:Props
     <div className="notice-audience">
      <strong>Получатели · {fresh?ready.length:'—'} из {targets.length}</strong>
      {fresh&&!!ready.length&&<small>{ready.map(p=>p.name).join(' · ')}</small>}
+     {fresh&&rows.filter(p=>p.skip==='linux').map(p=><small className="notice-warning" key={p.id}>{p.name} · {p.unsupported}</small>)}
      {fresh&&!!offline.length&&<small>Агент не в сети · {offline.map(p=>p.name).join(', ')}</small>}
      {fresh&&seconds>0&&!!legacy.length&&<small className="notice-warning">
       {seconds===5?mode==='center'?'У старых агентов через 5 с снимается блокировка, само сообщение остаётся дольше':'Старые агенты покажут сообщение только на рабочем столе на 5 с':

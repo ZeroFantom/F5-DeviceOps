@@ -59,6 +59,7 @@ internal sealed partial class LocalWindow {
     }
     void HandleFocusLoss(){
         if(IsActive)return;
+        if(!InteractionOpen&&guest.AllowAdminHandoff())return;
         if(!InteractionOpen&&peripheralTest is {} panel&&!panel.StartMenu.Paused&&panel.StartMenu.Begin(Environment.TickCount64)){
             panel.Stop();
             if(IsVisible&&WindowState!=WindowState.Minimized&&RemoteReady&&StartIsForeground()){

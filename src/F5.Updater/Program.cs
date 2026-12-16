@@ -13,7 +13,7 @@ using F5.Shared;
 
 internal static class Program {
     static async Task<int> Main(string[] args) {
-        if(args.SequenceEqual(new[]{"--self-test"})) { InstallationLog.SelfTest(); Package.SelfTest(); Updater.RecoverySelfTest(); await Updater.DownloadSelfTest(); Updater.SelfVersionTest(); ReleaseTrust.SelfTest(); BootstrapPairing.SelfTest(); await ManagedInstallChannel.SelfTestAsync(); Console.WriteLine("Updater self-test OK"); return 0; }
+        if(args.SequenceEqual(new[]{"--self-test"})) { InstallationLog.SelfTest(); FirstRun.SelfTest(); await StationFileRelease.SelfTestAsync(); Package.SelfTest(); Updater.RecoverySelfTest(); await Updater.DownloadSelfTest(); Updater.SelfVersionTest(); ReleaseTrust.SelfTest(); BootstrapPairing.SelfTest(); await ManagedInstallChannel.SelfTestAsync(); Console.WriteLine("Updater self-test OK"); return 0; }
         if(args.SequenceEqual(new[]{"--session-evidence"}))return Updater.SessionEvidenceExitCode();
         if(args.Length!=0 && args is not ["--bootstrap-bundle",_])return 2;
         var bootstrap=args.Length==2||!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service","settings.json"));

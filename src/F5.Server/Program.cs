@@ -9,6 +9,7 @@ using F5.Shared;
 using F5.SharedStartup;
 
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
+if(args is ["--linux-server-self-test"]){await LinuxServer.SelfTest();return;}
 if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUseTests.Run();return;}
 if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
 if(args is ["--operation-history-self-test"]){OperationTracker.SelfTest();return;}
@@ -86,6 +87,13 @@ var builder = serviceMode?WebApplication.CreateBuilder(new WebApplicationOptions
 
 startupStage="data-directory";
 var dataDir = ServerDataSafety.DataDirectory();
+if(LinuxServerPackage.Bundled){
+    try{LinuxServer.EnsurePrivate(dataDir);}
+    catch(Exception e) when(e is IOException or UnauthorizedAccessException){
+        Console.Error.WriteLine("Нужен личный каталог F5_DATA_DIR без ссылок с правами 0700.");
+        Environment.ExitCode=1;return;
+    }
+}
 FileStream dataLock;
 try{dataLock=ServerDataSafety.Lock(dataDir);}
 catch(Exception e) when(e is IOException or UnauthorizedAccessException){
@@ -94,6 +102,8 @@ catch(Exception e) when(e is IOException or UnauthorizedAccessException){
     Environment.ExitCode=1;return;
 }
 using var ownedDataLock=dataLock;
+startupStage="linux-station-payload";
+using var linuxPackage=LinuxServerPackage.Load();
 startupStage="admin-key";
 string key;
 try{
@@ -197,8 +207,12 @@ if (!string.Equals(Environment.GetEnvironmentVariable("F5_VENDOR_CATALOG"),"fals
 startupStage="https-certificates";
 AutomaticLocalHttps? automaticHttps=null;
 InitializationTls? initializationTls=null;
-if(hosted==null&&OperatingSystem.IsWindows()&&args.Length==0&&string.IsNullOrWhiteSpace(builder.Configuration["urls"])&&string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN"))&& !string.Equals(Environment.GetEnvironmentVariable("F5_AUTO_HTTPS"),"false",StringComparison.OrdinalIgnoreCase)){
-    try{automaticHttps=AutomaticLocalHttps.Prepare(dataDir);}
+if(hosted==null&&(OperatingSystem.IsWindows()||linuxPackage!=null)&&args.Length==0&&string.IsNullOrWhiteSpace(builder.Configuration["urls"])&&string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_ORIGIN"))&& !string.Equals(Environment.GetEnvironmentVariable("F5_AUTO_HTTPS"),"false",StringComparison.OrdinalIgnoreCase)){
+    try{
+        if(OperatingSystem.IsWindows())automaticHttps=AutomaticLocalHttps.Prepare(dataDir);
+        else if(AutomaticLocalHttps.SelectAddress() is {} lan)automaticHttps=LinuxServer.PrepareHttps(dataDir,lan);
+        else Console.Error.WriteLine("Для первого запуска и подключения ПК нужен активный частный IPv4 в сети клуба.");
+    }
     catch(Exception e){StartupDiagnostics.Record("automatic-https",e);Console.Error.WriteLine("Автоподготовка LAN HTTPS: "+e.GetType().Name);}
 }
 if(hosted is {} settings){
@@ -235,6 +249,7 @@ builder.Services.AddHostedService<BootstrapEnrollment>(_=>bootstrap);
 builder.Services.AddHostedService<AutomaticStationSshProbe>(sp=>new AutomaticStationSshProbe(database,store,bootstrap,dataDir,sp.GetRequiredService<ILogger<AutomaticStationSshProbe>>(),initializationGate));
 builder.Services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
 if (OperatingSystem.IsWindows()) builder.Services.AddDataProtection().SetApplicationName("F5.DeviceOps.ClubStorage").PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir,"storage-keys"))).ProtectKeysWithDpapi(protectToLocalMachine:false);
+else if(linuxPackage!=null)LinuxServer.ConfigureKeys(builder.Services,dataDir);
 else builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 startupStage="host-build";
 var app = builder.Build();
@@ -247,7 +262,10 @@ void RegisterOperational(string name,Func<CancellationToken,Task> work)=>workerD
 app.Use((HttpContext ctx, RequestDelegate next) => ApiDiagnostics.InvokeAsync(ctx, next, app.Logger, diagnosticStore));
 app.Use(async (ctx, next) => {
     if (!ctx.Request.IsHttps && (ctx.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip))) { ctx.Response.StatusCode = 403; await ctx.Response.WriteAsync("HTTPS required"); return; }
-    if(automaticHttps!=null&&ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} source&& !IPAddress.IsLoopback(source)&&!BootstrapBundles.AllowLanHttps(ctx)){ctx.Response.StatusCode=403;return;}
+    if(automaticHttps!=null&&ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} source&& !IPAddress.IsLoopback(source)&&!BootstrapBundles.AllowLanHttps(ctx)){
+        if(ctx.Request.Path.StartsWithSegments("/api/bootstrap"))ctx.Response.Headers["X-F5-Bootstrap-Reason"]="network";
+        ctx.Response.StatusCode=403;return;
+    }
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
     ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
     ctx.Response.Headers["X-Frame-Options"] = "DENY";

@@ -1,0 +1,185 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using F5.Shared;
+using FluentAvalonia.Styling;
+
+namespace F5.LinuxAgent;
+
+internal sealed class Desktop : Application {
+    internal static Options Startup = new();
+    public override void Initialize() {
+        RequestedThemeVariant = ThemeVariant.Dark;
+        Styles.Add(new FluentAvaloniaTheme { CustomAccentColor = Color.Parse("#BDA9FF") });
+    }
+
+    public override void OnFrameworkInitializationCompleted() {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
+            lifetime.MainWindow = new StationWindow(Startup);
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+internal sealed class StationWindow : Window {
+    static readonly FontFamily UiFont = new("Ubuntu, Noto Sans, DejaVu Sans, Liberation Sans");
+    static readonly IBrush Ink = Brush.Parse("#F5F5FA");
+    static readonly IBrush Muted = Brush.Parse("#ABB0C4");
+    static readonly IBrush Accent = Brush.Parse("#C3B5FF");
+    static readonly IBrush Ok = Brush.Parse("#65DEBA");
+    static readonly IBrush Surface = Brush.Parse("#1D202C");
+    readonly CancellationTokenSource stop = new();
+    readonly TextBlock station = Text(BootstrapPairing.LocalStationName, 30, Ink);
+    readonly TextBlock platform = Text("Linux x64", 14, Muted);
+    readonly TextBlock status = Text("Запуск", 14, Muted);
+    readonly TextBlock details = Text("", 13, Muted);
+    readonly StackPanel rows = new() { Spacing = 2 };
+    readonly Button pick = new() { Content = "Выбрать комплект", IsVisible = false };
+    readonly Button retry = new() { Content = "Повторить", IsVisible = false };
+    readonly Button exitFull = new() { Content = "Выйти из полноэкранного режима", IsVisible = false };
+    bool running;
+
+    static TextBlock Text(string text, int size, IBrush brush) => new() {
+        Text = text, FontFamily = UiFont, Foreground = brush, FontSize = size, VerticalAlignment = VerticalAlignment.Center,
+        TextWrapping = TextWrapping.Wrap
+    };
+    static Grid Pair(Control left, Control right, string columns = "*,Auto") {
+        Grid.SetColumn(right, 1);
+        return new Grid { ColumnDefinitions = new(columns), ColumnSpacing = 16, Children = { left, right } };
+    }
+
+    internal StationWindow(Options options) {
+        FontFamily = UiFont;
+        retry.FontFamily = pick.FontFamily = exitFull.FontFamily = UiFont;
+        Title = "F5 · Агент Linux";
+        Width = 740; Height = 580; MinWidth = 490; MinHeight = 370;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Brush.Parse("#11131B");
+        var identity = new StackPanel { Spacing = 4, Children = { station, platform } };
+        var brand = Text("F5", 18, Brush.Parse("#151223"));
+        brand.FontWeight = FontWeight.Bold;
+        var badge = new Border { Background = Accent, Padding = new(10, 7), CornerRadius = new(9), Child = brand };
+        var banner = Pair(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = {
+            badge, Text("Агент Linux", 16, Ink)
+        } }, Text("v" + ReleaseVersion.Current, 13, Muted));
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { pick, retry, exitFull } };
+        var summary = new Border {
+            Background = Surface, CornerRadius = new(14), Padding = new(22, 16),
+            Child = new StackPanel { Spacing = 10, Children = { identity, status, controls } }
+        };
+        var list = new ScrollViewer { Content = rows };
+        var section = Pair(Text("Устройства", 19, Ink), details);
+        Grid.SetRow(summary, 1); Grid.SetRow(section, 2); Grid.SetRow(list, 3);
+        Content = new Grid { Margin = new(26, 22), RowDefinitions = new("Auto,Auto,Auto,*"), RowSpacing = 18,
+            Children = { banner, summary, section, list } };
+        exitFull.Click += (_, _) => Restore();
+        KeyDown += (_, e) => { if (e.Key == Key.Escape) Restore(); };
+        Closed += (_, _) => stop.Cancel();
+        retry.Click += async (_, _) => await Start(options with { Bundle = null });
+        pick.Click += async (_, _) => {
+            try {
+                var files = await StorageProvider.OpenFilePickerAsync(new() {
+                    Title = "Выберите комплект станции с сервера F5",
+                    FileTypeFilter = [new FilePickerFileType("Приглашение F5") { Patterns = ["*.zip", "*.json"] }]
+                });
+                if (files.Count == 1 && files[0].TryGetLocalPath() is {} path)
+                    await Start(options with { Bundle = path });
+            } catch { SetStatus("Не удалось открыть файл. Используйте --enroll в терминале.", false); }
+        };
+        Opened += async (_, _) => {
+            ShowDevices(await Task.Run(() => Inventory.Capture(options.Name ?? BootstrapPairing.LocalStationName, true)));
+            await Start(options);
+        };
+    }
+
+    void Restore() {
+        if (WindowState == WindowState.FullScreen) WindowState = WindowState.Normal;
+        exitFull.IsVisible = false;
+    }
+
+    void SetStatus(string text, bool online) {
+        status.Foreground = online ? Ok : Accent;
+        status.Text = online ? $"●  {text}  ·  {DateTime.Now:HH:mm:ss}" : text;
+    }
+
+    void ShowDevices(Snapshot snapshot) {
+        station.Text = snapshot.Machine;
+        platform.Text = snapshot.Os;
+        details.Text = $"{snapshot.Devices.Length}  ·  {snapshot.InventoryAt?.ToLocalTime():HH:mm:ss}";
+        rows.Children.Clear();
+        if (snapshot.InventoryError != null) rows.Children.Add(Text(snapshot.InventoryError, 14, Muted));
+        foreach (var device in snapshot.Devices) {
+            var label = device.Class switch {
+                "Processor" => "Процессор", "Memory" => "Память", "BaseBoard" => "Плата",
+                "Display" => "Видеокарта", "Monitor" => "Монитор", "Keyboard" => "Клавиатура",
+                "Mouse" => "Мышь", "AudioEndpoint" => "Звук", "HIDClass" => "Геймпад", _ => device.Class
+            };
+            rows.Children.Add(new Border {
+                BorderBrush = Surface, BorderThickness = new(0, 0, 0, 1), Padding = new(2, 10),
+                Child = Pair(Text(label, 14, Muted), Text(device.Name, 14, Ink), "140,*")
+            });
+        }
+    }
+
+    async Task Start(Options options) {
+        if (running) return;
+        running = true;
+        retry.IsVisible = pick.IsVisible = false;
+        var events = new Events(
+            (message, ok) => Dispatcher.UIThread.Post(() => SetStatus(message, ok)),
+            snapshot => Dispatcher.UIThread.Post(() => ShowDevices(snapshot)),
+            async () => await Dispatcher.UIThread.InvokeAsync(() => {
+                if (stop.IsCancellationRequested) return false;
+                WindowState = WindowState.FullScreen;
+                exitFull.IsVisible = true;
+                Activate();
+                return IsVisible;
+            }),
+            async next => await Dispatcher.UIThread.InvokeAsync(() => DisplayToast(next)));
+        try {
+            await Task.Run(() => Program.Connect(options, events, stop.Token), stop.Token);
+        } catch (Exception e) when (!stop.IsCancellationRequested) {
+            pick.IsVisible = !File.Exists(Path.Combine(StationState.DefaultRoot(), "station.json"));
+            retry.IsVisible = !pick.IsVisible;
+            SetStatus(e is AgentError && options.Bundle == null && pick.IsVisible
+                ? "Скачайте архив станции в веб-панели F5 и выберите его здесь." : Program.Explain(e), false);
+        } catch (Exception) when (stop.IsCancellationRequested) {
+            // Closing the main window cancels any in-flight request.
+        } finally { running = false; }
+    }
+
+    Window? toast;
+    bool DisplayToast(GuestNotice notice) {
+        if (stop.IsCancellationRequested || notice.Kind != "toast" || notice.Expires <= DateTimeOffset.UtcNow) return false;
+        try {
+            var bar = new ProgressBar { Height = 3, Maximum = 1, Value = 1, Foreground = Accent };
+            var window = new Window {
+                Width = 355, MaxHeight = 480, SizeToContent = SizeToContent.Height, CanResize = false,
+                Topmost = true, ShowInTaskbar = false, ShowActivated = false,
+                SystemDecorations = SystemDecorations.None, Background = Surface,
+                Content = new StackPanel { Margin = new(18), Spacing = 12, Children = {
+                    Text("F5  ·  Сообщение клуба", 14, Accent), Text(notice.Text, 15, Ink), bar
+                } }
+            };
+            var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+            if (screen != null) window.Position = new(screen.WorkingArea.Right - (int)(373 * screen.Scaling), screen.WorkingArea.Y + 18);
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            var clock = new F5.AgentInternal.GuestNoticeClock(notice, Environment.TickCount64, DateTimeOffset.UtcNow);
+            window.Closed += (_, _) => { timer.Stop(); if (toast == window) toast = null; };
+            timer.Tick += (_, _) => {
+                bar.Value = clock.Fraction(Environment.TickCount64);
+                if (bar.Value <= 0) window.Close();
+            };
+            toast?.Close();
+            window.Show();
+            toast = window;
+            timer.Start();
+            return window.IsVisible;
+        } catch { return false; }
+    }
+}

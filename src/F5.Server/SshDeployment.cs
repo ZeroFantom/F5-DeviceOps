@@ -28,6 +28,7 @@ sealed class SshDeployment {
             if(string.IsNullOrWhiteSpace(identity))return null;
             var pub=LocalFile(identity+".pub",1024);
             if(OperatingSystem.IsWindows()){DeploymentTrust.CheckManagedFile(LocalFile(identity,65536));DeploymentTrust.CheckManagedFile(pub);}
+            else if(LinuxServerPackage.Bundled){LinuxServer.VerifySshFiles();_ = LocalFile(identity,65536);}
             return SshManagement.Validate(new("admin",File.ReadAllText(pub).Trim())).PublicKey;
         }catch{return null;}
     }
@@ -45,8 +46,9 @@ sealed class SshDeployment {
     }
     /// <summary>Проверяет штатным ssh-keygen соответствие защищённой пары без вывода закрытого ключа.</summary>
     internal static async Task<string?> VerifyInitializationIdentity(CancellationToken ct){
-        if(!OperatingSystem.IsWindows()||OpenSshClientSetup.State()!="ready")return null;
         try{
+            if(LinuxServerPackage.Bundled)return await LinuxServer.VerifySsh(ct);
+            if(!OperatingSystem.IsWindows()||OpenSshClientSetup.State()!="ready")return null;
             var cfg=Settings();
             var expected=SuggestedPublicKey();if(expected==null)return null;
             var exe=LocalFile(Path.Combine(Environment.SystemDirectory,"OpenSSH","ssh-keygen.exe"),100*1024*1024);

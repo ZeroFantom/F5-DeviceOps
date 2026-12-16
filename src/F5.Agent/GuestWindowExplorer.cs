@@ -135,10 +135,12 @@ internal static class GuestWindowExplorer {
     // The guest confirms a visible caption, not an internal selector. Ambiguous captions
     // must not enter the model's candidate list even if their automation IDs differ.
     static bool UniqueCaption(Snapshot snap,Candidate candidate)=>snap.Items.Count(x=>
-        x.Kind==candidate.Kind&&string.Equals(x.Name,candidate.Name,StringComparison.OrdinalIgnoreCase))==1;
+        (GuestAppPilot.Supports(snap.Kind)||x.Kind==candidate.Kind)&&string.Equals(x.Name,candidate.Name,StringComparison.OrdinalIgnoreCase))==1;
     static bool UniqueId(Snapshot snap,Candidate candidate)=>snap.Items.Count(x=>x.Id==candidate.Id)==1;
-    static bool Selectable(Snapshot snap,Candidate candidate)=>snap.Complete&&candidate.Id>0&&
-        Permitted(snap.Kind,candidate.Kind,candidate.Name)&&!candidate.Selected&&UniqueCaption(snap,candidate)&&UniqueId(snap,candidate);
+    // Keep application navigation out of Permitted, which is also used for signed dialog scenarios.
+    internal static bool Selectable(Snapshot snap,Candidate candidate)=>snap.Complete&&candidate.Id>0&&
+        (Permitted(snap.Kind,candidate.Kind,candidate.Name)||GuestAppPilot.Permitted(snap.Kind,candidate.Kind,candidate.Name))&&
+        !candidate.Selected&&UniqueCaption(snap,candidate)&&UniqueId(snap,candidate);
     internal static Candidate? Choice(string? raw,Snapshot snap){
         if(!snap.Complete||raw==null||raw.Length>128)return null;
         try{using var doc=JsonDocument.Parse(raw);var o=doc.RootElement;if(o.ValueKind!=JsonValueKind.Object||o.EnumerateObject().Count()!=1||!o.TryGetProperty("id",out var id)||id.ValueKind!=JsonValueKind.Number||!id.TryGetInt32(out int n)||n<=0)return null;

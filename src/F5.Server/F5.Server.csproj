@@ -1,1 +1,24 @@
-<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework><ApplicationIcon>../F5.Agent/f5.ico</ApplicationIcon><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><WarningsAsErrors>$(WarningsAsErrors);ASP0016</WarningsAsErrors></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0"/><PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3"/><ProjectReference Include="../F5.Shared/F5.Shared.csproj" /></ItemGroup><ItemGroup><Content Remove="wwwroot/telegram/**" /></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ApplicationIcon>../F5.Agent/f5.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <StaticWebAssetsEnabled Condition="'$(LinuxAssetsRoot)' != '' and '$(RuntimeIdentifier)' == 'linux-x64'">false</StaticWebAssetsEnabled>
+    <WarningsAsErrors>$(WarningsAsErrors);ASP0016</WarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
+    <ProjectReference Include="../F5.Shared/F5.Shared.csproj" />
+    <Content Remove="wwwroot/telegram/**" />
+  </ItemGroup>
+  <!-- The Linux release carries the same built React UI and Windows payload as Server.exe.
+       Keep the payload digests in the assembly, independent of extracted asset paths. -->
+  <ItemGroup Condition="'$(LinuxAssetsRoot)' != '' and '$(RuntimeIdentifier)' == 'linux-x64'">
+    <Content Remove="wwwroot/**" />
+    <Content Include="$(LinuxAssetsRoot)/**/*" Exclude="$(LinuxAssetsRoot)/linux-assets.sha256"
+             Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="false" />
+    <EmbeddedResource Include="$(LinuxAssetsRoot)/linux-assets.sha256" LogicalName="F5.Linux.Assets" />
+  </ItemGroup>
+</Project>

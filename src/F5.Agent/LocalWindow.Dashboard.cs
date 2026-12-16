@@ -15,23 +15,28 @@ internal sealed partial class LocalWindow {
         var panel=new StackPanel{Spacing=15};
         if(name!="Обзор")panel.Children.Add(Portal.Text(name,25,strong:true));
         pages.Add(name,panel);
+        AddNavigation(name);
+        return panel;
+    }
+
+    void AddNavigation(string name){
         var item=Btn(name,()=>Go(name));
         var title=Portal.Text(name,13,Muted);
         navigationTitles.Add(name,title);
-        item.Content=NeonUi.IconLabel(name,title);
+        item.Content=NeonUi.IconLabel(name==AssistantTitle?"Комнаты":name,title);
         item.Padding=new(10,9);item.Margin=new(0);item.MinHeight=42;
         item.HorizontalAlignment=HorizontalAlignment.Stretch;item.HorizontalContentAlignment=HorizontalAlignment.Left;
         item.BorderThickness=new(0);
         if(name is "Обслуживание" or "Передача файлов")
             nav.Children.Add(new Border{Height=1,Background=Line,Margin=new(8,9)});
         navigationButtons.Add(name,item);nav.Children.Add(item);
-        return panel;
     }
 
     Task Go(string name){Navigate(name);return Task.CompletedTask;}
 
     void Navigate(string name){
         LeavePeripheralTest();
+        if(name==AssistantTitle){OpenAdminAssistant();return;}
         if(currentPage==name)return;
         currentPage=name;
         foreach(var (key,item) in navigationButtons){
@@ -44,6 +49,30 @@ internal sealed partial class LocalWindow {
         page.Children.Clear();page.Children.Add(pages[name]);pageScroll.Offset=default;
         if(IsVisible&&Unlocked)NeonUi.Animate(pages[name]);
         refreshBrowserModes?.Invoke();
+    }
+
+    const string AssistantTitle="ИИ-помощник";
+    void OpenAdminAssistant(){
+        if(!Unlocked||!IsActive)return;
+        var epoch=lockEpoch;
+        bool Permitted()=>epoch==lockEpoch&&PinValid&&RemoteReady&&IsVisible&&
+            WindowState!=WindowState.Minimized&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&
+            active==null&&serviceJob==null&&!localBusy&&!testing&&!InteractionOpen&&!automationOpen;
+        if(!Permitted()||guest.ActionRunning){
+            stage.Text="Дождитесь завершения задания на ПК.";
+            return;
+        }
+        void Closed(bool mayReturn){
+            if(epoch!=lockEpoch||adminSession==null)return;
+            if(!mayReturn||!Unlocked||!IsActive){LockAdmin();return;}
+            adminBody.IsVisible=adminBody.IsEnabled=true;
+            navigationButtons[AssistantTitle].Focus();
+        }
+        if(!guest.OpenAdminChat(Permitted,Closed)){
+            stage.Text="Проверьте связь и включите ИИ-помощник для этого ПК в панели.";
+            return;
+        }
+        adminBody.IsEnabled=adminBody.IsVisible=false;
     }
 
     static Border ArtBox(){

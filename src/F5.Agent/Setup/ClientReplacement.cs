@@ -147,8 +147,8 @@ sealed partial class SetupForm {
             using(var migration=Directory.Exists(Root)?OpenMaintenanceLock(Path.Combine(Root,"migration.lock")):null)
             using(var updater=Directory.Exists(UpdaterRoot)?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null){
                 CheckMaintenance();
-                await pause.Wait(InstallationLog.Write);
                 using var operation=Directory.Exists(Root)?await WaitForOperationLock():null;
+                await pause.Wait(InstallationLog.Write);
                 CheckMaintenance();
                 if(!Idle()||StationServiceExists()!=hadService||
                    !Tasks.Select(name=>Snapshot(name,true)).OfType<TaskCopy>().SequenceEqual(tasks))
@@ -160,7 +160,8 @@ sealed partial class SetupForm {
                         wasRunning=service.Status==ServiceControllerStatus.Running;
                     changedService=true;
                     await DeleteStationService();
-                }
+                }else await StopStationService();
+                await WaitForClientFiles();
                 dynamic folder=TaskFolder();
                 foreach(var task in tasks){
                     if(Snapshot(task.Name,true)!=task)throw new InstallationFailure("Изменилась задача автозапуска F5.");

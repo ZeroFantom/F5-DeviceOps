@@ -1,3 +1,4 @@
+import {linuxIssue,linuxMode} from './LinuxStation';
 import {StationConsole} from './SshConsole';
 import {appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
 import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
@@ -77,7 +78,7 @@ function modeSummary(pc:Pc){
 }
 function browserReady(pc:Pc,scope:string){const modes=pc.browserModes;return pc.serviceOnline&&!active(pc)&&modes?.length===4&&browsers.slice(1).every(([key])=>modes.filter(b=>b.key===key).length===1)&&modes.filter(b=>scope==='all'||b.key===scope).every(b=>['normal','forced','disabled'].includes(b.state));}
 const selectable=(p:Pc)=>stationAvailable(p)&&!active(p);
-const connection=(p:Pc)=>p.online&&p.serviceOnline?'full':p.serviceOnline?'service':p.online?'agent':'offline';
+const connection=(p:Pc)=>p.online&&(p.serviceOnline||linuxMode(p))?'full':p.serviceOnline?'service':p.online?'agent':'offline';
 const statIcons={all:PanelsTopLeft,full:MonitorCheck,"agent-offline":MonitorCog,"agent-only":MonitorPlay,offline:MonitorOff,busy:Activity};
 const connectionLabels={full:'Оба компонента в сети',service:'Только служба',agent:'Только агент',offline:'Нет связи'} as const;
 const orderNames=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
@@ -87,17 +88,17 @@ function ServerBadge(){
  return <span className="station-server-badge" title={serverRole}><Server size={13} aria-hidden="true"/>Сервер</span>;
 }
 function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect,cancel}:{pc:Pc;cancel?:CancelJob;opened:boolean;selected:boolean;disabled:boolean;fresh:boolean;onOpen:()=>void;onSelect:()=>void}){
- const state=connection(p),score=validScore(p),job=currentJob(p),network=fresh?p.networkBadges:null;
+ const linux=linuxMode(p),state=connection(p),score=validScore(p),job=currentJob(p),network=fresh?p.networkBadges:null;
  const title=[p.serverHost&&serverRole,networkDescription(network)].filter(Boolean).join('\n');
  return <article className={'fleet-tile '+(opened?'opened ':'')+(selected?'chosen':'')} data-connection={fresh?state:'unknown'}>
  <button type="button" className="fleet-tile-main" title={title} aria-description={title} disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-current={opened?'true':undefined}>
- <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><div className="station-title-line"><strong title={p.name}>{p.name}</strong>{p.serverHost&&<ServerBadge/>}</div><DownloadBadge id={p.id}/>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small></div><span className="fleet-state"><i/>{fresh?connectionLabels[state]:'Нет свежих данных'}</span><NetworkBadges data={network}/></div>
- <div className="fleet-components"><span><i data-up={fresh&&p.online}/>Agent <b>{fresh?(p.online?'В сети':'Офлайн'):'—'}</b></span><span><i data-up={fresh&&p.serviceOnline}/>Service <b>{fresh?(p.serviceOnline?'В сети':'Офлайн'):'—'}</b></span></div>
+ <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><div className="station-title-line"><strong title={p.name}>{p.name}</strong>{p.serverHost&&<ServerBadge/>}</div><DownloadBadge id={p.id}/>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small></div><span className="fleet-state"><i/>{fresh?(linux&&p.online?'Агент Linux в сети':connectionLabels[state]):'Нет свежих данных'}</span><NetworkBadges data={network}/></div>
+ <div className="fleet-components"><span><i data-up={fresh&&p.online}/>Agent <b>{fresh?(p.online?'В сети':'Офлайн'):'—'}</b></span><span>{linux?<><i data-up={fresh&&p.online}/>Режим <b>{linux==='headless'?'Терминал':'С окном'}</b></>:<><i data-up={fresh&&p.serviceOnline}/>Service <b>{fresh?(p.serviceOnline?'В сети':'Офлайн'):'—'}</b></>}</span></div>
  <div className="fleet-versions" data-mismatch={versionMismatch(p)}>
-  <span>Agent <b>{p.snapshot?.agentVersion||'—'}</b></span><span>Service <b>{p.serviceVersion||'—'}</b></span>
+  <span>Agent <b>{p.snapshot?.agentVersion||'—'}</b></span>{linux?<span>Linux <b>{linux==='headless'?'CLI':'GUI'}</b></span>:<span>Service <b>{p.serviceVersion||'—'}</b></span>}
   {versionMismatch(p)&&<small>Разные версии</small>}
  </div>
- <div className="fleet-health"><span>Здоровье <b>{number(score,'%')}</b></span>{score!=null?<progress max={100} value={score} aria-label={'Оценка здоровья '+p.name}/>:<small className="fleet-health-empty">Нет измерений</small>}</div>
+ <div className="fleet-health">{linux?<span>Устройства <b>{p.snapshot?.devices?.length??0}</b></span>:<><span>Здоровье <b>{number(score,'%')}</b></span>{score!=null?<progress max={100} value={score} aria-label={'Оценка здоровья '+p.name}/>:<small className="fleet-health-empty">Нет измерений</small>}</>}</div>
  <div className="fleet-tile-bottom">{job&&fresh?<div className="station-job-summary" data-pending={job.cancelRequested}>
    <strong>{jobStatus(job)}</strong><small title={jobTitle(job)}>{jobTitle(job)}</small>
    <Progress job={job}/>
@@ -144,14 +145,15 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const [policy,setPolicy]=useState(policyFromHash);
  const [cards,changeView]=useListView('f5.fleet.layout');
  const fleet=useResource<Pc[]>('/agents',props,3000),m=useMutation(props),groups=useResource<Groups>('/station-groups',props,15000);
- const [selected,setSelected]=useState<string[]>([]),[detailId,setDetailId]=useState(stationFromHash),[view,setView]=useState<FleetView>(()=>fleetLocation(simple)),[detailTab,setDetailTab]=useState<'overview'|'features'|'software'|'tools'|'processes'|'jobs'|'network'|'equipment'|'power'|'desktop'|'rgb'>('overview'),[page,setPage]=useState(0),[size,setSize]=useState(12),[jobPage,setJobPage]=useState(0),[kind,setKind]=useState<string>('agent-fullscreen'),[color,setColor]=useState('#ff7867'),[filter,setFilter]=useState('all'),[result,setBatchResult]=useState<BatchResult[]>([]),[pinOpen,setPinOpen]=useState(false),[groupId,setGroupId]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('name');
+ const [selected,setSelected]=useState<string[]>([]),[detailId,setDetailId]=useState(stationFromHash),[view,setView]=useState<FleetView>(()=>fleetLocation(simple)),[requestedTab,setDetailTab]=useState<'overview'|'features'|'software'|'tools'|'processes'|'jobs'|'network'|'equipment'|'power'|'desktop'|'rgb'>('overview'),[page,setPage]=useState(0),[size,setSize]=useState(12),[jobPage,setJobPage]=useState(0),[kind,setKind]=useState<string>('agent-fullscreen'),[color,setColor]=useState('#ff7867'),[filter,setFilter]=useState('all'),[result,setBatchResult]=useState<BatchResult[]>([]),[pinOpen,setPinOpen]=useState(false),[groupId,setGroupId]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('name');
  const pin=useRef<HTMLInputElement>(null),rows=fleet.data||[],ids=selected.filter(id=>rows.some(p=>p.id===id)),pc=rows.find(p=>p.id===detailId);
+ const linux=linuxMode(pc),detailTab=linux&&requestedTab!=='jobs'?'tools':requestedTab;
  const [notice,setNotice]=useState<NoticeKind|null>(null);
  useEffect(()=>{if(view!=='commands')setNotice(null);},[view]);
  const processClose=kind==='process-close';
  const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
- const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='mismatch'&&versionMismatch(p)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&(p.online||p.serviceOnline)||filter==='full'&&p.online&&p.serviceOnline||filter==='agent-only'&&p.online&&!p.serviceOnline||filter==='offline'&&!p.online&&!p.serviceOnline||filter==='agent-offline'&&!p.online&&p.serviceOnline||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline)&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
+ const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='mismatch'&&versionMismatch(p)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&(p.online||p.serviceOnline)||filter==='full'&&connection(p)==='full'||filter==='agent-only'&&connection(p)==='agent'||filter==='linux'&&linuxMode(p)||filter==='offline'&&!p.online&&!p.serviceOnline||filter==='agent-offline'&&!p.online&&p.serviceOnline||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline&&!linuxMode(p))&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
  const current=Math.min(page,Math.max(0,Math.ceil(visible.length/size)-1)),pageRows=visible.slice(current*size,(current+1)*size);
  const [changes,setChanges]=useState<Record<string,string>>({});
  const browserChanges=browsers.slice(1).flatMap(([key])=>changes[key]&&changes[key]!=='skip'?[{key,state:changes[key]}]:[]);
@@ -205,6 +207,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const [restartMode,setRestartMode]=useState('ask');
  function channelIssue(p:Pc){
   if(!stationAvailable(p))return 'Нет связи';
+  const unsupported=linuxIssue(p,kind);
+  if(unsupported)return unsupported;
   if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
   if((!serviceCommand||kind.startsWith('app-'))&&!p.online)return 'Агент не в сети';
   if(kind.startsWith('restart-'))return restartIssue(p,kind==='restart-firmware',restartMode);
@@ -327,26 +331,26 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <section className="panel fleet-list"><div className="section-heading"><div><h2>Рабочие станции</h2></div><div className="toolbar fleet-views">
   <NetworkFilters reports={fresh?rows.map(p=>p.networkBadges):[]} value={networkFilter} change={setNetworkFilter}/>
   <ViewSwitch cards={cards} change={changeView} label="Вид парка"/>
-  </div></div><div className="toolbar fleet-filters"><StationSelect stations={rows} label="Компьютер" empty="Все ПК" value={search} disabled={!fresh} onChange={setSearch}/><SelectField label="Группа" value={groupId} onChange={v=>{setGroupId(v);setSelected([]);}} options={[...choices([['','Все группы'],['ungrouped','Без группы']]),...(groups.data?.groups||[]).map(g=>({value:g.id,label:g.name}))]}/><SelectField label="Состояние" value={filter} onChange={setFilter} options={choices([['all','Все ПК'],['mismatch','Разные версии'],['selected','Выбранные ПК'],['full','Оба компонента в сети'],['online','Хотя бы один в сети'],['offline','Полностью офлайн'],['agent-offline','Только служба'],['agent-only','Только агент'],['service-offline','Служба не в сети'],['busy','Заняты заданиями']])}/><SelectField label="Сортировка" value={sort} onChange={setSort} options={choices([['name','По имени'],['connection','Проблемы связи'],['health','Здоровье · низкое первым']])}/></div>
+  </div></div><div className="toolbar fleet-filters"><StationSelect stations={rows} label="Компьютер" empty="Все ПК" value={search} disabled={!fresh} onChange={setSearch}/><SelectField label="Группа" value={groupId} onChange={v=>{setGroupId(v);setSelected([]);}} options={[...choices([['','Все группы'],['ungrouped','Без группы']]),...(groups.data?.groups||[]).map(g=>({value:g.id,label:g.name}))]}/><SelectField label="Состояние" value={filter} onChange={setFilter} options={choices([['all','Все ПК'],['mismatch','Разные версии'],['selected','Выбранные ПК'],['full','Полностью в сети'],['linux','Linux'],['online','Хотя бы один в сети'],['offline','Полностью офлайн'],['agent-offline','Только служба'],['agent-only','Только агент'],['service-offline','Служба не в сети'],['busy','Заняты заданиями']])}/><SelectField label="Сортировка" value={sort} onChange={setSort} options={choices([['name','По имени'],['connection','Проблемы связи'],['health','Здоровье · низкое первым']])}/></div>
  {hiddenCount>0&&<div className="fleet-warning" role="status">Вне фильтра выбрано {hiddenCount}. Они останутся в списке получателей.
   <button className="secondary" disabled={m.busy} onClick={()=>setSelected(ids.filter(id=>visible.some(p=>p.id===id)))}>Оставить по фильтру</button></div>}
  <div className="fleet-selection"><span>Показано {visible.length} из {rows.length} · выбрано {ids.length}</span><div className="toolbar"><button type="button" className="secondary" disabled={!pageRows.some(p=>selectable(p)&&!ids.includes(p.id))||m.busy||!fresh||ids.length>=100} onClick={()=>setSelected(old=>[...new Set([...old,...pageRows.filter(selectable).map(p=>p.id)])].slice(0,100))}>Выбрать страницу</button><button type="button" className="secondary" disabled={!ids.length||m.busy} onClick={()=>setSelected([])}>Снять выбор</button><button type="button" disabled={!ids.length||m.busy||!fresh} onClick={()=>openView('commands')}>К командам · {ids.length}</button></div></div>
  {fleet.loading&&!fleet.data?<p role="status">Загрузка…</p>:!visible.length?<p>Нет компьютеров по текущему фильтру.</p>:<div className={'fleet-card-grid'+(cards?'':' compact-fleet')}>{pageRows.map(p=><StationTile key={p.id} pc={p} opened={p.id===detailId} selected={ids.includes(p.id)} disabled={m.busy} fresh={fresh} onOpen={()=>openDetail(p.id)} onSelect={()=>toggleStation(p.id)} cancel={cancel}/>)}</div>}{visible.length>0&&<Pagination total={visible.length} page={current} size={size} onPage={setPage} onSize={setSize} label="Страницы парка ПК"/>}</section></div>}
- {view==='devices'&&pc&&<DownloadReview {...props} id={pc.id}/>}
+ {view==='devices'&&pc&&!linux&&<DownloadReview {...props} id={pc.id}/>}
  {view==='devices'&&<section className="panel simple-devices"><div className="section-heading"><h2>Устройства станции</h2></div>
  {pc&&running&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  <StationSelect stations={rows} value={pc?.id||''} onChange={id=>openView('devices',id)} disabled={!fresh}/>
- {pc&&<>{pc.serverHost&&<ServerBadge/>}<NetworkBadges data={fresh?pc.networkBadges:null} details/><p>{pc.online?'Agent в сети':'Последняя известная конфигурация'} · {date(pc.lastSeen)}</p>
+ {pc&&<>{pc.serverHost&&<ServerBadge/>}<NetworkBadges data={fresh?pc.networkBadges:null} details/><p>{pc.online?linux?'Агент Linux в сети':'Agent в сети':'Последняя известная конфигурация'} · {date(pc.lastSeen)}</p>
  {pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}
  {pc.snapshot?.devices?.length?<DataTable columns={["Класс", "Устройство", "Состояние"]}>{pc.snapshot.devices.map((d,i)=><tr key={i}><td>{d.class}</td><td>{d.name}</td><td>{d.status||'—'}</td></tr>)}</DataTable>:<p>Agent ещё не передал список устройств.</p>}
  <button className="secondary" disabled={!fresh||!pc.online||active(pc)||m.busy} onClick={()=>{setSelected([pc.id]);chooseKind('inventory');openView('commands');}}>Запросить инвентаризацию</button></>}</section>}
- {view==='devices'&&<DeviceCarePanel {...props} stationId={pc?.id}/>}
+ {view==='devices'&&!linux&&<DeviceCarePanel {...props} stationId={pc?.id}/>}
  {view==='groups'&&<GroupsPanel {...props} stations={rows} selected={ids} state={groups}
   canSelect={(id,rgb)=>fresh&&rows.some(p=>p.id===id&&selectable(p)&&(!rgb||p.online&&(p.remoteCommands||p.snapshot?.maintenanceAllowed===true)))}
   onSelect={(next,command)=>{setSelected(next);if(command==='rollout'){openView('rollout');return;}setGroupId('');setFilter('all');setNetworkFilter([]);setSearch('');if(command){setKind(command);openView('commands');}else openView('fleet');}}/>}
  {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker max={!notice&&processClose?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
-  available={p=>notice?p.online:!channelIssue(p)} busyState={notice?undefined:commandState}
-  blockedReason={p=>notice?'Агент не в сети':'Команда · '+channelIssue(p)}/></details>
+  available={p=>notice?p.online&&!linuxIssue(p,notice):!channelIssue(p)} busyState={notice?undefined:commandState}
+  blockedReason={p=>notice?linuxIssue(p,notice)||'Агент не в сети':'Команда · '+channelIssue(p)}/></details>
  <StationNotices value={notice} change={next=>{m.setError('');m.setNotice('');setNotice(next);}} session={props.session}
   targets={targets} fresh={fresh} missing={missing} action={m}/>
  {!notice&&<><div className="operations-workbench">
@@ -449,13 +453,13 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <div className="station-identity"><StationModel/><div><div className="station-title-line"><h2>{pc.name}</h2>{pc.serverHost&&<ServerBadge/>}</div><NetworkBadges data={fresh?pc.networkBadges:null} details/>{modeSummary(pc)&&<div className="policy-badge">Исключения · {modeSummary(pc)}</div>}<span>{[pc.club,pc.snapshot?.machine,pc.snapshot?.os].filter(Boolean).join(' · ')}</span></div></div>
  <div className="station-states">
  <span className={pc.online?'online':'muted'} title={'Последняя связь '+date(pc.lastSeen)}>● Agent {pc.snapshot?.agentVersion}</span>
- <span className={pc.serviceOnline?'online':'muted'} title={'Последняя связь '+date(pc.serviceLastSeen)}>● Service {pc.serviceVersion}</span>
+ {linux?<span>{linux==='headless'?'Терминал':'Графический режим'}</span>:<span className={pc.serviceOnline?'online':'muted'} title={'Последняя связь '+date(pc.serviceLastSeen)}>● Service {pc.serviceVersion}</span>}
  </div>
- <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);openView('commands');}}>Выполнить команду на этом ПК</button>
+ <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);if(linux)chooseKind('inventory');openView('commands');}}>Выполнить команду на этом ПК</button>
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
  {running&&detailTab!=='jobs'&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
- <DownloadReview {...props} id={pc.id}/>
-  <WorkspaceTabs id="station-details" label="Разделы компьютера" tabs={([['overview','Обзор и графики'],['features','Гостевой AI'],['software','Программы и игры'],['tools','Устройства'],['processes','Процессы'],['rgb','Подсветка'],['network','Сеть'],['equipment','Оборудование'],['power','Питание'],['desktop','Рабочий стол'],['jobs','История команд']] as const)} value={detailTab} onChange={v=>{
+ {!linux&&<DownloadReview {...props} id={pc.id}/>}
+  <WorkspaceTabs id="station-details" label="Разделы компьютера" tabs={linux?[['tools','Устройства'],['jobs','История команд']]:([ ['overview','Обзор и графики'],['features','Гостевой AI'],['software','Программы и игры'],['tools','Устройства'],['processes','Процессы'],['rgb','Подсветка'],['network','Сеть'],['equipment','Оборудование'],['power','Питание'],['desktop','Рабочий стол'],['jobs','История команд']] as const)} value={detailTab} onChange={v=>{
   setDetailTab(v);
   const query=new URLSearchParams(location.hash.split('?')[1]);
   if(v==='features')query.set('tab','ai');else query.delete('tab');
@@ -471,6 +475,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='rgb'&&<StationLighting key={pc.id} {...props} pc={pc} blocked={m.busy||!fresh||active(pc)} refresh={fleet.refresh}/>}
  {detailTab==='tools'&&<article className="settings-card inventory-card">
   <h3>Устройства · {pc.snapshot?.devices.length||0}</h3>
+  {linux&&<p>{linux==='headless'?'Агент Linux работает без окна. Доступно обновление инвентаризации.':'Доступны инвентаризация, открытие окна агента и обычные уведомления.'}</p>}
   {pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}
   {pc.snapshot?.devices.length?<DataTable listOnly columns={['Устройство','Класс','Состояние']}>
    {pc.snapshot.devices.map((d,i)=><tr key={i}><td>{d.name}</td><td>{d.class}</td><td>{d.status}</td></tr>)}
