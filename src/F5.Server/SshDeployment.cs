@@ -491,7 +491,7 @@ try{
     if($env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){throw 'Identity mismatch'}
     if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
     if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator required'}
-    if((Get-Service F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'Existing installation'}
+    # Managed Setup checks registration, paths and service ownership. Old folders alone are inconclusive.
     $path=Join-Path $env:ProgramFiles ('F5-Deployment-'+$r.id)
     if(Test-Path -LiteralPath $path){throw 'Existing stage'}
     $acl=[Security.AccessControl.DirectorySecurity]::new()

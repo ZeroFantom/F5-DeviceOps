@@ -184,6 +184,24 @@ try {
     foreach ($part in @('agent','service','updater')) { Assert-ExactPayload (Join-Path $root ('out/'+$part)) (Join-Path $bootstrapDir $part) }
     if (Get-Service -Name 'F5DeviceOpsService' -ErrorAction SilentlyContinue) { throw 'Silent bootstrap unexpectedly registered service' }
     if(Test-Path (Join-Path $bootstrapDir 'server')){throw 'Client bootstrap contains server'}
+    $installLog=Join-Path $bootstrapDir 'install.log'
+    if(Test-Path -LiteralPath $installLog){throw 'Silent bootstrap unexpectedly started station installation'}
+    # Exercise the actual shipped Updater. Expired tickets must fail before network or service setup.
+    $sampleDir=Join-Path $logs 'expired bootstrap'
+    $null=New-Item -ItemType Directory -Force -Path $sampleDir
+    $sample=Join-Path $sampleDir 'F5-enrollment.json'
+    $sentinel=[Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    try {
+        $document=@{server='https://f5.example:5275';ticket=$sentinel;expiresAt='2000-01-01T00:00:00Z';version=$version} | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText($sample,$document)
+        $trial=Start-Process -FilePath (Join-Path $bootstrapDir 'updater\F5.Updater.exe') -ArgumentList @('--bootstrap-bundle',('"'+$sample+'"')) -PassThru -Wait -WindowStyle Hidden
+        if($trial.ExitCode -ne 2){throw "Unexpected exit for expired ticket: $($trial.ExitCode)"}
+        $diagnostic=[IO.File]::ReadAllText($installLog)
+        if($diagnostic.Contains($sentinel) -or $diagnostic -notmatch 'Проверка комплекта клуба' -or $diagnostic -notmatch 'Код 2\..*устарел'){
+            throw 'Bootstrap log exposed a ticket or failed to explain an expired ticket'
+        }
+        if(Get-Service -Name 'F5DeviceOpsService' -ErrorAction SilentlyContinue){throw 'Expired ticket registered service'}
+    } finally { Remove-Item -LiteralPath $sample -Force -ErrorAction SilentlyContinue }
     $s=Start-Process -FilePath $serverExe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$logs\server-install.log`"") -PassThru -Wait
     if($s.ExitCode -ne 0){throw "Standalone server installer exit $($s.ExitCode)"}
     $embedded=Join-Path $serverDir ("station-installer/F5-DeviceOps-$version-win-x64-Updater.exe")

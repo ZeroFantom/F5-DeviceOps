@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.19','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.20','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.19','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.20','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -159,6 +159,10 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path=='admin/deployment/remote/execute' and method=='POST':
+                    assert route.request.post_data_json=={'ip':'10.0.0.24','club':'Fixture','channel':'SSH','request':{
+                        'hostname':'LAB-01','confirmed':True,'useClubPolicy':True,'updaterFingerprint':'D'*64,'updateStationId':pcid}}
+                    return route.fulfill(json={'id':'e'*32,'state':'completed','detail':'Подписанный выпуск назначен.'})
                 if path.startswith('admin/network-traffic'):
                     for pc in (traffic,traffic2):
                         pc['latest']['at']=datetime.now(timezone.utc).isoformat()
@@ -626,7 +630,7 @@ with tempfile.TemporaryDirectory() as temp:
                         zapret=False,warp=True,fixnet=False)
             domestic=dict(publicIp='203.0.113.74',countryCode='RU',country='Russia',region='Moscow',vpn=None,
                           zapret=True,warp=False,fixnet=True)
-            fixtures['admin/agents']=[{**station,'networkBadges':abroad},
+            fixtures['admin/agents']=[{**station,'networkBadges':abroad,'serverHost':True},
                 {**station,'id':'d'*32,'name':'LAB-04','networkBadges':domestic},
                 {**station,'id':'c'*32,'name':'LAB-Unknown','networkBadges':None}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -636,6 +640,8 @@ with tempfile.TemporaryDirectory() as temp:
             for view in ('Карточки','Список'):
                 page.get_by_role('group',name='Вид парка').get_by_role('button',name=view,exact=True).click()
                 expect(marked_pc.locator('.network-tag')).to_have_text(['DE','VPN','WARP'])
+                expect(marked_pc.locator('.station-server-badge')).to_have_text('Сервер')
+                expect(page.locator('.fleet-tile .station-server-badge')).to_have_count(1)
                 expect(marked_pc.locator('[data-network=warp]')).to_have_attribute('title',re.compile('Процесс WARP'))
                 expect(page.locator('.network-tag[data-network=foreign]')).to_have_count(1)
             for tag in ('Вне России','VPN','WARP'):
@@ -717,7 +723,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.19'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.20'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1649,6 +1655,10 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_label('Код с экрана Updater').count()==0
             host={'ip':'10.0.0.10','hostname':'LAB-10','reachable':True,'deviceType':'windows-workstation','ports':['SSH'],'nameSource':'dns','checkedAt':now}
             fixtures['admin/lan']['hosts']=[host,{**host,'ip':'10.0.0.11','hostname':'LAB-11','ports':[]},{**host,'ip':'10.0.0.12','hostname':'LAB-12','reachable':False}]
+            fixtures['admin/lan']['hosts'].append({**host,'ip':'10.0.0.24','hostname':'LAB-01','stationId':pcid,'stationName':'LAB-01','ports':['SSH','WinRM HTTPS']})
+            previous_remote=fixtures['admin/deployment/remote']
+            fixtures['admin/deployment/remote']={**previous_remote,'ready':True,'networkOrigin':'https://server.example',
+                'signedUpdateReady':True,'updaterFingerprint':'D'*64,'sshReady':True,'clubPolicy':{'club':'Fixture','agentUser':'USER','sshAdmin':'operator'}}
             page.get_by_role('tab',name='Удалённая установка').click()
             page.get_by_role('heading',name='Выберите компьютер',exact=True).wait_for()
             page.get_by_role('button',name=re.compile('^Причины недоступности')).click()
@@ -1661,6 +1671,16 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('option',name=re.compile('^LAB-12'))).to_have_count(0)
             page.get_by_role('option',name=re.compile('^LAB-10')).click()
             page.get_by_role('heading',name='LAB-10 · 10.0.0.10',exact=True).wait_for()
+            expect(page.get_by_role('button',name='Развернуть ПК',exact=True)).to_be_disabled()
+            page.get_by_role('combobox',name='ПК для установки').click()
+            page.get_by_role('option',name=re.compile('^LAB-01')).click()
+            expect(page.locator('input[type=password]')).to_have_count(0)
+            page.get_by_role('combobox',name='Канал подключения').select_option('SSH')
+            with page.expect_event('dialog') as prompt:
+                page.get_by_role('button',name='Обновить через F5').click()
+            assert 'LAB-01' in prompt.value.message and 'D'*64 in prompt.value.message
+            page.get_by_text('Подписанный выпуск назначен.',exact=True).wait_for()
+            fixtures['admin/deployment/remote']=previous_remote
             fixtures['admin/lan']['hosts']=[]
             expect(page.get_by_role('tab',name='Приёмка',exact=True)).to_have_count(0)
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Сценарии',exact=True).click()

@@ -10,7 +10,20 @@ public sealed record ManagedInstallGrant(string Machine,string Server,string Id,
 
 public static class ManagedInstallChannel {
     const int MaxBytes=8192;
+    public const string PendingFile="first-install.pending";
+    // No grants or tokens on disk. A matching marker resumes an interrupted first install.
+    public static bool Pending(string root,string id){
+        var file=Path.Combine(root,PendingFile);
+        if(!File.Exists(file))return false;
+        if(!Guid.TryParseExact(id,"N",out _)||(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0||
+            new FileInfo(file).Length!=32||File.ReadAllText(file)!=id)
+            throw new InstallationFailure("Не удалось проверить журнал первого подключения. Проверьте прежнюю установку F5.");
+        return true;
+    }
     static bool Token(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
+
+    public static bool LocalAccountName(string? name)=>name is {Length:>0 and <=20}&&
+        System.Text.RegularExpressions.Regex.IsMatch(name,@"\A[\p{L}\p{Nd}_-](?:[\p{L}\p{Nd}_. -]*[\p{L}\p{Nd}_-])?\z");
 
     /// <summary>Проверяет назначение, разные токены ролей и допустимый сетевой адрес.</summary>
     public static bool Valid(ManagedInstallGrant? grant,string machine)=>grant!=null&&
@@ -18,8 +31,7 @@ public static class ManagedInstallChannel {
         !string.IsNullOrWhiteSpace(machine)&&BootstrapPairing.Origin(grant.Server)!=null&&
         Guid.TryParseExact(grant.Id,"N",out _)&&Token(grant.ServiceToken)&&Token(grant.AgentToken)&&
         !string.Equals(grant.ServiceToken,grant.AgentToken,StringComparison.OrdinalIgnoreCase)&&
-        grant.AgentUser is {Length:>0 and <=20}&&
-        System.Text.RegularExpressions.Regex.IsMatch(grant.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z")&&
+        LocalAccountName(grant.AgentUser)&&
         LocalTls.ValidPin(grant.TlsPin)&&
         (grant.ReleasePublicKey==null||grant.ReleasePublicKey.Length<=4096)&&ValidSsh(grant.Ssh);
     static bool ValidSsh(SshProfile? ssh){try{if(ssh!=null)_=SshManagement.Validate(ssh);return true;}catch{return false;}}
@@ -52,9 +64,20 @@ public static class ManagedInstallChannel {
     public static async Task SelfTestAsync(){
         var grant=new ManagedInstallGrant("PC-01","https://f5.test:5275/",Guid.NewGuid().ToString("N"),
             new string('A',64),"USER",new string('B',64),null,new string('C',64));
+        if(!Valid(grant with{AgentUser="Иван Петров"},"pc-01")||
+            new[]{"","domain\\user","..","test.","guest ","user\n","a/b","123456789012345678901"}.Any(LocalAccountName))
+            throw new InvalidOperationException("Managed local account validation failed");
         if(!Valid(grant,"pc-01")||Valid(grant,"PC-02")||Valid(grant with{AgentToken=grant.ServiceToken.ToLowerInvariant()},"PC-01")||
             Valid(grant with{Server="http://f5.test/"},"PC-01")||Valid(grant with{TlsPin="bad"},"PC-01"))
             throw new InvalidOperationException("Managed grant validation failed");
+        var root=Directory.CreateTempSubdirectory("f5-incomplete-");
+        try{
+            if(Pending(root.FullName,grant.Id))throw new Exception("Stale pending grant");
+            File.WriteAllText(Path.Combine(root.FullName,PendingFile),grant.Id);
+            if(!Pending(root.FullName,grant.Id))throw new Exception("Missed incomplete installation");
+            try{Pending(root.FullName,Guid.NewGuid().ToString("N"));throw new Exception("Another grant accepted");}
+            catch(InstallationFailure){}
+        }finally{root.Delete(true);}
         using var frame=new MemoryStream();await WriteAsync(frame,grant,CancellationToken.None);frame.Position=0;
         if(await ReadAsync(frame,"PC-01",CancellationToken.None)!=grant)throw new InvalidOperationException("Managed grant roundtrip failed");
         frame.Position=0;

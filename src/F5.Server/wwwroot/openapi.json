@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.19",
-    "description": "REST API 1.1.19: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.20",
+    "description": "REST API 1.1.20: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -2621,7 +2621,7 @@
     },
     "/api/v1/admin/lan/approvals/{id}/execute": {
       "post": {
-        "summary": "Исполнить одобренный план WinRM HTTPS (одноразово, отдельное подтверждение)",
+        "summary": "Исполнить одобренный план SSH или WinRM HTTPS с подтверждением",
         "security": [
           {
             "bearerAuth": []
@@ -2660,6 +2660,17 @@
                     "format": "password",
                     "writeOnly": true,
                     "maxLength": 1024
+                  },
+                  "updateStationId": {
+                    "type": ["string","null"],
+                    "pattern": "^[a-f0-9]{32}$",
+                    "description": "Для зарегистрированного ПК назначить подписанный выпуск через F5 без новой регистрации. Требуются useClubPolicy=true и updaterFingerprint. Реквизиты Windows не принимаются."
+                  },
+                  "updaterFingerprint": {
+                    "type": ["string","null"]
+                  },
+                  "useClubPolicy": {
+                    "type": "boolean"
                   },
                   "confirmed": {
                     "type": "boolean",
@@ -12294,6 +12305,11 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "updateStationId": {
+                        "type": ["string","null"],
+                        "pattern": "^[a-f0-9]{32}$",
+                        "description": "Для зарегистрированного ПК назначить подписанный выпуск через F5 без новой регистрации. Требуются useClubPolicy=true и updaterFingerprint. Реквизиты Windows не принимаются."
                       },
                       "useClubPolicy": {
                         "type": "boolean"
@@ -30930,6 +30946,11 @@
           },
           "serviceOnline": {
             "type": "boolean"
+          },
+          "serverHost": {
+            "type": "boolean",
+            "readOnly": true,
+            "description": "Станция зарегистрирована локально на ПК с F5 Server. Состояние Agent и Service показывают отдельные поля online и serviceOnline."
           },
           "automationReady": {
             "type": "boolean"

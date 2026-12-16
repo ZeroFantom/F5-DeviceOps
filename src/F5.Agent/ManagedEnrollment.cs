@@ -14,9 +14,43 @@ static class ManagedEnrollment {
         if(!Uri.TryCreate(server,UriKind.Absolute,out var uri)||uri.Scheme!="https"||uri.IsLoopback||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(id,"N",out _)||token is not {Length:64}||!token.All(Uri.IsHexDigit))throw new InvalidDataException("Некорректная регистрация");
         var pin=e.TryGetProperty("tlsPin",out var trust)?trust.GetString():null;if(!LocalTls.ValidPin(pin))throw new InvalidDataException("Invalid server TLS pin");
         var settings=Path.Combine(folder,"settings.json");var expected=new Settings(uri.GetLeftPart(UriPartial.Authority),id!,token,pin);
-        if(File.Exists(settings)){var current=JsonSerializer.Deserialize<Settings>(File.ReadAllText(settings));if(current!=expected)throw new InvalidDataException("У пользователя уже есть другое подключение. Требуется ручная проверка.");}
-        else{var temp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");try{File.WriteAllText(temp,JsonSerializer.Serialize(expected));File.Move(temp,settings);}finally{File.Delete(temp);}}
+        Save(settings,expected,e.TryGetProperty("previousId",out var prior)?prior.GetString():null);
         // Settings are already committed. A transient delete failure must not block heartbeat.
         try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+
+    static void Save(string settings,Settings expected,string? previousId){
+        var replace=File.Exists(settings);
+        if(replace){
+            if((File.GetAttributes(settings)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Недопустимая ссылка на файл регистрации.");
+            var current=JsonSerializer.Deserialize<Settings>(File.ReadAllText(settings));
+            if(current==expected)return;
+            if(!Guid.TryParseExact(previousId,"N",out _)||current?.Id!=previousId||previousId==expected.Id)
+                throw new InvalidDataException("У пользователя уже есть другое подключение. Требуется ручная проверка.");
+        }
+        var temp=settings+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            File.WriteAllText(temp,JsonSerializer.Serialize(expected));
+            if(replace)File.Replace(temp,settings,settings+".previous-"+Guid.NewGuid().ToString("N"));
+            else File.Move(temp,settings);
+        }finally{File.Delete(temp);}
+    }
+
+    internal static void SelfTest(){
+        var dir=Directory.CreateTempSubdirectory("f5-user-import-");
+        try{
+            var path=Path.Combine(dir.FullName,"settings.json");
+            var first=new Settings("https://old.example",Guid.NewGuid().ToString("N"),new string('A',64));
+            var next=new Settings("https://new.example",Guid.NewGuid().ToString("N"),new string('B',64));
+            Save(path,first,null);Save(path,first,null);
+            foreach(var wrong in new[]{null,"",next.Id}){
+                try{Save(path,next,wrong);throw new Exception("Unrelated connection replaced");}catch(InvalidDataException){}
+            }
+            Save(path,next,first.Id);
+            if(JsonSerializer.Deserialize<Settings>(File.ReadAllText(path))!=next||
+                JsonSerializer.Deserialize<Settings>(File.ReadAllText(dir.GetFiles("settings.json.previous-*").Single().FullName))!=first)
+                throw new Exception("User registration recovery failed");
+            Console.WriteLine("PASS: authorized client replacement, profile backup and unrelated account guard");
+        }finally{dir.Delete(true);}
     }
 }

@@ -10,9 +10,9 @@ using F5.Shared;
 
 // A fixed installation workflow, not a remote shell API. Only a trusted local build
 // can be delivered. Windows administration credentials are never stored by F5.
-sealed record RemoteDeployRequest(string Hostname,string? Username,string? Password,bool Confirmed,string? AgentUser=null,string? UpdaterFingerprint=null,bool UseClubPolicy=false);
+sealed record RemoteDeployRequest(string Hostname,string? Username,string? Password,bool Confirmed,string? AgentUser=null,string? UpdaterFingerprint=null,bool UseClubPolicy=false,string? UpdateStationId=null);
 sealed record DirectRemoteDeployment(string Ip,string Club,string Channel,RemoteDeployRequest Request);
-sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap,SemaphoreSlim single,Database database) {
+sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap,SemaphoreSlim single,Database database,Releases releases,BundledStationRelease stationRelease) {
     static readonly string[] Parts=["agent","service","updater"];
     // Standalone Server ships a passive client payload; the full kit uses sibling directories.
     internal static readonly string Kit=Directory.Exists(Path.Combine(AppContext.BaseDirectory,"deployment-kit"))?Path.Combine(AppContext.BaseDirectory,"deployment-kit"):Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
@@ -29,6 +29,46 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
     internal static bool MatchesApprovedUpdaterKey(string? key,string? fingerprint)=>
         fingerprint==null||(key!=null&&ReleaseTrust.Fingerprint(key).Equals(fingerprint,StringComparison.OrdinalIgnoreCase));
 
+    // Only the authenticated F5 Updater receives this release. A LAN name or label,
+    // a listening management port or an existing folder cannot authorize enrollment.
+    static bool MatchesStation(Store store,DeploymentApproval plan,string stationId){
+        var all=store.Views();
+        return all.FirstOrDefault(x=>x.Id==stationId) is {ServiceOnline:true} station&&
+            station.Club==plan.Club&&store.UniqueStation(stationId,plan.Machine)&&
+            (station.Snapshot==null||string.Equals(station.Snapshot.Machine,plan.Machine,StringComparison.OrdinalIgnoreCase))&&
+            store.NetworkTraffic?.Target(stationId,all)==plan.Ip;
+    }
+    async Task CheckUpdate(DeploymentApproval plan,string stationId,string key,CancellationToken ct){
+        bool Eligible()=>bootstrap.ReleaseDefaults() is {} policy&&policy.Club==plan.Club&&
+            policy.ReleasePublicKey==key&&stationRelease.VerifiedKey==key&&store.RequireClub(plan.Club)==plan.Club&&
+            MatchesStation(store,plan,stationId);
+        if(!Eligible())throw new InvalidDataException("Проверьте подписанный выпуск, клуб, имя и свежий адрес службы F5.");
+        if(plan.Channel=="SSH"){
+            StationSshTrust.Candidate? Target(){
+                var policy=bootstrap.RemoteDefaults();
+                if(policy?.Club!=plan.Club)return null;
+                using var c=database.Open();
+                return StationSshTrust.MaintenanceTarget(c,null,stationId,policy.Ssh,DateTimeOffset.UtcNow);
+            }
+            if(Target() is not {} row||row.Id!=stationId||row.Ip!=plan.Ip||
+               !string.Equals(row.Machine,plan.Machine,StringComparison.OrdinalIgnoreCase)||
+               await SshDeployment.ProbeCandidate(dataDir,row,ct)!="verified"||Target() is not {} current||
+               current.Id!=row.Id||current.Ip!=row.Ip||current.Machine!=row.Machine||current.HostPublicKey!=row.HostPublicKey||
+               current.ServerPublicKey!=row.ServerPublicKey||current.AdminUser!=row.AdminUser)
+                throw new InvalidDataException("Нет свежего подтверждения SSH для этой станции. Проверьте привязку в разделе «Подготовка ПК».");
+        }
+        ct.ThrowIfCancellationRequested();
+        if(!Eligible())throw new InvalidDataException("Перед назначением изменились данные станции или ключ выпуска.");
+    }
+    static string QueueUpdate(Store store,Releases releases,string stationId){
+        if(store.PcServiceOnline(stationId,ReleaseVersion.Current))return "На связи служба F5 версии "+ReleaseVersion.Current+".";
+        if(!store.AutomaticUpdateCandidate(stationId))throw new InvalidDataException("Не подтверждена совместимая предыдущая версия Agent и Service.");
+        releases.QueueAutomatic(stationId);
+        var target=releases.Target(stationId);
+        if(target?.Version!=ReleaseVersion.Current||target.RepairId!=null||target.State is not ("queued" or "waiting" or "downloading" or "applying"))
+            throw new InvalidDataException("Проверьте текущее назначение в разделе обновлений. Автоматический повтор не выполнен.");
+        return "Обновление F5 до "+ReleaseVersion.Current+" назначено. Статус установки смотрите в разделе обновлений.";
+    }
     internal static void SelfTest(){
         using var a=RSA.Create(3072);using var b=RSA.Create(3072);
         var approved=a.ToXmlString(false);var policy=b.ToXmlString(false);
@@ -41,6 +81,43 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
             !MatchesApprovedUpdaterKey(null,null))
             throw new InvalidOperationException("Remote deployment final updater key approval failed");
         Console.WriteLine("PASS: explicit updater fingerprint binds final deployment key; policy cannot silently replace it");
+        var root=Path.Combine(Path.GetTempPath(),"f5-remote-update-"+Guid.NewGuid().ToString("N"));
+        try{
+            var db=new Database(root);
+            var traffic=new NetworkTrafficStore(new ClubAnalytics(db));
+            var store=new Store(db){NetworkTraffic=traffic};
+            store.ConfigureClub("LAB");
+            var registrations=store.CreateBatch([new("PC24","PC24","LAB"),new("PC25","PC25","LAB")]);
+            var pc=registrations[0];var other=registrations[1];
+            var now=DateTimeOffset.UtcNow;
+            var plan=new DeploymentApproval(Guid.NewGuid().ToString("N"),"192.168.9.124","PC24","LAB","SSH",now,now.AddHours(1),"approved");
+            store.Poll(pc.Id,null,true,new("1.1.17"));
+            if(MatchesStation(store,plan,pc.Id))throw new Exception("Missing peer accepted");
+            traffic.Append(pc.Id,IPAddress.Parse(plan.Ip),new([plan.Ip],1,2,[],"estimated"));
+            if(!MatchesStation(store,plan,pc.Id)||MatchesStation(store,plan,other.Id)||
+               MatchesStation(store,plan with{Ip="192.168.9.125"},pc.Id)||
+               MatchesStation(store,plan with{Club="OTHER"},pc.Id)||MatchesStation(store,plan with{Machine="PC25"},pc.Id))
+                throw new Exception("Incorrect station association");
+            var path=Path.Combine(root,"releases",ReleaseVersion.Current);
+            Directory.CreateDirectory(path);
+            foreach(var name in new[]{"manifest.json","manifest.sig","bundle.zip"})File.WriteAllText(Path.Combine(path,name),"test");
+            var releases=new Releases(root);
+            QueueUpdate(store,releases,pc.Id);
+            var first=releases.Target(pc.Id);
+            QueueUpdate(store,releases,pc.Id);
+            if(first?.State!="queued"||first.Version!=ReleaseVersion.Current||releases.Target(pc.Id)!=first||
+               releases.Target(other.Id)!=null||!store.Auth(pc.Id,pc.ServiceToken,true)||!store.Auth(pc.Id,pc.Token))
+                throw new Exception("Signed update must be idempotent and preserve enrollment");
+            releases.Cancel(pc.Id);
+            try{QueueUpdate(store,releases,pc.Id);throw new Exception("Cancelled rollout reported as queued");}
+            catch(InvalidDataException){}
+            store.Poll(pc.Id,null,true,new(ReleaseVersion.Current));
+            QueueUpdate(store,releases,pc.Id);
+            if(releases.Target(pc.Id)!=null)throw new Exception("Current version was requeued");
+            traffic.Append(other.Id,IPAddress.Parse(plan.Ip),new([plan.Ip],1,2,[],"estimated"));
+            if(MatchesStation(store,plan,pc.Id))throw new Exception("Ambiguous IP accepted");
+            Console.WriteLine("PASS: registered F5 update matches one club, station, name and authenticated peer without token rotation");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();if(Directory.Exists(root))Directory.Delete(root,true);}
     }
     object TransitionStatus(){
         var policy=bootstrap.RemoteDefaults();string? fingerprint=null;bool filesPresent=false;
@@ -51,7 +128,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         }catch{fingerprint=null;filesPresent=false;}
         return new{version=ReleaseVersion.Current,club=policy?.Club,releaseFingerprint=fingerprint,filesPresent,sshReady=SshDeployment.Ready()&&policy!=null};
     }
-    object Status(){string? fingerprint=null;string? keyError=null;try{if(bootstrap.EffectiveReleaseKey() is {} key)fingerprint=ReleaseTrust.Fingerprint(key);}catch{keyError="Доверенный публичный ключ выпуска недействителен.";}return new{ready=Ready(),networkOrigin=bootstrap.NetworkOrigin,tlsPin=bootstrap.TlsPin,version=ReleaseVersion.Current,channel="WinRM HTTPS",sshReady=Ready()&&SshDeployment.Ready()&&bootstrap.RemoteDefaults()!=null,sshTrusted=SshDeployment.TrustedHosts(discovery.SshCandidates()).Where(ip=>!StationSshTrust.BlocksFreshInstall(database,ip,null)).ToArray(),updaterFingerprint=fingerprint,updaterKeyError=keyError,updaterTransition=TransitionStatus(),clubPolicy=bootstrap.RemoteDefaults() is {} d?new{d.Club,d.AgentUser,sshAdmin=d.Ssh.AdminUser}:null};}
+    object Status(){string? fingerprint=null;string? keyError=null;try{if(bootstrap.EffectiveReleaseKey() is {} key)fingerprint=ReleaseTrust.Fingerprint(key);}catch{keyError="Доверенный публичный ключ выпуска недействителен.";}return new{ready=Ready(),networkOrigin=bootstrap.NetworkOrigin,tlsPin=bootstrap.TlsPin,version=ReleaseVersion.Current,channel="WinRM HTTPS",sshReady=Ready()&&SshDeployment.Ready()&&bootstrap.RemoteDefaults()!=null,sshTrusted=SshDeployment.TrustedHosts(discovery.SshCandidates()).Where(ip=>!StationSshTrust.BlocksFreshInstall(database,ip,null)).ToArray(),updaterFingerprint=fingerprint,signedUpdateReady=fingerprint!=null&&stationRelease.VerifiedKey is {} verified&&MatchesApprovedUpdaterKey(verified,fingerprint)&&bootstrap.ReleaseDefaults()!=null,updaterKeyError=keyError,updaterTransition=TransitionStatus(),clubPolicy=bootstrap.RemoteDefaults() is {} d?new{d.Club,d.AgentUser,sshAdmin=d.Ssh.AdminUser}:null};}
     string Origin(HttpContext ctx){if(!AdminSessions.SameOrigin(ctx))throw new InvalidDataException("Недопустимый источник запроса.");if(bootstrap.NetworkOrigin is {} configured&&(ctx.Request.IsHttps||ctx.Connection.RemoteIpAddress is {} ip&&IPAddress.IsLoopback(ip)))return configured;var origin=$"https://{ctx.Request.Host}/";if(!ctx.Request.IsHttps||!Uri.TryCreate(origin,UriKind.Absolute,out var u)||u.IsLoopback||u.UserInfo.Length!=0||u.AbsolutePath!="/"||u.Query.Length!=0||u.Fragment.Length!=0)throw new InvalidDataException("Откройте веб-панель по доверенному сетевому HTTPS-адресу сервера.");return origin;}
     internal static void AddTree(ZipArchive z,string path,string prefix,ref long size,ref int count){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");foreach(var f in Directory.EnumerateFiles(path)){if((File.GetAttributes(f)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылка в комплекте");size+=new FileInfo(f).Length;if(size>1_073_741_824||++count>20000)throw new InvalidDataException("Комплект слишком большой");z.CreateEntryFromFile(f,prefix+"/"+Path.GetFileName(f),CompressionLevel.Fastest);}foreach(var d in Directory.EnumerateDirectories(path))AddTree(z,d,prefix+"/"+Path.GetFileName(d),ref size,ref count);}
     static string Package(string path){long bytes=0;int count=0;using(var z=ZipFile.Open(path,ZipArchiveMode.Create)){foreach(var part in Parts)AddTree(z,Path.Combine(Kit,part),part,ref bytes,ref count);}using var f=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(f));}
@@ -86,14 +163,18 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
     async Task<IResult> Execute(HttpContext ctx,string id,RemoteDeployRequest req){
         string origin;try{origin=Origin(ctx);}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         var proposed=discovery.Find(id);if(proposed==null)return Results.NotFound();
-        if(req==null||!req.Confirmed||(req.AgentUser!=null&&!Regex.IsMatch(req.AgentUser,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z"))||!HostValid(req.Hostname,proposed.Machine)||req.Username?.Length>256||req.Password?.Length>1024||string.IsNullOrEmpty(req.Username)!=string.IsNullOrEmpty(req.Password))return Results.BadRequest(new{error="Подтвердите установку, укажите проверенное DNS-имя ПК и, при необходимости, отдельные реквизиты Windows."});
+        if(req==null||!req.Confirmed||(req.AgentUser!=null&&!ManagedInstallChannel.LocalAccountName(req.AgentUser))||!HostValid(req.Hostname,proposed.Machine)||req.Username?.Length>256||req.Password?.Length>1024||string.IsNullOrEmpty(req.Username)!=string.IsNullOrEmpty(req.Password))return Results.BadRequest(new{error="Подтвердите установку, укажите проверенное DNS-имя ПК и, при необходимости, отдельные реквизиты Windows."});
         if(proposed.Channel is not ("WinRM HTTPS" or "SSH")||!SshManagement.OnLink(proposed.Ip)||await discovery.RefreshHost(proposed.Ip,proposed.Channel,ctx.RequestAborted) is not {} observed||!string.Equals(observed.Hostname,req.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Автоматическая проверка не подтвердила доступность ПК или имя для выбранного канала."});
         bool overSsh=proposed.Channel=="SSH";
-        if(overSsh&&StationSshTrust.BlocksFreshInstall(database,proposed.Ip,proposed.Machine))return Results.Conflict(new{error="Для этой станции уже сохранена SSH-привязка или конфликт. Первичная SSH-установка запрещена; используйте штатный Updater или восстановление доверия."});
-        if(overSsh&&(!req.UseClubPolicy||!string.IsNullOrEmpty(req.Username)||!string.IsNullOrEmpty(req.Password)||!SshDeployment.Trusted(proposed.Ip)))return Results.Conflict(new{error="Для SSH нужны общая политика клуба, локальный ключ администратора и подтверждённый Ed25519 ключ ПК в known_hosts. Пароли SSH не принимаются."});
+        var update=req.UpdateStationId;
+        if(update!=null&&(!Guid.TryParseExact(update,"N",out _)||req.UpdaterFingerprint==null||!req.UseClubPolicy||
+            !string.IsNullOrEmpty(req.Username)||!string.IsNullOrEmpty(req.Password)||req.AgentUser!=null))
+            return Results.BadRequest(new{error="Для подписанного обновления укажите станцию и отпечаток ключа без реквизитов Windows."});
+        if(update==null&&overSsh&&StationSshTrust.BlocksFreshInstall(database,proposed.Ip,proposed.Machine))return Results.Conflict(new{error="Для этой станции уже сохранена SSH-привязка или конфликт. Первичная SSH-установка запрещена; используйте штатный Updater или восстановление доверия."});
+        if(update==null&&overSsh&&(!req.UseClubPolicy||!string.IsNullOrEmpty(req.Username)||!string.IsNullOrEmpty(req.Password)||!SshDeployment.Trusted(proposed.Ip)))return Results.Conflict(new{error="Для SSH нужны общая политика клуба, локальный ключ администратора и подтверждённый Ed25519 ключ ПК в known_hosts. Пароли SSH не принимаются."});
         string? releaseKey=null;
         if(req.UpdaterFingerprint!=null){try{releaseKey=bootstrap.EffectiveReleaseKey();if(releaseKey==null||!ReleaseTrust.Fingerprint(releaseKey).Equals(req.UpdaterFingerprint,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Доверенный ключ выпуска изменился или не настроен. Обновите страницу и сверьте отпечаток."});}catch{return Results.Conflict(new{error="Доверенный публичный ключ выпуска недействителен."});}}
-        SshProfile? ssh=null;string? sshUser=null;if(req.UseClubPolicy){var policy=bootstrap.RemoteDefaults();if(policy==null||!policy.Club.Equals(proposed.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Общие параметры другого клуба или не настроены."});req=req with{AgentUser=policy.AgentUser};releaseKey=policy.ReleasePublicKey;ssh=overSsh?null:policy.Ssh;sshUser=policy.Ssh.AdminUser;}
+        SshProfile? ssh=null;string? sshUser=null;if(req.UseClubPolicy){var policy=update!=null?bootstrap.ReleaseDefaults():bootstrap.RemoteDefaults();if(policy==null||!policy.Club.Equals(proposed.Club,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Общие параметры другого клуба или не настроены."});req=req with{AgentUser=policy.AgentUser};releaseKey=policy.ReleasePublicKey;ssh=overSsh?null:policy.Ssh;sshUser=policy.Ssh.AdminUser;}
         // The final key (including a club-policy override) must match explicit administrator approval.
         if(!MatchesApprovedUpdaterKey(releaseKey,req.UpdaterFingerprint))
             return Results.Conflict(new{error="Ключ обновлений общей политики клуба не совпадает с подтверждённым отпечатком. Сверьте настройки перед развёртыванием."});
@@ -108,12 +189,23 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
                 var ipv4=addresses.Where(x=>x.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork).ToArray();
                 if(ipv4.Length==0||ipv4.Any(x=>x.ToString()!=proposed.Ip))throw new InvalidDataException("WinRM: имя должно однозначно соответствовать IPv4 и сертификату ПК. Для SSH с доверенным host key DNS не нужен.");
             }
-            if(overSsh&&StationSshTrust.BlocksFreshInstall(database,proposed.Ip,proposed.Machine))throw new InvalidDataException("Состояние SSH-привязки изменилось; первичная установка запрещена.");
+            if(update!=null)await CheckUpdate(proposed,update,releaseKey!,ctx.RequestAborted);
+            else if(overSsh&&StationSshTrust.BlocksFreshInstall(database,proposed.Ip,proposed.Machine))throw new InvalidDataException("Состояние SSH-привязки изменилось; первичная установка запрещена.");
             var plan=discovery.Claim(id);claimed=true;
             if(!operations.Start(id,"remote-deployment"))throw new InvalidDataException("Не удалось создать журнал операции");
+            if(update!=null){
+                // No grant, no enrollment association and no installation bridge for registered stations.
+                operations.Update(id,"Назначение подписанного выпуска F5",50);
+                detail=QueueUpdate(store,releases,update);done=true;
+                return Results.Ok(new{id,state="completed",detail,agentId=update});
+            }
             operations.Update(id,"Проверка локального комплекта",5);
             stage=Path.Combine(dataDir,"deployment-stage",id);Directory.CreateDirectory(stage);var archive=Path.Combine(stage,"kit.zip");var sha=await Task.Run(()=>Package(archive));
             if(overSsh&&StationSshTrust.BlocksFreshInstall(database,plan.Ip,plan.Machine))throw new InvalidDataException("Обнаружена существующая SSH-привязка; регистрация отменена.");
+            // A station may have a custom display name. Refuse a stale fresh-install
+            // request if the authenticated service has appeared while staging.
+            if(store.NetworkTraffic?.StationNames(store.LanStations()).ContainsKey(plan.Ip)==true)
+                throw new InvalidDataException("Служба F5 уже на связи. Обновите список ПК и выберите «Обновить через F5».");
             operations.Update(id,"Регистрация индивидуальных токенов",15);
             var r=store.CreateBatch([new(plan.Machine,plan.Machine,plan.Club)])[0];agentId=r.Id;discovery.Associate(id,r.Id);
             var grant=new ManagedInstallGrant(plan.Machine,origin,r.Id,r.ServiceToken,req.AgentUser!,r.Token,releaseKey,bootstrap.TlsPin,ssh);
@@ -161,7 +253,7 @@ try {
     if((Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType -ne 1){throw 'Windows workstation required'}
     if(-not (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object IPAddress -eq $ip)){throw 'address mismatch'}
     if(-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'administrator required'}
-    if((Get-Service -Name F5DeviceOpsService -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Service')) -or (Test-Path (Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'))){throw 'existing installation'}
+    # Managed Setup checks registration, paths and service ownership. Old folders alone are inconclusive.
   } -ArgumentList $r.machine,$r.ip
   [Console]::WriteLine('F5:IDENTITY')
   $stage=Invoke-Command -Session $s -ScriptBlock {

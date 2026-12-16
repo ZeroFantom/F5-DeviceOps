@@ -111,14 +111,18 @@ export function BootstrapPanel(props:PageProps&{club:string}){
    <div className="settings-card settings-form">
     <h3>Установка на ПК</h3>
     {b&&!policy&&<p>Пока политика не задана, Updater установит Agent и Service без SSH.</p>}
-    {sshReady&&<p>При первом подключении Updater автоматически установит и запустит OpenSSH Server. Существующую настройку он сохранит.</p>}
+    {sshReady&&<p>На игровых ПК Updater подготовит OpenSSH Server, сохранив существующие настройки.</p>}
     <div><button type="button" className={policy?undefined:'secondary'} disabled={m.busy||!!blocked} onClick={()=>void download()}>
      <Download aria-hidden size={16}/> {policy?'Скачать Updater клуба':'Скачать без SSH'}
     </button></div>
     <BlockReason reason={blocked}/>
-    <small>До 100 ПК за 24 часа. Новый комплект заменяет предыдущее приглашение.</small>
+    <small>До 100 ПК за 24 часа. После перезапуска сервера или выпуска нового комплекта старое приглашение перестаёт действовать.</small>
    </div>
   </div>
-  <small>Распакуйте архив на станции. Запустите EXE от администратора рядом с F5-enrollment.json. На подключённом ПК Updater обновит Agent и Service с сохранением регистрации.</small>
+  <small>Распакуйте ZIP целиком. Из обычного сеанса Windows запустите EXE рядом с F5-enrollment.json и подтвердите запрос Windows. Если Agent уже запущен, закройте игры и оставьте ПК без ввода на две минуты.</small>
+  <details><summary>Установка на сервере и журнал ошибок</summary>
+   <p>На ПК с F5 Server запустите тот же комплект. В «Рабочих станциях» появится метка «Сервер». Подключение к самому себе по SSH не требуется.</p>
+   <p>При сбое установщик покажет последние строки журнала. Полный журнал последнего запуска хранится в <code>{String.raw`%ProgramFiles%\F5 DeviceOps Bootstrap\Current\install.log`}</code>.</p>
+  </details>
  </section>;
 }

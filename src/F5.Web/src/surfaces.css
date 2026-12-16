@@ -84,7 +84,10 @@ td .destination{font-variant-numeric:tabular-nums}
 .fleet-card-grid .fleet-tile.chosen{border-color:var(--active-edge);background-color:#24223b}
 .fleet-tile-main .fleet-tile-heading{grid-template-columns:54px minmax(0,1fr);gap:3px 10px;justify-items:start}
 .fleet-tile .fleet-monitor{width:54px;height:58px;background:transparent;grid-row:span 2}
-.fleet-tile-name{min-width:0}
+.fleet-tile-name{min-width:0;max-width:100%}
+.station-title-line{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;min-width:0}
+.station-title-line strong{max-width:100%}
+.station-server-badge{display:inline-flex;align-items:center;gap:5px;width:fit-content;padding:3px 7px;border-radius:7px;border:1px solid #79bbff4d;background:#5baaff19;color:#a6d2ff;font-size:11px;line-height:1.2;font-weight:600;white-space:nowrap}
 .fleet-tile .fleet-tile-main{grid-template-rows:none;grid-auto-rows:auto;gap:11px}
 .compact-fleet .fleet-tile .fleet-tile-main{gap:8px;align-items:center;padding:8px 13px}
 .fleet-tile .fleet-tile-bottom{align-self:center}

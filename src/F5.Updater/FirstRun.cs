@@ -7,7 +7,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
-using System.Text.RegularExpressions;
+using static F5.Shared.InstallationLog;
 using F5.Shared;
 
 internal static class FirstRun {
@@ -20,9 +20,11 @@ internal static class FirstRun {
         try{return size>2&&size<=1024?Marshal.PtrToStringUni(p):null;}finally{WTSFreeMemory(p);}
     }
     static string? LocalUser(){
-        var session=WTSGetActiveConsoleSessionId();if(session==uint.MaxValue)return null;
+        // The account that supplied UAC credentials may differ from the interactive user.
+        using var launcher=Process.GetCurrentProcess();
+        var session=launcher.SessionId>0?(uint)launcher.SessionId:WTSGetActiveConsoleSessionId();if(session==uint.MaxValue)return null;
         var user=SessionValue(session,5);var domain=SessionValue(session,7);
-        if(!string.Equals(domain,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||user==null||!Regex.IsMatch(user,@"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,19}\z"))return null;
+        if(!string.Equals(domain,Environment.MachineName,StringComparison.OrdinalIgnoreCase)||user==null||!ManagedInstallChannel.LocalAccountName(user))return null;
         try{
             var sid=(SecurityIdentifier)new NTAccount(domain!,user).Translate(typeof(SecurityIdentifier));
             if(sid.AccountDomainSid==null||sid.Value.EndsWith("-500",StringComparison.Ordinal))return null;
@@ -45,47 +47,93 @@ internal static class FirstRun {
         foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         FileSystemAclExtensions.Create(new DirectoryInfo(root),acl);return root;
     }
-    internal static async Task<int> Run(string? ticketFile=null){
-        var config=ticketFile??Path.Combine(AppContext.BaseDirectory,"F5-enrollment.json");
-        if(!Path.IsPathFullyQualified(config)||!Path.GetFileName(config).Equals("F5-enrollment.json",StringComparison.OrdinalIgnoreCase))return 2;
-        if(!File.Exists(config)){
-            Console.Error.WriteLine("Скачайте комплект Updater своего клуба из веб-панели F5 → Развёртывание → Первое подключение. Код вводить не нужно.");return 2;
+    sealed record Installed(string? Id,string? Token);
+    static string? InstalledId(){
+        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
+        var path=Path.Combine(root,"settings.json");
+        if(!File.Exists(path))return null;
+        if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
+            throw new InstallationFailure("Папка службы или настройки содержат ссылку. Проверьте прежнюю установку F5.");
+        try{
+            var installed=Package.Read<Installed>(path);
+            if(!Guid.TryParseExact(installed.Id,"N",out _)||!Secret(installed.Token))return null;
+            // Do not request a maintenance handoff until Agent provisioning has succeeded.
+            return ManagedInstallChannel.Pending(root,installed.Id!)?null:installed.Id;
+        }catch(Exception e) when(e is JsonException or InvalidDataException){return null;}
+    }
+
+    // Only the same computer, user, ticket and IP may resume a failed download.
+    // The local random value never leaves the machine. Do not persist the ticket or grants.
+    static string RequestNonce(string ticket,string user){
+        var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5 DeviceOps Bootstrap","Current");
+        if(!Directory.Exists(dir))return Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        foreach(var part in new[]{Path.GetDirectoryName(dir)!,dir})
+            if((File.GetAttributes(part)&FileAttributes.ReparsePoint)!=0)throw new InstallationFailure("Папка установки Bootstrap содержит ссылку.");
+        var file=Path.Combine(dir,"retry.key");
+        if(!File.Exists(file)){
+            var acl=new FileSecurity();acl.SetAccessRuleProtection(true,false);
+            foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),FileSystemRights.FullControl,AccessControlType.Allow));
+            using var output=new FileInfo(file).Create(FileMode.CreateNew,FileSystemRights.Write,FileShare.None,4096,FileOptions.None,acl);
+            output.Write(RandomNumberGenerator.GetBytes(32));
         }
+        if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0||new FileInfo(file).Length!=32)
+            throw new InstallationFailure("Не удалось проверить локальный ключ повтора установки.");
+        var key=File.ReadAllBytes(file);
+        try{return Convert.ToHexString(HMACSHA256.HashData(key,System.Text.Encoding.UTF8.GetBytes(ticket+"|"+Environment.MachineName+"|"+user)));}
+        finally{CryptographicOperations.ZeroMemory(key);}
+    }
+    internal static async Task<int> Run(string? ticketFile=null){
+        Write("Проверка комплекта клуба");
+        var config=ticketFile??Path.Combine(AppContext.BaseDirectory,"F5-enrollment.json");
+        if(!Path.IsPathFullyQualified(config)||!Path.GetFileName(config).Equals("F5-enrollment.json",StringComparison.OrdinalIgnoreCase)||!File.Exists(config))
+            return Fail(2,"Распакуйте архив целиком. Рядом с EXE нужен файл F5-enrollment.json.");
         var bundle=Package.Read<BootstrapBundle>(config);var origin=BootstrapPairing.Origin(bundle.Server);
-        if(origin==null||!Secret(bundle.Ticket)||!LocalTls.ValidPin(bundle.TlsPin)||bundle.Version!=ReleaseVersion.Current||bundle.ExpiresAt<=DateTimeOffset.UtcNow){Console.Error.WriteLine("Комплект устарел. Скачайте актуальный Updater клуба.");return 2;}
-        var user=LocalUser();if(user==null){Console.Error.WriteLine("Войдите на игровом ПК в обычную локальную учётную запись Windows, затем запустите Updater от администратора.");return 3;}
-        if(Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent"))){Console.Error.WriteLine("Агент уже установлен. Существующее подключение сохраняется.");return 3;}
+        if(origin==null||!Secret(bundle.Ticket)||!LocalTls.ValidPin(bundle.TlsPin)||bundle.Version!=ReleaseVersion.Current||bundle.ExpiresAt<=DateTimeOffset.UtcNow)
+            return Fail(2,"Комплект недействителен или устарел. Проверьте часы ПК и скачайте новый архив в разделе «Развёртывание».");
+        if(!BootstrapPairing.StationName(Environment.MachineName))return Fail(2,"Проверьте имя ПК. Требуется локальное имя Windows до 15 символов.");
+        Write("Проверка сеанса Windows");
+        var user=LocalUser();
+        if(user==null)return Fail(3,"Не удалось определить локального пользователя. Запустите EXE из обычного сеанса Windows. Встроенный Администратор и доменные учётные записи не подходят.");
+        var installed=InstalledId();
+        Write("Проверка адреса сервера");
         using var ct=new CancellationTokenSource(TimeSpan.FromMinutes(20));
-        var ips=(await Dns.GetHostAddressesAsync(origin.DnsSafeHost,ct.Token)).Where(a=>a.AddressFamily==AddressFamily.InterNetwork&&SshManagement.OnLink(a.ToString())).Distinct().ToArray();
-        if(ips.Length!=1){Console.Error.WriteLine("Локальный адрес сервера не определён однозначно. Проверьте сеть и DNS.");return 4;}
+        var ips=(await Dns.GetHostAddressesAsync(origin.DnsSafeHost,ct.Token)).Where(a=>a.AddressFamily==AddressFamily.InterNetwork&&BootstrapPairing.ServerAddress(a)).Distinct().ToArray();
+        if(ips.Length!=1)return Fail(4,"Нужен один частный IPv4 сервера в локальной сети. Проверьте сетевой адаптер и DNS.");
         using var http=Client(origin,ips[0],bundle.TlsPin);
-        // Retry the same request, never create a second station or replace an existing token.
-        var request=new BootstrapAutoRequest(bundle.Ticket,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),Environment.MachineName,ReleaseVersion.Current,user);
+        var request=new BootstrapAutoRequest(bundle.Ticket,RequestNonce(bundle.Ticket,user),Environment.MachineName,ReleaseVersion.Current,user,installed);
+        Write("Регистрация на F5 Server по HTTPS");
         BootstrapAutoGrant? grant=null;
         Console.WriteLine("F5: автоматическая регистрация "+request.Machine+"...");
         for(int i=0;i<5&&grant==null;i++){
             try{
                 using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct.Token);timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 using var response=await http.PostAsJsonAsync(new Uri(origin,"/api/bootstrap/auto"),request,timeout.Token);
-                if(response.StatusCode==HttpStatusCode.ServiceUnavailable){
-                    Console.Error.WriteLine("Сервер готовит ключи. Проверьте OpenSSH Client, ключ выпуска и политику SSH в разделе «Развёртывание». Ожидание готовности…");
-                    if(i<4)await Task.Delay(TimeSpan.FromSeconds(10),ct.Token);
-                    continue;
+                if(response.StatusCode==HttpStatusCode.NoContent&&installed!=null){
+                    Write("Регистрация подтверждена. Передача управления установщику.");
+                    return 110; // The installer waits for this process to exit before replacing Updater.
                 }
-                if(response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Conflict or HttpStatusCode.BadRequest){Console.Error.WriteLine("Регистрация отклонена: "+(int)response.StatusCode+". Проверьте срок комплекта и отсутствие дублирующей станции.");return 5;}
-                if(response.IsSuccessStatusCode)grant=await response.Content.ReadFromJsonAsync<BootstrapAutoGrant>(cancellationToken:timeout.Token);
-            }catch(HttpRequestException){}catch(OperationCanceledException) when(!ct.IsCancellationRequested){}
+                if(response.StatusCode==HttpStatusCode.ServiceUnavailable){
+                    if(i==4)return Fail(5,"HTTP 503. Сервер не подготовил ключ выпуска или OpenSSH. Проверьте «Развёртывание».");
+                    await Task.Delay(TimeSpan.FromSeconds(10),ct.Token);continue;
+                }
+                if(response.StatusCode==HttpStatusCode.Forbidden)return Fail(5,"HTTP 403. Проверьте локальную сеть. После перезапуска сервера или перевыпуска комплекта скачайте новый архив.");
+                if(response.StatusCode==HttpStatusCode.Conflict)return Fail(5,"HTTP 409. Проверьте существующую регистрацию ПК, повтор имени или IP и совпадение пользователя с администратором SSH.");
+                if(response.StatusCode==HttpStatusCode.BadRequest)return Fail(5,"HTTP 400. Проверьте версию сервера, имя ПК и локального пользователя.");
+                response.EnsureSuccessStatusCode();
+                grant=await response.Content.ReadFromJsonAsync<BootstrapAutoGrant>(cancellationToken:timeout.Token);
+            }catch(HttpRequestException) when(i<4){}catch(OperationCanceledException) when(i<4&&!ct.IsCancellationRequested){}
             if(grant==null)await Task.Delay(1500,ct.Token);
         }
-        if(grant==null||BootstrapPairing.Origin(grant.Server)!=origin||grant.Machine!=request.Machine||grant.AgentUser!=user||!Guid.TryParseExact(grant.Id,"N",out _)||!Secret(grant.ServiceToken)||!Secret(grant.AgentToken)||grant.AgentToken==grant.ServiceToken)return 5;
+        if(grant==null||BootstrapPairing.Origin(grant.Server)!=origin||grant.Machine!=request.Machine||grant.AgentUser!=user||!Guid.TryParseExact(grant.Id,"N",out _)||!Secret(grant.ServiceToken)||!Secret(grant.AgentToken)||grant.AgentToken==grant.ServiceToken)
+            return Fail(5,"Ответ регистрации не соответствует этому ПК, пользователю или серверу.");
         var releaseKey=grant.ReleasePublicKey==null?null:ReleaseTrust.PublicKey(grant.ReleasePublicKey);
         var ssh=grant.Ssh==null?null:SshManagement.Validate(grant.Ssh);
-        if(ssh!=null&&string.Equals(ssh.AdminUser,user,StringComparison.OrdinalIgnoreCase)){Console.Error.WriteLine("Администратор SSH должен отличаться от пользователя агента.");return 5;}
+        if(ssh!=null&&string.Equals(ssh.AdminUser,user,StringComparison.OrdinalIgnoreCase)){return Fail(5,"Администратор SSH должен отличаться от пользователя агента.");}
         Console.WriteLine(ssh==null?"Регистрация и Agent/Service продолжатся без SSH. Для автоматической подготовки SSH задайте отдельные учётные записи в F5 → Развёртывание → Первое подключение → Политика SSH. Не перерегистрируйте уже подключённый ПК.":"Получен публичный ключ SSH клуба. Существующий OpenSSH не перезаписывается.");
         var root=ProtectedStage();
         try{
             var archive=Path.Combine(root,"kit.zip");var extracted=Path.Combine(root,"kit");bool downloaded=false;
-            Console.WriteLine("Загрузка агента, службы и Updater с локального сервера...");
+            Write("Загрузка Agent, Service и Updater с сервера");
             for(int i=0;i<5&&!downloaded;i++){
                 using var req=new HttpRequestMessage(HttpMethod.Get,new Uri(origin,"/api/bootstrap/kit/"+grant.Id));req.Headers.Authorization=new("Bearer",grant.ServiceToken);
                 using var response=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct.Token);
@@ -97,11 +145,12 @@ internal static class FirstRun {
                     using var input=await response.Content.ReadAsStreamAsync(ct.Token);var buffer=new byte[65536];int n;long size=0;
                     while((n=await input.ReadAsync(buffer,ct.Token))>0){size+=n;if(size>length)throw new IOException("Package exceeds expected size");await output.WriteAsync(buffer.AsMemory(0,n),ct.Token);}
                     if(size!=length)throw new IOException("Incomplete client package");output.Position=0;
-                    if(!Convert.ToHexString(await SHA256.HashDataAsync(output,ct.Token)).Equals(expected,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Client package digest mismatch");
+                    if(!Convert.ToHexString(await SHA256.HashDataAsync(output,ct.Token)).Equals(expected,StringComparison.OrdinalIgnoreCase))throw new InstallationFailure("Контрольная сумма загруженного комплекта не совпала. Повторите загрузку.");
                 }
                 downloaded=true;
             }
-            if(!downloaded)return 6;
+            if(!downloaded)return Fail(6,"Сервер занят подготовкой других комплектов. Повторите запуск из той же папки.");
+            Write("Проверка архива и распаковка компонентов");
             Package.Extract(archive,extracted,ReleaseVersion.Current,true);
             var installGrant=new ManagedInstallGrant(grant.Machine,grant.Server,grant.Id,grant.ServiceToken,
                 grant.AgentUser,grant.AgentToken,releaseKey,bundle.TlsPin,ssh);
@@ -109,7 +158,8 @@ internal static class FirstRun {
             var agent=Path.Combine(extracted,"agent","F5.Agent.exe");
             var start=new ProcessStartInfo(agent){UseShellExecute=false,RedirectStandardInput=true,WorkingDirectory=Path.GetDirectoryName(agent)!};
             start.ArgumentList.Add("--managed-install-stdin");
-            Console.WriteLine("Регистрация готова. Установка и запуск агента...");
+            start.Environment["F5_BOOTSTRAP_LOG"]="1";
+            Write("Запуск установщика Agent и Service");
             using var p=Process.Start(start)??throw new IOException("Agent setup unavailable");
             using(var sendTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(30))){
                 try{await ManagedInstallChannel.WriteAsync(p.StandardInput.BaseStream,installGrant,sendTimeout.Token);}
@@ -123,7 +173,12 @@ internal static class FirstRun {
             else if(preparation?.WindowsWakeAction=="uncertain")Console.WriteLine("Результат настройки Magic Packet не подтверждён. Автоматический повтор не выполняется.");
             if(preparation?.SshPolicy=="failed"&&InstallationStatus.SshIssueText(preparation.SshSetupIssue) is {} issue&&issue!=InstallationStatus.Describe(p.ExitCode))
                 Console.Error.WriteLine(issue);
-            return p.ExitCode;
+            if(p.ExitCode==0)Write("Служба подключена. Запуск Agent запрошен в сеансе пользователя.");
+            else if(p.ExitCode!=1){
+                if(p.ExitCode==InstallationStatus.SshSetup&&InstallationStatus.SshIssueText(preparation?.SshSetupIssue) is {} detail)Write(detail);
+                Write($"Код {p.ExitCode}. "+InstallationStatus.Describe(p.ExitCode));
+            }
+            return p.ExitCode==110?1:p.ExitCode;
         }finally{try{Directory.Delete(root,true);}catch{}}
     }
 }

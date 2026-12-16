@@ -1,3 +1,4 @@
+using System.Net;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -18,7 +19,6 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
     sealed record Ticket(string Club,DateTimeOffset Expires,Dictionary<string,Registration> Stations);
     static string Hash(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(value)));
     static bool Secret(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
-    static bool Name(string? value,int max)=>value!=null&&value.Length<=max&&System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[A-Za-z0-9][A-Za-z0-9_.-]*\z");
     void Prune(){
         var now=DateTimeOffset.UtcNow;
         foreach(var id in tickets.Where(t=>t.Value.Expires<=now).Select(t=>t.Key).ToArray())tickets.Remove(id);
@@ -33,7 +33,13 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
     }
     string? Club(){try{return store.RequireClub();}catch(InvalidDataException){return null;}}
     internal bool Ready=>origin!=null&&RemoteDeployment.Ready()&&Club()!=null;
-    static string? Local(HttpContext ctx)=>ctx.Request.IsHttps&&ctx.Connection.RemoteIpAddress is {} ip&&(ip.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork||ip.IsIPv4MappedToIPv6)&&SshManagement.OnLink(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null;
+    static IPAddress? IPv4(IPAddress? address)=>address?.IsIPv4MappedToIPv6==true?address.MapToIPv4():
+        address?.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork?address:null;
+    internal static bool SameHost(HttpContext ctx)=>IPv4(ctx.Connection.RemoteIpAddress) is {} source&&
+        source.Equals(IPv4(ctx.Connection.LocalIpAddress))&&SshManagement.PrivateIp(source.ToString());
+    internal static bool AllowLanHttps(HttpContext ctx)=>ctx.Request.IsHttps&&
+        IPv4(ctx.Connection.RemoteIpAddress) is {} source&&(SameHost(ctx)||SshManagement.OnLink(source.ToString()));
+    static string? Local(HttpContext ctx)=>AllowLanHttps(ctx)?IPv4(ctx.Connection.RemoteIpAddress)?.ToString():null;
     static FileStream Temp(){
         var directory=ServerDataSafety.DataDirectory();
         return new FileStream(Path.Combine(directory,"bootstrap-"+Guid.NewGuid().ToString("N")+".zip"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.DeleteOnClose|FileOptions.SequentialScan);
@@ -75,15 +81,20 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
     }
     internal IResult Register(HttpContext ctx,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null,bool sshWaiting=false){
         var ip=Local(ctx);if(ip==null)return Results.StatusCode(403);
-        if(r==null||!Secret(r.Ticket)||!Secret(r.Nonce)||!Name(r.Machine,15)||r.Machine.Contains('.')||r.Machine.Contains('_')||!Name(r.AgentUser,20)||r.Version!=ReleaseVersion.Current)return Results.BadRequest();
+        if(r==null||!Secret(r.Ticket)||!Secret(r.Nonce)||!BootstrapPairing.StationName(r.Machine)||!ManagedInstallChannel.LocalAccountName(r.AgentUser)||(r.InstalledId!=null&&!Guid.TryParseExact(r.InstalledId,"N",out _))||r.Version!=ReleaseVersion.Current)return Results.BadRequest();
         if(origin==null||!RemoteDeployment.Ready())return Results.Conflict(new{error="Сервер ещё не готов к развёртыванию."});
-        return RegisterCore(ip,r,signingKey,policy,sshWaiting);
+        var serverHost=SameHost(ctx);
+        if(serverHost&&!string.Equals(r.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase))return Results.StatusCode(403);
+        return RegisterCore(ip,r,signingKey,serverHost?null:policy,!serverHost&&sshWaiting,serverHost);
     }
-    IResult RegisterCore(string ip,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null,bool sshWaiting=false){
+    IResult RegisterCore(string ip,BootstrapAutoRequest r,string? signingKey,BootstrapDefaults? policy=null,bool sshWaiting=false,bool serverHost=false){
         if(origin==null)return Results.Conflict();
         lock(gate){
             Prune();if(!tickets.TryGetValue(Hash(r.Ticket),out var t))return Results.StatusCode(403);
             if(!string.Equals(Club(),t.Club,StringComparison.Ordinal))return Results.Conflict(new{error="Клуб изменён."});
+            // The hint never authorizes credentials or changes a registration. Repair uses local settings.
+            if(r.InstalledId is {} id&&store.ClubOf(id)==t.Club)
+                return store.StationMachine(id,r.Machine)?Results.NoContent():Results.Conflict();
             if(sshWaiting)return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if(t.Stations.TryGetValue(r.Machine,out var old)){
                 if(policy!=null&&old.Grant.Ssh!=policy.Ssh)return Results.Conflict(new{error="Политика SSH изменилась после регистрации."});
@@ -100,7 +111,7 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
                 if(string.Equals(ssh.AdminUser,r.AgentUser,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Учётная запись агента не должна быть администратором SSH."});
             }
             try{
-                var pc=store.CreateBatch([new(r.Machine,r.Machine,t.Club)])[0];
+                var pc=store.CreateBatch([new(r.Machine,r.Machine,t.Club)],serverHost:serverHost)[0];
                 var grant=new BootstrapAutoGrant(origin.AbsoluteUri,r.Machine,pc.Id,pc.ServiceToken,pc.Token,r.AgentUser,signingKey,ssh);
                 t.Stations.Add(r.Machine,new(r.Nonce,ip,grant));
                 downloads[grant.Id]=(t.Expires,ip);
@@ -143,6 +154,17 @@ internal sealed class BootstrapBundles(Store store,Uri? origin,string? tlsPin=nu
             var first=bundles.RegisterCore("192.168.10.11",request,null);
             Assert(Status(first)==200&&first is IValueHttpResult {Value:BootstrapAutoGrant});
             var g=(BootstrapAutoGrant)((IValueHttpResult)first).Value!;
+            Assert(Status(bundles.RegisterCore("192.168.10.11",request with{InstalledId=g.Id},null))==204);
+            Assert(Status(bundles.RegisterCore("192.168.10.11",request with{InstalledId=g.Id,Machine="PC-02"},null))==409);
+            var context=new DefaultHttpContext();context.Request.Scheme="https";
+            context.Connection.LocalIpAddress=IPAddress.Parse("192.168.10.12");
+            context.Connection.RemoteIpAddress=context.Connection.LocalIpAddress.MapToIPv6();
+            Assert(AllowLanHttps(context));context.Request.Scheme="http";Assert(!AllowLanHttps(context));
+            context.Request.Scheme="https";
+            foreach(var bad in new[]{"127.0.0.1","1.1.1.1","::1","2001:db8::c0a8:0a0c"}){
+                context.Connection.RemoteIpAddress=context.Connection.LocalIpAddress=IPAddress.Parse(bad);
+                Assert(!AllowLanHttps(context));
+            }
             Assert(store.Auth(g.Id,g.ServiceToken,true)&&store.Auth(g.Id,g.AgentToken)&&!store.Auth(g.Id,g.ServiceToken));
             Assert(((IValueHttpResult)bundles.RegisterCore("192.168.10.11",request,null)).Value is BootstrapAutoGrant again&&again==g);
             Assert(Status(bundles.RegisterCore("192.168.10.12",request,null))==409);

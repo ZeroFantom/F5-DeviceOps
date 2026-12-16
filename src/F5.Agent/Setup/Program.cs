@@ -18,8 +18,18 @@ internal static class Program {
         if(args is ["--managed-install-stdin"])return SetupForm.ManagedInstallFromStdin().GetAwaiter().GetResult();
         if(args is ["--managed-updater-replace",var id,var previous,var keyFingerprint,var kitHash])return SetupForm.ManagedUpdaterReplace(id,previous,keyFingerprint,kitHash).GetAwaiter().GetResult();
         if(args is ["--managed-updater-handoff"])return SetupForm.ManagedUpdaterHandoff().GetAwaiter().GetResult();
-        if(args.Length!=0 && args is not ["--station-upgrade"])return 2;
-        return EntryPoint.RunWindow(()=>new SetupForm(args.Length!=0));
+        if(args is ["--station-upgrade"]){
+            InstallationLog.Begin();
+            InstallationLog.Write("Проверка установленного клиента F5");
+            try{
+                var result=SetupForm.UpgradeUnattended().GetAwaiter().GetResult();
+                if(result!=0)return result;
+                InstallationLog.Write("Служба запущена. Регистрация сохранена.");
+                return 0;
+            }catch(Exception e){return InstallationLog.Error(e);}
+        }
+        if(args.Length!=0)return 2;
+        return EntryPoint.RunWindow(()=>new SetupForm());
     }
 }
 
@@ -39,12 +49,11 @@ sealed partial class SetupForm : F5Dialog {
     static string Category(string n)=>n.Contains("Worker")||n.Contains("FlaUI")||n.Contains("автоматизац")||n=="Scenario Studio"?"Автоматизация":n.Contains("релиз")||n.Contains("ключ выпуска")||n.Contains("обновления")?"Релизы":n.Contains("сервер")||n.Contains("HTTPS-адрес")||n.Contains("сайт")?"Сервер":n.Contains("Удалить")||n.Contains("Очистить")||n.Contains("Восстановить компоненты")||(n=="Диагностика"||n.Contains("старой версии")||n.Contains("миграцию")||n.Contains("из комплекта"))?"Диагностика и ремонт":"Игровой ПК";
     bool busy;
     static bool Admin {get{using var i=WindowsIdentity.GetCurrent();return new WindowsPrincipal(i).IsInRole(WindowsBuiltInRole.Administrator);}}
-    public SetupForm(bool upgradeOnOpen=false):base("Обслуживание станции",900,660){
+    public SetupForm():base("Обслуживание станции",900,660){
         var panel=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto"),Margin=new Thickness(20)};
         var subtitle=Ui.Text(Environment.MachineName+"  /  "+(Admin?"Администратор":"Обычный пользователь"),14);panel.Children.Add(subtitle);
         Grid.SetRow(commands,1);panel.Children.Add(commands);Grid.SetRow(output,2);panel.Children.Add(output);Grid.SetRow(progress,3);panel.Children.Add(progress);Body=panel;
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
-        if(upgradeOnOpen)Opened+=async(_,_)=>await Perform(UpgradeInstalledStation);
         Add("Проверить и загрузить SDK подсветки",PrepareLighting);
         Add("Импорт Logitech LED SDK (x64)",()=>ImportRgbSdk("LogitechLedEnginesWrapper.dll"));
         Add("Импорт Mystic Light SDK (x64)",()=>ImportRgbSdk("MysticLight_SDK_x64.dll"));
@@ -81,7 +90,11 @@ sealed partial class SetupForm : F5Dialog {
     static void RequireAdmin(){if(!ProtectedAutomation.Allowed||!Admin)throw new InvalidOperationException("Откройте обслуживание F5 Agent с правами администратора отдельной кнопкой.");}
     static void NormalOnly(){if(Admin)throw new InvalidOperationException("Откройте обычное (не повышенное) окно обслуживания F5 Agent.");}
     static void Start(string target,string? arg=null){var p=new ProcessStartInfo(target){UseShellExecute=true};if(File.Exists(target))p.WorkingDirectory=Path.GetDirectoryName(target)!;if(arg!=null)p.ArgumentList.Add(arg);Process.Start(p);}
-    static async Task<string> Run(string exe,params string[] args){var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,exe)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)p.ArgumentList.Add(a);using var proc=Process.Start(p)??throw new IOException("Не запущена системная утилита");var o=proc.StandardOutput.ReadToEndAsync();var e=proc.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));try{await proc.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){proc.Kill();throw new TimeoutException("Системная операция не завершилась");}var result=(await o)+(await e);if(proc.ExitCode!=0)throw new IOException(exe+": код "+proc.ExitCode+". "+result);return result;}
+    static async Task<string> Run(string exe,params string[] args){var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,exe)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)p.ArgumentList.Add(a);using var proc=Process.Start(p)??throw new IOException("Не запущена системная утилита");var o=proc.StandardOutput.ReadToEndAsync();var e=proc.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));try{await proc.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){proc.Kill();throw new TimeoutException("Системная операция не завершилась");}var result=(await o)+(await e);if(proc.ExitCode!=0){
+            if(exe is "sc.exe" or "schtasks.exe")throw new InstallationFailure(exe+" завершил работу с кодом Windows "+proc.ExitCode+". Проверьте службу или задачу F5.");
+            throw new IOException(exe+": код "+proc.ExitCode+". "+result);
+        }
+        return result;}
     static void Protect(string path,bool users=false){var d=new DirectorySecurity();d.SetAccessRuleProtection(true,false);foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})d.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));if(users)d.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-5-32-545"),FileSystemRights.ReadAndExecute,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));d.SetOwner(new SecurityIdentifier("S-1-5-32-544"));new DirectoryInfo(path).SetAccessControl(d);}
     static void NoLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылки в комплекте не разрешены: "+Path.GetFileName(path));}
     static void CopyTree(string source,string dest){NoLink(source);Directory.CreateDirectory(dest);foreach(var f in Directory.EnumerateFiles(source)){NoLink(f);File.Copy(f,Path.Combine(dest,Path.GetFileName(f)));}foreach(var d in Directory.EnumerateDirectories(source)){NoLink(d);CopyTree(d,Path.Combine(dest,Path.GetFileName(d)));}}
@@ -140,23 +153,36 @@ sealed partial class SetupForm : F5Dialog {
     public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c);}catch{return 1;}}
     /// <summary>Получает полномочия от повышенного Updater через унаследованный stdin, без временного файла.</summary>
     internal static async Task<int> ManagedInstallFromStdin(){
+        if(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_LOG")=="1")InstallationLog.Begin(append:true);
         try{
+            InstallationLog.Write("Проверка назначения и прав установки");
             RequireAdmin();
             using var input=Console.OpenStandardInput();
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var grant=await ManagedInstallChannel.ReadAsync(input,Environment.MachineName,timeout.Token);
             var c=new Enrollment(1,"service",grant.Machine,grant.Server,grant.Id,grant.ServiceToken,false,
                 grant.AgentUser,grant.AgentToken,grant.ReleasePublicKey,Ssh:grant.Ssh,TlsPin:grant.TlsPin);
-            return await InstallCore(c);
-        }catch{return 1;}
+            return await InstallCore(c,replaceClient:true);
+        }catch(Exception e){return InstallationLog.Error(e);}
     }
-    static async Task<int> InstallCore(Enrollment c){
+    static async Task<int> InstallCore(Enrollment c,bool replaceClient=false){
+        InstallationLog.Write("Проверка локального пользователя Agent и ключа выпуска");
         RequireAdmin();if(!LocalTls.ValidPin(c.TlsPin)||c.TlsPin!=null&&!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Invalid server TLS pin");SecurityIdentifier? agentSid=null;if(c.AgentUser!=null||c.AgentToken!=null){if(c.AllowInsecureLab||c.AgentUser==null||c.AgentToken is not {Length:64}||!c.AgentToken.All(Uri.IsHexDigit)||c.AgentToken==c.Token)throw new InvalidDataException("Некорректная отдельная регистрация агента");agentSid=ResolveAgentUser(c.AgentUser);}
         string? releaseKey=null;if(c.ReleasePublicKey!=null){if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Updater требует доверенного HTTPS.");releaseKey=ReleaseTrust.PublicKey(c.ReleasePublicKey);var source=Path.Combine(Kit,"updater");if(UpdaterBuild(source)!=ReleaseVersion.Current)return InstallationStatus.UpdaterSetup;}
-        if(Directory.Exists(Root)||Directory.Exists(Agent))return InstallationStatus.StationExists;
+        if(!replaceClient&&(Directory.Exists(Root)||Directory.Exists(Agent)))return InstallationStatus.StationExists;
+        if(replaceClient&&RegisteredStationSettingsValid()){
+            var existing=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+            if(existing?.Id==c.Id){
+                if(!ManagedInstallChannel.Pending(Root,c.Id))return await UpgradeUnattended();
+                if(existing.Token!=c.Token||existing.Server!=c.Server||existing.TlsPin!=c.TlsPin)
+                    throw new InstallationFailure("Повторная установка не соответствует выданной регистрации.");
+                InstallationLog.Write("Возобновление незавершённого первого подключения");
+            }
+        }
         string? sshIp=null;
         var sshProfile=c.Ssh==null?null:SshManagement.Validate(c.Ssh);
         if(sshProfile!=null){
+            InstallationLog.Write("Проверка адреса сервера для OpenSSH");
             using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(45));
             try{
                 for(int attempt=0;attempt<3&&sshIp==null;attempt++){
@@ -170,19 +196,35 @@ sealed partial class SetupForm : F5Dialog {
             }
             if(sshIp==null)return InstallationStatus.ManagementAddress;
         }
+        InstallationLog.Write("Проверка файлов Agent и Service");
         foreach(var part in new[]{"service","agent"}){var dir=Path.Combine(Kit,part);if(!File.Exists(Path.Combine(dir,"F5."+part+".exe"))||AssemblyName.GetAssemblyName(Path.Combine(dir,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new InvalidDataException("Неполный комплект или несовпадение версий: "+part);CheckTree(dir);}
+        using var replacement=replaceClient?await PrepareClientReplacement():null;
+        InstallationLog.Write("Копирование файлов клиента F5");
         Directory.CreateDirectory(Root);Protect(Root);Directory.CreateDirectory(Agent);Protect(Agent,true);
-        await Task.Run(()=>{CopyTree(Path.Combine(Kit,"service"),Path.Combine(Root,"bin"));CopyTree(Path.Combine(Kit,"agent"),Agent);foreach(var part in new[]{"packages","journal","automation"})Directory.CreateDirectory(Path.Combine(Root,part));File.WriteAllText(Path.Combine(Root,"settings.json"),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false,c.TlsPin}));});
-        var exe=Path.Combine(Root,"bin","F5.Service.exe");await Run("sc.exe","create",ServiceName,"binPath=","\""+exe+"\"","start=","auto","DisplayName=","F5 DeviceOps Maintenance");await ConfigureServiceRecovery();await Run("sc.exe","start",ServiceName);
+        var pendingFile=Path.Combine(Root,ManagedInstallChannel.PendingFile);
+        await Task.Run(()=>{
+            CopyTree(Path.Combine(Kit,"service"),Path.Combine(Root,"bin"));
+            CopyTree(Path.Combine(Kit,"agent"),Agent);
+            foreach(var part in new[]{"packages","journal","automation"})Directory.CreateDirectory(Path.Combine(Root,part));
+            if(replaceClient)File.WriteAllText(pendingFile,c.Id);
+            File.WriteAllText(Path.Combine(Root,"settings.json"),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false,c.TlsPin}));
+        });
+        InstallationLog.Write("Регистрация службы F5DeviceOpsService");
+        await CreateStationService();
+        InstallationLog.Write("Запуск службы F5DeviceOpsService");
+        await StartService();
+        replacement?.Commit();
         if(agentSid!=null){
-            try{ProvisionAgent(c,agentSid);TryStartManagedAgent();}
-            catch(Exception){return InstallationStatus.AgentSetup;}
+            InstallationLog.Write("Настройка запуска Agent в сеансе пользователя");
+            try{ProvisionAgent(c,agentSid,replacement?.PreviousId);TryStartManagedAgent();}
+            catch(Exception e){return InstallationLog.Error(e,InstallationStatus.AgentSetup);}
         }
 
         // SSH can take longer than the updater interval. Finish the one-shot probe
         // before registering the scheduled task, even on a partial installation.
         int sshStatus=0;string? sshIssue=null;
         if(sshProfile!=null){
+            InstallationLog.Write("Настройка OpenSSH для станции");
             try{await ManagedSsh.Run(Root,"install",sshIp,sshProfile,CancellationToken.None);}
             catch(SshSetupException e){sshStatus=e.Code;sshIssue=e.Issue;}
             catch(OperationCanceledException){sshStatus=InstallationStatus.SshSetup;sshIssue="timeout";}
@@ -196,11 +238,30 @@ sealed partial class SetupForm : F5Dialog {
             sshStatus=InstallationStatus.SshEvidence;
 
         if(releaseKey!=null){
+            InstallationLog.Write("Регистрация задачи обновления F5");
             try{await ProvisionInitialUpdater(releaseKey);}
-            catch(Exception){return InstallationStatus.UpdaterSetup;}
+            catch(Exception e){return InstallationLog.Error(e,InstallationStatus.UpdaterSetup);}
         }
+        InstallationLog.Write("Ожидание подключения службы");
         for(int i=0;i<30;i++){
-            if(Healthy()){if(agentSid!=null)TryStartManagedAgent();return sshStatus;}
+            if(Healthy()){
+                if(agentSid!=null){
+                    TryStartManagedAgent();
+                    // Interactive bootstrap always has a logged-in user. On unattended remote
+                    // deployment the scheduled Agent may need to wait for the next logon.
+                    if(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_LOG")=="1"){
+                        var pending=Path.Combine(AgentEnrollmentRoot,"enrollment.json");
+                        for(int attempt=0;attempt<30&&File.Exists(pending);attempt++)await Task.Delay(1000);
+                        if(File.Exists(pending))return InstallationLog.Fail(InstallationStatus.AgentSetup,
+                            "Служба подключена, но Agent не принял регистрацию за 30 с. Проверьте сеанс Windows и задачу F5DeviceOpsAgent.");
+                    }
+                }
+                if(replaceClient){
+                    File.Delete(pendingFile);
+                    File.Delete(Path.Combine(Root,"first-install.previous"));
+                }
+                return sshStatus;
+            }
             await Task.Delay(2000);
         }
         return InstallationStatus.Heartbeat;

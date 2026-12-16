@@ -35,30 +35,109 @@ Source: "..\docs\legal\commercial.md"; DestDir: "{app}"; DestName: "COMMERCIAL-L
 Source: "..\out\agent\*"; DestDir: "{app}\agent"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\out\service\*"; DestDir: "{app}\service"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\out\updater\*"; DestDir: "{app}\updater"; Flags: ignoreversion recursesubdirs createallsubdirs
-[Run]
-Filename: "{app}\updater\F5.Updater.exe"; Parameters: "--bootstrap-bundle ""{src}\F5-enrollment.json"""; WorkingDir: "{app}\updater"; Check: FreshStation; Flags: waituntilterminated skipifsilent runascurrentuser
-Filename: "{app}\agent\F5.Agent.exe"; Parameters: "--station-upgrade"; WorkingDir: "{app}\agent"; Check: ExistingStation; Flags: waituntilterminated skipifsilent runascurrentuser
 [Code]
+const
+  UpgradeExistingStation = 110;
 var
-  InstalledAtStart: Boolean;
+  HasTicket: Boolean;
+  StationExitCode: Integer;
 
-function ExistingStation(): Boolean;
+function EnrollmentFile(): String;
 begin
-  Result := InstalledAtStart;
+  Result := ExpandConstant('{src}\F5-enrollment.json');
 end;
 
-function FreshStation(): Boolean;
+function InstalledStation(): Boolean;
 begin
-  Result := (not InstalledAtStart) and FileExists(ExpandConstant('{src}\F5-enrollment.json'));
+  Result := FileExists(ExpandConstant('{autopf}\F5-DeviceOps-Service\settings.json'));
 end;
 
 function InitializeSetup(): Boolean;
 begin
-  InstalledAtStart := DirExists(ExpandConstant('{autopf}\F5-DeviceOps-Service'));
   Result := True;
-  if (not WizardSilent) and (not InstalledAtStart) and (not FreshStation) then
+  if WizardSilent then Exit;
+  HasTicket := FileExists(EnrollmentFile);
+  if (not HasTicket) and (not InstalledStation) then
   begin
-    MsgBox('Для первого подключения скачайте комплект клуба в веб-панели F5, раздел «Развёртывание». Распакуйте архив и запустите EXE рядом с F5-enrollment.json.', mbInformation, MB_OK);
+    MsgBox('Не найден файл F5-enrollment.json.' + #13#10#13#10 +
+      'В веб-панели F5 откройте «Развёртывание» и скачайте комплект Updater клуба. ' +
+      'Распакуйте ZIP целиком и запустите EXE из папки рядом с F5-enrollment.json.',
+      mbError, MB_OK);
     Result := False;
   end;
+end;
+
+// Only the bounded diagnostic file from the station installer may be shown.
+// Snapshot its tail before each step so a failed launch cannot show an earlier attempt.
+function InstallSummary(const Path: String): String;
+var
+  Lines: TArrayOfString;
+  Size: Int64;
+  I, Count: Integer;
+  Line: String;
+begin
+  Result := '';
+  if not FileSize64(Path, Size) then Exit;
+  if (Size <= 0) or (Size > 262144) then Exit;
+  if not LoadStringsFromFile(Path, Lines) then Exit;
+  Count := 0;
+  for I := GetArrayLength(Lines) - 1 downto 0 do
+  begin
+    Line := Trim(Lines[I]);
+    if Line <> '' then
+    begin
+      if Result <> '' then Result := #13#10 + Result;
+      Result := Copy(Line, 1, 500) + Result;
+      Count := Count + 1;
+      if Count = 4 then Break;
+    end;
+  end;
+end;
+
+function RunStationStep(const Component, Params: String): Integer;
+var
+  Exe, LogPath, Before, Reason: String;
+  Code: Integer;
+begin
+  Result := 1;
+  Exe := ExpandConstant('{app}\') + Component;
+  LogPath := ExpandConstant('{app}\install.log');
+  Before := InstallSummary(LogPath);
+  if not Exec(Exe, Params, ExtractFileDir(Exe), SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Reason := 'Не удалось запустить ' + ExtractFileName(Exe) + '. Код Windows ' + IntToStr(Code) + '.';
+    LogPath := ExpandConstant('{log}');
+  end
+  else
+  begin
+    Result := Code;
+    if (Code = 0) or ((Code = UpgradeExistingStation) and (Component = 'updater\F5.Updater.exe')) then Exit;
+    Reason := InstallSummary(LogPath);
+    if (Reason = '') or (Reason = Before) then
+    begin
+      Reason := ExtractFileName(Exe) + ' завершил работу без новой записи в журнале. Код ' + IntToStr(Code) + '.';
+      LogPath := ExpandConstant('{log}');
+    end;
+  end;
+  Log('F5 station installation failed in ' + ExtractFileName(Exe) + ', code ' + IntToStr(Code));
+  MsgBox('Не удалось завершить установку станции F5.' + #13#10#13#10 +
+    Reason + #13#10#13#10 + 'Журнал: ' + LogPath, mbError, MB_OK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  // Silent mode is a passive extraction used by the installer inventory test.
+  if (CurStep <> ssPostInstall) or WizardSilent then Exit;
+  WizardForm.StatusLabel.Caption := 'Установка компонентов F5…';
+  if HasTicket or FileExists(EnrollmentFile) then
+  begin
+    StationExitCode := RunStationStep('updater\F5.Updater.exe', '--bootstrap-bundle "' + EnrollmentFile + '"');
+    if StationExitCode <> UpgradeExistingStation then Exit;
+  end;
+  StationExitCode := RunStationStep('agent\F5.Agent.exe', '--station-upgrade');
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  Result := StationExitCode;
 end;

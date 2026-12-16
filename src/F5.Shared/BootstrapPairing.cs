@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -5,7 +7,7 @@ namespace F5.Shared;
 // A server-issued batch authorization is carried in the downloaded Updater bundle.
 // It is not a user-entered pairing code and is never placed in a URL.
 public record BootstrapBundle(string Server,string Ticket,DateTimeOffset ExpiresAt,string Version,string? TlsPin=null);
-public record BootstrapAutoRequest(string Ticket,string Nonce,string Machine,string Version,string AgentUser);
+public record BootstrapAutoRequest(string Ticket,string Nonce,string Machine,string Version,string AgentUser,string? InstalledId=null);
 public record BootstrapAutoGrant(string Server,string Machine,string Id,string ServiceToken,string AgentToken,string AgentUser,string? ReleasePublicKey,SshProfile? Ssh=null);
 public record BootstrapHello(string Id,string Machine,string Version);
 public record BootstrapGrant(string Server,string Machine,string Id,string ServiceToken,string AgentToken,string AgentUser,string ReleasePublicKey,SshProfile Ssh);
@@ -29,6 +31,13 @@ public static class BootstrapPairing {
     public static string NewCode()=>Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
     public static string Id(string code)=>Convert.ToHexString(SHA256.HashData(Convert.FromHexString(code)));
     static byte[] Key(string code)=>SHA256.HashData(Convert.FromHexString(code).Concat(Encoding.ASCII.GetBytes("F5-bootstrap-v1")).ToArray());
+    public static bool StationName(string? name)=>name is {Length:>0 and <=15}&&
+        System.Text.RegularExpressions.Regex.IsMatch(name,@"\A[\p{L}\p{Nd}_-]+\z");
+    // A station may be installed on the actual server. SSH and UDP discovery remain peer-only.
+    public static bool ServerAddress(IPAddress address)=>SshManagement.PrivateIp(address.ToString())&&
+        (NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.OperationalStatus==OperationalStatus.Up&&
+            n.NetworkInterfaceType!=NetworkInterfaceType.Loopback&&n.GetIPProperties().UnicastAddresses.Any(u=>u.Address.Equals(address)))||
+         SshManagement.OnLink(address.ToString()));
     public static Uri? Origin(string? s){
         if(!Uri.TryCreate(s,UriKind.Absolute,out var u)||u.Scheme!="https"||u.IsLoopback||u.UserInfo.Length!=0||u.AbsolutePath!="/"||u.Query.Length!=0||u.Fragment.Length!=0||u.Host.Length>253)return null;
         return u;
@@ -45,6 +54,9 @@ public static class BootstrapPairing {
         finally{CryptographicOperations.ZeroMemory(key);CryptographicOperations.ZeroMemory(plain);}
     }
     public static void SelfTest(){
+        if(!StationName("ПК_4")||StationName("pc.local")||StationName("pc\\test")||StationName("1234567890123456")||
+            ServerAddress(IPAddress.Loopback)||ServerAddress(IPAddress.Parse("8.8.8.8"))||ServerAddress(IPAddress.IPv6Loopback))
+            throw new InvalidOperationException("Bootstrap station or server address validation failed");
         if(!CanAdvertise(Encoding.ASCII.GetBytes(RecoveryQuery),false)||
             CanAdvertise(Encoding.ASCII.GetBytes(Query),false)||
             !CanAdvertise(Encoding.ASCII.GetBytes(Query),true)||

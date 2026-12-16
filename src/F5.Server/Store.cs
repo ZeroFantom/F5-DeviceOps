@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using F5.Shared;
 
-record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, PinVerifier? AdminPin = null, bool PinProtection = false, bool StationTools = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool RestartConsentReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null,RgbTargets? DesiredRgb=null,bool RemoteCommands=false,string? AutomationStatus=null,bool DesktopAppsReady=false,NetworkIssues? NetworkIssues=null,StationPolicyPlan? Policy=null);
+record AgentRecord(string Id, string Name, string Club, string TokenHash, DateTimeOffset? LastSeen, Snapshot? Snapshot, List<Job> Jobs, string? ServiceTokenHash = null, DateTimeOffset? ServiceLastSeen = null, string? ServiceVersion = null, bool AutomationReady = false, bool FirmwareRestartReady = false, bool FixesReady = false, bool ApexNetworkReady = false, bool ZapretStageReady = false, bool WarpFallbackReady = false, PinVerifier? AdminPin = null, bool PinProtection = false, bool StationTools = false, bool WindowsHealthReady = false, bool WindowsServicingReady = false, bool StorageHealthReady = false, bool BootHealthReady = false, bool GameNetworkReady = false,bool BrowserRollbackReady=false,bool RestartConsentReady=false,bool LauncherWorkflowReady=false,BrowserMode[]? BrowserModes=null,UpdaterObservation? Updater=null,RgbTargets? DesiredRgb=null,bool RemoteCommands=false,string? AutomationStatus=null,bool DesktopAppsReady=false,NetworkIssues? NetworkIssues=null,StationPolicyPlan? Policy=null,bool ServerHost=false);
 /// <summary>Хранилище зарегистрированных станций, их состояния, разрешений и очередей заданий.</summary>
 /// <remarks>Сериализует изменения под локальной блокировкой; сохраняет записи через Database.
 /// Не отвечает за HTTP-маршрутизацию, запуск фоновых задач или транспорт.</remarks>
@@ -367,8 +367,15 @@ sealed partial class Store {
     internal bool UniqueStation(string id,string name){
         lock(gate)return records.Where(r=>string.Equals(r.Name,name,StringComparison.OrdinalIgnoreCase)).Select(r=>r.Id).SequenceEqual([id]);
     }
+    internal bool StationMachine(string id,string machine){
+        lock(gate){
+            var record=records.Find(a=>a.Id==id);
+            return record!=null&&string.Equals(record.Snapshot?.Machine??record.Name,machine,StringComparison.OrdinalIgnoreCase);
+        }
+    }
     // LAN refresh needs only names. Avoid collecting job histories or expiring jobs here.
     internal (string Id,string Name)[] LanStations(){lock(gate)return records.Select(a=>(a.Id,a.Name)).ToArray();}
+    static bool ServerName(string name)=>string.Equals(name,Environment.MachineName,StringComparison.OrdinalIgnoreCase);
     public AgentView[] Views() {
         lock(gate){
             for(var i=0;i<records.Count;i++)ExpiredCopy(records[i]);
@@ -389,7 +396,8 @@ sealed partial class Store {
                     RemoteCommands:a.RemoteCommands,AutomationStatus:service?a.AutomationStatus:null,
                     DesktopAppsReady:service&&a.DesktopAppsReady,NetworkIssues:service?a.NetworkIssues:null,
                     ZapretAllowed:badges?.CountryCode=="RU",PolicyBrowsers:PolicyBrowserKeys(a),
-                    PolicyRgbReady:PolicyRgbReady(a),NetworkBadges:badges);
+                    PolicyRgbReady:PolicyRgbReady(a),NetworkBadges:badges,
+                    ServerHost:a.ServerHost&&ServerName(a.Snapshot?.Machine??a.Name));
             }).ToArray();
         }
     }
@@ -414,12 +422,15 @@ sealed partial class Store {
         return s.Name;
     }}
     public object Create(RegisterAgent r) { lock(gate) { r=r with{Club=RequireClub(r.Club)}; var id=Guid.NewGuid().ToString("N"); var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)); var created=new AgentRecord(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken)); Save(created); records.Add(created); return new { id, token, serviceToken }; } }
-    public EnrollmentCreated[] CreateBatch(EnrollmentRow[] rows) { lock(gate) {
+    public EnrollmentCreated[] CreateBatch(EnrollmentRow[] rows,bool serverHost=false) { lock(gate) {
+        // This flag is supplied only by the verified same-host enrollment endpoint, never a request field.
+        if(serverHost&&(rows.Length!=1||!ServerName(rows[0].Machine)||!ServerName(rows[0].Name)))
+            throw new InvalidDataException("Для локальной установки требуется имя ПК сервера.");
         rows=rows.Select(r=>r with{Club=RequireClub(r.Club)}).ToArray();
         var names=new HashSet<(string,string)>();
         foreach(var r in rows) {var pair=(r.Club.Trim().ToUpperInvariant(),r.Name.Trim().ToUpperInvariant());if(!names.Add(pair)||records.Any(a=>string.Equals(a.Name,r.Name.Trim(),StringComparison.OrdinalIgnoreCase)&&string.Equals(a.Club,r.Club.Trim(),StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("Повторяющийся ПК: "+r.Club+" / "+r.Name);}
         var created=new List<AgentRecord>();var results=new List<EnrollmentCreated>();
-        foreach(var r in rows){var id=Guid.NewGuid().ToString("N");var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));created.Add(new(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken)));results.Add(new(r.Machine,r.Name,r.Club,id,token,serviceToken));}
+        foreach(var r in rows){var id=Guid.NewGuid().ToString("N");var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var serviceToken=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));created.Add(new(id,r.Name.Trim(),r.Club.Trim(),Secrets.Hash(token),null,null,[],Secrets.Hash(serviceToken),ServerHost:serverHost));results.Add(new(r.Machine,r.Name,r.Club,id,token,serviceToken));}
         SaveMany(created);records.AddRange(created);return results.ToArray();
     } }
     public string? ReissueInitialAgentToken(string id){lock(gate){var i=records.FindIndex(a=>a.Id==id&&a.LastSeen==null&&a.Snapshot==null);if(i<0)return null;var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));var old=records[i];Save(old with{TokenHash=Secrets.Hash(token)});return token;}}
@@ -617,7 +628,12 @@ sealed partial class Store {
     /// <param name="pinProtection">Поддержка защиты PIN.</param>
     /// <param name="stationTools">Поддержка локальных инструментов станции.</param>
     /// <returns>Доставляемое задание либо null. Доставка не означает успешное исполнение.</returns>
-    public Job? Poll(string id,Snapshot? s,bool service,ServiceHeartbeat? heartbeat=null,bool pause=false,string? adminSession=null,bool pinProtection=false,bool stationTools=false,bool remoteCommands=false) { lock(gate) { var i=records.FindIndex(a=>a.Id==id); if(i<0)return null; var a=records[i]; a=Copy(ExpiredCopy(a));
+    public Job? Poll(string id,Snapshot? s,bool service,ServiceHeartbeat? heartbeat=null,bool pause=false,string? adminSession=null,bool pinProtection=false,bool stationTools=false,bool remoteCommands=false,bool fromServerHost=false) { lock(gate) { var i=records.FindIndex(a=>a.Id==id); if(i<0)return null; var a=records[i]; a=Copy(ExpiredCopy(a));
+        // Reconfirm the server role on authenticated Service contact, including older registrations.
+        if(service){
+            var local=fromServerHost&&ServerName(a.Snapshot?.Machine??a.Name);
+            if(a.ServerHost!=local){a=a with{ServerHost=local};Changed?.Invoke();}
+        }
         // Legacy agents require a local grant. New agents isolate remote jobs from the admin UI.
         var sessionValid=!service&&PinStatus(id,adminSession).SessionValid;
         // A legacy service reports just a bool. New services must agree with their explicit worker status.
