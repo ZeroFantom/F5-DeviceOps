@@ -61,6 +61,7 @@ internal static class Program {
     public static int Main(string[] args) {
         try {
             if (!OperatingSystem.IsLinux()) throw new AgentError("Требуется Linux x64.");
+            if (args is ["--atspi-worker"]) return LinuxAppPilot.Worker();
             if (args is ["--version"]) { Console.WriteLine(ReleaseVersion.Current); return 0; }
             if (args is ["--help"] or ["-h"]) {
                 Console.WriteLine($"""

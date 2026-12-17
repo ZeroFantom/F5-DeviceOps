@@ -402,6 +402,7 @@ jobs:
           "$binary" --agent --self-test
           "$binary" --agent --inventory | jq -e '(.os | contains("Linux")) and (.devices | type == "array")' >/dev/null
           node tests/initialization_gate.mjs "$binary"
+          python3 tests/linux_menu.py "$binary"
           python3 tests/linux_station.py "$binary"
           (cd dist && sha256sum --strict -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4

@@ -37,7 +37,7 @@ async function create() {
   peers.push(pc);
   return pc;
 }
-const version = '1.1.23';
+const version = '1.1.24';
 const modes = ['edge','chrome','firefox','yandex'].map(key=>({key,state:'normal',clubState:'normal'}));
 const snapshot = {machine:'TEST',os:'Windows fixture',devices:[],agentVersion:version,maintenanceAllowed:false};
 const agent = (p,extra={}) => call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot,remoteCommands:true,pinProtection:true,...extra});
@@ -272,6 +272,44 @@ try {
   assert.equal((await view(a)).jobs.find(j=>j.id===stale.jobId).state,'declined');
   assert.equal((await service(a)).job,null);
   console.log('PASS: confirmed network stops, service-only delivery, old service rejection and downgrade before dispatch');
+
+  // Linux lighting is a narrow capability. Do not rely on Windows maintenance/PIN flags
+  // or expose RGB to an older binary even when it sends a spurious capability.
+  const linux=await create();
+  const pollLinux=(agentVersion=version,linuxLightingCommands=true,os='Kubuntu · Linux 6.8 · без окна')=>
+    agent(linux,{remoteCommands:false,pinProtection:false,snapshot:{...snapshot,agentVersion,os,linuxLightingCommands}});
+  const light=()=>call('admin/jobs/batch','POST',key,{agentIds:[linux.id],kind:'rgb-pc',color:'#000000'});
+  for(const args of [[version,false],['1.1.23',true],[version,true,'Windows fixture']]){
+    await pollLinux(...args);
+    assert.equal((await view(linux)).policyRgbReady,false);
+    assert.equal((await light())[0].status,'not-ready');
+    status(await rollout(linux,{mouseColor}),linux,'not-ready');
+  }
+  await pollLinux();
+  const target=await view(linux);
+  checkResponse('get','/api/v1/admin/agents',[target]);
+  assert.equal(target.policyRgbReady,true);
+  assert.equal(target.snapshot.linuxLightingCommands,true);
+  assert.equal(target.snapshot.maintenanceAllowed,false);
+  assert.equal(target.remoteCommands,false);
+  status(await rollout(linux,{pcColor,browsers}),linux,'not-ready');
+  assert.equal((await light())[0].status,'queued');
+  const black=(await pollLinux()).job;
+  assert.equal(black.kind,'rgb-pc');
+  assert.equal(black.color,'#000000');
+  await result(linux,'agent',black);
+  assert.equal((await pollLinux()).desiredRgb,null,'Linux does not auto-restore colours');
+  status(await rollout(linux,{mouseColor}),linux,'accepted');
+  const logitech=(await pollLinux()).job;
+  assert.equal(logitech.kind,'rgb-mouse');
+  assert.equal(logitech.color.toLowerCase(),mouseColor);
+  await result(linux,'agent',logitech);
+  assert.equal((await plan(linux)).steps[0].state,'completed');
+  const [pendingLight]=await light();
+  assert.equal(pendingLight.status,'queued');
+  assert.equal((await pollLinux('1.1.23',false)).job,null);
+  assert.equal((await view(linux)).jobs.find(j=>j.id===pendingLight.jobId).state,'declined');
+  console.log('PASS: Linux OpenRGB capability, manual commands, policy, downgrade and isolated permissions');
 
   if (process.argv.includes('--offline')) {
     await delay(Math.max(0,offlineSince+46_000-Date.now()));

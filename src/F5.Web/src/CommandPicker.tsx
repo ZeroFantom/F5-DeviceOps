@@ -82,7 +82,7 @@ export function CommandPicker({entries,value,onChange,disabled=false,showAll=fal
  const counts=(id:Category)=>id==='all'?entries.length:entries.filter(x=>category(x[1])===id).length;
  return <div className="command-picker">
   {linuxOnly?<div className="command-picker-header"><div><h3>Действия для Linux</h3>
-   <small>{entries.length===1?'Для агента без окна доступна только инвентаризация.':'Команды для графического сеанса.'}</small></div></div>:<>
+   <small>{entries.some(([,key])=>key==='rgb-pc')?'Подсветка через OpenRGB SDK.':entries.length===1?'Для агента без окна доступна только инвентаризация.':'Команды для графического сеанса.'}</small></div></div>:<>
   <div className="command-picker-header"><div><h3>Каталог действий</h3><small>Доступно · {entries.length}</small></div><input aria-label="Поиск команды" type="search" placeholder="Найти действие…" disabled={disabled} onKeyDown={e=>{
     if(e.key==='Escape')setQuery('');
     if(e.key==='Enter'&&!e.nativeEvent.isComposing&&found.length===1){e.preventDefault();onChange(found[0][1]);setQuery('');}

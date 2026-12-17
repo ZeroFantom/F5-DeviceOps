@@ -8,6 +8,7 @@ import {useResource,Metrics,Trend,number,bytes,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback} from './AdminUi';
 import {writeAdmin} from './api';
+import {linuxMode} from './LinuxStation';
 
 export const stationFromHash=()=>new URLSearchParams(location.hash.split('?')[1]||'').get('pc')||'';
 interface StationDetails extends Station {lastSeen?:string|null;serviceLastSeen?:string|null;serviceVersion?:string|null}
@@ -48,7 +49,8 @@ const features=[
 ] as const;
 const aiSections=[['access','Разрешения',SlidersHorizontal],['model','Модель и ресурсы',Cpu],['request','Запрос гостю',Globe]] as const;
 export function StationFeatures({pc,...props}:PageProps&{pc:StationDetails}){
- const path='/guest-support/'+encodeURIComponent(pc.id);
+ const linux=!!linuxMode(pc),path='/guest-support/'+encodeURIComponent(pc.id);
+ const options=linux?features.filter(([name])=>name==='uiAutomation'||name==='windowExploration'):features;
  const [tab,setTab]=useState<typeof aiSections[number][0]>('access');
  const remote=useResource<{sessionId:string|null;request:{id:string;state:string}|null}>(tab==='request'?path+'/browser-request':null,props,5000),[browserKind,setBrowserKind]=useState('open_page'),[browserValue,setBrowserValue]=useState('');
  const guest=useResource<GuestConfig>(path,props,10000),ai=useResource<AiView>(tab==='model'?path+'/ai-profile':null,props,10000),m=useMutation(props),a=ai.data;
@@ -62,23 +64,29 @@ export function StationFeatures({pc,...props}:PageProps&{pc:StationDetails}){
  const locked=m.busy||!!guest.error||guest.loading;
  return <div className="settings-stack guest-ai">
   <PanelCard icon={Bot} title={'Гостевой AI · '+pc.name} className="ai-control"
-   description={pc.online?'Чат доступен гостю после входа и администратору после ввода PIN.':'Агент не в сети. Изменения вступят в силу при подключении.'}
+   description={pc.online?linux?'Для чата гость входит в профиль F5 в окне агента.':'Чат доступен гостю после входа и администратору после ввода PIN.':'Агент не в сети. Изменения вступят в силу при подключении.'}
    action={g&&<FeatureSwitch label="Гостевой AI" checked={g.enabled} disabled={locked} onChange={v=>void change('config',v,'Гостевой AI')}/>}>
    <Feedback error={guest.error||m.error} notice={m.notice}/>
    {!g&&!guest.error&&<p role="status">Чтение настроек…</p>}
-   {g&&!g.enabled&&<p>Включите гостевой AI, чтобы настроить виджет и разрешения.</p>}
+   {g&&!g.enabled&&<p>{linux?'Включите гостевой AI, чтобы настроить разрешения.':'Включите гостевой AI, чтобы настроить виджет и разрешения.'}</p>}
   </PanelCard>
   {g?.enabled&&<div className="policy-workspace">
-   <WorkspaceTabs id="guest-ai" label="Настройки гостевого AI" tabs={aiSections} value={tab} onChange={setTab}/>
+   <WorkspaceTabs id="guest-ai" label="Настройки гостевого AI" tabs={linux?aiSections.slice(0,2):aiSections} value={tab} onChange={setTab}/>
    <WorkspaceTabPanel id="guest-ai" value={tab}>
-    {tab==='access'&&<div className="permission-grid">{features.map(([field,endpoint,title,description,parent,Icon])=>
+    {tab==='access'&&<div className="permission-grid">{options.map(([field,endpoint,title,description,parent,Icon])=>
      <article key={field} className="settings-card permission" data-on={g[field]}>
       <span className="surface-icon"><Icon size={19} aria-hidden="true"/></span>
-      <div><strong>{title}</strong><p>{!g[parent]?'Сначала включите гостевые сценарии.':description}</p></div>
+      <div><strong>{title}</strong><p>{!g[parent]?'Сначала включите гостевые сценарии.':linux&&field==='windowExploration'?'Просмотр элементов приложения и каждый переход требуют подтверждения гостя.':description}</p></div>
       <FeatureSwitch label={title} checked={g[field]} disabled={locked||!g[parent]} onChange={v=>void change(endpoint,v,title)}/>
      </article>)}</div>}
     {tab==='model'&&<><Feedback error={ai.error}/>{ai.loading&&!a&&<p>Чтение профиля…</p>}
- {a&&<section className="settings-card ai-profile-card"><div className="section-heading"><div><h3>Ресурсы и модель AI</h3><p>{a.state.profile.model} · профиль {a.state.profile.key}</p></div><span className={a.runtime?'online':'muted'}>{a.runtime?'AI: '+a.runtime.state:'Нет свежего отчёта AI'}</span></div><Metrics items={[{label:'Контекст',value:String(a.state.profile.context)},{label:'Вход',value:String(a.state.profile.input)},{label:'Ответ',value:String(a.state.profile.output)},{label:'Последний ответ',value:number(a.runtime?.last?.durationMs!=null?a.runtime.last.durationMs/1000:null,' с')}]}/><div className="feature-grid"><article className="feature-card"><div className="feature-text"><strong>Автоподбор профиля</strong><p>Учитывает доступную RAM, VRAM и историю нагрузки.</p></div><FeatureSwitch label="Автоподбор профиля" checked={a.state.automatic} disabled={locked||!!ai.error||ai.loading} onChange={v=>void aiChange({automatic:v})}/></article><article className="feature-card"><div className="feature-text"><strong>Автозагрузка расширенной модели</strong><p>Только при включённом гостевом помощнике и подходящем профиле.</p></div><FeatureSwitch label="Автозагрузка модели" checked={a.state.autoDownload} disabled={locked||!!ai.error||ai.loading||!g?.enabled} onChange={v=>void aiChange({autoDownload:v})}/></article></div><p>{a.recommendation.reason}</p>{a.recommendation.profile&&a.recommendation.profile.key!==a.state.profile.key&&<button className="secondary" disabled={locked||!!ai.error||ai.loading} onClick={()=>void aiChange({expected:a.recommendation.profile!.key})}>Применить рекомендованный профиль {a.recommendation.profile.key}</button>}<Trend title="Время ответа AI · секунды" points={a.history||[]} series={[{label:'Время',read:p=>p.durationMs/1000}]}/></section>}
+ {a&&linux&&<section className="settings-card settings-form">
+   <h3>Модель AI · Linux</h3>
+   <p>Для локальных ответов запустите LM Studio на 127.0.0.1:1234 и загрузите модель вручную. Если клуб разрешил общий пул AI, гость может выбрать его в чате.</p>
+   <SelectField label="Профиль модели" value={a.state.profile.key} onChange={profile=>void aiChange({profile,automatic:false})}
+    disabled={locked||!!ai.error||ai.loading} options={choices([['economy','Qwen 2.5 · 1.5B · эко'],['standard','Qwen 2.5 · 1.5B'],['enhanced','Qwen 2.5 · 7B']])}/>
+  </section>}
+ {a&&!linux&&<section className="settings-card ai-profile-card"><div className="section-heading"><div><h3>Ресурсы и модель AI</h3><p>{a.state.profile.model} · профиль {a.state.profile.key}</p></div><span className={a.runtime?'online':'muted'}>{a.runtime?'AI: '+a.runtime.state:'Нет свежего отчёта AI'}</span></div><Metrics items={[{label:'Контекст',value:String(a.state.profile.context)},{label:'Вход',value:String(a.state.profile.input)},{label:'Ответ',value:String(a.state.profile.output)},{label:'Последний ответ',value:number(a.runtime?.last?.durationMs!=null?a.runtime.last.durationMs/1000:null,' с')}]}/><div className="feature-grid"><article className="feature-card"><div className="feature-text"><strong>Автоподбор профиля</strong><p>Учитывает доступную RAM, VRAM и историю нагрузки.</p></div><FeatureSwitch label="Автоподбор профиля" checked={a.state.automatic} disabled={locked||!!ai.error||ai.loading} onChange={v=>void aiChange({automatic:v})}/></article><article className="feature-card"><div className="feature-text"><strong>Автозагрузка расширенной модели</strong><p>Только при включённом гостевом помощнике и подходящем профиле.</p></div><FeatureSwitch label="Автозагрузка модели" checked={a.state.autoDownload} disabled={locked||!!ai.error||ai.loading||!g?.enabled} onChange={v=>void aiChange({autoDownload:v})}/></article></div><p>{a.recommendation.reason}</p>{a.recommendation.profile&&a.recommendation.profile.key!==a.state.profile.key&&<button className="secondary" disabled={locked||!!ai.error||ai.loading} onClick={()=>void aiChange({expected:a.recommendation.profile!.key})}>Применить рекомендованный профиль {a.recommendation.profile.key}</button>}<Trend title="Время ответа AI · секунды" points={a.history||[]} series={[{label:'Время',read:p=>p.durationMs/1000}]}/></section>}
     </>}
     {tab==='request'&&<section className="settings-card settings-form"><h3>Запрос AI-поддержке гостя</h3><p>Команда только текущему гостевому сеансу. Гость должен открыть чат и подтвердить действие. Пилот Selenium требует локальной подготовки ChromeDriver и разрешённых гостевых сценариев. Запрос не означает, что браузер уже открылся.</p><SelectField label="Действие" value={browserKind} onChange={v=>{setBrowserKind(v);setBrowserValue('');}} disabled={m.busy} options={choices([['open_browser','Открыть браузер'],['open_page','Открыть HTTPS-сайт'],['browser_search','Поиск в интернете'],['browser_wiki_search','Поиск в Википедии (пилот Selenium)'],['browser_wiki_sections','Показать разделы статьи'],['browser_wiki_section','Открыть конкретный раздел статьи']])}/>{browserKind!=='open_browser'&&<label>{browserKind==='browser_wiki_section'?'HTTPS-адрес статьи | точное название раздела':browserKind==='open_page'||browserKind==='browser_wiki_sections'?'HTTPS-адрес':'Поисковый запрос'}<input value={browserValue} maxLength={browserKind==='browser_wiki_section'?664:browserKind==='open_page'||browserKind==='browser_wiki_sections'?500:160} onChange={e=>setBrowserValue(e.target.value)}/></label>}<button disabled={locked||!pc.online||browserKind.startsWith('browser_wiki_')&&!g.uiAutomation||!g?.enabled||!!remote.error||!remote.data?.sessionId||['queued','offered','approved'].includes(remote.data?.request?.state||'')||browserKind!=='open_browser'&&!browserValue.trim()} onClick={()=>{const sessionId=remote.data?.sessionId;if(!sessionId||!window.confirm('Предложить действие текущему гостю на '+pc.name+'?'))return;void m.run(async()=>{await writeAdmin(path+'/browser-request',props.session,{sessionId,kind:browserKind,value:browserKind==='open_browser'?null:browserValue.trim(),confirm:true});setBrowserValue('');remote.refresh();m.setNotice('Запрос поставлен в очередь до подтверждения гостем.');});}}>Отправить запрос AI</button><p role="status">{remote.error?'Статус недоступен':!remote.data?.sessionId?'Нет текущего гостевого сеанса':({queued:'Ожидает открытия чата',offered:'Ожидает согласия гостя',approved:'Согласие получено',requested:'Запуск передан браузеру',completed:'Выполнено локально (без передачи текста сайта)',failed:'Запуск не подтверждён',declined:'Отклонено',expired:'Срок истёк; исполнение не подтверждено'} as Record<string,string>)[remote.data.request?.state||'']||'Нет запроса'}</p></section>}
    </WorkspaceTabPanel>

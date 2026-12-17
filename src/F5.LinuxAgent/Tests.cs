@@ -20,6 +20,7 @@ internal static class Tests {
         var test = Directory.CreateTempSubdirectory("f5-agent-");
         try {
             LocalTls.SelfTest();
+            LinuxAppPilot.SelfTest();
             var folder = Path.Combine(test.FullName, "private", "agent");
             var creds = new Credentials("https://192.168.9.4:5275/", Guid.NewGuid().ToString("N"),
                 new string('A', 64), new string('B', 64), "LINUX-01");
@@ -70,9 +71,11 @@ internal static class Tests {
             }
             Check(Inventory.Bit("10000 0 0 0 0", 272) && !Inventory.Bit("0 10000", 272), "Linux key capabilities");
             Inventory.SelfTest();
+            await Lighting.SelfTest();
             var devices = Inventory.Capture(creds.Machine);
             Check(devices.AgentVersion == ReleaseVersion.Current && devices.Os.Contains("Linux") && devices.Devices.Length <= 500, "inventory");
             await PollTests(creds);
+            await AiTests.Run(creds);
             await EnrollmentRetry(creds, ticket, nonce);
             Console.WriteLine("PASS Linux Agent: invitation retry, permissions, restart, peripherals, storage, inventory, cancel, expired jobs and notification deduplication");
         } finally { test.Delete(true); }

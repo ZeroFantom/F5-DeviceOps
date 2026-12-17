@@ -100,6 +100,8 @@ def smoke(binary, root):
         pc = station()
         assert pc["serverHost"] and pc["online"] and not pc["serviceOnline"] and "Linux" in pc["snapshot"]["os"]
         assert pc["snapshot"]["devices"]
+        assert pc["snapshot"]["linuxLightingCommands"] and pc["policyRgbReady"]
+        assert not pc["remoteCommands"] and not pc["snapshot"]["maintenanceAllowed"]
         print("PASS Linux Agent HTTPS enrollment, devices and agent-only role")
         job = request(f"admin/agents/{pc['id']}/jobs/inventory", key, {})
         assert job["state"] == "queued"

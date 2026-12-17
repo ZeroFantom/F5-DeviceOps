@@ -10,10 +10,15 @@ internal sealed record Events(
     Action<string, bool> Status,
     Action<Snapshot> Devices,
     Func<Task<bool>>? Show = null,
-    Func<GuestNotice, Task<bool>>? Toast = null);
+    Func<GuestNotice, Task<bool>>? Toast = null,
+    Action<AiClient>? Ai = null);
 
 internal sealed class StationSession(HttpClient http, Credentials credentials, Events events) {
     readonly GuestNoticeInbox inbox = new();
+    readonly AiClient? assistant = events.Ai == null ? null : new(http, credentials);
+    Snapshot? inventory;
+    AiRuntime? reported;
+    long reportedAt;
     readonly string prefix = "/api/v1/agent/" + credentials.Id + "/";
     long? scannedAt;
     (string Id, JobResult Result)? pending;
@@ -33,11 +38,25 @@ internal sealed class StationSession(HttpClient http, Credentials credentials, E
     }
 
     async Task<PollResponse> Poll(Snapshot? snapshot, CancellationToken ct) {
+        var started = Environment.TickCount64;
+        var runtime = assistant?.Runtime;
+        bool freshInventory = snapshot != null;
+        if (freshInventory) inventory = snapshot;
+        // A model status update must not become a fresh hardware observation.
+        if (runtime != null && (reported != runtime || started - reportedAt >= 45_000))
+            snapshot ??= inventory;
+        if (snapshot != null && runtime != null)
+            snapshot = snapshot with { Ai = runtime with { At = DateTimeOffset.UtcNow } };
         using var response = await Post("heartbeat", new Heartbeat(snapshot), ct);
         var poll = await response.Content.ReadFromJsonAsync<PollResponse>(cancellationToken: ct)
             ?? throw new JsonException();
         if (poll.SnapshotStored == false) scannedAt = null;
-        else if (snapshot != null) scannedAt = Environment.TickCount64;
+        else if (freshInventory) scannedAt = Environment.TickCount64;
+        if (assistant != null) {
+            if (snapshot != null) { reported = runtime; reportedAt = started; }
+            assistant.Update(poll.Guest, started);
+            events.Ai?.Invoke(assistant);
+        }
         return poll;
     }
 
@@ -79,6 +98,8 @@ internal sealed class StationSession(HttpClient http, Credentials credentials, E
                         : report.InventoryError != null ? new("failed", report.InventoryError)
                         : poll.SnapshotStored != true ? new("failed", "Сервер не подтвердил инвентаризацию.")
                         : new("completed", $"Инвентаризация Linux обновлена. Устройств — {report.Devices.Length}.");
+                } else if (job.Kind is "rgb-pc" or "rgb-mouse") {
+                    result = await Lighting.Apply(job.Kind, job.Color, ct);
                 } else if (job.Kind == "agent-fullscreen" && events.Show != null) {
                     result = await events.Show() ? new("completed", "Окно агента открыто.")
                         : new("failed", "Не удалось показать окно агента.");
@@ -99,6 +120,12 @@ internal sealed class StationSession(HttpClient http, Credentials credentials, E
     }
 
     internal async Task Run(bool once, CancellationToken ct) {
+        using var revoke = ct.Register(() => assistant?.Revoke());
+        try { await RunLoop(once, ct); }
+        finally { assistant?.Revoke(); }
+    }
+
+    async Task RunLoop(bool once, CancellationToken ct) {
         var retry = new ConnectionRetry();
         while (true) {
             ct.ThrowIfCancellationRequested();

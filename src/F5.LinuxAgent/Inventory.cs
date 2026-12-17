@@ -116,7 +116,7 @@ internal static class Inventory {
         }
         return new(machine, RuntimeInformation.OSDescription + " · Linux " + Environment.OSVersion.Version + (desktop ? "" : " · без окна"),
             devices.ToArray(), devices.Count == 0 ? "Не удалось получить сведения из /proc и /sys." : null,
-            AgentVersion: ReleaseVersion.Current, InventoryAt: DateTimeOffset.UtcNow);
+            AgentVersion: ReleaseVersion.Current, InventoryAt: DateTimeOffset.UtcNow, LinuxLightingCommands: true);
     }
 
     internal static void SelfTest() {
@@ -138,7 +138,10 @@ internal static class Inventory {
             Fixture("class/net/eth1/device/device", "0x125c");
             Fixture("class/net/eth2/device/vendor", "0x1af4");
             Fixture("class/net/eth2/device/device", "0x0001");
-            var devices = Capture("Test", true, root.FullName).Devices;
+            var inventory = Capture("Test", true, root.FullName);
+            if (!inventory.LinuxLightingCommands || inventory.MaintenanceAllowed)
+                throw new InvalidOperationException("Linux lighting capability must not grant maintenance");
+            var devices = inventory.Devices;
             if (devices.Count(d => d.Class == "Keyboard") != 1 ||
                 devices.Single(d => d.Class == "DiskDrive").Name != "Test SSD · 10 ГиБ" ||
                 devices.Count(d => d.Class == "Net") != 2 || devices.Any(d => d.Name.Contains("sensitive")))

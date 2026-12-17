@@ -45,12 +45,17 @@ sealed record StationPolicyPlan(string PlanId,DateTimeOffset Created,string Acto
 sealed partial class Store {
     // Expose last known policy capabilities separately from the live service report. A
     // pending assignment is still rechecked against the next authenticated heartbeat.
-    static string[] PolicyBrowserKeys(AgentRecord a)=>BrowserModes.Valid(a.BrowserModes)
+    static bool LinuxStation(AgentRecord a)=>a.Snapshot?.Os?.Contains(" · Linux ",StringComparison.Ordinal)==true;
+    static string[] PolicyBrowserKeys(AgentRecord a)=>!LinuxStation(a)&&BrowserModes.Valid(a.BrowserModes)
         ? a.BrowserModes!.Where(b=>b.State!="unknown").Select(b=>b.Key).ToArray():[];
-    static bool PolicyRgbReady(AgentRecord a)=>(a.RemoteCommands||a.Snapshot?.MaintenanceAllowed==true)&&
-        (a.Snapshot?.AgentVersion=="0.3.0"||DeviceTests.Supports(a.Snapshot?.AgentVersion));
+    // Linux announces just two colour commands. Never grant general maintenance or PIN privileges for RGB.
+    static bool PolicyRgbReady(AgentRecord a)=>LinuxStation(a)
+        ? a.Snapshot is {LinuxLightingCommands:true,AgentVersion:{} v}&&ReleaseVersion.StableV1(v)&&
+          Version.TryParse(v,out var version)&&version>=new Version(1,1,24)
+        : (a.RemoteCommands||a.Snapshot?.MaintenanceAllowed==true)&&
+          (a.Snapshot?.AgentVersion=="0.3.0"||DeviceTests.Supports(a.Snapshot?.AgentVersion));
     static bool PolicyReady(AgentRecord a,PolicyStep step)=>step.Valid()&&(BrowserModes.Command(step.Kind)
-        ? BrowserModes.ReadyForCommand(step.Kind,a.BrowserModes) : PolicyRgbReady(a));
+        ? !LinuxStation(a)&&BrowserModes.ReadyForCommand(step.Kind,a.BrowserModes) : PolicyRgbReady(a));
 
     static bool PolicyPending(AgentRecord station,Func<string,bool>? filter=null)=>
         station.Policy?.Status(station,DateTimeOffset.UtcNow).Any(s=>

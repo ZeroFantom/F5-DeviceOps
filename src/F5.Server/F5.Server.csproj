@@ -22,5 +22,6 @@
     <Content Include="$(LinuxAssetsRoot)/**/*" Exclude="$(LinuxAssetsRoot)/linux-assets.sha256"
              Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="false" />
     <EmbeddedResource Include="$(LinuxAssetsRoot)/linux-assets.sha256" LogicalName="F5.Linux.Assets" />
+    <EmbeddedResource Include="LinuxIcon.png" LogicalName="F5.Linux.Icon" />
   </ItemGroup>
 </Project>

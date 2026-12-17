@@ -53,6 +53,9 @@ internal sealed class StationWindow : Window {
     readonly Button pick = StationButtons.Action("Выбрать комплект", true);
     readonly Button retry = StationButtons.Action("Повторить", true);
     readonly Button exitFull = StationButtons.Action("Выйти из полноэкранного режима", false);
+    readonly AiPane assistant = new();
+    bool started;
+    internal event Action? Connected;
     Options? retryOptions;
     object? activeAttempt;
 
@@ -90,11 +93,15 @@ internal sealed class StationWindow : Window {
         Content = new ScrollViewer {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = new StackPanel { Margin = new(26, 22), Spacing = 18,
-                Children = { banner, summary, section, rows } }
+                Children = { banner, summary, assistant, section, rows } }
         };
         exitFull.Click += (_, _) => Restore();
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Restore(); };
-        Closed += (_, _) => { stop.Cancel(); toast?.Close(); };
+        PropertyChanged += (_, e) => {
+            if ((e.Property == IsVisibleProperty && !IsVisible) ||
+                (e.Property == WindowStateProperty && WindowState == WindowState.Minimized)) assistant.Leave();
+        };
+        Closed += (_, _) => { assistant.Stop(); stop.Cancel(); toast?.Close(); };
         retry.Click += async (_, _) => { if (retryOptions != null) await Start(retryOptions); };
         pick.Click += async (_, _) => {
             try {
@@ -107,6 +114,8 @@ internal sealed class StationWindow : Window {
             } catch { SetStatus("Не удалось открыть файл. Используйте --enroll в терминале.", false); }
         };
         Opened += async (_, _) => {
+            if (started) return;
+            started = true;
             ShowDevices(await Task.Run(() => Inventory.Capture(options.Name ?? BootstrapPairing.LocalStationName, true)));
             await Start(options);
         };
@@ -118,6 +127,7 @@ internal sealed class StationWindow : Window {
     }
 
     void SetStatus(string text, bool online) {
+        if (online) Connected?.Invoke();
         status.Foreground = online ? Ok : Accent;
         status.Text = online ? $"●  {text}  ·  {DateTime.Now:HH:mm:ss}" : text;
     }
@@ -155,12 +165,16 @@ internal sealed class StationWindow : Window {
             snapshot => Dispatcher.UIThread.Post(() => ShowDevices(snapshot)),
             async () => await Dispatcher.UIThread.InvokeAsync(() => {
                 if (stop.IsCancellationRequested) return false;
+                if (!IsVisible) Show();
                 WindowState = WindowState.FullScreen;
                 exitFull.IsVisible = true;
                 Activate();
                 return IsVisible;
             }),
-            async next => await Dispatcher.UIThread.InvokeAsync(() => DisplayToast(next)));
+            async next => await Dispatcher.UIThread.InvokeAsync(() => DisplayToast(next)),
+            Ai: client => Dispatcher.UIThread.Post(() => {
+                if (activeAttempt == attempt && !stop.IsCancellationRequested) assistant.Sync(client);
+            }));
         try {
             await Task.Run(() => Program.Connect(options, events, stop.Token), stop.Token);
         } catch (Exception e) when (!stop.IsCancellationRequested) {
@@ -174,7 +188,7 @@ internal sealed class StationWindow : Window {
             SetStatus(recovery.Message, false);
         } catch (Exception) when (stop.IsCancellationRequested) {
             // Closing the main window cancels any in-flight request.
-        } finally { activeAttempt = null; }
+        } finally { assistant.Sync(null); activeAttempt = null; }
     }
 
     Window? toast;

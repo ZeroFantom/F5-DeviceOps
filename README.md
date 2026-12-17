@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.23-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.24-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![Linux](https://img.shields.io/badge/Linux%20%2F%20Ubuntu-x64-E95420?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
@@ -20,11 +20,11 @@
 
 ---
 
-## [Версия 1.1.23](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.23)
+## [Версия 1.1.24](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.24)
 
-- **[Первый запуск](docs/SERVER-FIRST-RUN.md)**. В окне Linux нажмите «Скопировать код», в терминале Windows или Linux — клавишу `C`. Вставьте код в мастер через `Ctrl+V`. Если буфер обмена недоступен, выделите код вручную.
-- **[Пароли администраторов](docs/ADMIN-ACCOUNTS.md)**. Для обоих типов аккаунтов на Windows и Linux можно задать пароль длиной от 6 до 128 символов. Существующие пароли продолжают действовать.
-- **Интерфейс**. В Linux исправлена вспышка при наведении на выбор режима. Уточнены состояния кнопок в агенте и веб-панели.
+- **[Меню и трей Linux](docs/LINUX-SERVER.md#меню-приложений-и-трей)**. После выбора режима ищите **F5 DeviceOps** в меню Kubuntu или Ubuntu. Сервер и агент продолжают работать, когда вы закрываете окно крестиком. Для полной остановки нажмите «Выход».
+- **[Подсветка на Linux](docs/LINUX-LIGHTING.md)**. Назначайте цвет платам MSI и мышам Logitech по отдельности или для группы станций через локальный SDK OpenRGB.
+- **[Помощник Linux](docs/LINUX-AI.md)**. В графическом агенте доступны гостевой чат, навигация через AT-SPI и поиск в отдельном окне Chrome или Chromium через ChromeDriver. Помощник запрашивает разрешение и проверяет выбранный элемент перед действием.
 
 ### Из предыдущих выпусков
 
@@ -262,7 +262,7 @@ Agent читает локальные манифесты и проверяет �
 
 **Сегодня** один Server обслуживает одну площадку. В интерфейсе Local обозначает этот локальный узел. Имена EXE, службы и задач сохранены. В 1.1.11 удалены адаптеры клубных систем и их маршруты API. Опрос SmartShell прекращён.
 
-**План развития** — Global → Local → Agent. Облачный Global будет координировать несколько Local. Регистрация, ключи и исполнение команд останутся на уровне площадки. Предполагаются профили возможностей для клубных и офисных ПК, средств разработки и документации, а также интеграция Agent с MysticEgo. В 1.1.23 нет облачного управления или межплощадочного доступа.
+**План развития** — Global → Local → Agent. Облачный Global будет координировать несколько Local. Регистрация, ключи и исполнение команд останутся на уровне площадки. Предполагаются профили возможностей для клубных и офисных ПК, средств разработки и документации, а также интеграция Agent с MysticEgo. В 1.1.24 нет облачного управления или межплощадочного доступа.
 
 ```mermaid
 flowchart TD
@@ -304,25 +304,25 @@ flowchart TD
 
 ### 1. Выбрать файлы для своей системы
 
-Для версии 1.1.23 скачайте из [одного выпуска](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.23) нужные файлы и контрольные суммы.
+Для версии 1.1.24 скачайте из [одного выпуска](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.24) нужные файлы и контрольные суммы.
 
 | Файл | Назначение |
 | :--- | :--- |
-| `F5-DeviceOps-1.1.23-win-x64-Server.exe` | Административный ПК |
-| `F5-DeviceOps-1.1.23-linux-x64` | [Сервер с веб-панелью](docs/LINUX-SERVER.md), [агент](docs/LINUX-AGENT.md) или оба на одном ПК |
+| `F5-DeviceOps-1.1.24-win-x64-Server.exe` | Административный ПК |
+| `F5-DeviceOps-1.1.24-linux-x64` | [Сервер с веб-панелью](docs/LINUX-SERVER.md), [агент](docs/LINUX-AGENT.md) или оба на одном ПК |
 | `SHA256SUMS.txt` | Контрольные суммы выпуска |
 
 **Kubuntu, Ubuntu и Linux x64**. Скачайте исполняемый файл и `SHA256SUMS.txt` в одну папку. Выполните в ней под обычной учётной записью
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS.txt
-chmod u+x ./F5-DeviceOps-1.1.23-linux-x64
-./F5-DeviceOps-1.1.23-linux-x64
+chmod u+x ./F5-DeviceOps-1.1.24-linux-x64
+./F5-DeviceOps-1.1.24-linux-x64
 ```
 
-Выберите **«Сервер и агент»** и откройте мастер настройки кнопкой в окне. На отдельном игровом ПК выберите **«Агент»** и укажите ZIP из панели. Без рабочего стола используйте `--both`, `--server` или `--agent --headless`. Подробности и переход с предыдущей версии описаны в [инструкции для Linux](docs/LINUX-SERVER.md).
+Выберите **«Сервер и агент»** и откройте мастер настройки кнопкой в окне. На отдельном игровом ПК выберите **«Агент»** и укажите ZIP из панели. Дождитесь появления **F5 DeviceOps** в меню приложений. При следующем запуске ярлык откроет тот же режим. Без рабочего стола используйте `--both`, `--server` или `--agent --headless`. Подробности и переход с предыдущей версии описаны в [инструкции для Linux](docs/LINUX-SERVER.md).
 
-**Windows x64**. Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.23-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
+**Windows x64**. Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.24-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
 
 ### 2. Установить сервер на административном ПК с Windows
 
@@ -445,7 +445,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows и Linux x64 · 1.1.23 · [PolyForm Noncommercial](LICENSE)
+F5 DeviceOps · Windows и Linux x64 · 1.1.24 · [PolyForm Noncommercial](LICENSE)
 
 </div>
 

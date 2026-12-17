@@ -2,6 +2,7 @@ import {ApiError,messageOf,writeAdmin,type Session} from './api';
 import type {Station} from './TelemetryUi';
 import type {DesktopDraft,DesktopData} from './PolicyDesktop';
 import type {Lights} from './PolicyColors';
+import {linuxLighting,linuxMode} from './LinuxStation';
 
 export interface PolicyStation extends Station {
  policyBrowsers?:string[];policyRgbReady?:boolean;
@@ -35,15 +36,17 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
   const notes:string[]=[];
   const busy=pending.has(p.id);
   if(busy&&(updates.length||hasLights))notes.push('Ещё выполняется предыдущее назначение');
-  let browser=!busy&&updates.length>0;
+  const linux=linuxMode(p);
+  if(linux)notes.push('Linux · только подсветка через OpenRGB');
+  let browser=!linux&&!busy&&updates.length>0;
   if(browser&&updates.some(u=>!p.policyBrowsers?.includes(u.key))){
    browser=false;notes.push('Нет отчёта о режиме браузеров');
   }
   let color=!busy&&hasLights;
-  if(color&&!p.policyRgbReady){
+  if(color&&(!p.policyRgbReady||linux&&!linuxLighting(p))){
    color=false;notes.push('Нет совместимого агента или разрешения на подсветку');
   }
-  let layout=!!desk.sourceId&&desk.sourceId!==p.id,wall=!!desk.image;
+  let layout=!linux&&!!desk.sourceId&&desk.sourceId!==p.id,wall=!linux&&!!desk.image;
   if(desk.sourceId===p.id)notes.push('Эталон · сетку пропускаем');
   if(layout||wall){
    const reason=deskBusy.has(p.id)?'Рабочий стол занят':

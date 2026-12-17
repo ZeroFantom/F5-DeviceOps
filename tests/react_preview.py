@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.23','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.24','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.23','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.24','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -687,6 +687,38 @@ with tempfile.TemporaryDirectory() as temp:
             page.locator('.compact-station-picker summary').click()
             page.get_by_role('tablist',name='Рабочее пространство парка').get_by_role('tab',name='Станции',exact=True).click()
             assert not notices and not commands
+            # A dedicated lighting capability must not grant maintenance, PIN or Windows-only tools.
+            lighting={**gui,'remoteCommands':False,'policyRgbReady':True,
+                      'snapshot':{**gui['snapshot'],'maintenanceAllowed':False,'linuxLightingCommands':True}}
+            linux_guest='admin/guest-support/'+lighting['id']
+            fixtures[linux_guest]={**fixtures['admin/guest-support/'+pcid],'enabled':True,'uiAutomation':True}
+            fixtures[linux_guest+'/ai-profile']=fixtures['admin/guest-support/'+pcid+'/ai-profile']
+            fixtures['admin/agents']=[station,lighting]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.get_by_role('button',name='Выбрать LAB-CLI',exact=True)).to_have_count(0,timeout=8000)
+            page.get_by_role('button',name='LAB-GUI · открыть компьютер',exact=True).click()
+            page.get_by_role('tab',name='Гостевой AI',exact=True).click()
+            expect(page.get_by_role('switch',name='Окна и браузер')).to_be_enabled()
+            expect(page.get_by_role('switch',name='Виджет на рабочем столе')).to_have_count(0)
+            expect(page.get_by_role('tab',name='Запрос гостю',exact=True)).to_have_count(0)
+            page.get_by_role('tab',name='Модель и ресурсы',exact=True).click()
+            expect(page.get_by_role('combobox',name='Профиль модели')).to_be_enabled()
+            expect(page.get_by_role('switch',name='Автозагрузка модели')).to_have_count(0)
+            page.get_by_role('tab',name='Подсветка',exact=True).click()
+            expect(page.get_by_text('Подсветка · OpenRGB',exact=True)).to_be_visible()
+            for device in ('ПК · MSI','Мышь · Logitech'):
+                expect(page.get_by_role('button',name=device,exact=True)).to_be_enabled()
+            expect(page.get_by_role('button',name='Проверить ПО',exact=True)).to_have_count(0)
+            page.get_by_role('button',name='Выполнить команду на этом ПК',exact=True).click()
+            expect(picker.locator('.command-card')).to_have_count(4)
+            for device in ('Подсветка ПК','Подсветка мыши'):
+                picker.get_by_role('button',name=device,exact=True).click()
+                expect(page.locator('.command-help').filter(has_text='127.0.0.1:6742')).to_be_visible()
+                expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_enabled()
+            picker.get_by_role('button',name='Открыть агент',exact=True).click()
+            page.get_by_role('tablist',name='Рабочее пространство парка').get_by_role('tab',name='Станции',exact=True).click()
+            page.get_by_role('button',name='Снять выбор',exact=True).click()
+            assert not notices and not commands
             offline={**station,'id':'c'*32,'name':'LAB-03','online':False,'serviceOnline':False}
             fixtures['admin/agents']=[station,offline]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -771,7 +803,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.23'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.24'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1039,14 +1071,15 @@ with tempfile.TemporaryDirectory() as temp:
             policy_pc={**station,'policyBrowsers':['edge','yandex','firefox','chrome'],'policyRgbReady':True,
                        'remoteCommands':True,'stationToolsReady':True,'desktopAppsReady':True,
                        'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
-            fixtures['admin/agents']=[policy_pc,{**policy_pc,'id':'d'*32,'name':'LAB-04'},gui,cli]
+            fixtures['admin/agents']=[policy_pc,{**policy_pc,'id':'d'*32,'name':'LAB-04'},lighting,cli]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             fleet_tabs.get_by_role('tab',name='Политики',exact=True).click()
             policy=page.locator('div.policy-workspace')
             # Wait for the new fleet snapshot before selecting the mapped zone.
             expect(policy.get_by_text('LAB-04',exact=True)).to_be_visible(timeout=16000)
-            expect(policy).to_contain_text('Исключено ПК с Linux · 2')
-            expect(policy.locator('.policy-machines button')).to_have_count(2)
+            expect(policy).to_contain_text('Исключено ПК с Linux · 1')
+            expect(policy).to_contain_text('Для Linux доступна только подсветка')
+            expect(policy.locator('.policy-machines button')).to_have_count(3)
             policy.get_by_role('button',name='Снять выбор',exact=True).click()
             all_pcs=policy.get_by_role('button',name='Все ПК',exact=True)
             all_pcs.click()

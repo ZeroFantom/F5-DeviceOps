@@ -3,7 +3,7 @@ import {AppWindow,ArrowRight,Check,ChevronDown,History,Layers,MapPin,Monitor,Sea
 import {date,useResource,type PageProps} from './TelemetryUi';
 import {Feedback,useMutation} from './AdminUi';
 import {writeAdmin} from './api';
-import {linuxMode} from './LinuxStation';
+import {linuxLighting,linuxMode,openRgbSetup} from './LinuxStation';
 import type {Group} from './GroupsPanel';
 import {policyTargets,toggleTargets,type PolicyLayout} from './PolicyTargets';
 import {PolicyColors,initialLights,validColor} from './PolicyColors';
@@ -71,8 +71,8 @@ function Recipients({rows,selected,set,groups,layout,error}:{rows:PolicyStation[
   </div>
   <div className="policy-machines">
    {visible.map(p=><button key={p.id} className="secondary" onClick={()=>toggle([p.id])}
-    aria-pressed={marked.has(p.id)} title={p.name+(p.online&&p.serviceOnline?' · В сети':p.online?' · Только агент':p.serviceOnline?' · Только служба':' · Нет связи')}>
-    <i data-state={p.online&&p.serviceOnline?'live':p.online||p.serviceOnline?'partial':'offline'}/>
+    aria-pressed={marked.has(p.id)} title={p.name+(p.online&&(p.serviceOnline||linuxMode(p))?' · В сети':p.online?' · Только агент':p.serviceOnline?' · Только служба':' · Нет связи')}>
+    <i data-state={p.online&&(p.serviceOnline||linuxMode(p))?'live':p.online||p.serviceOnline?'partial':'offline'}/>
     <span>{p.name}</span>{marked.has(p.id)&&<Check size={14} aria-hidden/>}
    </button>)}
    {!visible.length&&<small>{only&&!count?'Ни один ПК не выбран':'Нет подходящих ПК'}</small>}
@@ -98,7 +98,7 @@ function Summary({review}:{review:Review}){
 
 export function PolicyPanel(props:Props){
  const {stations,initial,fresh,groups}=props;
- const rows=stations.filter(p=>!linuxMode(p)).sort((a,b)=>order.compare(a.name,b.name));
+ const rows=stations.filter(p=>!linuxMode(p)||linuxLighting(p)).sort((a,b)=>order.compare(a.name,b.name));
  const excluded=stations.length-rows.length;
  const [selected,setSelected]=useState(()=>initial.filter(id=>rows.some(p=>p.id===id))),[draft,setDraft]=useState(emptyModes),[lights,setLights]=useState(initialLights);
  const [desk,setDesk]=useState(emptyDesktop),[confirm,review]=useState<Review|null>(null),[history,setHistory]=useState(false);
@@ -145,7 +145,8 @@ export function PolicyPanel(props:Props){
   <header className="policy-title"><div><h2>Политики станций</h2><small>Отметьте только то, что хотите изменить.</small></div>
    <button className="secondary" onClick={()=>{m.setError('');setHistory(true);}}><History size={16}/>Назначения{pending>0&&<b>{pending}</b>}</button>
   </header>
-  {excluded>0&&<small>Политики доступны для Windows. Исключено ПК с Linux · {excluded}</small>}
+  {rows.some(linuxLighting)&&<small>Для Linux доступна только подсветка. {openRgbSetup}</small>}
+  {excluded>0&&<small>Для OpenRGB нужен агент Linux 1.1.24 или новее. Исключено ПК с Linux · {excluded}</small>}
   {!history&&!confirm&&<Feedback error={m.error}/>}
   {reports.length>0&&<div className="policy-report" role="status"><div className="policy-title"><strong>Результат отправки</strong>
     <button className="secondary" aria-label="Скрыть результат" onClick={()=>setReports([])}><X size={15}/></button></div>

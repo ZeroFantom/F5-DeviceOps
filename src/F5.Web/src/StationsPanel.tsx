@@ -1,4 +1,4 @@
-import {linuxIssue,linuxMode} from './LinuxStation';
+import {linuxGuestAi,linuxIssue,linuxLighting,linuxMode,openRgbSetup} from './LinuxStation';
 import {StationConsole} from './SshConsole';
 import {appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
 import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
@@ -147,7 +147,14 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const fleet=useResource<Pc[]>('/agents',props,3000),m=useMutation(props),groups=useResource<Groups>('/station-groups',props,15000);
  const [selected,setSelected]=useState<string[]>([]),[detailId,setDetailId]=useState(stationFromHash),[view,setView]=useState<FleetView>(()=>fleetLocation(simple)),[requestedTab,setDetailTab]=useState<'overview'|'features'|'software'|'tools'|'processes'|'jobs'|'network'|'equipment'|'power'|'desktop'|'rgb'>('overview'),[page,setPage]=useState(0),[size,setSize]=useState(12),[jobPage,setJobPage]=useState(0),[kind,setKind]=useState<string>('agent-fullscreen'),[color,setColor]=useState('#ff7867'),[filter,setFilter]=useState('all'),[result,setBatchResult]=useState<BatchResult[]>([]),[pinOpen,setPinOpen]=useState(false),[groupId,setGroupId]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('name');
  const pin=useRef<HTMLInputElement>(null),rows=fleet.data||[],ids=selected.filter(id=>rows.some(p=>p.id===id)),pc=rows.find(p=>p.id===detailId);
- const linux=linuxMode(pc),detailTab=linux&&requestedTab!=='jobs'?'tools':requestedTab;
+ const linux=linuxMode(pc);
+ const linuxTabs=[
+  ['tools','Устройства'],
+  ...(pc&&linuxGuestAi(pc)?[['features','Гостевой AI']] as const:[]),
+  ...(pc&&linuxLighting(pc)?[['rgb','Подсветка']] as const:[]),
+  ['jobs','История команд']
+ ] as const;
+ const detailTab=linux&&!linuxTabs.some(([key])=>key===requestedTab)?'tools':requestedTab;
  const [notice,setNotice]=useState<NoticeKind|null>(null);
  useEffect(()=>{if(view!=='commands')setNotice(null);},[view]);
  const processClose=kind==='process-close';
@@ -222,7 +229,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if(needsWorker)return workerReason(p);
   if(privacy&&!p.browserModes?.some(b=>b.clubState))return 'Обновите службу';
   if(privacy&&!commandState(p)&&browserChanges.some(c=>!browserReady(p,c.key)))return 'Проверьте политику браузера';
-  if(kind.startsWith('rgb-')&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true)return 'Обновите Agent для удалённого RGB';
+  if(kind.startsWith('rgb-')&&!linuxMode(p)&&!p.remoteCommands&&p.snapshot?.maintenanceAllowed!==true)return 'Обновите Agent для удалённого RGB';
   return null;
  }
  const availableTargets=targets.filter(p=>!channelIssue(p));
@@ -349,7 +356,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <button className="secondary" disabled={!fresh||!pc.online||active(pc)||m.busy} onClick={()=>{setSelected([pc.id]);chooseKind('inventory');openView('commands');}}>Запросить инвентаризацию</button></>}</section>}
  {view==='devices'&&!linux&&<DeviceCarePanel {...props} stationId={pc?.id}/>}
  {view==='groups'&&<GroupsPanel {...props} stations={rows} selected={ids} state={groups}
-  canSelect={(id,rgb)=>fresh&&rows.some(p=>p.id===id&&selectable(p)&&(!rgb||p.online&&(p.remoteCommands||p.snapshot?.maintenanceAllowed===true)))}
+  canSelect={(id,rgb)=>fresh&&rows.some(p=>p.id===id&&selectable(p)&&(!rgb||p.online&&(linuxMode(p)?linuxLighting(p):p.remoteCommands||p.snapshot?.maintenanceAllowed===true)))}
   onSelect={(next,command)=>{setSelected(next);if(command==='rollout'){openView('rollout');return;}setGroupId('');setFilter('all');setNetworkFilter([]);setSearch('');if(command){setKind(command);openView('commands');}else openView('fleet');}}/>}
  {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel"><div className="section-heading"><div><h2>Команды для выбранных ПК</h2></div><span className="operations-count">{ids.length} ПК</span></div><details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length} выбрано</small></summary><StationPicker max={!notice&&processClose?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
   available={p=>notice?p.online&&!linuxIssue(p,notice):!channelIssue(p)} busyState={notice?undefined:commandState}
@@ -375,7 +382,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  })}
  <p>«Обычный» разрешает приватные окна. «Без инкогнито» запрещает их. После изменения перезапустите браузер.</p>
 </div>}
-{kind.startsWith('rgb-')&&<p className="command-help">Agent применит цвет в фоне. Результат SDK смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
+{kind.startsWith('rgb-')&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:'Agent применит цвет в фоне.'} Результат SDK смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
 {processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
  processClose&&fresh&&allReady&&targets.length===1?
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
@@ -463,7 +470,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
  {running&&detailTab!=='jobs'&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  {!linux&&<DownloadReview {...props} id={pc.id}/>}
-  <WorkspaceTabs id="station-details" label="Разделы компьютера" tabs={linux?[['tools','Устройства'],['jobs','История команд']]:([ ['overview','Обзор и графики'],['features','Гостевой AI'],['software','Программы и игры'],['tools','Устройства'],['processes','Процессы'],['rgb','Подсветка'],['network','Сеть'],['equipment','Оборудование'],['power','Питание'],['desktop','Рабочий стол'],['jobs','История команд']] as const)} value={detailTab} onChange={v=>{
+  <WorkspaceTabs id="station-details" label="Разделы компьютера" tabs={linux?linuxTabs:([ ['overview','Обзор и графики'],['features','Гостевой AI'],['software','Программы и игры'],['tools','Устройства'],['processes','Процессы'],['rgb','Подсветка'],['network','Сеть'],['equipment','Оборудование'],['power','Питание'],['desktop','Рабочий стол'],['jobs','История команд']] as const)} value={detailTab} onChange={v=>{
   setDetailTab(v);
   const query=new URLSearchParams(location.hash.split('?')[1]);
   if(v==='features')query.set('tab','ai');else query.delete('tab');
@@ -479,7 +486,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='rgb'&&<StationLighting key={pc.id} {...props} pc={pc} blocked={m.busy||!fresh||active(pc)} refresh={fleet.refresh}/>}
  {detailTab==='tools'&&<article className="settings-card inventory-card">
   <h3>Устройства · {pc.snapshot?.devices.length||0}</h3>
-  {linux&&<p>{linux==='headless'?'Агент Linux работает без окна. Доступно обновление инвентаризации.':'Доступны инвентаризация, открытие окна агента и обычные уведомления.'}</p>}
+  {linux&&<p>{linux==='headless'?'Агент Linux работает без окна. Инвентаризацию можно обновить удалённо.':'Доступны инвентаризация, открытие окна агента и обычные уведомления.'}{linuxLighting(pc)&&' Для смены цвета откройте «Подсветка».'}</p>}
   {pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}
   {pc.snapshot?.devices.length?<DataTable listOnly columns={['Устройство','Класс','Состояние']}>
    {pc.snapshot.devices.map((d,i)=><tr key={i}><td>{d.name}</td><td>{d.class}</td><td>{d.status}</td></tr>)}
@@ -495,7 +502,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
 
 const providers:Record<string,string>={ghub:'Logitech G HUB',msi:'MSI Center',openrgb:'OpenRGB',signalrgb:'SignalRGB','fury-ctrl':'Kingston FURY CTRL'};
 function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:boolean;refresh:()=>void}){
- const software=useResource<{sample?:{at:string;components:{key:string;state:string;version?:string}[]}}>('/agents/'+pc.id+'/software',props,15000);
+ const software=useResource<{sample?:{at:string;components:{key:string;state:string;version?:string}[]}}>(linuxMode(pc)?null:'/agents/'+pc.id+'/software',props,15000);
  const [color,setColor]=useState('#FF7867');
  const m=useMutation(props),watch=pc.snapshot?.rgb,inventory=software.data?.sample;
  const age=Date.now()-Date.parse(watch?.at||'');
@@ -517,6 +524,19 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
    }
    m.setNotice('Задание отправлено. Результат появится в истории команд.');refresh();
   });
+ }
+ if(linuxMode(pc)){
+  const disabled=busy||!pc.online||!linuxLighting(pc);
+  return <section className="settings-card settings-form">
+   <h3>Подсветка · OpenRGB</h3>
+   <p>{openRgbSetup} Агент проверит подключение при отправке команды. После перезапуска цвет автоматически не восстанавливается.</p>
+   <Feedback notice={m.notice} error={m.error}/>
+   <CommandColorPicker value={color} onChange={setColor} disabled={disabled}/>
+   <div className="toolbar">
+    <button disabled={disabled} onClick={()=>void send('rgb-pc','Применить цвет '+color+' к плате MSI')}>ПК · MSI</button>
+    <button disabled={disabled} onClick={()=>void send('rgb-mouse','Применить цвет '+color+' к мыши Logitech')}>Мышь · Logitech</button>
+   </div>
+  </section>;
  }
  return <section className="settings-card">
  <div className="section-heading"><h3>Контроллеры подсветки</h3><button className="secondary" disabled={busy||!pc.serviceOnline} onClick={()=>void send('update-software-scan','Обновить инвентаризацию ПО')}>Проверить ПО</button></div>
