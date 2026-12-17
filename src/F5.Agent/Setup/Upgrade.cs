@@ -289,6 +289,7 @@ sealed partial class SetupForm {
         if(!Idle()||!await Confirm("Восстановить прежние компоненты "+p.Previous+" из резервной копии? Закройте агент и Worker, завершите задания."))return;
         using var runLock=p.HasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;
         await RestoreMigrationLocked(p,Say);
+        if(p.AgentEnabled==true&&!p.AgentAbsent)TryStartManagedAgent();
     }
     /// <summary>Единый откат для аварийного и ручного восстановления; вызывается под migration.lock и, если установлен Updater, run.lock.</summary>
     static async Task RestoreMigrationLocked(UpgradePlan p,Action<string> report){
@@ -339,6 +340,14 @@ sealed partial class SetupForm {
                 throw new Exception("Explicit setup and scheduled idle policy mixed");
             File.WriteAllText(marker,JsonSerializer.Serialize(new{pause.Id,pause.ExpiresAt}));
             if(ReadMigration<UpdatePause>(marker).Installer)throw new Exception("Old marker bypassed idle policy");
+            try{StationAgent.CheckPauseMarker(marker,now);throw new Exception("Active pause ignored");}
+            catch(InstallationFailure){}
+            StationAgent.CheckPauseMarker(marker,pause.ExpiresAt);
+            WriteMigration(marker,install);
+            StationAgent.CheckPauseMarker(marker,install.ExpiresAt.AddMinutes(1));
+            WriteMigration(marker,new{pause.Id});
+            try{StationAgent.CheckPauseMarker(marker,now);throw new Exception("Missing pause expiry ignored");}
+            catch(InstallationFailure){}
             WriteMigration(marker,new{version="1.0.0",utc=now});
             if(!MigrationHealthMarker(marker,"1.0.0",now)||MigrationHealthMarker(marker,"1.1.0",now))throw new Exception("Migration heartbeat version");
             WriteMigration(marker,new{version="1.0.0",utc=now.AddSeconds(20)});

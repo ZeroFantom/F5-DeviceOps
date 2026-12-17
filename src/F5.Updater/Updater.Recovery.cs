@@ -137,6 +137,12 @@ sealed partial class Updater {
         ValidateTransaction(t);if(Package.ReadText(Current,256).Trim()!=t.Previous)throw new IOException("Restored version marker mismatch");
         foreach(var p in Parts){CheckTree(p.Live);if(t.RepairId==null||t.Replacements==null||p.Name=="service"&&t.OriginalServiceRunning==null)Package.RequireComponent(p.Live,p.Name,t.Previous);RequireFingerprint(p.Live,p.Name,t.Originals);}
     }
+    // A repair can install a previously missing component without creating a backup.
+    // Its replacement still needs to be moved aside on rollback.
+    static bool NeedsRestoreMoves((string Name,string Live)[] parts,string backup,Transaction t)=>
+        parts.Any(p=>!PathAbsent(Path.Combine(backup,p.Name))||
+            t.Originals?.Single(x=>x.Name==p.Name).Absent==true&&!PathAbsent(p.Live));
+
     static async Task RestoreLocal(Transaction t){
         ValidateTransaction(t);if(Busy())throw new IOException("Recovery requires idle PC");
         using var gate=Lock(Path.Combine(Root,"operation.lock"));
@@ -146,13 +152,14 @@ sealed partial class Updater {
             var running=RepairServiceRunning();
             // The server may reject applying before any file or service changes.
             // Avoid unnecessary service stop/restart if originals are unchanged.
-            if(running==t.OriginalServiceRunning&&Parts.All(p=>PathAbsent(Path.Combine(Backup,p.Name))&&PathAbsent(Path.Combine(Backup,"replacement-"+p.Name)))){
+            if(running==t.OriginalServiceRunning&&!NeedsRestoreMoves(Parts,Backup,t)&&Parts.All(p=>PathAbsent(Path.Combine(Backup,"replacement-"+p.Name)))){
                 VerifyRestored(t);Save(Tx,t with{Restored=true});return;
             }
         }
         if(t.RepairId!=null)RequireRepairSessionClear();
         Service(false);
-        if(Parts.Any(p=>Directory.Exists(Path.Combine(Backup,p.Name))))await WaitForStationFiles();
+        if(NeedsRestoreMoves(Parts,Backup,t))await WaitForStationFiles();
+        if(t.RepairId!=null)RequireRepairSessionClear();
         RestoreComponents(Parts,Backup,t.Previous,Package.RequireComponent,t.Originals,t.Replacements,t.OriginalServiceRunning!=null,t.RepairId==null);
         if(Directory.Exists(Agent))AgentAcl();Atomic(Current,t.Previous);File.Delete(Path.Combine(Root,"service-health.json"));
         // Commit the local restore before waiting for remote confirmation. A later run

@@ -91,7 +91,9 @@ sealed partial class Updater {
             DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning));await Send(new(v,"applying","Replacing binaries",target.RepairId));
             if(repair)RequireRepairSessionClear();
             Service(false);
+            await WaitForStationFiles();
             CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals,replacements,repair,!repair);
+            if(repair)RequireRepairSessionClear();
             foreach(var p in Parts){if(!originals.Single(x=>x.Name==p.Name).Absent)Directory.Move(p.Live,Path.Combine(Backup,p.Name));else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");Directory.Move(Path.Combine(files,p.Name),p.Live);}
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
             AgentAcl();File.Delete(Path.Combine(Root,"service-health.json"));

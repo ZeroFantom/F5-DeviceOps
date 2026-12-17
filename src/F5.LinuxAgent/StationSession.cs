@@ -22,11 +22,8 @@ internal sealed class StationSession(HttpClient http, Credentials credentials, E
         using var request = new HttpRequestMessage(HttpMethod.Post, prefix + route) { Content = JsonContent.Create(payload) };
         request.Headers.Authorization = new("Bearer", credentials.Token);
         var response = await http.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode) {
-            response.Dispose();
-            response.EnsureSuccessStatusCode();
-        }
-        return response;
+        try { return response.EnsureSuccessStatusCode(); }
+        catch { response.Dispose(); throw; }
     }
 
     Snapshot Scan() {
@@ -73,7 +70,11 @@ internal sealed class StationSession(HttpClient http, Credentials credentials, E
                     // Confirm that the server received the fresh inventory before reporting completion.
                     var report = Scan();
                     poll = await Poll(report, ct);
-                    if (poll.Job?.Id != job.Id) return;
+                    if (poll.Job?.Id != job.Id) {
+                        pending = null;
+                        if (poll.Guest?.Notices is {} notices) await Notices(notices, ct);
+                        return;
+                    }
                     result = Cancelled(poll) ? new("cancelled", "Обновление инвентаризации отменено.")
                         : report.InventoryError != null ? new("failed", report.InventoryError)
                         : poll.SnapshotStored != true ? new("failed", "Сервер не подтвердил инвентаризацию.")
@@ -87,7 +88,12 @@ internal sealed class StationSession(HttpClient http, Credentials credentials, E
                 }
                 pending = (job.Id, result);
             }
-            using var response = await Post("jobs/" + job.Id + "/result", pending.Value.Result, ct);
+            try {
+                using var response = await Post("jobs/" + job.Id + "/result", pending.Value.Result, ct);
+            } catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound) {
+                // A delivered job can expire while the window manager is handling it.
+                // Keep its ID to suppress a possible replay until a fresh heartbeat arrives.
+            }
         } else pending = null;
         if (poll.Guest?.Notices is {} batch) await Notices(batch, ct);
     }

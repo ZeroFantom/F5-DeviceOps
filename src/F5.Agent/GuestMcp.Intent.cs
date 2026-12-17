@@ -12,6 +12,11 @@ internal sealed partial class GuestMcp {
     internal static bool NavigationBlocked(string text)=>Block.IsMatch(text);
     internal static bool ValidUrl(string? value)=>GuestBrowserCommands.ValidUrl(value);
     internal static bool Network(string name)=>name is "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp";
+    static (GuestAction? Action,string? Message) SearchRequest(string kind,string query){
+        // A declined assisted search must not become an ordinary browser launch.
+        if(!GuestWebSession.ValidQuery(query))return (null,"Уточните поисковый запрос. Не включайте пароли, контактные данные и коды подтверждения.");
+        return (new(kind,query,GuestBrowserCommands.Label(kind,query)),null);
+    }
     internal static (GuestAction? Action,string? Message) Interpret(string text){
         try{
             var s=text.Trim().ToLowerInvariant();
@@ -22,13 +27,13 @@ internal sealed partial class GuestMcp {
             var section=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?открой(?:те)?\s+раздел\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
             if(section.Success){var target=section.Groups[1].Value;if(!GuestBrowserCommands.TrySection(target,out _,out _))return (null,"Укажите: Открой раздел HTTPS-адрес статьи | точное название раздела.");return (new("browser_wiki_section",target,GuestBrowserCommands.Label("browser_wiki_section",target)),null);}
             var wiki=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+в\s+википедии\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
-            if(wiki.Success&&GuestBrowserCommands.ValidSearch(wiki.Groups[1].Value.Trim())){var query=wiki.Groups[1].Value.Trim();return (new("browser_wiki_search",query,GuestBrowserCommands.Label("browser_wiki_search",query)),null);}
+            if(wiki.Success)return SearchRequest("browser_wiki_search",wiki.Groups[1].Value.Trim());
             var search=Regex.Match(text.Trim(),@"(?i)^(?:пожалуйста,?\s*)?(?:найди(?:те)?|поищи(?:те)?)\s+(?:в интернете|в браузере|в гугле)\s+(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
-            if(search.Success&&GuestBrowserCommands.ValidSearch(search.Groups[1].Value.Trim())){var query=search.Groups[1].Value.Trim();return (new("browser_search",query,GuestBrowserCommands.Label("browser_search",query)),null);}
+            if(search.Success)return SearchRequest("browser_search",search.Groups[1].Value.Trim());
             var guide=Regex.Match(text.Trim(),@"(?i)^(?:найди|поищи)(?:те)?\s+(?:гайд|руководство)\s+(?:по\s+)?(.+)$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
             if(guide.Success){
                 var query=guide.Groups[1].Value.Trim()+" игровой гайд";
-                if(GuestBrowserCommands.ValidSearch(query))return (new("browser_search",query,GuestBrowserCommands.Label("browser_search",query)),null);
+                return SearchRequest("browser_search",query);
             }
             var site=Regex.Match(s,@"^(?:пожалуйста,?\s*)?открой(?:те)?\s+(?:сайт\s+)?(youtube|ютуб|discord|дискорд|google|гугл|яндекс|steam|стим|twitch|твич|вконтакте|вк)\s*[.!]?\s*$",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
             if(site.Success){var url=site.Groups[1].Value switch{"youtube" or "ютуб"=>"https://www.youtube.com/","discord" or "дискорд"=>"https://discord.com/","google" or "гугл"=>"https://www.google.com/","яндекс"=>"https://ya.ru/","steam" or "стим"=>"https://store.steampowered.com/","twitch" or "твич"=>"https://www.twitch.tv/",_=>"https://vk.com/"};return (new("open_page",url,"Открыть "+url),null);}

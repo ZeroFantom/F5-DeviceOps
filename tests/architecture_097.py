@@ -18,5 +18,10 @@ steps=['gate=await WaitForOperationLock()', 'await pause.Wait(Report)', 'SetTask
 upgrade=a[a.index("static async Task<bool> Upgrade("):]
 assert all(upgrade.index(x)<upgrade.index(y) for x,y in zip(steps,steps[1:]))
 assert 'StationAgent.Stop(' in a and 'await StationFileRelease.SelfTestAsync()' in (p/'src/F5.Updater/Program.cs').read_text()
-assert 'await WaitForStationFiles()' in (p/'src/F5.Updater/Updater.Recovery.cs').read_text()
+forward=(p/'src/F5.Updater/Updater.cs').read_text()
+assert forward.index('Service(false);')<forward.index('await WaitForStationFiles();')<forward.index('Directory.Move(p.Live,')
+rollback=(p/'src/F5.Updater/Updater.Recovery.cs').read_text()
+assert rollback.index('Service(false);')<rollback.index('await WaitForStationFiles();')<rollback.index('RestoreComponents(Parts,')
+manual=a[a.index('async Task RecoverMigration()'):a.index('static async Task RestoreMigrationLocked(')]
+assert manual.index('await RestoreMigrationLocked(p,Say);')<manual.index('if(p.AgentEnabled==true&&!p.AgentAbsent)TryStartManagedAgent();')
 print('PASS: migration source contract; journal, backups, rollback, maintenance pause, CI self-test')

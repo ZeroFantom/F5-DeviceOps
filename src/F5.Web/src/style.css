@@ -390,3 +390,10 @@ html,body,main,.shell,.page-content,.sidebar,.table-scroll,.station-options,.aud
 .browser-exceptions small{display:block;margin-top:5px}
 .policy-badge{display:inline-flex;max-width:100%;margin:3px 0;padding:3px 8px;align-items:center;background:#e8b14d1a;color:#f6cb82;border-radius:8px;font-size:11px;line-height:1.35;overflow-wrap:anywhere}
 .station-picker .toolbar input[type=search]{width:min(100%,260px)}
+
+.linux-setup{min-width:0;overflow-wrap:anywhere}
+.linux-setup .settings-card{align-content:start}
+.linux-setup p{margin:0}
+.linux-setup code{white-space:nowrap}
+.linux-setup pre{font-size:13px;margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--inset);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;user-select:all}
+.linux-setup a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}

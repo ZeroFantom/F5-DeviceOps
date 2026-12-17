@@ -8,7 +8,8 @@ using System.Text.Json;
 
 namespace F5.LinuxAgent;
 
-internal sealed class AgentError(string message) : Exception(message);
+internal class AgentError(string message) : Exception(message);
+internal sealed class MissingInvitationError() : AgentError("Укажите комплект станции через --enroll F5-Club-Updater.zip.");
 
 internal static class Enrollment {
     internal static BootstrapBundle Read(string file) {
@@ -83,24 +84,51 @@ internal static class Enrollment {
             throw new AgentError("Используйте обычную локальную учётную запись с именем до 20 символов.");
         var request = new BootstrapAutoRequest(ticket.Ticket, state.Nonce(ticket.Ticket, machine, user), machine, ReleaseVersion.Current, user);
         using var client = Client(origin, ticket.TlsPin);
-        using var response = await client.PostAsJsonAsync("/api/bootstrap/auto", request, ct);
-        if (response.StatusCode != HttpStatusCode.OK) {
-            var reason = response.Headers.TryGetValues("X-F5-Bootstrap-Reason", out var reasons) ? reasons.FirstOrDefault() : null;
-            throw new AgentError($"Регистрация F5, HTTP {(int)response.StatusCode}. " + (response.StatusCode switch {
-                HttpStatusCode.Forbidden when reason == "host-name" => "Для локального сервера укажите его фактическое имя.",
-                HttpStatusCode.Forbidden when reason == "network" => "Проверьте подключение к локальной сети сервера.",
-                HttpStatusCode.Forbidden => "Проверьте приглашение и локальную сеть, загрузите свежий ZIP.",
-                HttpStatusCode.Conflict => "Проверьте, не заняты ли имя или адрес ПК и готов ли сервер к установке.",
-                HttpStatusCode.ServiceUnavailable => "Сервер готовит комплект станции. Повторите попытку позже.",
-                _ => "Проверьте версию сервера и комплект станции."
-            }));
-        }
-        var grant = await response.Content.ReadFromJsonAsync<BootstrapAutoGrant>(cancellationToken: ct);
+        var grant = await RequestGrant(client, request, Task.Delay, ct);
         if (grant == null || grant.Machine != machine || grant.AgentUser != user ||
             BootstrapPairing.Origin(grant.Server) != origin || grant.AgentToken == grant.ServiceToken)
             throw new AgentError("Приглашение не соответствует станции.");
         var credentials = new Credentials(origin.AbsoluteUri, grant.Id, grant.AgentToken, ticket.TlsPin, machine);
         state.Save(credentials);
         return credentials;
+    }
+
+    internal static async Task<BootstrapAutoGrant?> RequestGrant(HttpClient client, BootstrapAutoRequest request,
+        Func<TimeSpan, CancellationToken, Task> delay, CancellationToken ct) {
+        // A lost response must replay exactly the same server-bound request and nonce.
+        // Never retry an explicit admission denial or switch to an unpinned endpoint.
+        var retry = new ConnectionRetry();
+        for (int attempt = 1; ; attempt++) {
+            ct.ThrowIfCancellationRequested();
+            try {
+                using var response = await client.PostAsJsonAsync("/api/bootstrap/auto", request, ct);
+                if (response.StatusCode == HttpStatusCode.OK)
+                    return await response.Content.ReadFromJsonAsync<BootstrapAutoGrant>(cancellationToken: ct);
+                if (attempt >= 3 || response.StatusCode is not (HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
+                    or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))
+                    throw Denied(response);
+            } catch (Exception e) when (attempt < 3 && !ct.IsCancellationRequested &&
+                e is TaskCanceledException or HttpRequestException { StatusCode: null,
+                    HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded }) {
+                // Retry a transient transport failure, including a truncated response.
+            }
+            retry.Failed(Environment.TickCount64, Random.Shared.Next(1001));
+            await delay(retry.Remaining(Environment.TickCount64), ct);
+        }
+    }
+
+    static AgentError Denied(HttpResponseMessage response) {
+        var reason = response.Headers.TryGetValues("X-F5-Bootstrap-Reason", out var reasons) ? reasons.FirstOrDefault() : null;
+        return new AgentError($"Регистрация F5, HTTP {(int)response.StatusCode}. " + (response.StatusCode switch {
+            HttpStatusCode.Forbidden when reason == "host-name" => "Для локального сервера оставьте имя ПК по умолчанию.",
+            HttpStatusCode.Forbidden when reason == "network" => "Проверьте подключение к локальной сети сервера.",
+            HttpStatusCode.Forbidden when reason == "invitation" => "Сервер отклонил приглашение. Скачайте новый архив в панели клуба.",
+            HttpStatusCode.Forbidden when reason == "address-changed" => "С момента регистрации изменился IP станции. Восстановите прежний адрес и повторите попытку.",
+            HttpStatusCode.Forbidden => "Проверьте приглашение и локальную сеть, загрузите свежий ZIP.",
+            HttpStatusCode.Conflict => "Проверьте, не заняты ли имя или адрес ПК и готов ли сервер к установке.",
+            HttpStatusCode.ServiceUnavailable => "Сервер готовит комплект станции. Повторите попытку позже.",
+            HttpStatusCode.TooManyRequests => "Достигнут лимит приглашений. Получите новый комплект в панели.",
+            _ => "Проверьте версию сервера и комплект станции."
+        }));
     }
 }

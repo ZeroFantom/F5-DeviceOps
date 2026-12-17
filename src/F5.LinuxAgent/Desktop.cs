@@ -26,6 +26,17 @@ internal sealed class Desktop : Application {
     }
 }
 
+internal sealed record Recovery(string Message, bool Pick, Options? Retry) {
+    internal static Recovery For(Options options, Exception error, bool registered) {
+        if (error is MissingInvitationError)
+            return new("Выберите комплект станции из веб-панели F5. Распаковывать ZIP не нужно.", true, null);
+        // Keep the selected archive on a network failure. Once the grant was saved,
+        // reconnect with the saved registration and never send the invitation again.
+        return new(Program.Explain(error), !registered && options.Local == null && options.Bundle != null,
+            registered ? options with { Bundle = null, Name = null } : options);
+    }
+}
+
 internal sealed class StationWindow : Window {
     static readonly FontFamily UiFont = new("Ubuntu, Noto Sans, DejaVu Sans, Liberation Sans");
     static readonly IBrush Ink = Brush.Parse("#F5F5FA");
@@ -42,7 +53,8 @@ internal sealed class StationWindow : Window {
     readonly Button pick = new() { Content = "Выбрать комплект", IsVisible = false };
     readonly Button retry = new() { Content = "Повторить", IsVisible = false };
     readonly Button exitFull = new() { Content = "Выйти из полноэкранного режима", IsVisible = false };
-    bool running;
+    Options? retryOptions;
+    object? activeAttempt;
 
     static TextBlock Text(string text, int size, IBrush brush) => new() {
         Text = text, FontFamily = UiFont, Foreground = brush, FontSize = size, VerticalAlignment = VerticalAlignment.Center,
@@ -67,7 +79,8 @@ internal sealed class StationWindow : Window {
         var banner = Pair(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Children = {
             badge, Text("Агент Linux", 16, Ink)
         } }, Text("v" + ReleaseVersion.Current, 13, Muted));
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { pick, retry, exitFull } };
+        pick.Margin = retry.Margin = exitFull.Margin = new(0, 0, 8, 4);
+        var controls = new WrapPanel { Children = { pick, retry, exitFull } };
         var summary = new Border {
             Background = Surface, CornerRadius = new(14), Padding = new(22, 16),
             Child = new StackPanel { Spacing = 10, Children = { identity, status, controls } }
@@ -79,8 +92,8 @@ internal sealed class StationWindow : Window {
             Children = { banner, summary, section, list } };
         exitFull.Click += (_, _) => Restore();
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Restore(); };
-        Closed += (_, _) => stop.Cancel();
-        retry.Click += async (_, _) => await Start(options with { Bundle = null });
+        Closed += (_, _) => { stop.Cancel(); toast?.Close(); };
+        retry.Click += async (_, _) => { if (retryOptions != null) await Start(retryOptions); };
         pick.Click += async (_, _) => {
             try {
                 var files = await StorageProvider.OpenFilePickerAsync(new() {
@@ -117,6 +130,7 @@ internal sealed class StationWindow : Window {
             var label = device.Class switch {
                 "Processor" => "Процессор", "Memory" => "Память", "BaseBoard" => "Плата",
                 "Display" => "Видеокарта", "Monitor" => "Монитор", "Keyboard" => "Клавиатура",
+                "DiskDrive" => "Накопитель", "Net" => "Сетевой адаптер",
                 "Mouse" => "Мышь", "AudioEndpoint" => "Звук", "HIDClass" => "Геймпад", _ => device.Class
             };
             rows.Children.Add(new Border {
@@ -127,11 +141,15 @@ internal sealed class StationWindow : Window {
     }
 
     async Task Start(Options options) {
-        if (running) return;
-        running = true;
+        if (activeAttempt != null || stop.IsCancellationRequested) return;
+        var attempt = activeAttempt = new object();
         retry.IsVisible = pick.IsVisible = false;
         var events = new Events(
-            (message, ok) => Dispatcher.UIThread.Post(() => SetStatus(message, ok)),
+            (message, ok) => Dispatcher.UIThread.Post(() => {
+                // A failed file read may finish before the queued “registering”
+                // callback. Never overwrite the error or a later retry's status.
+                if (activeAttempt == attempt) SetStatus(message, ok);
+            }),
             snapshot => Dispatcher.UIThread.Post(() => ShowDevices(snapshot)),
             async () => await Dispatcher.UIThread.InvokeAsync(() => {
                 if (stop.IsCancellationRequested) return false;
@@ -144,39 +162,55 @@ internal sealed class StationWindow : Window {
         try {
             await Task.Run(() => Program.Connect(options, events, stop.Token), stop.Token);
         } catch (Exception e) when (!stop.IsCancellationRequested) {
-            pick.IsVisible = !File.Exists(Path.Combine(StationState.DefaultRoot(), "station.json"));
-            retry.IsVisible = !pick.IsVisible;
-            SetStatus(e is AgentError && options.Bundle == null && pick.IsVisible
-                ? "Скачайте архив станции в веб-панели F5 и выберите его здесь." : Program.Explain(e), false);
+            bool registered = false;
+            try { registered = File.Exists(Path.Combine(StationState.DefaultRoot(), "station.json")); }
+            catch (AgentError) { /* DefaultRoot itself may have caused the error. */ }
+            var recovery = Recovery.For(options, e, registered);
+            pick.IsVisible = recovery.Pick;
+            retryOptions = recovery.Retry;
+            retry.IsVisible = retryOptions != null;
+            SetStatus(recovery.Message, false);
         } catch (Exception) when (stop.IsCancellationRequested) {
             // Closing the main window cancels any in-flight request.
-        } finally { running = false; }
+        } finally { activeAttempt = null; }
     }
 
     Window? toast;
     bool DisplayToast(GuestNotice notice) {
         if (stop.IsCancellationRequested || notice.Kind != "toast" || notice.Expires <= DateTimeOffset.UtcNow) return false;
         try {
+            var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+            var width = screen == null ? 355 : Math.Clamp(screen.WorkingArea.Width / screen.Scaling - 36, 200, 355);
+            var height = screen == null ? 480 : Math.Clamp(screen.WorkingArea.Height / screen.Scaling - 36, 150, 480);
             var bar = new ProgressBar { Height = 3, Maximum = 1, Value = 1, Foreground = Accent };
+            var remaining = Text("", 13, Muted);
+            var message = new ScrollViewer {
+                Content = Text(notice.Text, 15, Ink), MaxHeight = height - 108,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+            };
             var window = new Window {
-                Width = 355, MaxHeight = 480, SizeToContent = SizeToContent.Height, CanResize = false,
+                Width = width, MaxHeight = height, SizeToContent = SizeToContent.Height, CanResize = false,
                 Topmost = true, ShowInTaskbar = false, ShowActivated = false,
                 SystemDecorations = SystemDecorations.None, Background = Surface,
                 Content = new StackPanel { Margin = new(18), Spacing = 12, Children = {
-                    Text("F5  ·  Сообщение клуба", 14, Accent), Text(notice.Text, 15, Ink), bar
+                    Pair(Text("F5  ·  Сообщение клуба", 14, Accent), remaining), message, bar
                 } }
             };
-            var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
-            if (screen != null) window.Position = new(screen.WorkingArea.Right - (int)(373 * screen.Scaling), screen.WorkingArea.Y + 18);
+            if (screen != null) window.Position = new(screen.WorkingArea.Right - (int)((width + 18) * screen.Scaling),
+                screen.WorkingArea.Y + (int)(18 * screen.Scaling));
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
             var clock = new F5.AgentInternal.GuestNoticeClock(notice, Environment.TickCount64, DateTimeOffset.UtcNow);
+            remaining.Text = $"{clock.Seconds(Environment.TickCount64)} с";
             window.Closed += (_, _) => { timer.Stop(); if (toast == window) toast = null; };
             timer.Tick += (_, _) => {
-                bar.Value = clock.Fraction(Environment.TickCount64);
+                var now = Environment.TickCount64;
+                remaining.Text = $"{clock.Seconds(now)} с";
+                bar.Value = clock.Fraction(now);
                 if (bar.Value <= 0) window.Close();
             };
-            toast?.Close();
             window.Show();
+            if (!window.IsVisible) { window.Close(); return false; }
+            toast?.Close();
             toast = window;
             timer.Start();
             return window.IsVisible;

@@ -143,7 +143,7 @@ jobs:
                   seen.add(name)
               assert seen==expected, 'Incomplete checksums'
           verify('windows',{os.environ['BASE']+'-Server.exe'})
-          verify('linux',{os.environ['LINUX']+'-Server',os.environ['LINUX']+'-Agent'})
+          verify('linux',{os.environ['LINUX']})
           (package/'SHA256SUMS.txt').write_text('\n'.join(lines)+'\n',encoding='ascii')
           PY
           (cd package && sha256sum --strict -c SHA256SUMS.txt)
@@ -162,6 +162,6 @@ jobs:
           else
             echo 'Invalid release type'; exit 1
           fi
-          gh release create "$TAG" "$BASE-Server.exe" "$LINUX-Server" "$LINUX-Agent" SHA256SUMS.txt \
+          gh release create "$TAG" "$BASE-Server.exe" "$LINUX" SHA256SUMS.txt \
             --target "$SOURCE_SHA" --title "F5 DeviceOps $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
-          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" --arg linux "$LINUX" --argjson pre "$PRERELEASE" '.tagName==$tag and .isDraft==false and .isPrerelease==$pre and ([.assets[].name]|sort)==([$base+"-Server.exe",$linux+"-Server",$linux+"-Agent","SHA256SUMS.txt"]|sort)'
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" --arg linux "$LINUX" --argjson pre "$PRERELEASE" '.tagName==$tag and .isDraft==false and .isPrerelease==$pre and ([.assets[].name]|sort)==([$base+"-Server.exe",$linux,"SHA256SUMS.txt"]|sort)'

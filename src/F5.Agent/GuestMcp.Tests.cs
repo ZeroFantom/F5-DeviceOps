@@ -29,6 +29,14 @@ internal sealed partial class GuestMcp {
         Assert(Catalog.Count(x=>x.Risk==McpRisk.NetworkChange)==5);
         Assert(Catalog.Single(x=>x.Name=="open_page").ArgumentKind==McpArgumentKind.HttpsUrl);
         Assert(Catalog.Single(x=>x.Name=="rgb_pc").ArgumentKind==McpArgumentKind.RgbColor);
+        foreach(var query in new[]{"пароль от Steam","555-23-23","user@example.org","мой логин","код подтверждения"}){
+            foreach(var prefix in new[]{"Найди в интернете ","Поищи в Википедии ","Найди гайд по "}){
+                var intent=Interpret(prefix+query);
+                Assert(intent.Action==null&&intent.Message!=null);
+            }
+            Assert(!Allowed(new("browser_search",query,""),false)&&!Allowed(new("browser_wiki_search",query,""),true));
+        }
+        Assert(Interpret("Открой сайт Steam").Action?.Name=="open_page");
         Assert(Interpret("Открой браузер").Action?.Name=="open_browser");
         Assert(Interpret("Открой YouTube").Action?.Value=="https://www.youtube.com/");
         Assert(Interpret("Найди в интернете настройки CS2").Action?.Value=="настройки CS2");

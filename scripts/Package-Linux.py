@@ -1,4 +1,4 @@
-"""Package the verified Windows station kit and web UI inside the Linux x64 server."""
+"""Package Server, Agent, the Windows station kit and web UI in one Linux x64 executable."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -72,32 +72,31 @@ def stage(out, assets):
 def build(assets, dist):
     validate(assets)
     dist.mkdir(parents=True, exist_ok=False)
-    names = []
-    for project, role in (("F5.Server", "Server"), ("F5.LinuxAgent", "Agent")):
-        with tempfile.TemporaryDirectory(prefix="f5-linux-") as work:
-            output = Path(work) / "publish"
-            flags = (["-p:StaticWebAssetsEnabled=false", "-p:IncludeAllContentForSelfExtract=true",
-                      f"-p:LinuxAssetsRoot={assets.resolve()}"] if role == "Server" else [])
-            subprocess.run([
-                "dotnet", "publish", ROOT / "src" / project / (project + ".csproj"),
-                "-c", "Release", "-r", "linux-x64", "--self-contained", "true",
-                "--artifacts-path", Path(work) / "artifacts", "-o", output,
-                "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true",
-                "-p:EnableCompressionInSingleFile=true", "-p:DebugType=none", *flags,
-            ], check=True)
-            files = list(output.iterdir())
-            binary = output / project
-            if files != [binary] or not binary.is_file() or binary.is_symlink():
-                raise ValueError(f"Expected single {project} executable, found {files}")
-            with binary.open("rb") as stream:
-                header = stream.read(20)
-                if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
-                    raise ValueError(f"Not a Linux x64 executable: {project}")
-            name = f"F5-DeviceOps-{VERSION}-linux-x64-{role}"
-            shutil.copyfile(binary, dist / name)
-            (dist / name).chmod(0o755)
-            names.append(name)
-    (dist / "SHA256SUMS.txt").write_bytes(sums(dist, names))
+    # F5.Server references F5.LinuxAgent when LinuxAssetsRoot is set. Publish them
+    # together so that both roles use the same runtime and native dependencies.
+    with tempfile.TemporaryDirectory(prefix="f5-linux-") as work:
+        output = Path(work) / "publish"
+        subprocess.run([
+            "dotnet", "publish", ROOT / "src/F5.Server/F5.Server.csproj",
+            "-c", "Release", "-r", "linux-x64", "--self-contained", "true",
+            "--artifacts-path", Path(work) / "artifacts", "-o", output,
+            "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true",
+            "-p:EnableCompressionInSingleFile=true", "-p:DebugType=none",
+            "-p:StaticWebAssetsEnabled=false", "-p:IncludeAllContentForSelfExtract=true",
+            f"-p:LinuxAssetsRoot={assets.resolve()}",
+        ], check=True)
+        files = list(output.iterdir())
+        binary = output / "F5.Server"
+        if files != [binary] or not binary.is_file() or binary.is_symlink():
+            raise ValueError(f"Expected a single executable with both roles, found {files}")
+        with binary.open("rb") as stream:
+            header = stream.read(20)
+            if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
+                raise ValueError("Not a Linux x64 executable")
+        name = f"F5-DeviceOps-{VERSION}-linux-x64"
+        shutil.copyfile(binary, dist / name)
+        (dist / name).chmod(0o755)
+    (dist / "SHA256SUMS.txt").write_bytes(sums(dist, [name]))
 
 
 if __name__ == "__main__":

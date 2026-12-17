@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using F5.Shared;
 
 namespace F5.AgentInternal.Setup;
@@ -120,6 +121,19 @@ sealed partial class SetupForm {
             }
         }
 
+        public static void CheckPauseMarker(string marker,DateTimeOffset now){
+            // A setup crash can leave an expired request behind. Only replace a known,
+            // expired request, atomically, while the maintenance locks are held.
+            if(UpdaterPathAbsent(marker))return;
+            UpdatePause? previous;
+            try{previous=JsonSerializer.Deserialize<UpdatePause>(ReadMigrationText(marker,1024));}
+            catch(JsonException){previous=null;}
+            if(previous==null||!Guid.TryParseExact(previous.Id,"N",out _)||previous.ExpiresAt==default)
+                throw new InstallationFailure("Повреждён файл паузы Agent "+UpdatePause.FileName+". Проверьте прежнюю установку.");
+            if(previous.ExpiresAt>now)
+                throw new InstallationFailure("Уже запрошена пауза Agent. Дождитесь окончания другого обновления.");
+        }
+
         public static async Task Stop(Action<string> notify,Action markPaused){
             if(WorkerBusy())throw new InstallationFailure("Закройте Worker и дождитесь завершения заданий.");
             var clients=Installed();
@@ -134,7 +148,7 @@ sealed partial class SetupForm {
                 CheckSessions(clients);
                 ClientReplacement.CheckTasks();
                 var marker=Path.Combine(Agent,UpdatePause.FileName);
-                if(File.Exists(marker))throw new InstallationFailure("Уже запрошена пауза Agent. Дождитесь окончания другого обновления.");
+                CheckPauseMarker(marker,DateTimeOffset.UtcNow);
                 notify("Остановка установленного Agent перед заменой файлов");
                 var request=new UpdatePause(Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddSeconds(50),Installer:true);
                 WriteMigration(marker,request);

@@ -1,4 +1,5 @@
 import {Bar} from './ChartMode';
+import {linuxLabel,linuxMode,type StationOs} from './LinuxStation';
 import {Pagination} from './Pagination';
 import {SelectField} from './WorkspaceUi';
 import {useEffect,useState} from 'react';
@@ -6,7 +7,7 @@ import {readAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
 import {useRealtime} from './Realtime';
 export interface PageProps {session:Session;onExpire:()=>void}
-export interface Station {id:string;name:string;club:string;online:boolean;serviceOnline:boolean;automationReady?:boolean;automationStatus?:string|null;launcherWorkflowReady?:boolean;desktopAppsReady?:boolean}
+export interface Station extends StationOs {id:string;name:string;club:string;online:boolean;serviceOnline:boolean;automationReady?:boolean;automationStatus?:string|null;launcherWorkflowReady?:boolean;desktopAppsReady?:boolean}
 export function useResource<T>(path:string|null,{session,onExpire}:PageProps,interval=0){
  const {subscribe}=useRealtime();
  const [result,setResult]=useState<{path:string;data:T}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[epoch,setEpoch]=useState(0);
@@ -31,13 +32,13 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
  return {data:result?.path===path?result.data:null,error,loading,refresh:()=>setEpoch(x=>x+1)};
 }
 const stationOrder=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
-export function stationAvailable(s:Station){return s.online||s.serviceOnline;}
+export function stationAvailable(s:Station){return s.online||s.serviceOnline&&!linuxMode(s);}
 export function StationSelect<T extends Station>({stations,value,onChange,all=false,disabled=false,history=false,label='Рабочая станция',empty,available=stationAvailable}:{
  stations:readonly T[];value:string;onChange:(id:string)=>void;all?:boolean;disabled?:boolean;history?:boolean;label?:string;empty?:string;available?:(pc:T)=>boolean;
 }){
  const options=[...stations].sort((a,b)=>stationOrder.compare(a.name,b.name)).map(s=>({
   value:s.id,label:s.name,disabled:!history&&!available(s),
-  detail:!stationAvailable(s)?'Нет связи':!available(s)?'Недоступно для этого действия':s.online&&s.serviceOnline?'Agent и Service на связи':s.online?'Только Agent':'Только Service'
+  detail:!stationAvailable(s)?'Нет связи':!available(s)?'Недоступно для этого действия':linuxLabel(s)??(s.online&&s.serviceOnline?'Agent и Service на связи':s.online?'Только Agent':'Только Service')
  }));
  if(value&&!options.some(o=>o.value===value))options.unshift({value,label:'ПК недоступен',detail:'Выберите другую станцию',disabled:true});
  return <SelectField label={label} value={value} onChange={onChange} disabled={disabled}

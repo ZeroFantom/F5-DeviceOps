@@ -16,7 +16,7 @@ internal sealed record Credentials(string Server, string Id, string Token, strin
 }
 
 // One user owns the station. Refuse shared or redirected state instead of chmod'ing an existing path.
-internal sealed class StationState : IDisposable {
+internal sealed partial class StationState : IDisposable {
     const UnixFileMode DirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     const UnixFileMode FileModePrivate = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     readonly string root;

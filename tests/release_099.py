@@ -13,12 +13,18 @@ order=['./scripts/Build.ps1 -SelfContained','./scripts/Smoke.ps1','./scripts/Tes
 assert all(ci.index(a)<ci.index(b) for a,b in zip(order,order[1:]))
 linux_order=['./scripts/Package-Windows.ps1','scripts/Package-Linux.py --stage-from out',
              '  linux:\n    needs: windows','scripts/Package-Linux.py --assets linux-assets --dist dist',
-             '-linux-x64-Server --linux-server-self-test','-linux-x64-Agent --self-test',
-             'tests/initialization_gate.mjs dist/','python3 tests/linux_station.py','name: F5-DeviceOps-linux-x64']
+             '"$binary" --version','"$binary" --help','"$binary" --linux-server-self-test',
+             '"$binary" --agent --self-test','"$binary" --agent --inventory',
+             'tests/initialization_gate.mjs "$binary"','python3 tests/linux_station.py "$binary"',
+             'name: F5-DeviceOps-linux-x64']
 assert all(ci.index(a)<ci.index(b) for a,b in zip(linux_order,linux_order[1:]))
+assert 'binary="dist/F5-DeviceOps-$version-linux-x64"' in ci
+assert 'linux-x64-Agent' not in ci and 'linux-x64-Server' not in ci
 release=(p/'.github/workflows/release-candidate.yml').read_text()
 assert all(f'gh run download "$RUN_ID" --name F5-DeviceOps-{platform}-x64' in release for platform in ('win','linux'))
-assert release.index('sha256sum --strict -c SHA256SUMS.txt') < release.index('gh release create "$TAG" "$BASE-Server.exe" "$LINUX-Server" "$LINUX-Agent" SHA256SUMS.txt')
+assert "verify('linux',{os.environ['LINUX']})" in release
+assert release.index('sha256sum --strict -c SHA256SUMS.txt') < release.index('gh release create "$TAG" "$BASE-Server.exe" "$LINUX" SHA256SUMS.txt')
+assert '$LINUX-' not in release and '$linux+"-' not in release
 t=(p/'scripts/Test-WindowsService.ps1').read_text()
 for marker in ['github-hosted','Existing F5 installation','New-Service','Start-Service','Stop-Service','sc.exe delete','serviceOnline','127.0.0.1','-eq 200','-eq 401','-eq 403','F5DeviceOpsServer','Remove-Item Env:F5_ADMIN_KEY']:
     assert marker in t,marker
@@ -38,7 +44,7 @@ print('PASS: release version alignment, CI gate, non-destructive Windows service
 import re
 compat=(p/'src/F5.Shared/Contracts.cs').read_text()
 match=re.search(r'StableV1\(string\? v\)=>v is ([^;]+);',compat)
-assert match and re.findall(r'"([^"]+)"',match.group(1))==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21']
+assert match and re.findall(r'"([^"]+)"',match.group(1))==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21','1.1.22']
 assert v in re.findall(r'"([^"]+)"',match.group(1)), 'Review runtime API compatibility before changing release'
 assert 'Package protocol 1 is independent of the runtime API capability whitelist.' in compat
 legacy=(p/'src/F5.Server/wwwroot/app.js').read_text()
@@ -50,7 +56,7 @@ assert 'Content Remove="wwwroot/telegram/**"' in (p/'src/F5.Server/F5.Server.csp
 assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.ps1').read_text()
 assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
 assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
-assert "$previous='1.1.20';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
+assert "$previous='1.1.21';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
 
 # CI extracts silently. Interactive runs must wait for enrollment and only upgrade on a handoff.
 bootstrap=(p/'installer/F5.Bootstrap.iss').read_text(encoding='utf-8-sig')

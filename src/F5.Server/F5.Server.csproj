@@ -4,6 +4,7 @@
     <ApplicationIcon>../F5.Agent/f5.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DefineConstants Condition="'$(LinuxAssetsRoot)' != '' and '$(RuntimeIdentifier)' == 'linux-x64'">$(DefineConstants);F5_LINUX_UNIFIED</DefineConstants>
     <StaticWebAssetsEnabled Condition="'$(LinuxAssetsRoot)' != '' and '$(RuntimeIdentifier)' == 'linux-x64'">false</StaticWebAssetsEnabled>
     <WarningsAsErrors>$(WarningsAsErrors);ASP0016</WarningsAsErrors>
   </PropertyGroup>
@@ -16,6 +17,7 @@
   <!-- The Linux release carries the same built React UI and Windows payload as Server.exe.
        Keep the payload digests in the assembly, independent of extracted asset paths. -->
   <ItemGroup Condition="'$(LinuxAssetsRoot)' != '' and '$(RuntimeIdentifier)' == 'linux-x64'">
+    <ProjectReference Include="../F5.LinuxAgent/F5.LinuxAgent.csproj" />
     <Content Remove="wwwroot/**" />
     <Content Include="$(LinuxAssetsRoot)/**/*" Exclude="$(LinuxAssetsRoot)/linux-assets.sha256"
              Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="false" />

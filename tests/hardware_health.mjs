@@ -150,11 +150,11 @@ try{
  const [staleSdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(staleSdk.status,'queued');
  assert.equal((await heartbeatSdk('1.1.15')).job,null);
- await heartbeatSdk('1.1.21');
+ await heartbeatSdk('1.1.22');
  const [sdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(sdk.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const {job:serviceSdk}=await heartbeatSdk('1.1.21');
+ const {job:serviceSdk}=await heartbeatSdk('1.1.22');
  assert.equal(serviceSdk.id,sdk.jobId);
  assert.equal(serviceSdk.origin,'admin-api');
  assert.equal(serviceSdk.color,null);

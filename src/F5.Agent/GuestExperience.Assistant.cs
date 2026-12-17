@@ -171,11 +171,18 @@ internal sealed partial class GuestExperience {
         var actions=new WrapPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,6,0,0)};
         pause=Btn(manualPaused?"Включить чат":"Пауза",()=>_ = Toggle());
         confirmAction=Btn("Подтвердить",()=>{
+            if(!ReferenceEquals(history,log))return;
+            if(workerApproval is {} step){
+                if(ReferenceEquals(explorationConsent,step.Consent)&&workerPicker is {IsVisible:true} picker)
+                    step.Confirm(picker.SelectedIndex);
+                return;
+            }
             if(explorationConsent!=null)explorationConsent.TrySetResult(true);
             else if(displayConsent!=null)displayConsent.TrySetResult(true);
             else _ = RunAction();
         });
         cancelAction=Btn("Отмена",()=>{
+            if(!ReferenceEquals(history,log))return;
             if(explorationConsent!=null)explorationConsent.TrySetResult(false);
             else if(displayConsent!=null)displayConsent.TrySetResult(false);
             else ClearAction();

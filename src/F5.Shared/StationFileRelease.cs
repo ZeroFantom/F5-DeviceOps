@@ -24,7 +24,10 @@ public static class StationFileRelease {
                 }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
                 catch(IOException e) when((e.HResult&65535) is 32 or 33){blocked=Path.GetFileName(file);break;}
             }
-            if(blocked==null)return;
+            if(blocked==null){
+                if(!stopped())throw new InstallationFailure("Клиент F5 снова запущен. Замена файлов остановлена.");
+                return;
+            }
             if(timer.Elapsed>=limit)throw new InstallationFailure("Windows не освободила "+blocked+". Замена остановлена.");
             await Task.Delay(250);
         }
@@ -37,6 +40,9 @@ public static class StationFileRelease {
             File.WriteAllText(file,"previous");
             await WaitAsync(root.FullName,root.FullName,null,()=>true);
             try{await WaitAsync([file],()=>false,TimeSpan.Zero);throw new Exception("Client restart overlooked");}
+            catch(InstallationFailure){}
+            int checks=0;
+            try{await WaitAsync([file],()=>++checks==1,TimeSpan.Zero);throw new Exception("Client restart during file checks overlooked");}
             catch(InstallationFailure){}
             // Unix flock and Windows sharing violations have different error codes.
             if(OperatingSystem.IsWindows()){

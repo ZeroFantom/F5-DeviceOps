@@ -1,5 +1,5 @@
-import {useState} from 'react';
-import {Download, KeyRound, MonitorCog} from 'lucide-react';
+import {useState,type ReactNode} from 'react';
+import {Copy, Download, KeyRound, MonitorCog} from 'lucide-react';
 import {useResource} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 import {BlockReason,Feedback,useMutation} from './AdminUi';
@@ -16,9 +16,40 @@ interface Bootstrap {
 }
 
 const username=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,19}$/;
+function LinuxSetup({local,children}:{local:boolean;children:ReactNode}){
+ const [feedback,setFeedback]=useState('');
+ const version=document.documentElement.dataset.release;
+ if(!version||!/^\d+\.\d+\.\d+$/.test(version))return <p role="alert">Не удалось определить версию F5. Обновите страницу.</p>;
+ const file='F5-DeviceOps-'+version+'-linux-x64';
+ const commands='chmod u+x ./'+file+'\n./'+file+(local?' --both':' --agent --enroll ./F5-Club-Updater.zip');
+ async function copy(){
+  try{await navigator.clipboard.writeText(commands);setFeedback('Команды скопированы.');}
+  catch{setFeedback('Выделите команды и скопируйте их вручную.');}
+ }
+ return <div className="settings-columns linux-setup">
+  <article className="settings-card settings-form">
+   <h3>{local?'Сервер и агент на одном ПК':'Агент на отдельном ПК'}</h3>
+   <p>Скачайте <a href={'https://github.com/ZeroFantom/F5-DeviceOps/releases/download/v'+version+'/'+file} target="_blank" rel="noopener noreferrer">{file}</a> для Ubuntu, Kubuntu и других дистрибутивов Linux x64.</p>
+   {local?<p>После первичной настройки сервера локальный агент подключится автоматически, без ZIP.</p>:children}
+   <small>Для запуска с окном разрешите выполнение файла и откройте его без параметров. {local?'Выберите «Сервер и агент».':'Выберите «Агент» → «Выбрать комплект» и укажите ZIP клуба.'}</small>
+  </article>
+  <article className="settings-card settings-form">
+   <h3>Запуск из терминала</h3>
+   <p>{!local&&'Положите ZIP рядом с программой, не распаковывая его. '}Откройте терминал в папке с файлом и запустите F5 от обычного пользователя.</p>
+   <pre>{commands}</pre>
+   <div className="toolbar">
+    <button className="secondary" type="button" onClick={()=>void copy()}><Copy size={15} aria-hidden/>Скопировать команды</button>
+    <small role="status">{feedback}</small>
+   </div>
+   <small>{local?<>С <code>--both</code> агент работает без окна. Для запуска только сервера с веб-панелью укажите <code>--server</code>.</>:<>После регистрации используйте <code>--agent</code> без ZIP. Для фонового режима добавьте <code>--headless</code>.</>}</small>
+  </article>
+ </div>;
+}
 export function BootstrapPanel(props:PageProps&{club:string}){
  const data=useResource<Bootstrap>('/bootstrap',props,3000),m=useMutation(props),b=data.data,setup=b?.sshSetup;
  const [editing,setEditing]=useState(false),[agentUser,setAgentUser]=useState(''),[sshAdmin,setSshAdmin]=useState(''),[releaseKey,setReleaseKey]=useState('');
+ const [platform,setPlatform]=useState<'windows'|'linux'|'local'>('windows');
+ const linux=platform!=='windows',local=platform==='local';
  const publicKey=b?.sshPublicKey||b?.suggestions?.sshPublicKey||'';
  const clientReady=setup?.client==='ready',keyReady=setup?.identity==='available'&&!!publicKey;
  const policy=b?.defaults;
@@ -26,7 +57,7 @@ export function BootstrapPanel(props:PageProps&{club:string}){
  const sshReady=!!policy&&!!b?.automaticSshReady&&clientReady&&keyReady&&!keyChanged;
  const sshProblem=!b?null:
   setup?.reason==='windows-required'?'Для подготовки SSH нужен F5 Server на Windows.':
-  !clientReady?'На сервере откройте «Пуск → F5 DeviceOps Server → Подготовить OpenSSH Client» и подтвердите запрос Windows.':
+  !clientReady?'На сервере Windows откройте «Пуск → F5 DeviceOps Server → Подготовить OpenSSH Client». На сервере Ubuntu или Kubuntu установите пакет openssh-client.':
   setup?.identity==='review'?'F5 не может проверить пару ключей. Проверьте права на ключи F5 на сервере.':
   !keyReady?'Подготовьте пару ключей SSH на сервере. В политику попадёт только публичный ключ.':
   keyChanged?'Ключ сервера изменился. Сверьте его с сохранённым ключом и подтвердите новую пару в политике SSH.':
@@ -66,12 +97,28 @@ export function BootstrapPanel(props:PageProps&{club:string}){
    m.setNotice('Комплект готов. Предыдущее приглашение отозвано.');
   });
  }
+ const kit=<>
+  <div><button type="button" className={policy?undefined:'secondary'} disabled={m.busy||!!blocked} onClick={()=>void download()}>
+   <Download aria-hidden size={16}/> {linux?'Скачать ZIP для регистрации':policy?'Скачать Updater клуба':'Скачать без SSH'}
+  </button></div>
+  <BlockReason reason={blocked}/>
+  <small>До 100 ПК за 24 часа. Новый комплект отзывает предыдущее приглашение. Перезапуск сервера с прежними настройками его сохраняет.</small>
+ </>;
  return <section className="panel wizard-panel">
   <div className="section-heading">
-   <h2>Первое подключение через Updater</h2>
-   <span className={!registrationReason&&sshReady?'online':'muted'}>{registrationReason?'Подготовка сервера':sshReady?'Готово с SSH':'Готово без SSH'}</span>
+   <h2>{linux?'F5 для Linux x64':'Первое подключение через Updater'}</h2>
+   {!linux&&<span className={!registrationReason&&sshReady?'online':'muted'}>{registrationReason?'Подготовка сервера':sshReady?'Готово с SSH':'Готово без SSH'}</span>}
+  </div>
+  <div className="toolbar" role="group" aria-label="Система станции">
+   <button type="button" disabled={editing||m.busy} aria-pressed={!linux} className={linux?'secondary':undefined} onClick={()=>setPlatform('windows')}>Windows</button>
+   <button type="button" disabled={editing||m.busy} aria-pressed={platform==='linux'} className={platform==='linux'?undefined:'secondary'} onClick={()=>setPlatform('linux')}>Linux x64</button>
+   <button type="button" disabled={editing||m.busy} aria-pressed={local} className={local?undefined:'secondary'} onClick={()=>setPlatform('local')}>Сервер + агент Linux</button>
   </div>
   <Feedback error={data.error||m.error} notice={m.notice}/>
+  {linux?<LinuxSetup key={platform} local={local}>
+   {kit}
+   {policy&&!sshReady&&<small>Откройте «Windows» для проверки политики SSH.</small>}
+  </LinuxSetup>:<>
   <div className="readiness-grid">
    <article><small>Клуб</small><strong>{props.club||'Не выбран'}</strong></article>
    <article><small>Локальный HTTPS</small><strong className={b?.origin?'online':'muted'}>{b?.origin?'Готов':'Ожидание'}</strong></article>
@@ -80,7 +127,7 @@ export function BootstrapPanel(props:PageProps&{club:string}){
   </div>
   <div className={editing?'settings-stack':'settings-columns'}>
    <div className="settings-card settings-form">
-    <h3>OpenSSH на станциях</h3>
+    <h3>OpenSSH на станциях Windows</h3>
     {policy?<p>Локальный администратор Windows · <strong>{policy.ssh.adminUser}</strong></p>:
       <p>Для автоматической установки OpenSSH Server подготовьте пару ключей F5 и сохраните имя локального администратора Windows.</p>}
     {sshProblem&&<p className="feedback" role="status">{sshProblem}</p>}
@@ -112,18 +159,14 @@ export function BootstrapPanel(props:PageProps&{club:string}){
     <h3>Установка на ПК</h3>
     {b&&!policy&&<p>Пока политика не задана, Updater установит Agent и Service без SSH.</p>}
     {sshReady&&<p>На игровых ПК Updater подготовит OpenSSH Server, сохранив существующие настройки.</p>}
-    <div><button type="button" className={policy?undefined:'secondary'} disabled={m.busy||!!blocked} onClick={()=>void download()}>
-     <Download aria-hidden size={16}/> {policy?'Скачать Updater клуба':'Скачать без SSH'}
-    </button></div>
-    <BlockReason reason={blocked}/>
-    <small>До 100 ПК за 24 часа. Новый комплект отзывает предыдущее приглашение. Перезапуск сервера с прежними настройками его сохраняет.</small>
+    {kit}
+    <small>Распакуйте ZIP целиком. Из обычного сеанса Windows запустите EXE рядом с F5-enrollment.json и подтвердите запрос Windows. Закройте игры и завершите задания. Установщик сам остановит Agent и службу F5 перед заменой файлов.</small>
    </div>
   </div>
-  <small><strong>Windows.</strong> Распакуйте ZIP целиком. Из обычного сеанса Windows запустите EXE рядом с F5-enrollment.json и подтвердите запрос Windows. Закройте игры и завершите задания. Установщик сам остановит Agent и службу F5 перед заменой файлов.</small>
-  <small><strong>Linux и Ubuntu x64.</strong> Запустите Agent для Linux, нажмите «Выбрать комплект» и укажите скачанный ZIP. В терминале передайте путь к ZIP через <code>--enroll</code>. Распаковывать архив не нужно.</small>
   <details><summary>Установка на сервере и журнал ошибок</summary>
    <p>На ПК с F5 Server запустите тот же комплект. В «Рабочих станциях» появится метка «Сервер». Подключение к самому себе по SSH не требуется.</p>
    <p>При сбое установщик покажет последние строки журнала. Полный журнал последнего запуска хранится в <code>{String.raw`%ProgramFiles%\F5 DeviceOps Bootstrap\Current\install.log`}</code>.</p>
   </details>
+  </>}
  </section>;
 }

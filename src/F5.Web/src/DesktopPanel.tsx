@@ -7,6 +7,7 @@ import {writeAdmin} from './api';
 import {useResource,date,type PageProps,type Station} from './TelemetryUi';
 import {useMutation,Feedback,BlockReason,StationPicker} from './AdminUi';
 import {FeatureSwitch} from './WorkspaceUi';
+import {linuxMode} from './LinuxStation';
 import './Desktop.css';
 
 type Profile={sourceId:string;sourceName:string;capturedAt:string;canCopy?:boolean;grid:Grid};
@@ -48,19 +49,19 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
  }
  const profiles=data.data?.profiles||[],jobs=data.data?.tasks||[];
  const layout=mode!=='picture'&&gridOn,repair=mode!=='picture'&&fix,picture=mode!=='links';
- const stationList=[...stations].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
+ const stationList=stations.filter(s=>!linuxMode(s)).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
  const current=(s:Pc)=>!!s.snapshot?.agentVersion&&s.snapshot.agentVersion===document.documentElement.dataset.release;
  const available=(s:Pc)=>!!(s.online&&current(s)&&s.stationToolsReady&&(s.remoteCommands||s.adminPinConfigured&&s.adminPinReady))&&
    !jobs.some(j=>j.agentId===s.id&&['queued','delivered'].includes(j.state));
  const saved=(s:Pc)=>profiles.some(p=>p.sourceId===s.id);
  const options=stationList.filter(s=>allowSourceSelection||selected.includes(s.id)||saved(s));
  const source=sourceId||(selected.length===1&&options.some(s=>s.id===selected[0]&&(saved(s)||available(s)))?selected[0]:options.find(saved)?.id||options.find(available)?.id||'');
- const pc=stations.find(s=>s.id===source),brief=profiles.find(p=>p.sourceId===source);
+ const pc=stationList.find(s=>s.id===source),brief=profiles.find(p=>p.sourceId===source);
  const detail=useResource<{profiles:Profile[]}>(layout&&brief?'/desktop/layouts?detail='+source+'&version='+encodeURIComponent(brief.capturedAt):null,props,0);
  const profile=detail.data?.profiles.find(p=>p.sourceId===source&&p.capturedAt===brief?.capturedAt);
  const inventory=useResource<Inventory>(editing?'/agents/'+encodeURIComponent(editing.sourceId)+'/software':null,props,30000);
  const clubs=[...new Set(stationList.map(s=>s.club))];
- const club=layout?pc?.club:area||stations.find(s=>selected.includes(s.id))?.club||clubs[0];
+ const club=layout?pc?.club:area||stationList.find(s=>selected.includes(s.id))?.club||clubs[0];
  const pool=stationList.filter(s=>s.club===club&&(!layout||s.id!==source));
  const ready=pool.filter(available),chosen=ready.filter(s=>targets.includes(s.id));
  const blocked=busy?'Выполняется запрос.':!fresh||data.error||!data.data?'Проверьте связь с сервером.':null;
@@ -166,6 +167,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
    <div className="section-heading"><h3>Получатели · {chosen.length} из {ready.length}</h3>
     {!layout&&clubs.length>1&&<label>Клуб<select value={club} onChange={e=>{setArea(e.target.value);setTargets([]);}}>{clubs.map(c=><option key={c}>{c}</option>)}</select></label>}
    </div>
+   {stationList.length<stations.length&&<small>Рабочий стол и обои доступны только на ПК с Windows.</small>}
    <StationPicker stations={pool} available={available} selected={chosen.map(s=>s.id)} onChange={setTargets} disabled={busy}/>
    <BlockReason reason={reason||(!ready.length&&(!layout||!pc||!available(pc))?'Нет доступных ПК с Agent '+document.documentElement.dataset.release+'.':'')}/>
    <div className="toolbar">

@@ -72,6 +72,7 @@ internal sealed partial class GuestExperience {
     }
 
     internal static void AdminChatSelfTest(){
+        StepApprovalSelfTest();
         if(ChatLog.DisplayText("А\n\nБ\r\n\r\nВ")!="А\n \nБ\n \nВ"||ChatLog.DisplayText("")!="")
             throw new InvalidOperationException("Blank chat paragraphs");
         bool permitted=true;

@@ -177,9 +177,13 @@ sealed partial class Updater {
             var serviceReplacement=serviceMissingParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
             var serviceTx=new Transaction(previous,previous,Originals:serviceMissingOriginals,RepairId:repairId,Replacements:serviceReplacement,OriginalServiceRunning:false);
             ValidateTransaction(serviceTx);
+            if(!NeedsRestoreMoves(serviceMissingParts,serviceMissingBackup,serviceTx))
+                throw new Exception("Rollback ignored new service without backup");
             rejected=false;try{ValidateTransaction(serviceTx with{OriginalServiceRunning=null});}catch(InvalidDataException){rejected=true;}
             if(!rejected)throw new Exception("Missing service allowed without original SCM state");
             RestoreComponents(serviceMissingParts,serviceMissingBackup,previous,Verify,serviceMissingOriginals,serviceReplacement,true);
+            if(NeedsRestoreMoves(serviceMissingParts,serviceMissingBackup,serviceTx))
+                throw new Exception("Restored originals still require file replacement");
             RestoreComponents(serviceMissingParts,serviceMissingBackup,previous,Verify,serviceMissingOriginals,serviceReplacement,true);
             if(!PathAbsent(serviceMissingParts[0].Item2)||!Directory.Exists(Path.Combine(serviceMissingBackup,"replacement-service")))
                 throw new Exception("Absent service rollback or quarantine failed");

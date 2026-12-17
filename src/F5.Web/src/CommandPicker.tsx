@@ -59,7 +59,7 @@ export function commandDescription(key:string){
  return 'Проверка состояния выбранных станций';
 }
 function Glyph({path}:{path:string}){return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}
-export function CommandPicker({entries,value,onChange,disabled=false,showAll=false,search={}}:{search?:Record<string,string>;showAll?:boolean;entries:readonly Entry[];value:string;onChange:(key:string)=>void;disabled?:boolean}){
+export function CommandPicker({entries,value,onChange,disabled=false,showAll=false,linuxOnly=false,search={}}:{linuxOnly?:boolean;search?:Record<string,string>;showAll?:boolean;entries:readonly Entry[];value:string;onChange:(key:string)=>void;disabled?:boolean}){
  const [group,setGroup]=useState<Category>(()=>showAll?'all':category(value)),[query,setQuery]=useState('');
  useEffect(()=>{setGroup(old=>old==='all'||old===category(value)?old:category(value));},[value]);
  const q=query.trim().toLowerCase();
@@ -81,12 +81,15 @@ export function CommandPicker({entries,value,onChange,disabled=false,showAll=fal
  const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||terms.every(t=>(label+' '+key+' '+commandDescription(key)+' '+(search[key]||'')).toLowerCase().includes(t))));
  const counts=(id:Category)=>id==='all'?entries.length:entries.filter(x=>category(x[1])===id).length;
  return <div className="command-picker">
-  <div className="command-picker-header"><div><h3>Каталог действий</h3><small>{entries.length} команд · выберите одну</small></div><input aria-label="Поиск команды" type="search" placeholder="Найти действие…" disabled={disabled} onKeyDown={e=>{
+  {linuxOnly?<div className="command-picker-header"><div><h3>Действия для Linux</h3>
+   <small>{entries.length===1?'Для агента без окна доступна только инвентаризация.':'Команды для графического сеанса.'}</small></div></div>:<>
+  <div className="command-picker-header"><div><h3>Каталог действий</h3><small>Доступно · {entries.length}</small></div><input aria-label="Поиск команды" type="search" placeholder="Найти действие…" disabled={disabled} onKeyDown={e=>{
     if(e.key==='Escape')setQuery('');
     if(e.key==='Enter'&&!e.nativeEvent.isComposing&&found.length===1){e.preventDefault();onChange(found[0][1]);setQuery('');}
    }} value={query} onChange={e=>setQuery(e.target.value)}/></div>
   <div className="command-categories" role="group" aria-label="Категории команд">{categories.filter(([id])=>counts(id)>0).map(([id,label,path])=><button type="button" className="command-category" key={id} aria-label={label} aria-pressed={!q&&group===id} disabled={disabled} onClick={()=>{setGroup(id);setQuery('');}}><Glyph path={path}/><span>{label}</span><small>{counts(id)}</small></button>)}</div>
-  <div className="command-list-title"><strong>{q?'Результаты поиска':categories.find(x=>x[0]===group)?.[1]}</strong><small>{found.length} действий</small></div>
+  <div className="command-list-title"><strong>{q?'Результаты поиска':categories.find(x=>x[0]===group)?.[1]}</strong><small>Найдено · {found.length}</small></div>
+  </>}
   <div className="command-grid" ref={list} role="group" aria-label="Выбор команды">{found.map(([label,key])=><button type="button" key={key} className="command-card" aria-label={label} aria-pressed={key===value} disabled={disabled} onClick={()=>onChange(key)}><span className="command-glyph"><Glyph path={categories.find(x=>x[0]===category(key))![2]}/></span><span className="command-text"><strong>{label}</strong><small className="command-description">{commandDescription(key)}</small></span><span className="command-check" aria-hidden="true">{value===key?'✓':''}</span></button>)}</div>
   {!found.length&&<p>Ничего не найдено. Попробуйте другое название команды.</p>}
  </div>;

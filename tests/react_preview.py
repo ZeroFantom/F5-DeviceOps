@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.21','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.22','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.21','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.22','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -653,6 +653,40 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.fleet-tile .network-tag')).to_have_text(['Zapret','Fixnet'])
             network_filters.get_by_role('button',name='Zapret',exact=True).click()
             expect(page.locator('.fleet-tile')).to_have_count(3)
+            # A Linux station needs no Windows service. GUI and terminal modes have different capabilities.
+            release=page.locator('html').get_attribute('data-release')
+            linux_pc={**station,'online':True,'serviceOnline':False,'serviceVersion':'old','jobs':[],
+                      'snapshot':{'agentVersion':release,'devices':[],'os':'Ubuntu · Linux 6.8'}}
+            gui={**linux_pc,'name':'LAB-GUI','id':'e'*32}
+            cli={**linux_pc,'name':'LAB-CLI','id':'f'*32,'snapshot':{**linux_pc['snapshot'],'os':'Ubuntu · Linux 6.8 · без окна'}}
+            fixtures['admin/agents']=[station,gui,cli]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.fleet-tile[data-connection="full"]').filter(has_text='Агент Linux в сети')).to_have_count(2,timeout=8000)
+            expect(page.locator('.fleet-tile').filter(has_text='Агент Linux в сети').get_by_text('Разные версии')).to_have_count(0)
+            for name in ('LAB-GUI','LAB-CLI'):
+                page.get_by_role('button',name='Выбрать '+name,exact=True).click()
+            page.get_by_role('button',name='К командам · 2',exact=True).click()
+            picker=page.locator('.command-picker')
+            expect(picker.locator('.command-card')).to_have_count(1)
+            picker.get_by_role('button',name='Обновить инвентаризацию',exact=True).click()
+            expect(page.get_by_role('button',name='Выполнить · 2 ПК')).to_be_enabled()
+            page.locator('.compact-station-picker summary').click()
+            expect(page.get_by_role('checkbox',name=re.compile('LAB-CLI.*Linux · терминал'))).to_be_checked()
+            expect(page.get_by_role('checkbox',name=re.compile('LAB-GUI.*Linux · с окном'))).to_be_checked()
+            notice_ui=page.locator('.station-notices')
+            notice_ui.get_by_role('button',name='Обычное уведомление').click()
+            expect(notice_ui).to_contain_text('Получатели · 1 из 2')
+            expect(notice_ui).to_contain_text('LAB-CLI · Агент Linux запущен без окна')
+            notice_ui.get_by_role('button',name='Важное уведомление').click()
+            expect(notice_ui).to_contain_text('Получатели · 0 из 2')
+            notice_ui.get_by_role('button',name='К каталогу').click()
+            page.get_by_role('checkbox',name=re.compile('LAB-CLI')).uncheck()
+            expect(picker.locator('.command-card')).to_have_count(2)
+            picker.get_by_role('button',name='Открыть агент',exact=True).click()
+            page.get_by_role('checkbox',name=re.compile('LAB-GUI')).uncheck()
+            page.locator('.compact-station-picker summary').click()
+            page.get_by_role('tablist',name='Рабочее пространство парка').get_by_role('tab',name='Станции',exact=True).click()
+            assert not notices and not commands
             offline={**station,'id':'c'*32,'name':'LAB-03','online':False,'serviceOnline':False}
             fixtures['admin/agents']=[station,offline]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -723,7 +757,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.21'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.22'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -981,12 +1015,14 @@ with tempfile.TemporaryDirectory() as temp:
             policy_pc={**station,'policyBrowsers':['edge','yandex','firefox','chrome'],'policyRgbReady':True,
                        'remoteCommands':True,'stationToolsReady':True,'desktopAppsReady':True,
                        'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
-            fixtures['admin/agents']=[policy_pc,{**policy_pc,'id':'d'*32,'name':'LAB-04'}]
+            fixtures['admin/agents']=[policy_pc,{**policy_pc,'id':'d'*32,'name':'LAB-04'},gui,cli]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             fleet_tabs.get_by_role('tab',name='Политики',exact=True).click()
             policy=page.locator('div.policy-workspace')
             # Wait for the new fleet snapshot before selecting the mapped zone.
             expect(policy.get_by_text('LAB-04',exact=True)).to_be_visible(timeout=16000)
+            expect(policy).to_contain_text('Исключено ПК с Linux · 2')
+            expect(policy.locator('.policy-machines button')).to_have_count(2)
             policy.get_by_role('button',name='Снять выбор',exact=True).click()
             all_pcs=policy.get_by_role('button',name='Все ПК',exact=True)
             all_pcs.click()
@@ -1643,6 +1679,21 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Скачать без SSH').wait_for()
             assert page.get_by_role('button',name='Скачать без SSH').is_disabled()
             assert page.get_by_role('button',name='Настроить политику SSH').is_disabled()
+            platform=page.get_by_role('group',name='Система станции')
+            platform.get_by_role('button',name='Linux x64').click()
+            linux_setup=page.locator('.linux-setup')
+            filename='F5-DeviceOps-'+release+'-linux-x64'
+            expect(linux_setup.get_by_role('link')).to_have_attribute('href','https://github.com/ZeroFantom/F5-DeviceOps/releases/download/v'+release+'/'+filename)
+            expect(linux_setup.locator('pre')).to_have_text('chmod u+x ./'+filename+'\n./'+filename+' --agent --enroll ./F5-Club-Updater.zip')
+            expect(linux_setup).not_to_contain_text('--both')
+            expect(page.get_by_role('button',name='Скачать ZIP для регистрации')).to_be_visible()
+            for width in (320,768,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert linux_setup.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            platform.get_by_role('button',name='Сервер + агент Linux').click()
+            expect(linux_setup.locator('pre')).to_have_text('chmod u+x ./'+filename+'\n./'+filename+' --both')
+            expect(page.get_by_role('button',name='Скачать ZIP для регистрации')).to_have_count(0)
+            platform.get_by_role('button',name='Windows').click()
             fixtures['admin/bootstrap'].update(sshPublicKey='ssh-ed25519 fixture-public',sshSetup={'client':'ready','identity':'available','hostTrust':'empty','reason':None})
             page.get_by_role('button',name='Настроить политику SSH').click(timeout=15000)
             page.get_by_label('Обычный пользователь агента').fill('USER')

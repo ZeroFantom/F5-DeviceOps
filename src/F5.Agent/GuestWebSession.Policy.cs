@@ -5,7 +5,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestWebSession {
     const RegexOptions MatchOptions=RegexOptions.CultureInvariant|RegexOptions.IgnoreCase|RegexOptions.NonBacktracking;
-    static readonly Regex Sensitive=new(@"(?:^|[^\p{L}])(?:login|log[ -]?in|sign[ -]?(?:in|up|out)|signup|logout|register|account|auth|oauth|pay|payment|buy|checkout|cart|orders?|password|token|key|secret|download|install|delete|upload|submit|subscribe|redirect|reset|войти|вход|выйти|оплат\w*|купить|скачать|установить|удалить|парол\w*|ключ\w*|токен\w*|сброс\w*|регистрац\w*|отправить|подписаться)(?:$|[^\p{L}])",MatchOptions);
+    static readonly Regex Sensitive=new(@"(?:^|[^\p{L}])(?:login|log[ -]?in|sign[ -]?(?:in|up|out)|signup|logout|register|account|auth|oauth|pay|payment|buy|checkout|cart|orders?|password|token|key|secret|download|install|delete|upload|submit|subscribe|redirect|reset|войти|вход|выйти|логин\w*|секрет\w*|оплат\w*|купить|скачать|установить|удалить|парол\w*|ключ\w*|токен\w*|сброс\w*|регистрац\w*|отправить|подписаться)(?:$|[^\p{L}])",MatchOptions);
     static readonly Regex PrivateQuery=new(@"(?:\d[ .()-]*){7}|(?:\d{1,3}\.){3}\d{1,3}|(?:[\da-z_-]{32,})|почт[уаы]|телефон|код подтверждения|паспорт|(?:sms|смс|otp|pin)\b",MatchOptions);
     static bool Clean(string value)=>!GuestPrompt.IsInternal(value)&&!Sensitive.IsMatch(value)&&
         !value.Any(c=>char.IsControl(c)||char.IsSurrogate(c)||char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format||c is '<' or '>' or '@');

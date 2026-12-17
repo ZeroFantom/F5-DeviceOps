@@ -70,15 +70,15 @@ const activeState=(pc:Pc)=>currentJob(pc)?.state;
 const jobStatus=(job:Job)=>inProgress(job)&&job.cancelRequested?'Отмена запрошена':jobStates[job.state]||job.state;
 const jobTitle=(job:Job)=>names.get(job.kind)||job.kind;
 const active=(pc:Pc)=>!!activeState(pc);
-const versionMismatch=(p:Pc)=>!!p.serviceVersion&&!!p.snapshot?.agentVersion&&p.serviceVersion!==p.snapshot.agentVersion;
+const versionMismatch=(p:Pc)=>!linuxMode(p)&&!!p.serviceVersion&&!!p.snapshot?.agentVersion&&p.serviceVersion!==p.snapshot.agentVersion;
 const modeLabels:Record<string,string>={forced:'Инкогнито',normal:'Обычный',disabled:'Без инкогнито',inherit:'Вернуть политику клуба',unknown:'Нет данных'};
 const modeOptions=[{label:'Не менять',value:'skip'},...['forced','normal','disabled','inherit'].map(value=>({value,label:modeLabels[value]}))];
 function modeSummary(pc:Pc){
  return browsers.slice(1).flatMap(([key,label])=>{const mode=pc.browserModes?.find(x=>x.key===key)?.override;return mode?[label+' · '+modeLabels[mode]]:[];}).join(', ');
 }
-function browserReady(pc:Pc,scope:string){const modes=pc.browserModes;return pc.serviceOnline&&!active(pc)&&modes?.length===4&&browsers.slice(1).every(([key])=>modes.filter(b=>b.key===key).length===1)&&modes.filter(b=>scope==='all'||b.key===scope).every(b=>['normal','forced','disabled'].includes(b.state));}
+function browserReady(pc:Pc,scope:string){const modes=pc.browserModes;return !linuxMode(pc)&&pc.serviceOnline&&!active(pc)&&modes?.length===4&&browsers.slice(1).every(([key])=>modes.filter(b=>b.key===key).length===1)&&modes.filter(b=>scope==='all'||b.key===scope).every(b=>['normal','forced','disabled'].includes(b.state));}
 const selectable=(p:Pc)=>stationAvailable(p)&&!active(p);
-const connection=(p:Pc)=>p.online&&(p.serviceOnline||linuxMode(p))?'full':p.serviceOnline?'service':p.online?'agent':'offline';
+const connection=(p:Pc)=>linuxMode(p)?(p.online?'full':'offline'):p.online&&p.serviceOnline?'full':p.serviceOnline?'service':p.online?'agent':'offline';
 const statIcons={all:PanelsTopLeft,full:MonitorCheck,"agent-offline":MonitorCog,"agent-only":MonitorPlay,offline:MonitorOff,busy:Activity};
 const connectionLabels={full:'Оба компонента в сети',service:'Только служба',agent:'Только агент',offline:'Нет связи'} as const;
 const orderNames=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
@@ -152,8 +152,10 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  useEffect(()=>{if(view!=='commands')setNotice(null);},[view]);
  const processClose=kind==='process-close';
  const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
+ const linuxOnly=targets.length>0&&targets.every(p=>linuxMode(p));
+ const catalog=linuxOnly?commandCards.filter(([,key])=>targets.every(p=>!linuxIssue(p,key))):commandCards;
  const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
- const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='mismatch'&&versionMismatch(p)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&(p.online||p.serviceOnline)||filter==='full'&&connection(p)==='full'||filter==='agent-only'&&connection(p)==='agent'||filter==='linux'&&linuxMode(p)||filter==='offline'&&!p.online&&!p.serviceOnline||filter==='agent-offline'&&!p.online&&p.serviceOnline||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline&&!linuxMode(p))&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
+ const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='mismatch'&&versionMismatch(p)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&stationAvailable(p)||filter==='full'&&connection(p)==='full'||filter==='agent-only'&&connection(p)==='agent'||filter==='linux'&&linuxMode(p)||filter==='offline'&&connection(p)==='offline'||filter==='agent-offline'&&connection(p)==='service'||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline&&!linuxMode(p))&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
  const current=Math.min(page,Math.max(0,Math.ceil(visible.length/size)-1)),pageRows=visible.slice(current*size,(current+1)*size);
  const [changes,setChanges]=useState<Record<string,string>>({});
  const browserChanges=browsers.slice(1).flatMap(([key])=>changes[key]&&changes[key]!=='skip'?[{key,state:changes[key]}]:[]);
@@ -249,6 +251,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  function openView(next:FleetView,id=detailId,sub='mode'){
   setPolicy(sub==='sites'||sub==='check'||sub==='downloads'||sub==='overview'?sub:'mode');
   if(next==='detail'&&!id)next='fleet';
+  if(next==='commands'&&view==='fleet'&&linuxOnly&&!catalog.some(([,key])=>key===group))chooseKind('inventory');
   setView(next);setDetailId(id);
   const query=new URLSearchParams();if(id)query.set('pc',id);
   if(next!=='detail'&&(next!=='fleet'||id))query.set('view',next);
@@ -354,7 +357,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <StationNotices value={notice} change={next=>{m.setError('');m.setNotice('');setNotice(next);}} session={props.session}
   targets={targets} fresh={fresh} missing={missing} action={m}/>
  {!notice&&<><div className="operations-workbench">
-<CommandPicker showAll={simple} entries={commandCards} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection"><small>Выбранное действие</small><strong>{names.get(kind)||kind}</strong><p>{commandDescription(kind)}</p></div>
+<CommandPicker key={catalog.length} showAll={simple||linuxOnly} linuxOnly={linuxOnly} entries={catalog} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection"><small>Выбранное действие</small><strong>{names.get(kind)||kind}</strong><p>{commandDescription(kind)}</p></div>
 {groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
  {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
   options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}
@@ -378,7 +381,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
  <section className="batch-preflight" aria-label="Предварительная проверка команды">
  <strong>Предварительная проверка</strong>
- <p className="command-channel">{kind.startsWith('app-')?'Агент и служба':serviceCommand?'Служба Windows':'Настольный агент'} · {fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния'}</p>
+ <p className="command-channel">{kind.startsWith('app-')?'Агент и служба':serviceCommand?'Служба Windows':linuxOnly?'Агент Linux':'Агент'} · {fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния'}</p>
  {targets.length>0&&<DataTable listOnly columns={['ПК','Канал и разрешение','Задание']}>{targets.map(p=>{
   const job=commandState(p),current=currentJob(p);
   return <tr key={p.id}><td>{p.name}</td>
@@ -420,7 +423,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    <details className="compact-station-picker" open={!ids.length}>
     <summary>Выбор ПК · {ids.length}</summary>
     <StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
-      available={p=>browserReady(p,'all')} busyState={commandState}/>
+      available={p=>browserReady(p,'all')} blockedReason={p=>linuxIssue(p,'browser-overrides')} busyState={commandState}/>
    </details>
    <div className="browser-modes">
     <strong>Всегда открывать в режиме инкогнито</strong>
@@ -456,6 +459,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {linux?<span>{linux==='headless'?'Терминал':'Графический режим'}</span>:<span className={pc.serviceOnline?'online':'muted'} title={'Последняя связь '+date(pc.serviceLastSeen)}>● Service {pc.serviceVersion}</span>}
  </div>
  <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);if(linux)chooseKind('inventory');openView('commands');}}>Выполнить команду на этом ПК</button>
+ {linux==='desktop'&&<button className="secondary" disabled={m.busy||!fresh||!pc.online} onClick={()=>{setSelected([pc.id]);setNotice('toast');openView('commands');}}>Отправить уведомление</button>}
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
  {running&&detailTab!=='jobs'&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  {!linux&&<DownloadReview {...props} id={pc.id}/>}

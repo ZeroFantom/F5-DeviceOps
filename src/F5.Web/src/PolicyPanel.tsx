@@ -3,6 +3,7 @@ import {AppWindow,ArrowRight,Check,ChevronDown,History,Layers,MapPin,Monitor,Sea
 import {date,useResource,type PageProps} from './TelemetryUi';
 import {Feedback,useMutation} from './AdminUi';
 import {writeAdmin} from './api';
+import {linuxMode} from './LinuxStation';
 import type {Group} from './GroupsPanel';
 import {policyTargets,toggleTargets,type PolicyLayout} from './PolicyTargets';
 import {PolicyColors,initialLights,validColor} from './PolicyColors';
@@ -97,8 +98,9 @@ function Summary({review}:{review:Review}){
 
 export function PolicyPanel(props:Props){
  const {stations,initial,fresh,groups}=props;
- const rows=[...stations].sort((a,b)=>order.compare(a.name,b.name));
- const [selected,setSelected]=useState(initial),[draft,setDraft]=useState(emptyModes),[lights,setLights]=useState(initialLights);
+ const rows=stations.filter(p=>!linuxMode(p)).sort((a,b)=>order.compare(a.name,b.name));
+ const excluded=stations.length-rows.length;
+ const [selected,setSelected]=useState(()=>initial.filter(id=>rows.some(p=>p.id===id))),[draft,setDraft]=useState(emptyModes),[lights,setLights]=useState(initialLights);
  const [desk,setDesk]=useState(emptyDesktop),[confirm,review]=useState<Review|null>(null),[history,setHistory]=useState(false);
  const [reports,setReports]=useState<ActionReport[]>([]);
  const map=useResource<PolicyLayout>('/club-map',props,30000),plans=useResource<Plan[]>('/station-policies',props,5000);
@@ -110,8 +112,8 @@ export function PolicyPanel(props:Props){
  const selectedPlan=buildReview(targets,plans.data||[],layouts.data,{modes:draft,lights,desk});
  const hasPolicy=selectedPlan.updates.length||lights.pc.enabled||lights.mouse.enabled;
  const needDesk=!!desk.sourceId||!!desk.image;
- const reason=!fresh?'Ожидаем список ПК':!targets.length?'Выберите получателей':
-  targets.length!==selected.length?'Список ПК изменился. Обновите выбор':
+ const reason=!fresh?'Ожидаем список ПК':targets.length!==selected.length?'Список ПК изменился. Обновите выбор':
+  !targets.length?'Выберите получателей':
   desk.uploading?'Подготавливаем обои…':!hasPolicy&&!needDesk?'Выберите настройки для назначения':
   hasPolicy&&(!plans.data||plans.error)?'Нет свежих данных о назначениях':
   needDesk&&(!layouts.data||layouts.error)?'Нет свежих данных о рабочих столах':
@@ -120,7 +122,7 @@ export function PolicyPanel(props:Props){
  const list=[...(plans.data||[])].sort((a,b)=>Number(active(b))-Number(active(a))||Date.parse(b.created)-Date.parse(a.created));
  const tasks=[...(layouts.data?.tasks||[])].reverse().sort((a,b)=>Number(ongoing(b.state))-Number(ongoing(a.state)));
  const pending=list.filter(active).length+tasks.filter(t=>ongoing(t.state)).length;
- const name=(id:string)=>rows.find(p=>p.id===id)?.name||'Удалённый ПК';
+ const name=(id:string)=>stations.find(p=>p.id===id)?.name||'Удалённый ПК';
  const refresh=()=>{plans.refresh();layouts.refresh();props.refresh();};
  function close(){if(!m.busy){review(null);setHistory(false);}}
  async function apply(){
@@ -143,6 +145,7 @@ export function PolicyPanel(props:Props){
   <header className="policy-title"><div><h2>Политики станций</h2><small>Отметьте только то, что хотите изменить.</small></div>
    <button className="secondary" onClick={()=>{m.setError('');setHistory(true);}}><History size={16}/>Назначения{pending>0&&<b>{pending}</b>}</button>
   </header>
+  {excluded>0&&<small>Политики доступны для Windows. Исключено ПК с Linux · {excluded}</small>}
   {!history&&!confirm&&<Feedback error={m.error}/>}
   {reports.length>0&&<div className="policy-report" role="status"><div className="policy-title"><strong>Результат отправки</strong>
     <button className="secondary" aria-label="Скрыть результат" onClick={()=>setReports([])}><X size={15}/></button></div>

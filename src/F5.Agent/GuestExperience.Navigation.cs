@@ -31,6 +31,32 @@ internal sealed partial class GuestExperience {
         return workerPicker=picker;
     }
     sealed record StepChoice(int Id,string Name);
+    // Capture the exact option while handling the click. The picker may change
+    // before an asynchronously resumed worker gets another turn on the UI thread.
+    sealed class StepApproval(StepChoice[] choices){
+        internal TaskCompletionSource<bool> Consent {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int? Selected {get;private set;}
+        internal void Confirm(int index){
+            if(Consent.Task.IsCompleted||index<0||index>=choices.Length)return;
+            Selected=choices[index].Id;
+            Consent.TrySetResult(true);
+        }
+    }
+    StepApproval? workerApproval;
+
+    static void StepApprovalSelfTest(){
+        StepChoice[] choices=[new(7,"Первая"),new(15,"Вторая")];
+        var step=new StepApproval(choices);
+        step.Confirm(-1);step.Confirm(2);
+        if(step.Consent.Task.IsCompleted)throw new InvalidOperationException("Missing selection confirmed");
+        step.Confirm(0);step.Confirm(1);
+        if(!step.Consent.Task.IsCompletedSuccessfully||!step.Consent.Task.Result||step.Selected!=7)
+            throw new InvalidOperationException("Confirmed selection changed");
+        var cancelled=new StepApproval(choices);
+        cancelled.Consent.TrySetResult(false);cancelled.Confirm(1);
+        if(cancelled.Consent.Task.Result||cancelled.Selected!=null)throw new InvalidOperationException("Expired selection accepted");
+    }
+
     // A proposal never authorizes a click. A fresh, short-lived selection is bound to this view and snapshot.
     async Task<int?> PickStep(ChatTarget chat,StepChoice[] choices,int? suggested,Func<bool> valid,CancellationToken ct){
         if(!SameChat(chat)||!valid()||workerPicker is not {} picker||confirmAction is not {} button||
@@ -38,25 +64,26 @@ internal sealed partial class GuestExperience {
         int index=Array.FindIndex(choices,x=>x.Id==suggested);
         Reply(chat,index<0?"Выберите действие из списка и подтвердите.":"Предлагаю «"+choices[index].Name+"». Можно изменить выбор.");
         activityStage="Ожидаем подтверждения";
-        var consent=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        explorationConsent=consent;
+        var approval=new StepApproval(choices);
+        workerApproval=approval;
+        explorationConsent=approval.Consent;
         try{
             picker.ItemsSource=choices.Select(x=>x.Name).ToArray();
             picker.IsVisible=true;
             picker.SelectedIndex=index;
             button.IsEnabled=index>=0;
             UpdateButtons();
-            if(!await consent.Task.WaitAsync(TimeSpan.FromSeconds(45),ct)||ct.IsCancellationRequested||
+            if(!await approval.Consent.Task.WaitAsync(TimeSpan.FromSeconds(45),ct)||ct.IsCancellationRequested||
                 !SameChat(chat)||!ReferenceEquals(workerPicker,picker)||!valid())return null;
-            int selected=picker.SelectedIndex;
-            return selected>=0&&selected<choices.Length?choices[selected].Id:null;
+            return ReferenceEquals(workerApproval,approval)?approval.Selected:null;
         }catch(TimeoutException){return null;}
         finally{
             picker.IsVisible=false;
             picker.ItemsSource=null;
             ToolTip.SetTip(picker,null);
             button.IsEnabled=true;
-            if(ReferenceEquals(explorationConsent,consent))explorationConsent=null;
+            if(ReferenceEquals(workerApproval,approval))workerApproval=null;
+            if(ReferenceEquals(explorationConsent,approval.Consent))explorationConsent=null;
             UpdateButtons();
         }
     }

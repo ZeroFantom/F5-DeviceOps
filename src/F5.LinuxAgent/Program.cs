@@ -9,6 +9,8 @@ using System.Text.Json;
 namespace F5.LinuxAgent;
 
 internal sealed record Options(string? Bundle = null, string? Name = null, bool Once = false, bool Headless = false) {
+    // Set only by the local server after its own setup has completed. Never a CLI argument.
+    internal Func<StationState, Credentials?, Credentials>? Local { get; init; }
     internal static Options Parse(string[] args) {
         var settings = new Options();
         for (int i = 0; i < args.Length; i++) {
@@ -41,8 +43,10 @@ internal static class Program {
     internal static async Task Connect(Options options, Events events, CancellationToken ct) {
         using var state = new StationState(StationState.DefaultRoot());
         var creds = state.Read();
-        if (creds == null) {
-            if (options.Bundle == null) throw new AgentError("Укажите комплект станции через --enroll F5-Club-Updater.zip.");
+        if (options.Local != null) {
+            creds = options.Local(state, creds);
+        } else if (creds == null) {
+            if (options.Bundle == null) throw new MissingInvitationError();
             events.Status("Регистрация на сервере", false);
             creds = await Enrollment.Register(state, options.Bundle, options.Name ?? BootstrapPairing.LocalStationName, ct);
         } else if (options.Bundle != null || options.Name != null && options.Name != creds.Machine) {

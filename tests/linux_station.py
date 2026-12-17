@@ -59,7 +59,7 @@ def setup(fd, child):
     print("PASS Linux setup with HTTPS")
 
 
-def smoke(server, agent, root):
+def smoke(binary, root):
     key = secrets.token_hex(32)
     master, slave = pty.openpty()
     env = dict(os.environ, F5_DATA_DIR=str(root / "server"), F5_ADMIN_KEY=key,
@@ -67,7 +67,7 @@ def smoke(server, agent, root):
                DOTNET_BUNDLE_EXTRACT_BASE_DIR=str(root / "runtime"))
     client_env = dict(os.environ, XDG_STATE_HOME=str(root / "user"),
                       DOTNET_BUNDLE_EXTRACT_BASE_DIR=str(root / "runtime"))
-    child = subprocess.Popen([server], cwd=root, env=env, stdout=slave, stdin=slave, stderr=slave)
+    child = subprocess.Popen([binary, "--server"], cwd=root, env=env, stdout=slave, stdin=slave, stderr=slave)
     try:
         setup(master, child)
         bundle = root / "F5-Club-Updater.zip"
@@ -81,7 +81,7 @@ def smoke(server, agent, root):
                 time.sleep(2)
 
         def run(*args):
-            subprocess.run([agent, "--once", *args], env=client_env, cwd=root, timeout=35, check=True)
+            subprocess.run([binary, "--agent", "--once", *args], env=client_env, cwd=root, timeout=35, check=True)
 
         def station():
             stations = request("admin/agents", key)
@@ -111,8 +111,93 @@ def smoke(server, agent, root):
         os.close(master)
 
 
+
+def combined(binary, root):
+    key = secrets.token_hex(32)
+    user = root / "state"
+    registration = user / "f5-deviceops/agent/station.json"
+    env = dict(os.environ, XDG_STATE_HOME=str(user), F5_DATA_DIR=str(root / "server"),
+               F5_ADMIN_KEY=key, F5_LAN_DISCOVERY="false", F5_VENDOR_CATALOG="false",
+               DOTNET_BUNDLE_EXTRACT_BASE_DIR=str(root / "runtime"))
+    previous = None
+    for attempt in range(3):
+        if attempt == 2:
+            # Simulate interruption between the DB commit and the final atomic move.
+            registration.rename(registration.with_name("station.local.pending"))
+        master, slave = pty.openpty()
+        child = subprocess.Popen([binary, "--both", "--headless"], cwd=root, env=env,
+                                 stdout=slave, stdin=slave, stderr=slave)
+        try:
+            if not attempt:
+                assert not registration.exists()
+                setup(master, child)
+            deadline = time.monotonic() + 60
+            while child.poll() is None and time.monotonic() < deadline:
+                try:
+                    stations = request("admin/agents", key)
+                    if len(stations) == 1 and stations[0]["online"] and registration.exists():
+                        break
+                except (urllib.error.URLError, ConnectionError):
+                    pass
+                time.sleep(0.5)
+            else:
+                raise RuntimeError("Combined launch must enroll the local station after setup without a ZIP")
+            pc = stations[0]
+            assert pc["serverHost"] and not pc["serviceOnline"] and "Linux" in pc["snapshot"]["os"]
+            saved = registration.read_bytes()
+            assert json.loads(saved)["id"] == pc["id"] and "serviceToken" not in json.loads(saved)
+            assert registration.stat().st_mode & 0o777 == 0o600
+            if previous is not None:
+                assert previous == saved, "A relaunch changed the station identity"
+            previous = saved
+            print("PASS combined Linux host and agent", ("without ticket", "restart", "recovered interrupted registration")[attempt])
+        finally:
+            if child.poll() is None:
+                child.send_signal(signal.SIGTERM)
+                try:
+                    child.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+            os.close(slave)
+            os.close(master)
+        assert child.returncode == 0, "Both roles should stop on SIGTERM"
+    # Check that a different server cannot claim the registered agent.
+    env["F5_DATA_DIR"] = str(root / "other")
+    master, slave = pty.openpty()
+    child = subprocess.Popen([binary, "--both", "--headless"], cwd=root, env=env,
+                             stdout=slave, stdin=slave, stderr=slave)
+    try:
+        setup(master, child)
+        time.sleep(3)
+        assert registration.read_bytes() == previous
+        assert request("admin/agents", key) == []
+        print("PASS combined launch preserves a different server's registration")
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        os.close(slave)
+        os.close(master)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: python3 tests/linux_station.py <Server> <Agent>")
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: python3 tests/linux_station.py <F5-DeviceOps-linux-x64>")
+    executable = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as work:
-        smoke(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(work))
+        env = dict(os.environ, F5_DATA_DIR=str(Path(work) / "unexpected"),
+                   DOTNET_BUNDLE_EXTRACT_BASE_DIR=str(Path(work) / "runtime"))
+        help_text = subprocess.check_output([executable, "--help"], cwd=work, env=env, timeout=30, text=True)
+        assert all(mode in help_text for mode in ("--agent", "--server", "--both")), "Roles missing from usage"
+        for conflict in (["--server", "--agent"], ["--both", "--enroll", "no.zip"], ["--agnt"]):
+            result = subprocess.run([executable, *conflict], cwd=work, env=env, timeout=10, capture_output=True)
+            assert result.returncode != 0 and not Path(env["F5_DATA_DIR"]).exists()
+        print("PASS Linux CLI role separation and invalid options")
+        smoke(executable, Path(work))
+    with tempfile.TemporaryDirectory() as work:
+        combined(executable, Path(work))

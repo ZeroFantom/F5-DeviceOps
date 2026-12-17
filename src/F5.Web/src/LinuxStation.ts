@@ -1,9 +1,15 @@
 // Display hints only. The Linux client always enforces the supported operations locally.
-interface StationOs {snapshot?:{os?:string}|null}
+export interface StationOs {snapshot?:unknown}
 export function linuxMode(station?:StationOs){
- const os=station?.snapshot?.os;
- if(!os?.includes(' · Linux '))return null;
+ const snapshot=station?.snapshot;
+ if(!snapshot||typeof snapshot!=='object'||!('os' in snapshot))return null;
+ const os=snapshot.os;
+ if(typeof os!=='string'||!os.includes(' · Linux '))return null;
  return os.endsWith(' · без окна')?'headless':'desktop';
+}
+export function linuxLabel(station:StationOs){
+ const mode=linuxMode(station);
+ return mode==='desktop'?'Linux · с окном':mode==='headless'?'Linux · терминал':null;
 }
 export function linuxIssue(station:StationOs,kind:string){
  const mode=linuxMode(station);

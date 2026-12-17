@@ -2,6 +2,7 @@ import {Pagination} from './Pagination';
 import './station-jobs.css';
 export {Pagination};
 import {stationAvailable} from './TelemetryUi';
+import {linuxLabel} from './LinuxStation';
 import {useId,useRef,useState} from 'react';
 import * as Checkbox from '@radix-ui/react-checkbox';
 import {ApiError,messageOf} from './api';
@@ -50,7 +51,7 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
    const checked=picked.has(s.id),ok=allowed.has(s.id),job=jobs.get(s.id);
    const status=job==='queued'?'В очереди':job==='delivered'?'Выполняется':null;
    const detail=!stationAvailable(s)?(status?'Нет связи · '+status:'Нет связи'):status?status:
-    !ok?blockedReason?.(s)||'Недоступно':s.online&&s.serviceOnline?'В сети':s.online?'Только Agent':'Только Service';
+    !ok?blockedReason?.(s)||'Недоступно':linuxLabel(s)??(s.online&&s.serviceOnline?'В сети':s.online?'Только Agent':'Только Service');
    return <div className="check-label station-option" data-available={ok||!!job} data-job={job} data-selected={checked} key={s.id}>
     <Checkbox.Root id={prefix+s.id} className="f5-checkbox" checked={checked} disabled={disabled||(!checked&&(full||!ok))}
      onCheckedChange={v=>v===true?add(s.id):onChange(selected.filter(id=>id!==s.id))}>

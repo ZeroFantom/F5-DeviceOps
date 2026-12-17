@@ -25,7 +25,8 @@ internal sealed partial class GuestMcp {
     static bool Allowed(GuestAction a,bool network)=>a.Name switch {
         "open_browser" or "apex_launch"=>a.Value==null,
         "open_page"=>ValidUrl(a.Value),
-        "browser_search" or "browser_wiki_search" or "browser_wiki_sections" or "browser_wiki_section"=>GuestBrowserCommands.Valid(a.Name,a.Value),
+        "browser_search" or "browser_wiki_search"=>GuestWebSession.ValidQuery(a.Value),
+        "browser_wiki_sections" or "browser_wiki_section"=>GuestBrowserCommands.Valid(a.Name,a.Value),
         "rgb_pc" or "rgb_mouse"=>MaintenanceJobs.Valid(a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",a.Value),
         "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp"=>network&&a.Value==null,
         _=>false

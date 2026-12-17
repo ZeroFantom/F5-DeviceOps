@@ -8,6 +8,10 @@ using Microsoft.Extensions.Hosting;
 using F5.Shared;
 using F5.SharedStartup;
 
+#if F5_LINUX_UNIFIED
+await LinuxRun.Dispatch(args, RunServer);
+static async Task RunServer(string[] args, LinuxHost? localHost){
+#endif
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
 if(args is ["--linux-server-self-test"]){await LinuxServer.SelfTest();return;}
 if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUseTests.Run();return;}
@@ -71,6 +75,9 @@ if(args.Length>0&&args[0] is "--stage-backup" or "--stage-encrypted-backup" or "
     Console.Error.WriteLine("Неверные аргументы команды резервного копирования. Сервер не запущен.");
     Environment.ExitCode=1;return;
 }
+#if F5_LINUX_UNIFIED
+if(args is not ([] or ["--urls", _] or ["--configured-https"])){LinuxRun.InvalidOptions();return;}
+#endif
 var startupStage="launch-options";
 try{
 if(args.Contains("--managed-service",StringComparer.Ordinal))throw new InvalidOperationException("Сервер F5 больше не запускается как служба. Используйте обычный запуск или --configured-https.");
@@ -417,6 +424,9 @@ workerDiagnostics.Register(app.Lifetime,"initialization-console",async ct=>{
     var addresses=app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses;
     var local=addresses?.Select(a=>Uri.TryCreate(a,UriKind.Absolute,out var u)?u:null).Where(u=>u!=null&&u.IsLoopback&&u.Scheme=="http").FirstOrDefault();
     if(local==null){Console.Error.WriteLine("Нет локального HTTP listener для мастера. Запустите F5 Server с обычной настройкой LAN HTTPS.");await Task.Delay(Timeout.Infinite,ct);return;}
+#if F5_LINUX_UNIFIED
+    if(localHost?.Desktop==true){await Task.Delay(Timeout.Infinite,ct);return;}
+#endif
     await InitializationConsole.Run(initializationGate,initializationEndpoints,local,ct);
     await Task.Delay(Timeout.Infinite,ct);
 });
@@ -1153,11 +1163,24 @@ service.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobI
 });
 app.MapGet("/api/openapi.json", () => Results.File(Path.Combine(app.Environment.WebRootPath, "openapi.json"), "application/json"));
 startupStage="listen-or-run";
+#if F5_LINUX_UNIFIED
+if(localHost!=null){
+    await localHost.Serve(app,store,automaticHttps,initializationGate,initializationEndpoints);
+    return;
+}
+#endif
 app.Run();
 }catch(Exception e){
     StartupDiagnostics.Record(startupStage,e);
     Environment.ExitCode=1;
 }
+#if F5_LINUX_UNIFIED
+finally{
+    // Also cover early returns when the working directory is busy or inaccessible.
+    if(Environment.ExitCode!=0)localHost?.Fail(startupStage);
+}
+}
+#endif
 static string Bearer(HttpContext c) { var h = c.Request.Headers.Authorization.ToString(); return h.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? h[7..] : ""; }
 
 static class Secrets {

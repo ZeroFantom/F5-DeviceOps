@@ -380,20 +380,29 @@ jobs:
         with:
           name: F5-linux-server-assets
           path: linux-assets
-      - name: Package Linux x64 single-file Server and Agent
+      - name: Package Server and Agent in one Linux x64 executable
         run: python3 scripts/Package-Linux.py --assets linux-assets --dist dist
-      - name: Verify standalone binaries and first-run web access on Ubuntu
+      - name: Verify both roles of the single executable on Ubuntu
         run: |
           set -euo pipefail
           (cd dist && sha256sum --strict -c SHA256SUMS.txt)
           export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$(mktemp -d)"
           export F5_DATA_DIR="$(mktemp -d)"
           export XDG_STATE_HOME="$(mktemp -d)"
-          dist/F5-DeviceOps-*-linux-x64-Server --linux-server-self-test
-          dist/F5-DeviceOps-*-linux-x64-Agent --self-test
-          dist/F5-DeviceOps-*-linux-x64-Agent --inventory | jq -e '(.os | contains("Linux")) and (.devices | type == "array")' >/dev/null
-          node tests/initialization_gate.mjs dist/F5-DeviceOps-*-linux-x64-Server
-          python3 tests/linux_station.py dist/F5-DeviceOps-*-linux-x64-Server dist/F5-DeviceOps-*-linux-x64-Agent
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("Directory.Build.props").findtext("./PropertyGroup/Version"))')
+          binary="dist/F5-DeviceOps-$version-linux-x64"
+          files=(dist/*)
+          [[ ${#files[@]} == 2 && -x "$binary" ]]
+          [[ "$("$binary" --version)" == *"$version"* ]]
+          help=$("$binary" --help)
+          for mode in --server --agent --both; do
+            grep -Fq -- "$mode" <<< "$help"
+          done
+          "$binary" --linux-server-self-test
+          "$binary" --agent --self-test
+          "$binary" --agent --inventory | jq -e '(.os | contains("Linux")) and (.devices | type == "array")' >/dev/null
+          node tests/initialization_gate.mjs "$binary"
+          python3 tests/linux_station.py "$binary"
           (cd dist && sha256sum --strict -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
