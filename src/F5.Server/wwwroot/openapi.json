@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.22",
-    "description": "REST API 1.1.22: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.23",
+    "description": "REST API 1.1.23: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -4663,6 +4663,8 @@
                   },
                   "password": {
                     "type": "string",
+                    "minLength": 6,
+                    "maxLength": 128,
                     "format": "password"
                   },
                   "name": {
@@ -4732,6 +4734,8 @@
                   },
                   "password": {
                     "type": "string",
+                    "minLength": 6,
+                    "maxLength": 128,
                     "format": "password"
                   },
                   "name": {
@@ -6668,12 +6672,14 @@
                 "properties": {
                   "currentPassword": {
                     "type": "string",
+                    "minLength": 6,
+                    "maxLength": 128,
                     "format": "password"
                   },
                   "newPassword": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 12,
+                    "minLength": 6,
                     "maxLength": 128
                   }
                 },
@@ -6732,7 +6738,7 @@
                   "newPassword": {
                     "type": "string",
                     "format": "password",
-                    "minLength": 12,
+                    "minLength": 6,
                     "maxLength": 128
                   },
                   "confirm": {
@@ -12802,6 +12808,8 @@
                   },
                   "password": {
                     "type": "string",
+                    "minLength": 6,
+                    "maxLength": 128,
                     "format": "password",
                     "writeOnly": true
                   },
@@ -14589,6 +14597,8 @@
                   },
                   "password": {
                     "type": "string",
+                    "minLength": 6,
+                    "maxLength": 128,
                     "format": "password",
                     "writeOnly": true
                   },

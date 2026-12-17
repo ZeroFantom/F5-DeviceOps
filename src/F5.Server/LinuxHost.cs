@@ -5,6 +5,8 @@ using Agent = F5.LinuxAgent;
 
 internal sealed class LinuxHost(bool withAgent, CancellationToken stop, Action<string, string?, Agent.Options?>? render) {
     readonly SemaphoreSlim renew = new(0, 1);
+    volatile InitializationEndpoints? wizard;
+    internal bool CanCopy(string code) => wizard?.CanCopy(code) == true;
     internal bool Desktop => render != null;
     internal void Renew() {
         if (renew.CurrentCount == 0) renew.Release();
@@ -39,6 +41,7 @@ internal sealed class LinuxHost(bool withAgent, CancellationToken stop, Action<s
                 throw new Agent.AgentError("Локальная панель на порту 5275 недоступна. Проверьте параметры запуска сервера.");
             if (lan == null && (withAgent || !gate.Ready))
                 throw new Agent.AgentError("Для автоматического HTTPS нужен частный IPv4. Проверьте сеть и перезапустите F5.");
+            if (Desktop) wizard = setup;
             bool issue = Desktop;
             while (!gate.Ready) {
                 if (gate.Damaged) throw new Agent.AgentError("Повреждена квитанция настройки. Требуется локальное восстановление сервера.");
@@ -50,6 +53,7 @@ internal sealed class LinuxHost(bool withAgent, CancellationToken stop, Action<s
                 }
                 issue = await renew.WaitAsync(500, ct);
             }
+            wizard = null;
             ct.ThrowIfCancellationRequested();
             Agent.Options? options = withAgent
                 ? new Agent.Options(Headless: !Desktop) { Local = (state, saved) => store.LocalStation(state, saved, lan!) }
@@ -71,7 +75,7 @@ internal sealed class LinuxHost(bool withAgent, CancellationToken stop, Action<s
             var message = "Ошибка подключения. " + Agent.Program.Explain(e);
             Console.Error.WriteLine(message);
             render?.Invoke(message, null, null);
-        }
+        } finally { wizard = null; }
     }
 }
 

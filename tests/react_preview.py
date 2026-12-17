@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.22','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.23','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.22','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.23','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -710,6 +710,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='К командам · 1',exact=True).click()
             fleet_tabs=page.get_by_role('tablist',name='Рабочее пространство парка')
             assert fleet_tabs.get_by_role('tab',name='Команды',exact=True).get_attribute('aria-selected')=='true'
+            # Pointer hover and active feedback must preserve the selected control's colors and geometry.
+            def stable_selection(control):
+                page.mouse.move(0,0)
+                style="el=>{const s=getComputedStyle(el);return [s.color,s.backgroundColor,s.backgroundImage,s.translate]}"
+                before=control.evaluate(style)
+                control.hover()
+                assert control.evaluate(style)==before
+                page.mouse.down()
+                try:
+                    assert control.evaluate(style)==before
+                finally:
+                    page.mouse.up()
+            stable_selection(fleet_tabs.get_by_role('tab',name='Команды',exact=True))
+            stable_selection(page.locator('.command-card[aria-pressed=true]'))
             assert page.locator('.fleet-list').count()==0
             page.locator('.compact-station-picker summary').click()
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
@@ -757,7 +771,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.22'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.23'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -992,6 +1006,16 @@ with tempfile.TemporaryDirectory() as temp:
             assert len(commands)==2
             fleet_tabs.get_by_role('tab',name='Браузеры',exact=True).click()
             assert page.locator('.command-picker').count()==0
+            heading=page.locator('.browser-heading').first
+            page.mouse.move(0,0)
+            foreground=heading.evaluate('el=>getComputedStyle(el).color')
+            heading.hover()
+            expect(heading).to_have_css('color',foreground)
+            heading.focus()
+            page.keyboard.press('Tab')
+            page.keyboard.press('Shift+Tab')
+            expect(heading).to_be_focused()
+            expect(heading).to_have_css('outline-style','solid')
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).click()
             page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).wait_for()
             page.get_by_role('switch',name='Выключить · Microsoft Edge',exact=True).click()
@@ -1503,6 +1527,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(games.locator('svg.game-art')).to_have_count(3)
             for title in ['Minecraft Java','Dota 2','Counter-Strike 2']:
                 card=games.get_by_role('button',name=title,exact=True)
+                card.hover()
+                assert card.evaluate("el=>getComputedStyle(el).backgroundImage.includes('radial-gradient')")
                 card.click()
                 expect(card).to_have_attribute('aria-pressed','true')
                 expect(games.locator('[aria-pressed=true]')).to_have_count(1)
@@ -1607,6 +1633,9 @@ with tempfile.TemporaryDirectory() as temp:
                 dict(ip='192.168.9.51',hostname=None,nameSource='none',deviceModel='Tiandy',deviceType='unknown',
                      typeSource='neighbor',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now)]
             for link in ['Мониторинг','Сеть','Аналитика','Развёртывание F5','Сценарии','Гости','Telegram','Администраторы','Документация API']:
+                if link=='Администраторы':
+                    fixtures['admin/accounts']=[{'id':'other','name':'Shift','login':'shift','enabled':True,'role':'admin'}]
+                    fixtures['admin/telegram']=[{'id':'bot-fixture','club':'Fixture','username':'fixture_bot','employees':[]}]
                 page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name=link,exact=True).click()
                 page.get_by_role('heading',level=1,name=link,exact=True).wait_for()
                 if link=='Сценарии':
@@ -1617,6 +1646,20 @@ with tempfile.TemporaryDirectory() as temp:
                         item=page.get_by_role('tab',name=child,exact=True)
                         item.click()
                         expect(item).to_have_attribute('aria-selected','true')
+                        if child=='Сотрудники':
+                            page.get_by_role('button',name='Сбросить пароль',exact=True).click()
+                        # Account creation, Telegram invites, profile changes and owner resets share the same bounds.
+                        password=page.locator('.staff-workspace input[autocomplete="new-password"]')
+                        expect(password).to_have_attribute('minlength','6')
+                        expect(password).to_have_attribute('maxlength','128')
+                        password.fill('abc12')
+                        assert password.evaluate('el=>el.validity.tooShort'),child
+                        password.fill('abc123')
+                        assert password.evaluate('el=>el.validity.valid'),child
+                        password.fill('x'*129)
+                        assert len(password.input_value())==128,child
+                    fixtures['admin/accounts']=[]
+                    fixtures['admin/telegram']=[]
                 if link=='Сеть':
                     page.get_by_role('tab',name='Локальная сеть',exact=True).click()
                     lan=page.locator('.lan-overview')

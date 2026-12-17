@@ -12,7 +12,7 @@
 .sidebar nav a[aria-current=page] svg{color:#c6b8ff}
 .sidebar nav a:hover:not([aria-current]){background:#202433;color:var(--fg)}
 .sidebar .nav-group-toggle{letter-spacing:.045em}
-.ui-tabs button:focus-visible,.action:focus-visible,.feature-switch:focus-visible,.station-picker label:focus-visible{outline:2px solid #c0b3ff;outline-offset:2px}
+.ui-tabs button:focus-visible,.segment-list button:focus-visible,.browser-heading:focus-visible{outline-offset:-3px}
 .ui-tabs .lucide{flex-shrink:0}
 .toolbar button:not(.ui-select-trigger,.f5-checkbox):has(>svg){display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .toolbar button>svg{flex:none}
@@ -138,8 +138,8 @@ td .destination{font-variant-numeric:tabular-nums}
 }
 @media(max-width:520px){.model-options{grid-template-columns:1fr}.model-options small,.model-options button[type=submit]{grid-column:1/-1;justify-self:stretch}}
 @media(prefers-reduced-motion:no-preference){
- .section-workspace>.ui-tab-panel,.policy-workspace>.ui-tab-panel,.page-content{animation:surface-appear .18s ease-out}
- @keyframes surface-appear{from{opacity:.55;translate:0 3px}to{opacity:1;translate:0 0}}
+ .page-content{animation:surface-appear .16s ease-out}
+ @keyframes surface-appear{from{translate:0 3px}to{translate:0 0}}
  .case{transition:transform .48s cubic-bezier(.2,.72,.25,1)}
  .destination>svg{transition:transform .18s ease}
  .destination:hover>svg{transform:translateX(2px)}

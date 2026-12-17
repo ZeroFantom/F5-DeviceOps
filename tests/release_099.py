@@ -44,19 +44,22 @@ print('PASS: release version alignment, CI gate, non-destructive Windows service
 import re
 compat=(p/'src/F5.Shared/Contracts.cs').read_text()
 match=re.search(r'StableV1\(string\? v\)=>v is ([^;]+);',compat)
-assert match and re.findall(r'"([^"]+)"',match.group(1))==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21','1.1.22']
-assert v in re.findall(r'"([^"]+)"',match.group(1)), 'Review runtime API compatibility before changing release'
+assert match, 'Missing release compatibility table'
+stable=re.findall(r'"([^"]+)"',match.group(1))
+assert stable==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21','1.1.22','1.1.23']
+assert v in stable, 'Review runtime API compatibility before changing release'
 assert 'Package protocol 1 is independent of the runtime API capability whitelist.' in compat
 legacy=(p/'src/F5.Server/wwwroot/app.js').read_text()
 for helper in ('supportsDeviceTest','supportsSince','supports083'):
     line=next(line for line in legacy.splitlines() if line.startswith(('const '+helper+'=', 'function '+helper+'(')))
-    assert "v==='1.1.2'" in line and f"v==='{v}'" in line, helper
+    assert re.findall(r"v==='(1[.][^']+)'",line)==stable, helper
 # Legacy source is retained for history only; must not be a publish asset or API contract.
 assert 'Content Remove="wwwroot/telegram/**"' in (p/'src/F5.Server/F5.Server.csproj').read_text()
 assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.ps1').read_text()
 assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
 assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
-assert "$previous='1.1.21';$target=$version" in (p/'scripts/Test-WindowsUpdater.ps1').read_text()
+updater=(p/'scripts/Test-WindowsUpdater.ps1').read_text()
+assert "$previous='1.1.22';$target=$version" in updater and f"$version -ne '{v}'" in updater
 
 # CI extracts silently. Interactive runs must wait for enrollment and only upgrade on a handoff.
 bootstrap=(p/'installer/F5.Bootstrap.iss').read_text(encoding='utf-8-sig')

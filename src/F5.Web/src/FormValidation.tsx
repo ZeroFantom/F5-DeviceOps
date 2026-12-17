@@ -1,6 +1,8 @@
 import {useEffect,useState} from 'react';
 type Field=HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement;
 const isField=(el:unknown):el is Field=>el instanceof HTMLInputElement||el instanceof HTMLSelectElement||el instanceof HTMLTextAreaElement;
+export const adminPasswordBounds={minLength:6,maxLength:128} as const;
+export const adminPasswordHint=adminPasswordBounds.minLength+'–'+adminPasswordBounds.maxLength+' символов';
 export const UNC_EXAMPLE=String.raw`\\nas\club`;
 export function uncRootError(raw:string):string{
  const value=raw.trim();

@@ -366,7 +366,7 @@ admin.MapPost("/accounts/me/password",(HttpContext ctx,AdminAccounts.PasswordCha
     var id=adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
     if(id==null||!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
-    if(!accounts.ChangePassword(id,req))return Results.BadRequest(new{error="Проверьте текущий пароль и новый пароль (12–128 символов)."});
+    if(!accounts.ChangePassword(id,req))return Results.BadRequest(new{error=$"Проверьте текущий пароль и новый пароль ({AdminAccounts.PasswordRange})."});
     adminSessions.RevokeAccount(id);
     return Results.NoContent();
 });
@@ -374,7 +374,7 @@ admin.MapPost("/accounts/{id}/reset-password",(HttpContext ctx,string id,AdminAc
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(!CanManageStaff(ctx)||initialization.IsOwner(id))return Results.StatusCode(403);
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
-    if(!accounts.ResetPassword(id,req))return Results.BadRequest(new{error="Проверьте аккаунт, подтверждение и новый пароль (12–128 символов)."});
+    if(!accounts.ResetPassword(id,req))return Results.BadRequest(new{error=$"Проверьте аккаунт, подтверждение и новый пароль ({AdminAccounts.PasswordRange})."});
     var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
     adminSessions.RevokeAccount(id);
     events.Audit("admin password reset target="+id+" actor="+actor);
@@ -398,7 +398,7 @@ admin.MapPost("/accounts",(HttpContext ctx,AdminAccounts.Credentials req)=>{
     // Local accounts do not require Telegram; only the personal owner may create them.
     if(!accounts.AllowAttempt(ctx))return Results.StatusCode(429);
     var account=accounts.Create(req);
-    if(account==null)return Results.BadRequest(new{error="Проверьте имя, уникальный логин (3–48 латинских символов), пароль от 12 символов."});
+    if(account==null)return Results.BadRequest(new{error=$"Проверьте имя, уникальный логин (3–48 латинских символов) и пароль ({AdminAccounts.PasswordRange})."});
     return Results.Ok(new{account.Id,account.Login,account.Name,role="admin"});
 });
 bootstrap.Map(app,admin);

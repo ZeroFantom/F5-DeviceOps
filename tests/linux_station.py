@@ -49,7 +49,14 @@ def setup(fd, child):
     post("club", name="F5 Linux QA")
     post("https")
     post("ssh")
-    password = secrets.token_urlsafe(27)
+    password = secrets.token_urlsafe(5)[:6]
+    for invalid in [password[:5], 'x' * 129]:
+        try:
+            post("owner", login="qauser", name="QA User", password=invalid, repeatPassword=invalid, existing=False)
+        except urllib.error.HTTPError as error:
+            assert error.code == 400
+        else:
+            raise AssertionError("Invalid owner password accepted")
     post("owner", login="qauser", name="QA User", password=password, repeatPassword=password, existing=False)
     pin = str(secrets.randbelow(90000000) + 10000000)
     post("pin", pin=pin, repeatPin=pin)

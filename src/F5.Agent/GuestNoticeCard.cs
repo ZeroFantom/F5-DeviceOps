@@ -41,7 +41,7 @@ internal sealed class GuestNoticeCard : Border {
             Padding=new Thickness(8,4),MinWidth=compact?40:center?60:52,VerticalAlignment=VerticalAlignment.Center,Child=time};
         Grid.SetColumn(badge,1);header.Children.Add(badge);
         if(!center){
-            var close=new Button{Content="×",FontSize=21,Padding=new Thickness(0),Width=28,Height=28,CornerRadius=new CornerRadius(8),
+            var close=new Button{Theme=AgentButtonTheme.Shared,Content="×",FontSize=21,Padding=new Thickness(0),Width=28,Height=28,CornerRadius=new CornerRadius(8),
                 Foreground=Brush.Parse("#BDC0CC"),Background=Brushes.Transparent,BorderThickness=new Thickness(0),Focusable=false,
                 VerticalAlignment=VerticalAlignment.Center,HorizontalContentAlignment=HorizontalAlignment.Center,
                 VerticalContentAlignment=VerticalAlignment.Center};

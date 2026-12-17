@@ -19,7 +19,7 @@ async function login(credentials,id){
 }
 const owner=await login({login:ownerFixture.login,password:ownerFixture.password},ownerFixture.id);
 await req('/admin/accounts','GET',401);
-const unlinked={login:'unlinked-'+randomUUID().slice(0,8),password:'Fixture-'+randomUUID(),name:'Unlinked'};
+const unlinked={login:'unlinked-'+randomUUID().slice(0,8),password:randomUUID().slice(0,6),name:'Unlinked'};
 await req('/admin/accounts','POST',401,{},unlinked);
 await req('/admin/accounts','POST',403,emergency,unlinked);
 const invitation={...unlinked,login:'invite-'+randomUUID().slice(0,8),target:'@fixture_staff',confirm:true};
@@ -114,14 +114,14 @@ await req('/admin/accounts/'+id+'/enable','POST',204,owner);
 await req('/admin/accounts','GET',401,auth);
 const nextAuth=await login(creds,id);
 const profile=await (await req('/admin/accounts/me','GET',200,nextAuth)).json();assert.equal(profile.login,creds.login);
-const newPassword='New-'+randomUUID();
+const newPassword=randomUUID().slice(0,6);
 await req('/admin/accounts/me/password','POST',400,nextAuth,{currentPassword:'Wrong-password-123',newPassword});
 await req('/admin/accounts/me/password','POST',204,nextAuth,{currentPassword:creds.password,newPassword});
 await req('/admin/accounts/me','GET',401,nextAuth);
 await req('/auth/session','POST',401,{},creds);
 const changedAuth=await login({...creds,password:newPassword},id);
 await req('/admin/accounts/'+id+'/reset-password','POST',403,changedAuth,{newPassword:'Reset-'+randomUUID(),confirm:true});
-await req('/admin/accounts/'+id+'/reset-password','POST',204,owner,{newPassword:'Reset-'+randomUUID(),confirm:true});
+await req('/admin/accounts/'+id+'/reset-password','POST',204,owner,{newPassword:randomUUID().slice(0,6),confirm:true});
 await req('/admin/accounts/me','GET',401,changedAuth);
 await req('/admin/accounts/'+id,'DELETE',204,owner);
 // The existing password/session checks deliberately consume the ten-attempt
@@ -129,6 +129,10 @@ await req('/admin/accounts/'+id,'DELETE',204,owner);
 // workflow. This runs against the isolated CI server with the real production
 // limiter enabled; no special test bypass or reduced security is required.
 await new Promise(resolve=>setTimeout(resolve,61000));
+for(const password of ['short','x'.repeat(129)]){
+ const rejected=await req('/admin/accounts','POST',400,owner,{...unlinked,password});
+ assert.match((await rejected.json()).error,/6–128/);
+}
 const local=await (await req('/admin/accounts','POST',200,owner,unlinked)).json();
 assert(local.id);const localAuth=await login({login:unlinked.login,password:unlinked.password},local.id);
 await req('/admin/agents','GET',200,localAuth);

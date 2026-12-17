@@ -24,6 +24,11 @@ internal sealed class InitializationSession(ServerInitialization initialization,
             return code;
         }
     }
+    bool CodeActive=>codeHash!=null&&Now<codeExpires&&attempts<5;
+    // Local controls may only copy the currently displayed, unspent code.
+    internal bool CanCopy(string code){
+        lock(gate)return CodeActive&&Match(code,codeHash,32)&&initialization.Read()==null;
+    }
     // Browser requests must target the exact loopback listener. Forwarded headers are not trusted.
     internal static bool LocalRequest(HttpContext ctx,bool write){
         var remote=ctx.Connection.RemoteIpAddress;var local=ctx.Connection.LocalIpAddress;
@@ -43,7 +48,7 @@ internal sealed class InitializationSession(ServerInitialization initialization,
     internal Grant? Exchange(HttpContext ctx,string? code){
         if(!LocalRequest(ctx,true))return null;
         lock(gate){
-            if(initialization.Read()!=null||codeHash==null||Now>=codeExpires||attempts>=5)return null;
+            if(initialization.Read()!=null||!CodeActive)return null;
             attempts++;
             if(!Match(code,codeHash,32)){
                 if(attempts>=5)codeHash=null;
@@ -72,7 +77,8 @@ internal sealed class InitializationSession(ServerInitialization initialization,
                 var c=new DefaultHttpContext();c.Connection.RemoteIpAddress=IPAddress.Loopback;c.Connection.LocalIpAddress=IPAddress.Loopback;c.Connection.LocalPort=5275;
                 c.Request.Scheme="http";c.Request.Host=new HostString("127.0.0.1",5275);c.Request.Headers.Origin="http://127.0.0.1:5275";return c;
             }
-            var local=Context();var code=sessions.IssueLocalCode();
+            var local=Context();var previous=sessions.IssueLocalCode();var code=sessions.IssueLocalCode();
+            if(sessions.CanCopy(previous)||!sessions.CanCopy(code))throw new Exception("Stale code copy");
             var remote=Context();remote.Connection.RemoteIpAddress=IPAddress.Parse("192.168.1.20");
             var wrongHost=Context();wrongHost.Request.Host=new HostString("evil.example",5275);wrongHost.Request.Headers.Origin="http://evil.example:5275";
             var wrongPort=Context();wrongPort.Request.Host=new HostString("localhost",1234);wrongPort.Request.Headers.Origin="http://localhost:1234";
@@ -82,14 +88,14 @@ internal sealed class InitializationSession(ServerInitialization initialization,
             foreach(var bad in new[]{remote,wrongHost,wrongPort,cross,missing,forwarded})
                 if(sessions.Exchange(bad,code)!=null)throw new Exception("Non-local setup accepted");
             var grant=sessions.Exchange(local,code)??throw new Exception("Local setup denied");
-            if(sessions.Exchange(local,code)!=null||!sessions.Authorize(local,grant.Token)||sessions.Authorize(remote,grant.Token)||sessions.Authorize(cross,grant.Token))
+            if(sessions.CanCopy(code)||sessions.Exchange(local,code)!=null||!sessions.Authorize(local,grant.Token)||sessions.Authorize(remote,grant.Token)||sessions.Authorize(cross,grant.Token))
                 throw new Exception("Setup replay or origin isolation failed");
             code=sessions.IssueLocalCode();
             if(sessions.Authorize(local,grant.Token))throw new Exception("Previous setup grant survived");
             for(var i=0;i<5;i++)if(sessions.Exchange(local,new string('0',32))!=null)throw new Exception("Invalid setup code accepted");
-            if(sessions.Exchange(local,code)!=null)throw new Exception("Setup rate limit failed");
+            if(sessions.CanCopy(code)||sessions.Exchange(local,code)!=null)throw new Exception("Setup rate limit failed");
             code=sessions.IssueLocalCode();clock.Current+=CodeLifetime;
-            if(sessions.Exchange(local,code)!=null)throw new Exception("Expired setup code accepted");
+            if(sessions.CanCopy(code)||sessions.Exchange(local,code)!=null)throw new Exception("Expired setup code accepted");
             grant=sessions.Exchange(local,sessions.IssueLocalCode())!;clock.Current+=SessionLifetime;
             if(sessions.Authorize(local,grant.Token))throw new Exception("Expired setup session accepted");
             grant=sessions.Exchange(local,sessions.IssueLocalCode())!;sessions.Revoke();

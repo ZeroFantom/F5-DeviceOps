@@ -3,11 +3,13 @@
 .setup-header{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:32px}
 .setup-local{color:var(--muted);font-size:12px}
 .setup-entry{max-width:520px;margin:9vh auto 0;padding:clamp(20px,4vw,36px)}
+.setup-entry kbd{font:600 .92em ui-monospace,monospace;border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:var(--raised);color:var(--fg)}
 .setup-entry h1,.setup-main h1{font-size:clamp(23px,3vw,32px);margin:12px 0}
 .setup-layout{display:grid;grid-template-columns:minmax(210px,260px) minmax(0,1fr);gap:20px;align-items:start}
 .setup-steps{display:grid;gap:6px;padding:14px;min-width:0}
 .setup-steps>.eyebrow{padding:8px}
 .setup-steps button{justify-content:flex-start;text-align:left;background:transparent;border-color:transparent;min-height:45px;padding:8px 10px;color:var(--muted)}
+.setup-steps button:where(:enabled:hover:not([aria-current])){background:var(--inset);color:var(--fg)}
 .setup-steps button[aria-current=step]{background:var(--raised);border-color:var(--accent);color:var(--fg)}
 .setup-number{display:grid;place-items:center;flex:none;width:25px;height:25px;border:1px solid var(--line);border-radius:50%;font-size:12px}
 .setup-steps button[aria-current=step] .setup-number{background:var(--accent);color:var(--accent-ink);border-color:transparent}

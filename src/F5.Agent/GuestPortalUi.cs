@@ -8,13 +8,13 @@ namespace F5.AgentInternal;
 
 /// <summary>Shared visuals for the guest launcher and the separate PIN gate.</summary>
 internal static class GuestPortalUi {
-    internal static readonly IBrush Background=Brush.Parse("#101115"),Panel=Brush.Parse("#191B22"),
-        Field=Brush.Parse("#252730"),Accent=Brush.Parse("#BDAAFF"),Ink=Brush.Parse("#F4F4F7"),Muted=Brush.Parse("#A5A9B6");
+    internal static readonly IBrush Background=NeonUi.Canvas,Panel=NeonUi.Surface,Field=NeonUi.Raised,
+        Accent=NeonUi.Violet,Ink=NeonUi.Ink,Muted=NeonUi.Muted;
     internal static TextBlock Text(string text,double size=14,IBrush? color=null,bool strong=false)=>new(){
         Text=text,FontSize=size,Foreground=color??Ink,TextWrapping=TextWrapping.Wrap,FontWeight=strong?FontWeight.SemiBold:FontWeight.Normal
     };
     internal static Button Button(string label,bool primary=false,bool quiet=false)=>new(){
-        Content=label,MinHeight=quiet?34:44,FontSize=14,FontWeight=FontWeight.SemiBold,
+        Theme=AgentButtonTheme.Shared,Content=label,MinHeight=quiet?34:44,FontSize=14,FontWeight=FontWeight.SemiBold,
         HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Center,
         VerticalContentAlignment=VerticalAlignment.Center,BorderThickness=new(0),CornerRadius=new(10),
         Background=primary?Accent:quiet?Brushes.Transparent:Field,Foreground=primary?Background:quiet?Accent:Ink,

@@ -95,7 +95,7 @@ internal sealed partial class LocalWindow : Window {
         head.Children.Add(dragRegion);
         UpdateNetworkBadges(null);
         head.Children.Add(networkStrip);
-        Button Caption(string glyph,string tip,Action action){var b=new Button{Content=glyph,Width=32,Height=28,MinWidth=0,MinHeight=0,Padding=new Thickness(0),CornerRadius=new CornerRadius(8),FontSize=17,Background=Brushes.Transparent,Foreground=Portal.Muted,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};ToolTip.SetTip(b,tip);b.Click+=(_,_)=>action();return b;}
+        Button Caption(string glyph,string tip,Action action){var b=new Button{Theme=AgentButtonTheme.Shared,Content=glyph,Width=32,Height=28,MinWidth=0,MinHeight=0,Padding=new Thickness(0),CornerRadius=new CornerRadius(8),FontSize=17,Background=Brushes.Transparent,Foreground=Portal.Muted,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};ToolTip.SetTip(b,tip);b.Click+=(_,_)=>action();return b;}
         var chrome=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,VerticalAlignment=VerticalAlignment.Center};
         var role=Portal.Button("Гостевой режим",quiet:true);
         role.FontSize=13;role.Margin=new Thickness(0,0,9,0);

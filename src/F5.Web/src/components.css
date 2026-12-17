@@ -12,8 +12,7 @@
 .ui-select-option>span{min-width:0}.ui-select-option small{display:block;font-size:11px}.ui-select-option svg{color:var(--accent)}.ui-select-option[aria-selected=true]{color:var(--accent)}.ui-select-option[data-active=true],.ui-select-option:hover{background:var(--raised);outline:1px solid var(--line);outline-offset:-1px}.ui-select-option[aria-disabled=true]{opacity:.48;cursor:not-allowed;background:transparent}
 .ui-tabs{display:flex;flex-wrap:wrap;gap:3px;align-items:end;min-width:0;border-bottom:1px solid var(--line);margin:8px 0 16px}
 .ui-tabs button,.settings-form .ui-tabs button{min-width:0;max-width:100%;min-height:42px;padding:10px 14px;justify-self:auto;border:0;border-bottom:2px solid transparent;border-radius:8px 8px 0 0;background:transparent;color:var(--muted);text-align:left;white-space:normal;overflow-wrap:anywhere;font-weight:550;box-shadow:none}
-.ui-tabs button[aria-selected=true]{border-bottom-color:var(--accent);color:var(--fg);background:var(--raised)}
-.ui-tabs button:hover:not(:disabled){background:var(--inset);color:var(--fg);translate:none;box-shadow:none}.ui-tab-panel{min-width:0;outline-offset:3px}
+.ui-tab-panel{min-width:0;outline-offset:3px}
 .ui-nav-action{display:inline-flex;gap:9px;justify-content:center;align-items:center;min-height:40px;max-width:100%;text-decoration:none;font-weight:550;white-space:normal;overflow-wrap:anywhere}.ui-nav-action svg{flex:none}
 .ui-nav-action.secondary{background:var(--raised);border-color:var(--line);color:var(--fg)}.ui-nav-action.secondary:hover{background:var(--panel);border-color:var(--accent);color:var(--fg);translate:none;box-shadow:none}
 .feature-grid.feature-list{display:grid;grid-template-columns:minmax(0,1fr);gap:0;border:1px solid var(--line);border-radius:12px;background:var(--inset)}
@@ -72,7 +71,7 @@ button.feature-switch[role=switch]:hover:not(:disabled){filter:brightness(1.12);
 }
 .simple-shell .command-grid::-webkit-scrollbar{width:7px}
 .simple-shell .command-grid::-webkit-scrollbar-thumb{background:var(--muted);border-radius:8px}
-.simple-shell .command-card:focus-visible{outline-offset:-3px}
+.command-card:focus-visible{outline-offset:-3px}
 .simple-shell .record-table{max-height:max(280px,calc(100dvh - 360px))}
 .simple-shell .page-header{margin-bottom:18px}
 .simple-devices{display:grid;gap:14px}

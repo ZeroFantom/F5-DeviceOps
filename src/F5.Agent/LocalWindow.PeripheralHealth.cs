@@ -35,12 +35,12 @@ internal sealed partial class LocalWindow {
             var row=new StackPanel{Orientation=Orientation.Horizontal,Spacing=14};
             row.Children.Add(Label(DeviceTests.Names[i],15,Ink));row.Children.Add(rows[i]);body.Children.Add(row);
         }
-        var finish=new Button{Content="Отправить результат"};
+        var finish=Ui.ActionButton("Отправить результат",primary:true);
         finish.Click+=(_,_)=>{
             if(rows.Any(c=>c.SelectedIndex<=0)){status.Text="Отметьте результат каждого теста.";return;}
             if(RemoteJob(job))result.TrySetResult(new("completed",string.Join("; ",DeviceTests.Names.Select((name,i)=>name+": "+rows[i].SelectedItem))));
         };
-        var cancel=new Button{Content="Отмена"};
+        var cancel=Ui.Button("Отмена");
         cancel.Click+=(_,_)=>result.TrySetResult(new("declined","Проверка отменена на станции."));
         body.Children.Add(finish);body.Children.Add(cancel);
         LockAdmin();

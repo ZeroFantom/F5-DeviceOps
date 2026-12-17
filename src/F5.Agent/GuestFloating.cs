@@ -38,6 +38,9 @@ internal static class GuestFloating {
     internal static PixelPoint Fit(Window w,PixelPoint p){
         var s=ScreenAt(w,p);return s==null?p:Clamp(s.WorkingArea,p,Pixels(w.Width,s.Scaling),Pixels(w.Height,s.Scaling));
     }
+    // Match native resize events to the requested frame, even on a scaled display.
+    internal static double FrameDip(double start,double end,double progress,double scale)=>
+        Math.Round((start+(end-start)*progress)*scale)/scale;
     internal static Layout Chat(PixelRect area,PixelPoint anchor,int button,int width,int height){
         button=Math.Min(button,Math.Min(area.Width,area.Height));
         width=Math.Max(button,Math.Min(width,Math.Max(button,area.Width-16)));
@@ -87,6 +90,15 @@ internal static class GuestFloating {
     }
     internal static void SelfTest(){
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest floating layout failed");}
+        foreach(double scale in new[]{1,1.25,1.5,2}){
+            double previous=380;
+            for(int i=0;i<=100;i++){
+                double width=FrameDip(380,64,1-Math.Pow(1-i/100d,3),scale);
+                Assert(width<=previous&&width>=64&&Math.Round(width*scale)==width*scale);
+                previous=width;
+            }
+            Assert(previous==64);
+        }
         var area=new PixelRect(0,0,1920,1040);
         var up=Chat(area,new PixelPoint(1840,970),64,380,510);var down=Chat(area,new PixelPoint(20,20),64,380,510);
         Assert(!up.Down&&!up.Right&&up.Open.Y<up.Button.Y&&up.Open.X<up.Button.X);

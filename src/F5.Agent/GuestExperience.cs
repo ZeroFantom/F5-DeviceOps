@@ -168,28 +168,36 @@ internal sealed partial class GuestExperience {
         var scale=GuestFloating.ScreenAt(w,target.Button)?.Scaling??1;
         var from=w.Position;double width=w.Width,height=w.Height;
         var to=open?target.Open:target.Button;double targetWidth=open?target.Width/scale:64,targetHeight=open?target.Height/scale:64;
-        if(open){Render(true);w.Activate();}
+        // Do not resize to the final size and back before the first animation frame.
+        if(open)SetChatContent(true);
         else{ClearAction();_ = Suspend();}
-        // Resize the native window from its button anchor; fade content while it grows.
-        w.Width=width;w.Height=height;w.Position=from;
-        var content=w.Content as Control;if(content!=null){content.ClipToBounds=true;content.IsHitTestVisible=false;}
-        var watch=Stopwatch.StartNew();
+        var content=w.Content as Control;
+        if(content!=null){content.ClipToBounds=true;content.IsHitTestVisible=false;content.Opacity=open?0:1;}
+        if(open)w.Activate();
         try{
+            // The first chat layout may take longer than the animation on a cold launch.
+            var watch=open?await Dispatcher.UIThread.InvokeAsync(Stopwatch.StartNew,DispatcherPriority.Background):Stopwatch.StartNew();
             while(epoch==animationEpoch&&w.IsVisible&&!stopping){
                 double t=Math.Min(1,watch.Elapsed.TotalMilliseconds/230),e=1-Math.Pow(1-t,3);
-                w.Width=width+(targetWidth-width)*e;w.Height=height+(targetHeight-height)*e;
+                w.Width=GuestFloating.FrameDip(width,targetWidth,e,scale);
+                w.Height=GuestFloating.FrameDip(height,targetHeight,e,scale);
                 w.Position=new PixelPoint((int)Math.Round(from.X+(to.X-from.X)*e),(int)Math.Round(from.Y+(to.Y-from.Y)*e));
                 if(content!=null)content.Opacity=open?Math.Clamp((t-.15)/.85,0,1):1-t;
                 if(t>=1)break;await Task.Delay(16);
             }
-            if(epoch==animationEpoch&&w.IsVisible&&!stopping){if(!open)Render(false);PlaceChat();}
+            if(epoch==animationEpoch&&w.IsVisible&&!stopping){if(!open)SetChatContent(false);PlaceChat();}
         }finally{if(content!=null){content.Opacity=1;content.IsHitTestVisible=true;}if(epoch==animationEpoch)chatAnimating=false;}
+    }
+    void SetChatContent(bool open){
+        if(widget==null)return;
+        if(!open){if(expanded&&!embeddedAssistant)StowChat();ClearAction();}
+        expanded=open;
+        widget.Content=open?WithChatOverlay(Card(CreateChat(null))):ChatBubble();
     }
     void Render(bool open){
         if(widget==null)return;
-        if(!open){if(expanded&&!embeddedAssistant)StowChat();ClearAction();}
-        expanded=open;widget.Width=open?380:64;widget.Height=open?510:64;
-        widget.Content=open?WithChatOverlay(Card(CreateChat(null))):ChatBubble();
+        SetChatContent(open);
+        widget.Width=open?380:64;widget.Height=open?510:64;
         PlaceChat();
     }
     static void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}}

@@ -32,6 +32,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
         ctx.Response.Headers["Referrer-Policy"]="no-referrer";
         ctx.Response.Headers["X-Content-Type-Options"]="nosniff";
     }
+    internal bool CanCopy(string code)=>sessions.CanCopy(code);
     internal async Task<string> IssueLocalCode(CancellationToken ct){
         await operation.WaitAsync(ct);
         try{binding.Revoke();return sessions.IssueLocalCode();}
@@ -82,7 +83,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
         setup.MapPost("/owner",(HttpContext ctx,OwnerRequest req)=>Run(ctx,true,_=>{
             if(!req.Confirm||string.IsNullOrEmpty(req.Password)||(!req.Existing&&req.Password!=req.RepeatPassword))
                 return Task.FromResult(Error("Подтвердите выбор аккаунта и повтор пароля."));
-            if(req.Password.Length is <12 or >128)return Task.FromResult(Error("Пароль должен содержать от 12 до 128 символов."));
+            if(!AdminAccounts.ValidPassword(req.Password))return Task.FromResult(Error($"Пароль должен содержать {AdminAccounts.PasswordRange}."));
             if(!accounts.AllowAttempt(ctx))return Task.FromResult<IResult>(Results.StatusCode(429));
             var selected=owner.Select(new(req.Login,req.Password,req.Name),req.Existing);
             return Task.FromResult<IResult>(selected==null?Error("Аккаунт не создан или реквизиты существующего владельца не подтверждены.",409):Results.Ok(selected));
@@ -226,12 +227,13 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                 await Call("nas/local",HttpMethod.Post,204,new{confirm=true});
                 await Call("owner",HttpMethod.Post,400,new{login="owner",password="Fixture-password-123",name="Owner",repeatPassword="wrong",existing=false,confirm=true});
                 await Call("owner",HttpMethod.Post,400,new{login="owner",password="short",name="Owner",repeatPassword="short",existing=false,confirm=true});
-                var selected=await Call("owner",HttpMethod.Post,200,new{login="owner",password="Fixture-password-123",name="Owner",repeatPassword="Fixture-password-123",existing=false,confirm=true});
+                const string ownerPassword="Qa6-xy";
+                var selected=await Call("owner",HttpMethod.Post,200,new{login="owner",password=ownerPassword,name="Owner",repeatPassword=ownerPassword,existing=false,confirm=true});
                 await Call("pin",HttpMethod.Post,400,new{pin="123456",repeatPin="654321",confirm=true});
                 await Call("pin",HttpMethod.Post,204,new{pin="123456",repeatPin="123456",confirm=true});
                 var state=await Call("state",HttpMethod.Get,200);
                 if(state.GetProperty("owner").GetProperty("id").GetString()!=selected.GetProperty("id").GetString()||
-                   state.GetProperty("pin").ValueKind!=JsonValueKind.String||state.GetRawText().Contains("Fixture-password-123"))
+                   state.GetProperty("pin").ValueKind!=JsonValueKind.String||state.GetRawText().Contains(ownerPassword))
                     throw new Exception("Setup state not restored or leaked password");
                 _=await controller.IssueLocalCode(timeout.Token);await Call("state",HttpMethod.Get,401);
                 // Synthetic proof is used ONLY inside this isolated self-test host. No production bypass.

@@ -10,8 +10,8 @@ using F5.Shared;
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestLanWindow {
-    static readonly IBrush CanvasColor=Brush.Parse("#101115"),Surface=Brush.Parse("#191B22"),Raised=Brush.Parse("#262932"),
-        Active=Brush.Parse("#322C46"),Accent=Brush.Parse("#BDAAFF"),Ink=Brush.Parse("#F4F4F7"),Muted=Brush.Parse("#A5A9B6");
+    static readonly IBrush CanvasColor=NeonUi.Canvas,Surface=NeonUi.Surface,Raised=Brush.Parse("#262932"),
+        Active=Brush.Parse("#322C46"),Accent=NeonUi.Violet,Ink=NeonUi.Ink,Muted=NeonUi.Muted;
     const int Home=0,Rooms=1,Create=2,Hosting=3,Chat=4,Friends=5;
     sealed class Page {
         public required string Header,Icon,Title;
@@ -44,7 +44,7 @@ internal sealed partial class GuestLanWindow {
         return group;
     }
     static Button ActionStyle(string title,bool primary=false){
-        var b=new Button{Content=new TextBlock{Text=title,TextWrapping=TextWrapping.Wrap},Foreground=primary?CanvasColor:Ink,
+        var b=new Button{Theme=AgentButtonTheme.Shared,Content=new TextBlock{Text=title,TextWrapping=TextWrapping.Wrap},Foreground=primary?CanvasColor:Ink,
             BorderThickness=new Thickness(0),Background=primary?Accent:Raised,CornerRadius=new CornerRadius(9),
             MinHeight=38,Padding=new Thickness(15,9),FontSize=14,FontWeight=FontWeight.SemiBold,
             VerticalContentAlignment=VerticalAlignment.Center,HorizontalContentAlignment=HorizontalAlignment.Center};

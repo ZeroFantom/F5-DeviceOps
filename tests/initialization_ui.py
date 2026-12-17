@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory() as temp:
                 path = route.request.url.split('/api/v1/', 1)[-1]
                 calls.append(path)
                 if path == 'setup/session':
+                    assert route.request.post_data_json.get('code') in ('A'*32,'B'*32)
                     if route.request.post_data_json.get('code') != 'A' * 32:
                         return route.fulfill(status=401, json={'error': 'Неверный код'})
                     return route.fulfill(json={'token': token, 'expiresAt': expiry})
@@ -55,6 +56,11 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'setup/club':
                     assert route.request.post_data_json == {'name': 'Fixture', 'confirm': True}
                     state['club']['name'] = 'Fixture'
+                    return route.fulfill(status=204, body='')
+                if path == 'setup/owner':
+                    assert route.request.post_data_json == {'login':'owner', 'name':'Owner', 'password':'abc123',
+                                                            'repeatPassword':'abc123', 'existing':False, 'confirm':True}
+                    state.update(owner={'id':'fixture', 'login':'owner', 'name':'Owner', 'telegramLinked':False}, existingAccounts=1)
                     return route.fulfill(status=204, body='')
                 if path == 'setup/nas':
                     assert route.request.post_data_json == {'root': r'\\nas\club', 'user': 'fixture', 'password': 'fixture-secret', 'confirm': True}
@@ -73,15 +79,29 @@ with tempfile.TemporaryDirectory() as temp:
             page.route('**/api/**', mock)
             page.goto(f'http://127.0.0.1:{server.server_port}/setup')
             page.get_by_role('heading', name='Настройте F5 Server').wait_for()
+            guide=page.locator('.setup-entry').inner_text()
+            assert 'Linux' in guide and 'Скопировать код' in guide and 'Windows' in guide and 'клавишу C' in guide and 'в терминале' in guide
             page.get_by_label('Одноразовый код').fill('123')
             page.get_by_role('button', name='Подтвердить локальный доступ').click()
             page.get_by_role('alert').filter(has_text='32 шестнадцатеричных').wait_for()
             assert 'setup/session' not in calls
-            page.get_by_label('Одноразовый код').fill('B' * 32)
+            code=page.get_by_label('Одноразовый код')
+            def paste(value):
+                code.evaluate('''(field,value)=>{
+                    const data=new DataTransfer();
+                    data.setData('text/plain',value);
+                    field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+                }''',value)
+            paste('a'*33)
+            assert not code.input_value() and 'setup/session' not in calls
+            paste('a'*31+'z')
+            assert not code.input_value() and 'setup/session' not in calls
+            code.fill('b'*32)
             page.get_by_role('button', name='Подтвердить локальный доступ').click()
             page.get_by_role('alert').filter(has_text='Неверный код').wait_for()
             assert page.get_by_label('Одноразовый код').input_value() == ''
-            page.get_by_label('Одноразовый код').fill('A' * 32)
+            paste(' \t'+'a'*32+' \r\n')
+            assert code.input_value()=='A'*32
             page.get_by_role('button', name='Подтвердить локальный доступ').click()
             page.get_by_label('Название клуба', exact=True).fill('Fixture')
             page.get_by_text('Подтверждаю название клуба.', exact=True).click()
@@ -90,13 +110,24 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='4 Старший администратор').click()
             page.get_by_label('Логин', exact=True).fill('owner')
             page.get_by_label('Имя', exact=True).fill('Owner')
-            page.get_by_label('Пароль', exact=True).fill('Fixture-password-123')
-            page.get_by_label('Повтор пароля', exact=True).fill('Fixture-password-456')
+            password=page.get_by_label('Пароль', exact=True)
+            repeat=page.get_by_label('Повтор пароля', exact=True)
+            for field in (password,repeat):
+                assert field.get_attribute('minlength')=='6' and field.get_attribute('maxlength')=='128'
+                field.fill('abc12')
             page.get_by_text('Подтверждаю выбор старшего администратора.', exact=True).click()
+            page.get_by_role('button',name='Подтвердить владельца').click()
+            page.get_by_role('alert').filter(has_text='Минимум 6 символов').wait_for()
+            assert 'setup/owner' not in calls
+            password.fill('abc123')
+            repeat.fill('abc456')
             page.get_by_role('button',name='Подтвердить владельца').click()
             page.get_by_role('alert').filter(has_text='Пароли не совпадают').wait_for()
             assert 'setup/owner' not in calls
-            page.get_by_label('Повтор пароля', exact=True).fill('Fixture-password-123')
+            repeat.fill('abc123')
+            page.get_by_role('button',name='Подтвердить владельца').click()
+            page.get_by_text('Владелец подтверждён.', exact=True).wait_for()
+            assert calls.count('setup/owner') == 1
             storage = page.get_by_role('button', name='8 Хранилище')
             storage.click()
             assert not page.get_by_label('Логин SMB',exact=True).count()

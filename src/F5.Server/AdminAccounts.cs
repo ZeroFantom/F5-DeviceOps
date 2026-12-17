@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-// All accounts have exactly the same privileges. Telegram IDs are verified by TelegramClub.
+// Personal admins and the designated owner share credentials policy. Owner-only actions check the setup receipt.
 internal sealed class AdminAccounts {
     internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId,bool Disabled=false);
     internal sealed record Credentials(string Login,string Password,string? Name=null);
@@ -39,7 +39,9 @@ internal sealed class AdminAccounts {
     static void ValidateRows(Account[] values){
         if(values.Length>100||values.Any(x=>x==null||!Guid.TryParseExact(x.Id,"N",out _)||string.IsNullOrEmpty(x.Login)||Normalize(x.Login)!=x.Login||!ValidName(x.Name)||x.Salt is not {Length:64}||!x.Salt.All(Uri.IsHexDigit)||x.Hash is not {Length:64}||!x.Hash.All(Uri.IsHexDigit)||x.TelegramId is <=0 or >4503599627370495)||values.Select(x=>x.Id).Distinct().Count()!=values.Length||values.Select(x=>x.Login).Distinct().Count()!=values.Length||values.Where(x=>x.TelegramId!=null).GroupBy(x=>x.TelegramId).Any(g=>g.Count()>1))throw new InvalidDataException("Некорректное хранилище аккаунтов. Требуется восстановление из резервной копии.");
     }
-    static bool ValidPassword(string? password)=>password!=null&&password.Length is >=12 and <=128;
+    const int MinPasswordLength=6, MaxPasswordLength=128;
+    internal static string PasswordRange=>$"{MinPasswordLength}–{MaxPasswordLength} символов";
+    internal static bool ValidPassword(string? password)=>password is {Length:>=MinPasswordLength and <=MaxPasswordLength};
     static byte[] Hash(string password,byte[] salt)=>Rfc2898DeriveBytes.Pbkdf2(password,salt,Iterations,HashAlgorithmName.SHA256,32);
     internal bool AllowAttempt(HttpContext ctx){
         var source=ctx.Connection.RemoteIpAddress?.ToString()??"unknown";
@@ -167,6 +169,8 @@ internal sealed class AdminAccounts {
                 foreach(var row in new[]{(active,"old-operator",1),(disabled,"old-viewer",0)})Database.Execute(c,null,"INSERT INTO staff_accounts VALUES($id,$login,$name,\'operator\',$enabled,1,$salt,$hash)",("$id",row.Item1),("$login",row.Item2),("$name",row.Item2),("$enabled",row.Item3),("$salt",Convert.ToHexString(salt)),("$hash",hash));
             }
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Admin account migration contract failed");}
+            Assert(!ValidPassword(null)&&!ValidPassword("short")&&ValidPassword("шесть!")&&
+                ValidPassword(new string('p',128))&&!ValidPassword(new string('p',129)));
             var accounts=new AdminAccounts(root,legacy);Assert(accounts.Authenticate(new("old-operator",password))?.Id==active);Assert(accounts.Authenticate(new("old-viewer",password))==null);Assert(accounts.List().Length==2);
             Assert(accounts.Link(new("old-operator",password),123456)?.Id==active);Assert(accounts.SetEnabled(active,false));
             var restored=new AdminAccounts(root,legacy);Assert(restored.Authenticate(new("old-operator",password))==null);Assert(restored.SetEnabled(active,true));Assert(restored.FindTelegram(123456)?.Id==active);

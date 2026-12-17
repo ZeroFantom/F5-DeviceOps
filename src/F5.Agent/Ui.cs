@@ -25,7 +25,7 @@ internal static class Ui {
     internal static TextBlock Text(string text,double size=14)=>new(){Text=text,FontSize=size,Foreground=Brush.Parse("#F4F1FF"),TextWrapping=TextWrapping.Wrap};
     // Shared visual primitives; no authentication or execution logic belongs here.
     internal static Button ActionButton(string label,bool primary=false,bool wrap=false){
-        var b=new Button{Content=wrap?new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap}:label,
+        var b=new Button{Theme=AgentButtonTheme.Shared,Content=wrap?new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap}:label,
             CornerRadius=new CornerRadius(10),Padding=new Thickness(12,7),Margin=new Thickness(0,0,5,5),MinHeight=34,
             HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center,
             Background=primary?NeonUi.Selected():NeonUi.Raised,Foreground=NeonUi.Ink,

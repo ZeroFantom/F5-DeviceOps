@@ -1,7 +1,7 @@
 .segment-list,.zoom-actions,.chart-peaks,.chart-readout{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .segment-list{padding:5px;border:1px solid var(--line);border-radius:14px;background:var(--inset)}
 .segment-list button,.ui-tabs button{font-weight:550;min-height:36px;font-size:14px;padding:8px 14px;border:1px solid transparent;border-radius:9px;color:var(--muted);background:transparent}
-.segment-list button:hover:not(:disabled),.ui-tabs button:hover:not(:disabled){background:var(--raised);color:var(--fg)}
+.segment-list button:hover:where(:enabled:not([data-state=active],[aria-pressed=true])),.ui-tabs button:hover:where(:enabled:not([aria-selected=true])){background:var(--raised);color:var(--fg)}
 .segment-list button:is([data-state=active],[aria-pressed=true]),.ui-tabs button[aria-selected=true]{color:#e5dcff;border-color:#554675;background:#32294b;box-shadow:0 2px 6px #0002}
 .ui-tabs{gap:4px;flex-wrap:wrap;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--inset)}
 .ui-tab-panel,.chart-deck,.chart-deck>[role=tabpanel]{min-width:0}

@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -80,12 +81,7 @@ internal sealed class LinuxDesktop(Func<string[], LinuxHost?, Task> run, Cancell
             Children = { Text(title, 18, bold: true), Text(detail, 14, Muted) } };
         var arrow = new PathIcon { Data = Geometry.Parse("M0 0L2 0L10 8L2 16L0 16L8 8Z"),
             Width = 10, Height = 16, Foreground = Brush.Parse(primary ? Accent : Muted) };
-        var button = new Button {
-            Content = Pair(Pair(icon, labels, "Auto,*"), arrow), MinHeight = 91, Padding = new(20, 14),
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            CornerRadius = new(14), Background = Brush.Parse(primary ? "#29253F" : Surface),
-            BorderBrush = Brush.Parse(primary ? "#7965BA" : "#333749"), BorderThickness = new(1)
-        };
+        var button = StationButtons.Mode(Pair(Pair(icon, labels, "Auto,*"), arrow), primary);
         AutomationProperties.SetName(button, title + ". " + detail);
         button.Click += (_, _) => start();
         return button;
@@ -119,14 +115,65 @@ internal sealed class LinuxDesktop(Func<string[], LinuxHost?, Task> run, Cancell
 
     static Button OpenPanel(bool setup = false) {
         var url = setup ? Panel + "setup" : Panel;
-        var button = new Button { Content = setup ? "Открыть настройку" : "Открыть веб-панель",
-            FontFamily = UiFont, Padding = new(16, 10), CornerRadius = new(8), Classes = { "accent" } };
+        var button = StationButtons.Action(setup ? "Открыть настройку" : "Открыть веб-панель", true);
         ToolTip.SetTip(button, url);
         button.Click += (_, _) => {
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
             catch { button.Content = url; }
         };
         return button;
+    }
+
+    Control SetupCode(string code) {
+        var token = new SelectableTextBlock {
+            Text = code, FontFamily = new("Ubuntu Mono, DejaVu Sans Mono, Liberation Mono"),
+            FontSize = 21, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(Ink),
+            SelectionBrush = Brush.Parse(Accent), SelectionForegroundBrush = Brush.Parse("#151223")
+        };
+        AutomationProperties.SetName(token, "Одноразовый код");
+        var copy = StationButtons.Action("Скопировать код");
+        copy.MinWidth = 152;
+        var hint = Text("Код может остаться в истории буфера обмена. Никому его не сообщайте.", 13, Muted);
+        copy.Click += async (_, _) => {
+            if (host?.CanCopy(code) != true) {
+                copy.IsEnabled = false;
+                copy.Content = "Код недействителен";
+                token.Text = "";
+                hint.Text = "Код уже использован или истёк. Для повторного входа запросите новый код.";
+                hint.Foreground = Brush.Parse("#FFD093");
+                return;
+            }
+            var clipboard = TopLevel.GetTopLevel(copy)?.Clipboard;
+            copy.IsEnabled = false;
+            try {
+                if (clipboard == null) throw new InvalidOperationException();
+                // Only on a local click. Ask compatible clipboard managers (e.g. Klipper)
+                // to skip history. Never flush, read back or overwrite a later selection.
+                var item = DataTransferItem.CreateText(code);
+                item.Set(DataFormat.CreateBytesPlatformFormat("x-kde-passwordManagerHint"), "secret"u8.ToArray());
+                var data = new DataTransfer();
+                data.Add(item);
+                await clipboard.SetDataAsync(data);
+                if (!ReferenceEquals(await clipboard.TryGetInProcessDataAsync(), data)) throw new InvalidOperationException();
+                copy.Content = "Скопировано";
+                hint.Text = "Вставьте код на странице настройки с помощью Ctrl+V.";
+                hint.Foreground = Brush.Parse("#65DEBA");
+            } catch {
+                copy.Content = "Скопировать код";
+                hint.Text = "Не удалось скопировать. Выделите код и нажмите Ctrl+C или введите его вручную.";
+                hint.Foreground = Brush.Parse("#FFD093");
+                token.Focus();
+                token.SelectAll();
+            } finally { copy.IsEnabled = true; }
+        };
+        return new Border { Background = Brush.Parse(Surface), CornerRadius = new(14), Padding = new(20, 16),
+            Child = new StackPanel { Spacing = 12, Children = {
+                Pair(Text("Одноразовый код  ·  10\u00A0минут", 14, Accent, true), copy),
+                new Viewbox { Child = token, StretchDirection = StretchDirection.DownOnly,
+                    HorizontalAlignment = HorizontalAlignment.Left },
+                hint
+            } }
+        };
     }
 
     void Render(string status, string? code, Options? options) {
@@ -138,19 +185,8 @@ internal sealed class LinuxDesktop(Func<string[], LinuxHost?, Task> run, Cancell
         var error = status.StartsWith("Ошибка", StringComparison.Ordinal);
         var body = new StackPanel { Spacing = 18, Children = { Text(status, 16, error ? "#FFADAF" : Muted) } };
         if (code != null) {
-            // Deliberately non-selectable. The one-time code never enters the browser URL, clipboard or logs.
-            var token = Text(code, 21, Ink, true);
-            token.FontFamily = new("Ubuntu Mono, DejaVu Sans Mono, Liberation Mono");
-            token.TextWrapping = TextWrapping.NoWrap;
-            body.Children.Add(new Border { Background = Brush.Parse(Surface), CornerRadius = new(14), Padding = new(20),
-                Child = new StackPanel { Spacing = 9, Children = {
-                    Text("Одноразовый код  ·  10 минут", 14, Accent, true),
-                    new Viewbox { Child = token, StretchDirection = Avalonia.Media.StretchDirection.DownOnly,
-                        HorizontalAlignment = HorizontalAlignment.Left },
-                    Text("Введите код в браузере. Никому его не сообщайте.", 14, Muted)
-                } }
-            });
-            var renew = new Button { Content = "Новый код", FontFamily = UiFont, Padding = new(15, 10), CornerRadius = new(8) };
+            body.Children.Add(SetupCode(code));
+            var renew = StationButtons.Action("Новый код");
             var warning = Text("Новый код завершит текущий сеанс настройки в браузере.", 14, "#FFD093");
             warning.IsVisible = false;
             renew.Click += (_, _) => {

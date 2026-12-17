@@ -50,9 +50,9 @@ internal sealed class StationWindow : Window {
     readonly TextBlock status = Text("Запуск", 14, Muted);
     readonly TextBlock details = Text("", 13, Muted);
     readonly StackPanel rows = new() { Spacing = 2 };
-    readonly Button pick = new() { Content = "Выбрать комплект", IsVisible = false };
-    readonly Button retry = new() { Content = "Повторить", IsVisible = false };
-    readonly Button exitFull = new() { Content = "Выйти из полноэкранного режима", IsVisible = false };
+    readonly Button pick = StationButtons.Action("Выбрать комплект", true);
+    readonly Button retry = StationButtons.Action("Повторить", true);
+    readonly Button exitFull = StationButtons.Action("Выйти из полноэкранного режима", false);
     Options? retryOptions;
     object? activeAttempt;
 
@@ -67,7 +67,7 @@ internal sealed class StationWindow : Window {
 
     internal StationWindow(Options options) {
         FontFamily = UiFont;
-        retry.FontFamily = pick.FontFamily = exitFull.FontFamily = UiFont;
+        retry.IsVisible = pick.IsVisible = exitFull.IsVisible = false;
         Title = "F5 · Агент Linux";
         Width = 740; Height = 580; MinWidth = 490; MinHeight = 370;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -85,11 +85,13 @@ internal sealed class StationWindow : Window {
             Background = Surface, CornerRadius = new(14), Padding = new(22, 16),
             Child = new StackPanel { Spacing = 10, Children = { identity, status, controls } }
         };
-        var list = new ScrollViewer { Content = rows };
+        // Scroll the entire view so setup and recovery controls remain reachable on short displays.
         var section = Pair(Text("Устройства", 19, Ink), details);
-        Grid.SetRow(summary, 1); Grid.SetRow(section, 2); Grid.SetRow(list, 3);
-        Content = new Grid { Margin = new(26, 22), RowDefinitions = new("Auto,Auto,Auto,*"), RowSpacing = 18,
-            Children = { banner, summary, section, list } };
+        Content = new ScrollViewer {
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            Content = new StackPanel { Margin = new(26, 22), Spacing = 18,
+                Children = { banner, summary, section, rows } }
+        };
         exitFull.Click += (_, _) => Restore();
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Restore(); };
         Closed += (_, _) => { stop.Cancel(); toast?.Close(); };
