@@ -29,10 +29,19 @@ sealed partial class SetupForm {
         using var child=Process.Start(info)??throw new IOException("Не запущен самотест Updater");using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(2));try{await child.WaitForExitAsync(stop.Token);}catch(OperationCanceledException){try{child.Kill(true);}catch{}throw new TimeoutException("Самотест Updater не завершился.");}
         if(child.ExitCode!=0)throw new IOException("Самотест Updater: "+child.ExitCode);
     }
+    // Resolve localized Windows account names without weakening SYSTEM identity checks.
+    static bool IsSystemTaskPrincipal(string? principal){
+        if(string.IsNullOrWhiteSpace(principal))return false;
+        if(principal=="S-1-5-18")return true;
+        try{
+            var sid=(System.Security.Principal.SecurityIdentifier)new System.Security.Principal.NTAccount(principal).Translate(typeof(System.Security.Principal.SecurityIdentifier));
+            return sid.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid);
+        }catch(System.Security.Principal.IdentityNotMappedException){return false;}
+    }
     static bool VerifiedUpdaterTask(){
         dynamic? task=ExistingTask(UpdaterTask);if(task==null)throw new IOException("Задача Updater не найдена.");
         dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=5)throw new IOException("Не подтверждена задача SYSTEM Updater.");
-        var principal=(string)def.Principal.UserId;var sid=principal.Equals("SYSTEM",StringComparison.OrdinalIgnoreCase)||principal.Equals("NT AUTHORITY\\SYSTEM",StringComparison.OrdinalIgnoreCase)||principal=="S-1-5-18";
+        var principal=(string)def.Principal.UserId;var sid=IsSystemTaskPrincipal(principal);
         dynamic action=def.Actions.Item(1);var path=((string)action.Path).Trim('"');
         if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new IOException("Задача Updater изменена, требуется ручная проверка.");
         return (bool)task.Enabled;
