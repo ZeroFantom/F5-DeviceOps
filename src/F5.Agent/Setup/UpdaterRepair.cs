@@ -39,11 +39,11 @@ sealed partial class SetupForm {
         }catch(System.Security.Principal.IdentityNotMappedException){return false;}
     }
     static bool VerifiedUpdaterTask(){
-        dynamic? task=ExistingTask(UpdaterTask);if(task==null)throw new IOException("Задача Updater не найдена.");
-        dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=5)throw new IOException("Не подтверждена задача SYSTEM Updater.");
+        dynamic? task=ExistingTask(UpdaterTask);if(task==null)throw new InstallationFailure("Задача Updater не найдена.");
+        dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=5)throw new InstallationFailure("Не подтверждена задача SYSTEM Updater.");
         var principal=(string)def.Principal.UserId;var sid=IsSystemTaskPrincipal(principal);
         dynamic action=def.Actions.Item(1);var path=((string)action.Path).Trim('"');
-        if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new IOException("Задача Updater изменена, требуется ручная проверка.");
+        if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new InstallationFailure("Задача Updater изменена, требуется ручная проверка.");
         return (bool)task.Enabled;
     }
     static bool SupportedUpdaterVersion(string v)=>SupportedPrevious(v)||ReleaseVersion.UpdateCompatible(v)&&Version.Parse(v).Major==1&&Version.Parse(v)<=Version.Parse(ReleaseVersion.Current);
