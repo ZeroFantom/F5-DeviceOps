@@ -95,8 +95,7 @@ sealed partial class SetupForm {
                 var updater=Path.Combine(UpdaterRoot,"bin","F5.Updater.exe");
                 return logon==5&&string.IsNullOrWhiteSpace(args)&&
                     (string.Equals(exe,updater,StringComparison.OrdinalIgnoreCase)||string.Equals(exe,"\""+updater+"\"",StringComparison.OrdinalIgnoreCase))&&
-                    (principal=="S-1-5-18"||string.Equals(principal,"SYSTEM",StringComparison.OrdinalIgnoreCase)||
-                    string.Equals(principal,@"NT AUTHORITY\SYSTEM",StringComparison.OrdinalIgnoreCase));
+                    IsSystemTaskPrincipal(principal);
             }
             return logon==3&&!string.IsNullOrWhiteSpace(principal)&&
                 string.Equals(exe,Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)&&
