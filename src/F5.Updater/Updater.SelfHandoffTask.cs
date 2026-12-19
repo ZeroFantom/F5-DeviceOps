@@ -14,8 +14,14 @@ sealed partial class Updater {
         var type=Type.GetTypeFromProgID("Schedule.Service")??throw new IOException("Task Scheduler unavailable");
         dynamic scheduler=Activator.CreateInstance(type)!;scheduler.Connect();return scheduler;
     }
-    static bool IsSystemPrincipal(string user)=>user.Equals("SYSTEM",StringComparison.OrdinalIgnoreCase)||
-        user.Equals("NT AUTHORITY\\SYSTEM",StringComparison.OrdinalIgnoreCase)||user=="S-1-5-18";
+    static bool IsSystemPrincipal(string user){
+        if(string.IsNullOrWhiteSpace(user))return false;
+        if(user=="S-1-5-18")return true;
+        try{
+            var sid=(SecurityIdentifier)new NTAccount(user).Translate(typeof(SecurityIdentifier));
+            return sid.IsWellKnown(WellKnownSidType.LocalSystemSid);
+        }catch(IdentityNotMappedException){return false;}
+    }
     static dynamic? ExistingHandoff(dynamic folder){
         foreach(dynamic t in folder.GetTasks(1))
             if(string.Equals((string)t.Name,HandoffTaskName,StringComparison.OrdinalIgnoreCase)){

@@ -284,7 +284,23 @@ sealed partial class SetupForm : F5Dialog {
         if(ExistingTask(UpdaterTask)!=null)throw new IOException("Задача Updater уже зарегистрирована.");
         var task="\""+Path.Combine(UpdaterRoot,"bin","F5.Updater.exe")+"\"";
         await Run("schtasks.exe","/Create","/TN","F5DeviceOpsUpdater","/TR",task,"/SC","MINUTE","/MO","5","/RU","SYSTEM","/RL","HIGHEST");
+        // schtasks creates the trigger; normalize the executable and working directory
+        // through Task Scheduler's structured action rather than command-line quoting.
+        NormalizeUpdaterTask();
         if(!VerifiedUpdaterTask())throw new IOException("Задача Updater отключена.");
+    }
+    static void NormalizeUpdaterTask(){
+        _=VerifiedUpdaterTask(); // Never modify an unrecognized task.
+        dynamic registered=ExistingTask(UpdaterTask)??throw new InstallationFailure("Задача Updater не найдена.");
+        dynamic definition=registered.Definition;
+        dynamic action=definition.Actions.Item(1);
+        var bin=Path.Combine(UpdaterRoot,"bin");var exe=Path.Combine(bin,"F5.Updater.exe");
+        if((string)action.Path==exe&&(string)action.WorkingDirectory==bin)return;
+        action.Path=exe;
+        action.WorkingDirectory=bin;
+        dynamic folder=TaskFolder();
+        folder.RegisterTaskDefinition(UpdaterTask,definition,4,"S-1-5-18",null,5,null);
+        _=VerifiedUpdaterTask();
     }
     static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
     async Task ManageInstallerTrust(){

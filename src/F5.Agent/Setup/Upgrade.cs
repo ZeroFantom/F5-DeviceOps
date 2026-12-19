@@ -253,6 +253,7 @@ sealed partial class SetupForm {
             Step(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
             Step(5,"6/6. Завершение перехода…");
             if(!p.LegacyAutomation)SetTask(WorkerTask,workerEnabled);
+            if(hasUpdater&&updaterEnabled!=null)NormalizeUpdaterTask();
             SetTask(UpdaterTask,updaterEnabled);SetTask(AgentTask,p.AgentEnabled);File.Delete(MigrationMarker);
             if(ui!=null)ui.progress.Value=6;
             ComponentEventSpool.Add(Root,"updater","migration-completed");
