@@ -16,6 +16,22 @@ internal static partial class MsiSettings {
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd,ref Point point);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out ClientBounds bounds);
     [StructLayout(LayoutKind.Sequential)] struct ClientBounds {public int Left,Top,Right,Bottom;}
+    [StructLayout(LayoutKind.Sequential)] struct Placement {
+        public int Length,Flags,Show;
+        public Point Min,Max;
+        public ClientBounds Normal;
+    }
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr hwnd,ref Placement placement);
+    internal static Size WorkingSize(IntPtr hwnd){
+        if(!IsIconic(hwnd))return GetClientRect(hwnd,out var area)?new Size(area.Right,area.Bottom):Size.Empty;
+        // A minimized WPF window reports the icon area (160x28) but retains its UIA layout.
+        var placement=new Placement{Length=Marshal.SizeOf<Placement>()};
+        if(!GetWindowPlacement(hwnd,ref placement))return Size.Empty;
+        var normal=placement.Normal;
+        return new Size(normal.Right-normal.Left,normal.Bottom-normal.Top);
+    }
+    internal static bool Inside(Point point,Size area)=>point.X is >=0 and <=32767&&point.Y is >=0 and <=32767&&
+        point.X<area.Width&&point.Y<area.Height;
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd,uint msg,IntPtr keys,IntPtr position);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int flags,int size);
     // Windows shell cloaks windows on inactive virtual desktops. Never switch desktops.
@@ -32,11 +48,11 @@ internal static partial class MsiSettings {
         var rect=button.BoundingRectangle;
         if(rect.Width is <6 or >400||rect.Height is <6 or >400)return false;
         var point=new Point(rect.Left+rect.Width/2,rect.Top+rect.Height/2);
-        if(!ScreenToClient(hwnd,ref point)||!GetClientRect(hwnd,out var area)||
-            point.X<0||point.Y<0||point.X>=area.Right||point.Y>=area.Bottom||point.X>32767||point.Y>32767)return false;
+        var size=WorkingSize(hwnd);
+        if(!ScreenToClient(hwnd,ref point)||!Inside(point,size))return false;
         var position=new IntPtr(point.X|(point.Y<<16));
         guard();
-        if(button.BoundingRectangle!=rect||!BackgroundWindow(hwnd,pid))return false;
+        if(button.BoundingRectangle!=rect||WorkingSize(hwnd)!=size||!BackgroundWindow(hwnd,pid))return false;
         const uint Move=0x200,Down=0x201,Up=0x202;
         return PostMessageW(hwnd,Move,IntPtr.Zero,position)&&PostMessageW(hwnd,Down,new IntPtr(1),position)&&
             PostMessageW(hwnd,Up,IntPtr.Zero,position);

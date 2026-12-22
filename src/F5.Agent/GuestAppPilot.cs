@@ -94,7 +94,12 @@ internal static partial class GuestAppPilot
             if(GetWindowThreadProcessId(h,out var id)==0||!MsiWindow(h,id))continue;
             using var p=Process.GetProcessById(id);
             if(!Trusted(p,"msi",true))continue;
-            if(found!=IntPtr.Zero)throw new InvalidOperationException("Открыто несколько окон MSI Center.");
+            // DCv2 may also own an empty tool window with the same title.
+            if(found!=IntPtr.Zero){
+                static bool MainSize(IntPtr handle)=>MsiSettings.WorkingSize(handle) is {Width:>=600,Height:>=360};
+                if(MainSize(found)&&MainSize(h))throw new InvalidOperationException("Открыто несколько окон MSI Center.");
+                if(!MainSize(h))continue;
+            }
             found=h;pid=id;
         }
         return found;

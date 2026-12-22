@@ -23,6 +23,9 @@ internal static class StartupInspection {
         return bytes;
     }
     internal static void SelfTest(){
+        if(MsiSettings.Inside(new(172,312),new(160,28))||!MsiSettings.Inside(new(172,312),new(1264,768))||
+            MsiSettings.Inside(new(-1,20),new(1264,768))||MsiSettings.Inside(new(1264,20),new(1264,768)))
+            throw new InvalidDataException("Mystic Light client coordinates");
         foreach(var zone in new[]{MaintenanceJobs.MsiBoard,MaintenanceJobs.MsiRam,MaintenanceJobs.MsiBoth}){
             var background=zone+"-bg";
             if(MaintenanceJobs.MsiBackground(zone)||!MaintenanceJobs.MsiBackground(background)||
