@@ -89,7 +89,7 @@ internal sealed partial class LocalWindow {
             Portal.Text("F5 Agent  /  "+ReleaseVersion.Current,12,Portal.Muted)}};
         var visual=new Border{Child=identity,Padding=new(28,26),Background=NeonUi.Gradient("#28233C","#191B24")};
         var controls=new StackPanel{Spacing=15,VerticalAlignment=VerticalAlignment.Center,Children={
-            Portal.Text("Администратор",25,strong:true),pinConnection,Portal.Input("PIN-код станции",pinBox),pinHint,submitPin}};
+            Portal.Text("Вход администратора",23,strong:true),pinConnection,Portal.Input("PIN-код станции",pinBox),pinHint,submitPin}};
         var form=new Border{Child=controls,Padding=new(32,34)};
         Grid.SetColumn(form,1);
         var layout=new Grid{ColumnDefinitions=new("4*,5*"),Children={visual,form}};

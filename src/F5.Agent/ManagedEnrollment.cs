@@ -4,8 +4,9 @@ using System.Text.Json;
 
 static class ManagedEnrollment {
     static string Source=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-AgentEnrollment","enrollment.json");
-    internal static void Import(string folder){
-        var path=Source;if(!File.Exists(path))return;
+    internal static void Import(string folder)=>ImportFrom(folder,Source);
+    static void ImportFrom(string folder,string path){
+        if(!File.Exists(path))return;
         if(new FileInfo(path).Length>8192)throw new InvalidDataException("Регистрация слишком большая");
         using var doc=JsonDocument.Parse(File.ReadAllText(path));var e=doc.RootElement;
         using var identity=WindowsIdentity.GetCurrent();
@@ -64,8 +65,18 @@ static class ManagedEnrollment {
                 try{Save(path,other,first.Id,true);throw new Exception("Foreign managed registration accepted");}catch(InvalidDataException){}
             }
             try{Save(path,retry,first.Id);throw new Exception("Implicit replacement accepted");}catch(InvalidDataException){}
-            Save(path,retry,first.Id,true);
-            Save(path,retry,first.Id,true);
+            using var identity=WindowsIdentity.GetCurrent();
+            var grant=Path.Combine(dir.FullName,"enrollment.json");
+            var entry=new{schema=1,role="agent",replaceManaged=true,previousId=first.Id,machine=Environment.MachineName,
+                userSid=identity.User!.Value,expiresUtc=DateTimeOffset.UtcNow.AddMinutes(2),
+                server=retry.Server+"/",id=retry.Id,token=retry.Token,tlsPin=retry.TlsPin};
+            File.WriteAllText(grant,JsonSerializer.Serialize(entry with{userSid="invalid"}));
+            try{ImportFrom(dir.FullName,grant);throw new Exception("Foreign SID accepted");}catch(InvalidDataException){}
+            for(int attempt=0;attempt<2;attempt++){
+                File.WriteAllText(grant,JsonSerializer.Serialize(entry));
+                ImportFrom(dir.FullName,grant);
+                if(File.Exists(grant))throw new Exception("Registration not consumed");
+            }
             if(JsonSerializer.Deserialize<Settings>(File.ReadAllText(path))!=retry||dir.GetFiles("settings.json.previous-*").Length!=2)
                 throw new Exception("Managed retry or idempotency failed");
             Console.WriteLine("PASS: authorized client replacement, profile backup and unrelated account guard");

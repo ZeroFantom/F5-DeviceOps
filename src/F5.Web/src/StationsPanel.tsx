@@ -484,13 +484,13 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {view==='detail'&&!pc&&<section className="panel"><h3>{fleet.loading?'Загрузка компьютера…':'Компьютер недоступен'}</h3><p>Проверьте регистрацию или выберите другую станцию.</p><button className="secondary" onClick={()=>openDetail('')}>К станциям</button></section>}
  {view==='detail'&&pc&&<section className="station-workspace">
  <div className="station-heading" data-connection={connection(pc)}>
- <div className="station-identity"><StationModel/><div><div className="station-title-line"><h2>{pc.name}</h2>{pc.serverHost&&<ServerBadge/>}</div><NetworkBadges data={fresh?pc.networkBadges:null} details/>{modeSummary(pc)&&<div className="policy-badge">Исключения · {modeSummary(pc)}</div>}<span>{[pc.club,pc.snapshot?.machine,pc.snapshot?.os].filter(Boolean).join(' · ')}</span></div></div>
+ <div className="station-identity"><StationModel/><div><div className="station-title-line"><h2>{pc.name}</h2>{pc.serverHost&&<ServerBadge/>}</div><NetworkBadges data={fresh?pc.networkBadges:null} details/>{modeSummary(pc)&&<div className="policy-badge">Исключения · {modeSummary(pc)}</div>}<span>{[pc.club,pc.snapshot?.machine===pc.name?null:pc.snapshot?.machine,pc.snapshot?.os].filter(Boolean).join(' · ')}</span></div></div>
  <div className="station-states">
  <span className={pc.online?'online':'muted'} title={'Последняя связь '+date(pc.lastSeen)}>● Agent {pc.snapshot?.agentVersion}</span>
  {linux?<span>{linux==='headless'?'Терминал':'Графический режим'}</span>:<span className={pc.serviceOnline?'online':'muted'} title={'Последняя связь '+date(pc.serviceLastSeen)}>● Service {pc.serviceVersion}</span>}
  </div>
- <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);if(linux)chooseKind('inventory');openView('commands');}}>Выполнить команду на этом ПК</button>
- {linux==='desktop'&&<button className="secondary" disabled={m.busy||!fresh||!pc.online} onClick={()=>{setSelected([pc.id]);setNotice('toast');openView('commands');}}>Отправить уведомление</button>}
+ <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);setNotice(null);if(linux)chooseKind('inventory');openView('commands');}}>Выполнить команду на этом ПК</button>
+ {linux!=='headless'&&<button className="secondary" disabled={m.busy||!fresh||!pc.online} onClick={()=>{setSelected([pc.id]);setNotice('toast');openView('commands');}}>Отправить уведомление</button>}
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
  {running&&detailTab!=='jobs'&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  {!linux&&<DownloadReview {...props} id={pc.id}/>}

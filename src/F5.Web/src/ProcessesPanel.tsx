@@ -163,6 +163,7 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
     <input type="search" aria-label="Поиск процесса" placeholder="Имя или PID" value={query} onChange={e=>setQuery(e.target.value)}/>
     <button type="button" className="secondary" aria-pressed={allowedOnly} onClick={()=>setAllowedOnly(!allowedOnly)}>Можно закрыть</button>
    </div>
+   {live&&<small>Показано {rows.length} из {all.length} · можно закрыть {all.filter(closable).length} · {pcName}</small>}
    {live&&(rows.length?<DataTable listOnly initialSize={6} columns={['Процесс','Действие']}>
     {rows.map(p=><tr key={p.pid+':'+p.startedUtcTicks}><td><strong>{p.name}</strong><small>PID {p.pid} · {bytes(p.memoryBytes)}</small></td>
      <td>{closable(p)?<button type="button" className="secondary" aria-label={'Закрыть окно '+p.name+' · PID '+p.pid}

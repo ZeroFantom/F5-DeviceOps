@@ -25,11 +25,11 @@ public static class UpdateSessionGuard {
         [FieldOffset(200)] public long Logon;
         [FieldOffset(208)] public long Now;
     }
-    static bool Idle(int session,uint console,SessionTimes info){
+    static bool ActiveConsole(int session,uint console,SessionTimes info){
         var last=Math.Max(info.Input,Math.Max(info.Logon,info.Connected));
         return session>0&&session==console&&info.State==0&&info.Session==session&&
-            info.Input>0&&info.Logon>0&&info.Connected>0&&info.Now>last&&
-            info.Now-last>=TimeSpan.FromMinutes(2).Ticks;
+            info.Input>0&&info.Logon>0&&info.Connected>0&&info.Now>=last;
+
     }
     static bool ConsoleAvailable(int session){
         if(!Environment.Is64BitProcess)return false;
@@ -37,7 +37,7 @@ public static class UpdateSessionGuard {
         try{
             if(!WtsQuery(IntPtr.Zero,session,24,out data,out var bytes)||data==IntPtr.Zero||
                 bytes!=Marshal.SizeOf<SessionTimes>()||
-                !Idle(session,WTSGetActiveConsoleSessionId(),Marshal.PtrToStructure<SessionTimes>(data)))return false;
+                !ActiveConsole(session,WTSGetActiveConsoleSessionId(),Marshal.PtrToStructure<SessionTimes>(data)))return false;
         }finally{if(data!=IntPtr.Zero)WtsFree(data);}
         var processes=Process.GetProcesses();
         try{
@@ -45,14 +45,14 @@ public static class UpdateSessionGuard {
             foreach(var p in processes){
                 if(p.SessionId!=session)continue;
                 var name=p.ProcessName;
-                if(IsGame(name)||name.Equals("F5.Automation",StringComparison.OrdinalIgnoreCase))return false;
+                if(name.Equals("F5.Automation",StringComparison.OrdinalIgnoreCase))return false;
                 if(name.Equals("F5.Agent",StringComparison.OrdinalIgnoreCase)&&++agents>1)return false;
             }
         }finally{foreach(var p in processes)p.Dispose();}
         return WTSGetActiveConsoleSessionId()==session;
     }
 
-    enum SessionEvidence { Unknown, NoUserObserved, Present, IdleConsole }
+    enum SessionEvidence { Unknown, NoUserObserved, Present, EligibleConsole }
     [StructLayout(LayoutKind.Sequential)]
     struct WtsSession {
         internal int Id;
@@ -77,12 +77,12 @@ public static class UpdateSessionGuard {
         // Pending transitions (ConnectQuery, Shadow, Reset, Down, Init) are ambiguous.
         return state is 0 or 1 or 4 or 5?SessionEvidence.NoUserObserved:SessionEvidence.Unknown;
     }
-    static SessionEvidence Combine(SessionEvidence previous,SessionEvidence row,bool idle){
+    static SessionEvidence Combine(SessionEvidence previous,SessionEvidence row,bool eligible){
         if(previous==SessionEvidence.Unknown||row==SessionEvidence.Unknown)return SessionEvidence.Unknown;
         if(row==SessionEvidence.NoUserObserved)return previous;
-        return previous==SessionEvidence.NoUserObserved&&idle?SessionEvidence.IdleConsole:SessionEvidence.Present;
+        return previous==SessionEvidence.NoUserObserved&&eligible?SessionEvidence.EligibleConsole:SessionEvidence.Present;
     }
-    static SessionEvidence LocalSessions(bool allowIdleConsole=false){
+    static SessionEvidence LocalSessions(bool allowEligibleConsole=false){
         if(!OperatingSystem.IsWindows())return SessionEvidence.Unknown;
         IntPtr sessions=IntPtr.Zero;
         try{
@@ -105,8 +105,8 @@ public static class UpdateSessionGuard {
                     }finally{if(user!=IntPtr.Zero)WtsFree(user);}
                 }
                 var item=ClassifySession(row.Id,row.State,queryOk,hasUser);
-                if(!allowIdleConsole&&item==SessionEvidence.Present)return item;
-                evidence=Combine(evidence,item,allowIdleConsole&&item==SessionEvidence.Present&&row.State==0&&ConsoleAvailable(row.Id));
+                if(!allowEligibleConsole&&item==SessionEvidence.Present)return item;
+                evidence=Combine(evidence,item,allowEligibleConsole&&item==SessionEvidence.Present&&row.State==0&&ConsoleAvailable(row.Id));
             }
             return evidence;
         }catch(Exception e) when(e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or
@@ -115,20 +115,20 @@ public static class UpdateSessionGuard {
     }
     // Existing repair, SSH and diagnostic callers keep the strict no-user policy.
     public static int SessionEvidenceExitCode()=>LocalSessions() switch{SessionEvidence.NoUserObserved=>0,SessionEvidence.Present=>4,_=>5};
-    public static bool SelfUpdateAllowed()=>LocalSessions(true) is SessionEvidence.NoUserObserved or SessionEvidence.IdleConsole;
+    public static bool SelfUpdateAllowed()=>LocalSessions(true) is SessionEvidence.NoUserObserved or SessionEvidence.EligibleConsole;
     public static void SelfTest(){
         var now=TimeSpan.FromHours(2).Ticks;
-        var times=new SessionTimes{Session=1,State=0,Connected=1,Logon=1,Now=now,Input=now-TimeSpan.FromMinutes(2).Ticks};
-        if(!Idle(1,1,times)||Idle(1,2,times)||Idle(1,1,times with{Input=0})||
-            Idle(1,1,times with{Logon=now})||Idle(1,1,times with{Connected=now})||
-            Idle(1,1,times with{Input=times.Input+1})||Idle(1,1,times with{State=4})||
-            Idle(1,1,times with{Now=0})||Idle(1,1,times with{Session=2})||
-            Combine(SessionEvidence.NoUserObserved,SessionEvidence.Present,true)!=SessionEvidence.IdleConsole||
-            Combine(SessionEvidence.IdleConsole,SessionEvidence.Present,true)!=SessionEvidence.Present||
-            Combine(SessionEvidence.IdleConsole,SessionEvidence.Unknown,false)!=SessionEvidence.Unknown||
+        var times=new SessionTimes{Session=1,State=0,Connected=1,Logon=1,Now=now,Input=now};
+        if(!ActiveConsole(1,1,times)||ActiveConsole(1,2,times)||ActiveConsole(1,1,times with{Input=0})||
+            ActiveConsole(1,1,times with{Logon=now+1})||ActiveConsole(1,1,times with{Connected=now+1})||
+            ActiveConsole(1,1,times with{Input=times.Input+1})||ActiveConsole(1,1,times with{State=4})||
+            ActiveConsole(1,1,times with{Now=0})||ActiveConsole(1,1,times with{Session=2})||
+            Combine(SessionEvidence.NoUserObserved,SessionEvidence.Present,true)!=SessionEvidence.EligibleConsole||
+            Combine(SessionEvidence.EligibleConsole,SessionEvidence.Present,true)!=SessionEvidence.Present||
+            Combine(SessionEvidence.EligibleConsole,SessionEvidence.Unknown,false)!=SessionEvidence.Unknown||
             Combine(SessionEvidence.NoUserObserved,SessionEvidence.Present,false)!=SessionEvidence.Present||
             !IsGame("CS2")||!IsGame("Dota2")||IsGame("explorer"))
-            throw new Exception("Interactive updater idle evidence failed");
+            throw new Exception("Interactive updater console evidence failed");
         if(ClassifySession(0,0,false,false)!=SessionEvidence.NoUserObserved||
            ClassifySession(65536,6,false,false)!=SessionEvidence.NoUserObserved||
            ClassifySession(1,0,true,true)!=SessionEvidence.Present||
