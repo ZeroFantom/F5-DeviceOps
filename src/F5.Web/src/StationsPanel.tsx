@@ -38,7 +38,7 @@ import {useResource,date,number,StationSelect,stationAvailable} from './Telemetr
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
 interface Job {cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;elevated?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Pc extends Station {updater?:{version?:string|null;state:string;target?:string|null}|null;serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;elevated?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const msiOptions=[
  {value:'rgb-pc',label:'MSI Center · доступные зоны'},
@@ -88,7 +88,13 @@ const activeState=(pc:Pc)=>currentJob(pc)?.state;
 const jobStatus=(job:Job)=>inProgress(job)&&job.cancelRequested?'Отмена запрошена':jobStates[job.state]||job.state;
 const jobTitle=(job:Job)=>names.get(job.kind)||job.kind;
 const active=(pc:Pc)=>!!activeState(pc);
-const versionMismatch=(p:Pc)=>!linuxMode(p)&&!!p.serviceVersion&&!!p.snapshot?.agentVersion&&p.serviceVersion!==p.snapshot.agentVersion;
+const observedUpdater=(p:Pc,fresh:boolean)=>fresh&&p.serviceOnline&&!linuxMode(p)?p.updater?.version:null;
+const updaterMismatch=(p:Pc,fresh:boolean)=>{
+ const version=observedUpdater(p,fresh);
+ return !!version&&!!p.serviceVersion&&version!==p.serviceVersion;
+};
+const versionMismatch=(p:Pc,fresh:boolean)=>!linuxMode(p)&&!!p.serviceVersion&&
+ ((!!p.snapshot?.agentVersion&&p.serviceVersion!==p.snapshot.agentVersion)||updaterMismatch(p,fresh));
 const modeLabels:Record<string,string>={forced:'Инкогнито',normal:'Обычный',disabled:'Без инкогнито',inherit:'Вернуть политику клуба',unknown:'Нет данных'};
 const modeOptions=[{label:'Не менять',value:'skip'},...['forced','normal','disabled','inherit'].map(value=>({value,label:modeLabels[value]}))];
 function modeSummary(pc:Pc){
@@ -112,9 +118,10 @@ function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect,cancel
  <button type="button" className="fleet-tile-main" title={title} aria-description={title} disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-current={opened?'true':undefined}>
  <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><div className="station-title-line"><strong title={p.name}>{p.name}</strong>{p.serverHost&&<ServerBadge/>}</div><DownloadBadge id={p.id}/>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small></div><span className="fleet-state"><i/>{fresh?(linux&&p.online?'Агент Linux в сети':connectionLabels[state]):'Нет свежих данных'}</span><NetworkBadges data={network}/></div>
  <div className="fleet-components"><span><i data-up={fresh&&p.online}/>Agent <b>{fresh?(p.online?'В сети':'Офлайн'):'—'}</b></span><span>{linux?<><i data-up={fresh&&p.online}/>Режим <b>{linux==='headless'?'Терминал':'С окном'}</b></>:<><i data-up={fresh&&p.serviceOnline}/>Service <b>{fresh?(p.serviceOnline?'В сети':'Офлайн'):'—'}</b></>}</span></div>
- <div className="fleet-versions" data-mismatch={versionMismatch(p)}>
+ <div className="fleet-versions" data-mismatch={versionMismatch(p,fresh)}>
   <span>Agent <b>{p.snapshot?.agentVersion||'—'}</b></span>{linux?<span>Linux <b>{linux==='headless'?'CLI':'GUI'}</b></span>:<span>Service <b>{p.serviceVersion||'—'}</b></span>}
-  {versionMismatch(p)&&<small>Разные версии</small>}
+  {observedUpdater(p,fresh)&&<span>Updater <b>{observedUpdater(p,fresh)}</b></span>}
+  {versionMismatch(p,fresh)&&<small>{updaterMismatch(p,fresh)&&p.snapshot?.agentVersion===p.serviceVersion?'Версия Updater отличается':'Разные версии'}</small>}
  </div>
  <div className="fleet-health">{linux?<span>Устройства <b>{p.snapshot?.devices?.length??0}</b></span>:<><span>Здоровье <b>{number(score,'%')}</b></span>{score!=null?<progress max={100} value={score} aria-label={'Оценка здоровья '+p.name}/>:<small className="fleet-health-empty">Нет измерений</small>}</>}</div>
  <div className="fleet-tile-bottom">{job&&fresh?<div className="station-job-summary" data-pending={job.cancelRequested}>
@@ -180,7 +187,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const linuxOnly=targets.length>0&&targets.every(p=>linuxMode(p));
  const catalog=linuxOnly?commandCards.filter(([,key])=>targets.every(p=>!linuxIssue(p,key))):commandCards;
  const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
- const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='mismatch'&&versionMismatch(p)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&stationAvailable(p)||filter==='full'&&connection(p)==='full'||filter==='agent-only'&&connection(p)==='agent'||filter==='linux'&&linuxMode(p)||filter==='offline'&&connection(p)==='offline'||filter==='agent-offline'&&connection(p)==='service'||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline&&!linuxMode(p))&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
+ const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='mismatch'&&versionMismatch(p,!fleet.error)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&stationAvailable(p)||filter==='full'&&connection(p)==='full'||filter==='agent-only'&&connection(p)==='agent'||filter==='linux'&&linuxMode(p)||filter==='offline'&&connection(p)==='offline'||filter==='agent-offline'&&connection(p)==='service'||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline&&!linuxMode(p))&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
  const current=Math.min(page,Math.max(0,Math.ceil(visible.length/size)-1)),pageRows=visible.slice(current*size,(current+1)*size);
  const [changes,setChanges]=useState<Record<string,string>>({});
  const browserChanges=browsers.slice(1).flatMap(([key])=>changes[key]&&changes[key]!=='skip'?[{key,state:changes[key]}]:[]);
@@ -488,6 +495,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <div className="station-states">
  <span className={pc.online?'online':'muted'} title={'Последняя связь '+date(pc.lastSeen)}>● Agent {pc.snapshot?.agentVersion}</span>
  {linux?<span>{linux==='headless'?'Терминал':'Графический режим'}</span>:<span className={pc.serviceOnline?'online':'muted'} title={'Последняя связь '+date(pc.serviceLastSeen)}>● Service {pc.serviceVersion}</span>}
+ {observedUpdater(pc,fresh)&&<span title={'Последняя связь со службой '+date(pc.serviceLastSeen)}>Updater {observedUpdater(pc,fresh)}</span>}
  </div>
  <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);setNotice(null);if(linux)chooseKind('inventory');openView('commands');}}>Выполнить команду на этом ПК</button>
  {linux!=='headless'&&<button className="secondary" disabled={m.busy||!fresh||!pc.online} onClick={()=>{setSelected([pc.id]);setNotice('toast');openView('commands');}}>Отправить уведомление</button>}
