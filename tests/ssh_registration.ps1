@@ -1,4 +1,4 @@
-# Windows CI only. No listener, login key, change to sshd or machine SSH folder.
+# Windows CI only. Loopback only, no login key or change to the installed sshd service.
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:OS -ne 'Windows_NT'){
@@ -13,7 +13,7 @@ $text=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/F5.Shared/ManagedS
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Invalid script'}
-foreach($fnName in 'NoLink','ProtectFile','ProtectDirectory','TrustedPath','ServiceMatches','Digest','EmptySshFolder','ConfigLines','StageConfig','StagedConfig','MicrosoftFile','FileVersion','AllowedBin','ExpandPackage','FetchPackage','RegisterPackage'){
+foreach($fnName in 'NoLink','ProtectFile','ProtectDirectory','TrustedPath','ServiceMatches','Digest','EmptySshFolder','ConfigLines','StageConfig','StagedConfig','MicrosoftFile','FileVersion','AllowedBin','ExpandPackage','FetchPackage','RegisterPackage','ChangeImage','StartVerified'){
     $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $fnName},$false)
     if(-not $fn){throw "Missing function $fnName"}
     # Only the temporary service name and display name change. Preserve exe names and paths.
@@ -32,11 +32,36 @@ try{
     Set-Service $name -StartupType Disabled
     Stop-Service $name -ErrorAction Stop
     if(-not (StagedConfig @{adminUser='test'} '192.168.10.10')){throw 'Stage mismatch'}
+    # Launch only our test service, with its own ephemeral key and a loopback-only
+    # port. No account is allowed to log in. Never start the machine's sshd.
+    $socket=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $socket.Start()
+    try{$port=$socket.LocalEndpoint.Port}finally{$socket.Stop()}
+    $hostKey=Join-Path $ssh 'ci_host_key'
+    & (Join-Path $bin 'ssh-keygen.exe') -q -t ed25519 -N '""' -f $hostKey
+    if($LASTEXITCODE -ne 0){throw 'Test host key generation failed'}
+    ProtectFile $hostKey
+    $cfg=Join-Path $ssh 'sshd_config'
+    $lines=ConfigLines @{adminUser='test'} '192.168.10.10'
+    $lines[0]="Port $port"
+    $lines+=@('ListenAddress 127.0.0.1','DenyUsers *',('HostKey "'+$hostKey.Replace('\','/')+'"'),('PidFile "'+$ssh.Replace('\','/')+'/test.pid"'))
+    [IO.File]::WriteAllLines($cfg,[string[]]$lines,[Text.UTF8Encoding]::new($false))
+    & (Join-Path $bin 'sshd.exe') -t -f $cfg
+    if($LASTEXITCODE -ne 0){throw 'Test config rejected'}
+    $image=$svc.PathName+' -f "'+$cfg+'"'
+    ChangeImage $svc.PathName $image
+    if((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $image){throw 'Test config missing'}
     Set-Service $name -StartupType Automatic
     if((Get-Service $name).StartType -ne 'Automatic'){throw 'Automatic not set'}
+    StartVerified
+    $svc=Get-CimInstance Win32_Service -Filter "Name='$name'"
+    $listeners=@(Get-NetTCPConnection -State Listen -OwningProcess $svc.ProcessId)
+    if($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or $listeners[0].LocalPort -ne $port){throw 'Missing test listener'}
+    'PASS: isolated SSH Server started using loopback only'
     'PASS: signed package, service identity, disabled registration, protected config and startup type'
 }finally{
     if(Get-Service $name -ErrorAction SilentlyContinue){
+        if((Get-Service $name).Status -ne 'Stopped'){Stop-Service $name -ErrorAction Stop}
         & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $name
         if($LASTEXITCODE -ne 0){throw 'Temporary service cleanup failed'}
     }

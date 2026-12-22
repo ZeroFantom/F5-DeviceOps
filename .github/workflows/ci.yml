@@ -25,7 +25,7 @@ jobs:
           & ./tests/managed_ssh.ps1
           & ./scripts/Test-F5OpenSSH.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Win32-OpenSSH package smoke test failed' }
-      - name: Verify isolated Windows service registration without opening a port
+      - name: Verify isolated SSH service registration and startup on loopback
         shell: powershell
         run: ./tests/ssh_registration.ps1
       - name: Verify unified architecture
