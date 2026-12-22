@@ -97,6 +97,13 @@ const setupIssues:Record<string,string>={
  unlisted:'Компонент OpenSSH Server не найден в каталоге Windows',
  restart:'Windows запросила перезагрузку',download:'Ошибка загрузки OpenSSH',verification:'Не удалось проверить пакет OpenSSH',
  rollback:'Возвращена предыдущая версия OpenSSH','rollback-failed':'Проверьте службу после отката',
+ register:'Служба sshd не зарегистрирована',
+ privileges:'Не подтверждены права службы sshd',
+ startup:'Не задан режим запуска sshd',
+ start:'Сбой запуска sshd',
+ listener:'Не подтверждён порт sshd',
+ exited:'Служба sshd завершилась при запуске',
+ identity:'Не подтверждены путь или учётная запись sshd',
  msi:'Сбой Windows Installer',service:'Состояние службы не подтверждено',config:'Сбой настройки OpenSSH или ключей',
  firewall:'Правила брандмауэра не подтверждены',timeout:'Истекло время установки',setup:'Ошибка установки'
 };
@@ -147,6 +154,7 @@ function PreparationOverview({sample,id,canRecheck,onRecheck,notice,...props}:Pa
     original?.sshSetupIssue==='conflict'?
      'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и занятость порта 22. Не удаляйте ключи. Для повторной установки откройте «Обслуживание станции → Игровой ПК → Повторить настройку OpenSSH» в обновлённом Agent.':
      'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
+    stopped&&policyFailed?'В обслуживании Agent выберите «Игровой ПК → Повторить настройку OpenSSH». Повторная регистрация не нужна.':
     stopped?'Проверьте запуск службы OpenSSH Server в Windows.':'Проверьте применение политики OpenSSH при установке и результат входа.'}</p>}
   </>}
   <SshCandidatePanel key={id} {...props} stationId={id}/>

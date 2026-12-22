@@ -9,6 +9,7 @@ public static class InstallationStatus {
     internal static string SshIssue(int stage)=>stage switch {
         SshAccount=>"account",SshConflict=>"conflict",31=>"capability",32=>"restart",
         33=>"download",34=>"verification",35=>"msi",36=>"service",37=>"config",38=>"firewall",39=>"unlisted",43=>"rollback",44=>"rollback-failed",
+        45=>"register",46=>"privileges",47=>"startup",48=>"start",49=>"listener",50=>"exited",51=>"identity",
         _=>"setup"
     };
     public static string? SshIssueText(string? issue)=>issue switch {
@@ -21,6 +22,13 @@ public static class InstallationStatus {
         "rollback-failed"=>"Не подтверждён возврат к прежней версии OpenSSH. Проверьте путь службы sshd и её состояние на станции.",
         "verification"=>"Не удалось подтвердить размер, хеш или подпись пакета OpenSSH.",
         "msi"=>"Установка пакета OpenSSH через Windows Installer не завершена.",
+        "register"=>"Windows не зарегистрировала службу sshd. Проверьте диспетчер служб.",
+        "privileges"=>"Windows не подтвердила список системных привилегий службы sshd.",
+        "startup"=>"Windows не подтвердила режим запуска sshd.",
+        "start"=>"Служба sshd не запустилась. Проверьте события Service Control Manager в системном журнале Windows.",
+        "listener"=>"Служба sshd запущена, но не подтверждён её порт TCP/22. Проверьте, какая программа заняла порт.",
+        "exited"=>"Служба sshd завершилась сразу после запуска. Проверьте системный журнал Windows.",
+        "identity"=>"Путь к sshd.exe или учётная запись службы не совпадает с параметрами установки F5.",
         "service"=>"Не удалось подтвердить состояние службы sshd после установки.",
         "config"=>"Не удалось подготовить конфигурацию или ключи OpenSSH.",
         "firewall"=>"Прежняя версия F5 не смогла проверить правила SSH. Повторите настройку на обновлённой станции.",
@@ -32,7 +40,7 @@ public static class InstallationStatus {
     public static string Describe(int code)=>code switch {
         Heartbeat=>"Служба установлена, но свежий heartbeat не получен. Проверьте службу, HTTPS и время станции.",
         ManagementAddress=>"Не подтверждён локальный HTTPS-адрес для SSH. Проверьте DNS, подсеть и сертификат до установки.",
-        SshSetup=>"OpenSSH не настроен. Проверьте компоненты Windows и журнал sshd. Повторно не регистрируйте станцию.",
+        SshSetup=>"OpenSSH не настроен. Повторите настройку SSH в обслуживании Agent без повторной регистрации станции.",
         UpdaterSetup=>"Не подтверждена настройка Updater. Проверьте комплект, ключ выпуска и задачу F5DeviceOpsUpdater в Setup.",
         StationExists=>"Найдена существующая установка. Используйте диагностику или восстановление в Setup.",
         SshEvidence=>"OpenSSH настроен, но нет подтверждения службы и ключа хоста. Проверьте подготовку станции и отпечаток в Local.",

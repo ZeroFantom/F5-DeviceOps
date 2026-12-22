@@ -21,7 +21,7 @@ sealed partial class SetupForm {
         }
         var profile=SshManagement.Validate(target.Ssh);
         var source=profile.UseGitHubPackage?"Пакет Microsoft OpenSSH 10.4 Preview с GitHub.":"Компонент Windows. Windows может добавить стандартное правило TCP/22.";
-        if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? {source} При переходе на новую версию служба перезапустится с сохранением ключей и настроек. При отключённой фильтрации порт 22 может быть виден другим ПК."))return;
+        if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? {source} При подтверждённом сбое первой установки F5 повторит запуск своей службы. При переходе на новую версию служба перезапустится с сохранением ключей и настроек. При отключённой фильтрации порт 22 может быть виден другим ПК."))return;
         using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
         using var operation=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
         if(await Policy()!=target||JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!=station)
@@ -35,7 +35,7 @@ sealed partial class SetupForm {
         if(ResolveAgentUser(profile.AdminUser).Equals(agentSid))throw new InstallationFailure("Для SSH нужен администратор, отличный от пользователя Agent.");
         Say("Подготовка OpenSSH по политике клуба…");
         SshResult result;
-        try{result=await ManagedSsh.Run(Root,"install",target.Address,profile,CancellationToken.None);}
+        try{result=await ManagedSsh.Run(Root,"install",target.Address,profile,CancellationToken.None,localRetry:true);}
         catch(SshSetupException e){Say(e.Message);return;}
         catch(OperationCanceledException){Say("Превышено время установки. Проверьте службу sshd.");return;}
         var report=await StationPreparation.CaptureRecheck(Root,station.Id,CancellationToken.None);

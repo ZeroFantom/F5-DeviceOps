@@ -104,7 +104,7 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
     }
 
     internal static void SelfTest(){
-        foreach(int stage in new[]{27,28,31,32,33,34,35,36,37,39,43,44}){
+        foreach(int stage in new[]{27,28,31,32,33,34,35,36,37,39,43,44,45,46,47,48,49,50,51}){
             var issue=new SshSetupException(stage).Issue;
             if(RepairEvent(issue)!="ssh-repair-"+issue||InstallationStatus.SshIssueText(issue)==null)
                 throw new Exception("Missing SSH retry diagnostic");

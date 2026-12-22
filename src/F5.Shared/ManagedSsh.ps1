@@ -3,6 +3,7 @@ $ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd() | ConvertFrom-Json
 $ssh=Join-Path $env:ProgramData 'ssh'
 $marker=Join-Path $r.root 'managed-ssh.json'
+$pending=Join-Path $r.root 'ssh-install-pending.json'
 $cap='OpenSSH.Server~~~~0.0.1.0'
 # Some Windows images have DISM.exe but no working PowerShell DISM module.
 # Never attempt a second installer after a pending restart or a partial install.
@@ -48,7 +49,7 @@ function ProtectDirectory($path){
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')
     Set-Acl -LiteralPath $path -AclObject $acl
 }
-function TrustedPath($path){
+function TrustedPath($path,$package=$false){
     NoLink $path
     $acl=Get-Acl -LiteralPath $path
     $admins=@('S-1-5-18','S-1-5-32-544')
@@ -56,6 +57,7 @@ function TrustedPath($path){
     $system=$false;$administrator=$false
     foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
         if($ace.AccessControlType -ne 'Allow'){continue}
+        if($package -and $ace.IdentityReference.Value -eq 'S-1-5-11' -and ([int]$ace.FileSystemRights -band (-bnot 0x1200a9)) -eq 0){continue}
         if($ace.IdentityReference.Value -notin $admins){return $false}
         if($ace.IdentityReference.Value -eq $admins[0]){$system=$true}
         if($ace.IdentityReference.Value -eq $admins[1]){$administrator=$true}
@@ -221,12 +223,18 @@ function ClearStaging {
     }
 }
 function RegisterPackage($bin){
+    $script:failure=45
     $path=Join-Path $bin 'sshd.exe'
     New-Service -Name sshd -DisplayName 'OpenSSH SSH Server' -BinaryPathName ('"'+$path+'"') -StartupType Disabled -ErrorAction Stop | Out-Null
     $script:staging=$null
+}
+function ServicePrivileges {
+    $script:failure=46
     # Match the service privilege list from Microsoft's Win32-OpenSSH installer.
     & (Join-Path $env:SystemRoot 'System32\sc.exe') privs sshd SeAssignPrimaryTokenPrivilege/SeTcbPrivilege/SeBackupPrivilege/SeRestorePrivilege/SeImpersonatePrivilege | Out-Null
-    if($LASTEXITCODE -ne 0){throw 'Failed to restrict service privileges'}
+    $priv=(Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\sshd' -Name RequiredPrivileges).RequiredPrivileges
+    $expected='SeAssignPrimaryTokenPrivilege','SeTcbPrivilege','SeBackupPrivilege','SeRestorePrivilege','SeImpersonatePrivilege'
+    if($priv.Count -ne $expected.Count -or (Compare-Object $expected $priv)){throw 'Unexpected service privileges'}
 }
 function ChangeImage($original,$image){
     $service=Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop
@@ -234,11 +242,56 @@ function ChangeImage($original,$image){
     $change=Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{PathName=$image}
     if($change.ReturnValue -ne 0){throw 'Service change failed'}
 }
-function StartVerified {
+function ConfirmService($bin){
+    $script:failure=51
+    for($i=0;$i -lt 20;$i++){
+        try{if(ServiceMatches $bin){return}}catch{}
+        Start-Sleep -Milliseconds 500
+    }
+    throw 'Unconfirmed SSH service'
+}
+function PortFree {
+    return [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -notcontains 22
+}
+function StartVerified([int]$port=0){
     Start-Service sshd -ErrorAction Stop
-    (Get-Service sshd -ErrorAction Stop).WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
+    (Get-Service sshd -ErrorAction Stop).WaitForStatus('Running',[TimeSpan]::FromSeconds(15))
     Start-Sleep -Seconds 2
-    if((Get-Service sshd).Status -ne 'Running'){throw 'Service exited'}
+    for($n=0;$n -lt 15;$n++){
+        if((Get-Service sshd).Status -ne 'Running'){
+            if($port){$script:failure=50}
+            throw 'Service exited'
+        }
+        if(-not $port){return}
+        $script:failure=49
+        $svc=Get-CimInstance Win32_Service -Filter "Name='sshd'"
+        if($svc.ProcessId -gt 0){
+            if(Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue){
+                if(Get-NetTCPConnection -State Listen -OwningProcess $svc.ProcessId -LocalPort $port -ErrorAction SilentlyContinue){return}
+            }elseif([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $port){return}
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw 'Missing listener'
+}
+function StartPrepared($bin){
+    $script:failure=28
+    if(-not (ServiceMatches $bin) -or (Get-Service sshd).Status -ne 'Stopped' -or -not (PortFree)){throw 'SSH service or port changed'}
+    $script:failure=47
+    Set-Service sshd -StartupType Manual -ErrorAction Stop
+    $script:failure=48
+    StartVerified 22
+    $script:failure=47
+    Set-Service sshd -StartupType Automatic -ErrorAction Stop
+    $svc=Get-Service sshd
+    if($svc.StartType -ne 'Automatic' -or $svc.Status -ne 'Running'){throw 'Automatic startup not confirmed'}
+    [IO.File]::Delete($pending)
+}
+function DisableFailed($bin){
+    if(ServiceMatches $bin){
+        Set-Service sshd -StartupType Disabled
+        if((Get-Service sshd).Status -ne 'Stopped'){Stop-Service sshd -ErrorAction Stop}
+    }
 }
 function CommitPackage($old,$bin,$running,$m){
     $next='"'+(Join-Path $bin 'sshd.exe')+'"'
@@ -277,6 +330,57 @@ function CommitPackage($old,$bin,$running,$m){
         throw
     }
 }
+function SetPending($bin,$p,$ip){
+    $data=@{machine=$env:COMPUTERNAME;bin=$bin;user=$p.adminUser;key=$p.publicKey;ip=$ip}
+    [IO.File]::WriteAllText($pending,($data|ConvertTo-Json -Compress))
+    ProtectFile $pending
+}
+function Incomplete($bin,$p,$ip,$hasMarker){
+    if(-not (TrustedPath $r.root)){return $false}
+    if(Test-Path -LiteralPath $pending){
+        if(-not (TrustedPath $pending) -or (Get-Item -LiteralPath $pending).Length -gt 4096){throw 'Invalid pending marker'}
+        $a=Get-Content -LiteralPath $pending -Raw | ConvertFrom-Json
+        if($a.machine -ine $env:COMPUTERNAME -or $a.bin -ine $bin -or $a.user -cne $p.adminUser -or
+           $a.key -cne $p.publicKey -or $a.ip -ne $ip){throw 'Pending policy changed'}
+        return $true
+    }
+    # 1.1.28 created sshd disabled and kept only the initial preparation report
+    # on failure. With a full marker a later intentional stop is ambiguous.
+    if($hasMarker -and $r.localRetry -ne $true){return $false}
+    $first=Join-Path $r.root 'first-preparation.json'
+    if(-not (Test-Path -LiteralPath $first) -or -not (TrustedPath $first) -or (Get-Item -LiteralPath $first).Length -gt 65536){return $false}
+    $a=Get-Content -LiteralPath $first -Raw | ConvertFrom-Json
+    return $a.schema -eq 1 -and $a.sshPolicy -eq 'failed' -and $a.sshSetupIssue -eq 'service' -and $a.sshService -eq 'stopped'
+}
+function PrepareKeys($bin,$p,$ip){
+    $script:failure=28
+    if(-not (StagedConfig $p $ip) -or (Test-Path -LiteralPath (Join-Path $ssh 'administrators_authorized_keys'))){throw 'Unexpected server configuration'}
+    $script:failure=37
+    ProtectDirectory $ssh
+    WriteConfig $p $ip $bin | Out-Null
+    $pub=Join-Path $ssh 'ssh_host_ed25519_key.pub'
+    NoLink $pub;ProtectFile $pub
+    $m=@{schema=1;machine=$env:COMPUTERNAME;ip=$ip;profile=$p;bin=$bin;serverHash=(Digest (Join-Path $bin 'sshd.exe'));hostHash=(Digest $pub)}
+    [IO.File]::WriteAllText($marker,($m|ConvertTo-Json -Depth 4 -Compress));ProtectFile $marker
+}
+function ResumePackage($bin,$p,$ip,$m){
+    $script:failure=28
+    if(($m -and $m.ip -ne $ip) -or -not (StagedConfig $p $ip) -or -not (PortFree)){throw 'Configuration or port changed'}
+    if(-not $m -and [IO.Directory]::GetFileSystemEntries($ssh).Length -ne 1){throw 'Unexpected SSH data'}
+    if(-not (TrustedPath $bin $true)){throw 'Invalid package directory'}
+    foreach($name in 'sshd.exe','sshd-session.exe','sshd-auth.exe','ssh-keygen.exe','libcrypto.dll','ssh-shellhost.exe','sftp-server.exe'){
+        $file=Join-Path $bin $name
+        if(-not (TrustedPath $file $true) -or -not (MicrosoftFile $file)){throw 'Package changed'}
+    }
+    $srv=Get-Service sshd
+    if($srv.StartType -ne 'Disabled' -or $srv.Status -ne 'Stopped' -or -not (ServiceMatches $bin)){throw 'Service changed'}
+    if(-not $m){SetPending $bin $p $ip}
+    try{
+        ServicePrivileges
+        if(-not $m){PrepareKeys $bin $p $ip}
+        StartPrepared $bin
+    }catch{DisableFailed $bin;throw}
+}
 function UpdatePackage($p){
     $script:failure=28
     $service=Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop
@@ -296,6 +400,13 @@ function UpdatePackage($p){
            $m.profile.adminUser -ine $p.adminUser -or $m.profile.publicKey -cne $p.publicKey -or
            -not (CanResume $m $m.ip)){throw 'Ownership or configuration changed'}
     }
+    if($service.State -eq 'Stopped' -and $service.StartMode -eq 'Disabled' -and $p.useGitHubPackage -eq $true -and
+       [IO.Path]::GetFileName($bin) -cmatch '^F5-OpenSSH-10\.4\.0\.0-[0-9a-f]{32}$' -and
+       (Digest $exe) -eq '00d61610a0965b42cc9a9cd401dae8983fe77d5394697f074d776bb68ce6ff0a' -and
+       (Incomplete $bin $p $ip ($null -ne $m))){
+        ResumePackage $bin $p $ip $m
+        return 0
+    }
     $running=$service.State -eq 'Running'
     $version=FileVersion $exe
     if($p.useGitHubPackage -eq $true -and $version -lt $packageVersion){
@@ -313,9 +424,10 @@ function UpdatePackage($p){
     return 0
 }
 if($r.machine -ine $env:COMPUTERNAME -or -not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator/machine check failed'}
-NoLink $env:ProgramData;NoLink $ssh;NoLink $r.root;NoLink $marker
+NoLink $env:ProgramData;NoLink $ssh;NoLink $r.root;NoLink $marker;NoLink $pending
 if($r.mode -eq 'disable'){
     if(-not (Test-Path -LiteralPath $marker)){throw 'Not F5 managed'}
+    [IO.File]::Delete($pending)
     Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue
     exit 0
 }
@@ -323,6 +435,7 @@ $ip=[Net.IPAddress]::Parse($r.ip);$b=$ip.GetAddressBytes()
 if($b.Length -ne 4 -or $ip.ToString() -ne $r.ip -or -not ($b[0] -eq 10 -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or ($b[0] -eq 192 -and $b[1] -eq 168))){throw 'Private IPv4 required'}
 $ip=$ip.ToString()
 if($r.mode -eq 'refresh'){
+    if(Test-Path -LiteralPath $pending){exit 0}
     if(-not (Test-Path -LiteralPath $marker)){exit 0}
     if(-not (TrustedPath $r.root) -or -not (TrustedPath $marker) -or (Get-Item -LiteralPath $marker).Length -gt 4096){exit 0}
     $m=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
@@ -352,11 +465,11 @@ if(Get-Service sshd -ErrorAction SilentlyContinue){
     finally{ClearStaging}
     exit $result
 }
-if(Test-Path -LiteralPath $marker){exit 28}
+if((Test-Path -LiteralPath $marker) -or (Test-Path -LiteralPath $pending)){exit 28}
 try{
     $stageEmpty=Test-Path -LiteralPath $ssh
     if($stageEmpty -and -not (EmptySshFolder $ssh)){exit 28}
-    if([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains 22){exit 28}
+    if(-not (PortFree)){exit 28}
 }catch{exit 28}
 $bin=Join-Path $env:SystemRoot 'System32\OpenSSH'
 $msiBin=Join-Path $env:ProgramFiles 'OpenSSH'
@@ -384,7 +497,6 @@ try{
     StageConfig $p $ip
     $attempted=$true
     if($p.useGitHubPackage -eq $true){
-        $failure=36
         RegisterPackage $bin
     }else{
         $failure=if($state -eq 'Unknown'){39}else{31}
@@ -392,27 +504,19 @@ try{
         if($result -eq 'Restart'){$failure=32;throw 'Restart required'}
         if($result -ne 'VerifyService'){throw 'Capability unavailable'}
     }
-    $failure=36
-    for($i=0;$i -lt 20 -and -not (Get-Service sshd -ErrorAction SilentlyContinue);$i++){Start-Sleep -Milliseconds 500}
-    if(-not (ServiceMatches $bin)){throw 'Unconfirmed SSH service'}
+    ConfirmService $bin
     $installed=$true
-    Set-Service sshd -StartupType Disabled
-    Stop-Service sshd -ErrorAction Stop
-    $failure=37
-    NoLink $bin
-    if(-not (StagedConfig $p $ip)){$failure=28;throw 'Unexpected server configuration'}
-    if(Test-Path -LiteralPath (Join-Path $ssh 'administrators_authorized_keys')){$failure=28;throw 'Unexpected authorized keys'}
-    ProtectDirectory $ssh
-    WriteConfig $p $ip $bin
-    $pub=Join-Path $ssh 'ssh_host_ed25519_key.pub'
-    NoLink $pub;ProtectFile $pub
-    [IO.File]::WriteAllText($marker,(@{schema=1;machine=$env:COMPUTERNAME;ip=$ip;profile=$p;bin=$bin;serverHash=(Digest (Join-Path $bin 'sshd.exe'));hostHash=(Digest $pub)}|ConvertTo-Json -Depth 4 -Compress));ProtectFile $marker
-    $failure=36
-    Set-Service sshd -StartupType Automatic
-    StartVerified
+    if($p.useGitHubPackage -eq $true){
+        SetPending $bin $p $ip
+        ServicePrivileges
+    }else{
+        DisableFailed $bin
+    }
+    PrepareKeys $bin $p $ip
+    StartPrepared $bin
 }catch{
     try{
-        if($installed -and (ServiceMatches $bin)){Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue}
+        if($installed){DisableFailed $bin}
         elseif($attempted -and $failure -notin @(28,32,36) -and -not (Get-Service sshd -ErrorAction SilentlyContinue) -and
                -not (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe')) -and
                -not (Test-Path -LiteralPath (Join-Path $msiBin 'sshd.exe'))){
@@ -422,7 +526,7 @@ try{
             }
         }
     }
-    catch{exit 36}
+    catch{exit $failure}
     exit $failure
 }finally{
     ClearStaging
