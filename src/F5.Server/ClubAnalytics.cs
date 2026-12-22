@@ -3,7 +3,7 @@ using F5.Shared;
 sealed partial class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
-    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? IdleWindow=null);
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? IdleWindow=null,string? RecoveryWindow=null);
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
@@ -52,6 +52,7 @@ sealed partial class ClubAnalytics {
         return sample?.Running!=null&&sample.At<=now&&now-sample.At<=TimeSpan.FromSeconds(25)?sample:null;
     }
     internal string? IdleWindow(string id,DateTimeOffset now)=>FreshUsage(id,now)?.IdleWindow;
+    internal string? RecoveryWindow(string id,DateTimeOffset now)=>FreshUsage(id,now)?.RecoveryWindow;
     internal string GameActivity(string id,DateTimeOffset now){
         var sample=FreshUsage(id,now);
         if(sample==null)return "unknown";
@@ -129,9 +130,14 @@ sealed partial class ClubAnalytics {
                 ("$id",id),("$app",UsageCatalog.Key(frame.Name)),("$at",Database.Time(now)),("$p",Database.Json(frame)));
         ObserveSessions(c,t,id,sample,now,names,foreground,continuous,seconds,old?.Foreground,map);
         // Old agents cannot distinguish a failed GetLastInputInfo call from an idle station.
-        var idleWindow=sample.Idle&&sample.MaintenanceIdle&&!names.Any(n=>n.StartsWith("game:",StringComparison.Ordinal))
+        bool noGame=!names.Any(n=>n.StartsWith("game:",StringComparison.Ordinal));
+        var idleWindow=sample.Idle&&sample.MaintenanceIdle&&noGame
             ? (continuous?old?.IdleWindow:null)??Guid.NewGuid().ToString("N") : null;
-        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,idleWindow))));t.Commit();
+        // Only a manually requested recovery with local confirmation can use active input.
+        // Old agents still need verified idle. An explicit false also covers locked desktops.
+        var recoveryWindow=noGame&&(sample.GameRecoveryAvailable??(idleWindow!=null))
+            ? (continuous?old?.RecoveryWindow:null)??Guid.NewGuid().ToString("N") : null;
+        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,idleWindow,recoveryWindow))));t.Commit();
     }
     public sealed record FramePoint(DateTimeOffset At,string StationId,string Station,int Frames,double Fps,double MeanFrameMs,double P99FrameMs,double Low1Fps,double? Low01Fps);
     internal FramePoint[] ReadFrames(AgentView[] stations,string name,int hours,DateTimeOffset now){
@@ -363,6 +369,17 @@ sealed partial class ClubAnalytics {
             if(a.IdleWindow(other,now.AddSeconds(40))!=null)throw new Exception("Input cancels maintenance");
             IdleTest(5,true,true,"cs2");
             if(a.IdleWindow(other,now.AddSeconds(50))!=null)throw new Exception("Game cancels maintenance");
+            void RecoveryTest(long seq,bool ready,params string[] running)=>a.Observe(other,
+                new(run,seq,running,null,false,GameRecoveryAvailable:ready),now.AddSeconds(seq*10));
+            RecoveryTest(6,true);
+            var active=a.RecoveryWindow(other,now.AddSeconds(60));
+            RecoveryTest(7,true,"lghub");
+            if(active==null||a.RecoveryWindow(other,now.AddSeconds(70))!=active||a.IdleWindow(other,now.AddSeconds(70))!=null||
+                a.RecoveryWindow(other,now.AddSeconds(96))!=null)throw new Exception("Recovery and idle must be independent");
+            RecoveryTest(8,true,"cs2");
+            if(a.RecoveryWindow(other,now.AddSeconds(80))!=null)throw new Exception("Game must cancel recovery");
+            RecoveryTest(9,false);
+            if(a.RecoveryWindow(other,now.AddSeconds(90))!=null)throw new Exception("Desktop not available");
             var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
             if(a.GameActivity(id,now)!="unknown")throw new Exception("Missing game activity evidence");
             a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false,Cs2Map:new("de_mirage","competitive","live")),now);

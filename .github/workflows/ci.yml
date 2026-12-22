@@ -19,6 +19,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test SSH package and service upgrade decisions without installing sshd
+        shell: powershell
+        run: |
+          & ./tests/managed_ssh.ps1
+          & ./scripts/Test-F5OpenSSH.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Win32-OpenSSH package smoke test failed' }
       - name: Verify unified architecture
         run: |
           python tests/architecture_095.py

@@ -42,12 +42,14 @@ static partial class VendorUpdates {
         }
         using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
         var code=await InteractiveInstall.Run(job.Kind,job.Id,digest,progress,beforeVersion:before.ToString(),cancel:cancel);
+        if(code=="checked"&&InstalledGHub(file,before,digest)==before)
+            return $"G HUB {before} · проверка запрошена. Приложение не предложило загрузку или установку. Версия не изменилась, актуальность не подтверждена.";
         if(code=="current"){
             if(InstalledGHub(file,before,digest)!=before)
                 throw new IOException("Состояние G HUB изменилось во время проверки. Обновите опись ПО.");
             return $"Logitech G HUB {before}. Приложение сообщает, что обновлений нет.";
         }
-        if(code is not ("download" or "install" or "uncertain"))throw new IOException(code switch{
+        if(code is not ("download" or "install" or "uncertain" or "checked"))throw new IOException(code switch{
             "not-running" or "hidden"=>"После запроса запуска главное окно G HUB не появилось. Проверьте Проводник и установку клиента в профиле Windows.",
             "unverified"=>"Не удалось подтвердить подпись, путь или версию файла Logitech G HUB. Обновление не запущено.",
             "locked"=>"Разблокируйте рабочий стол Windows на станции.",
@@ -57,7 +59,11 @@ static partial class VendorUpdates {
             "ambiguous"=>"G HUB не предоставил однозначную кнопку обновления. Проверьте диалоги и страницу обновлений.",
             "timeout"=>"G HUB не подтвердил готовность за отведённое время. Проверьте состояние обновления в приложении.",
             "blocked"=>"Предыдущая версия Worker не подтвердила доступ к окну. Обновите Agent и Service.",
-            _=>"Откройте G HUB → Настройки → Обновления на станции. Кнопка или состояние не распознаны. Актуальность не подтверждена."
+            "navigation"=>"Окно G HUB найдено. Не удалось перейти в общие настройки.",
+            "updates-tab"=>"В настройках G HUB не найдена вкладка «Обновления».",
+            "updates-page"=>"Вкладка обновлений G HUB открыта. Не удалось подтвердить версию или кнопку проверки.",
+            "check-timeout"=>"Проверка запрошена. G HUB не вернул результат за 45 секунд. Повторного нажатия не было.",
+            _=>"Окно G HUB найдено. Не удалось распознать состояние обновления."
         });
         progress(code switch{
             "download"=>"G HUB · запрошена загрузка. Ждём установки и смены версии.",
@@ -96,6 +102,7 @@ static partial class VendorUpdates {
             !InstallerProtocol.Valid(r)||!InstallerProtocol.GHubClient(r)||InstallerProtocol.GHubClient(r with{BeforeVersion=null})||
             InstallerProtocol.Valid(r with{Kind="update-nvidia-app"})||InstallerProtocol.Valid(r with{ProfileSha256=r.Sha256})||
             InstallerProtocol.Valid(r with{BeforeVersion="unknown"})||InstallerProtocol.Valid(r with{Sha256=""})||
+            new[]{"checked","navigation","updates-tab","updates-page","check-timeout"}.Any(code=>!InstallerProtocol.GHubResult(code))||
             InstallerProtocol.GHubResult("ok"))throw new Exception("G HUB client request routing");
         Version Observe(params Version?[] values){
             int index=0;

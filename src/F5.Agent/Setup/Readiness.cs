@@ -10,9 +10,6 @@ sealed partial class SetupForm {
         if(!RegisteredStationSettingsValid()||!Healthy())throw new InstallationFailure("Проверьте регистрацию и связь службы F5 с сервером.");
         var file=Path.Combine(Root,"settings.json");
         var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!;
-        if(StationPreparation.Read(Root,station.Id)?.SshPolicy!="failed"||File.Exists(Path.Combine(Root,"managed-ssh.json"))){
-            Say("Повтор доступен после неудачной первичной подготовки SSH без действующей конфигурации F5.");return;
-        }
         var origin=new Uri(station.Server);
         async Task<ManagementAddress?> Policy(){
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -23,7 +20,8 @@ sealed partial class SetupForm {
             Say("Не получена политика SSH. Проверьте обновление F5 Server, локальный HTTPS и настройки развёртывания клуба.");return;
         }
         var profile=SshManagement.Validate(target.Ssh);
-        if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? Регистрация ПК сохранится. Профили брандмауэра не изменятся. При отключённой фильтрации порт 22 может быть виден другим ПК. Вход ограничен ключом и адресом сервера F5."))return;
+        var source=profile.UseGitHubPackage?"Пакет Microsoft OpenSSH 10.4 Preview с GitHub.":"Компонент Windows. Windows может добавить стандартное правило TCP/22.";
+        if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? {source} При переходе на новую версию служба перезапустится с сохранением ключей и настроек. При отключённой фильтрации порт 22 может быть виден другим ПК."))return;
         using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
         using var operation=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
         if(await Policy()!=target||JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!=station)
@@ -36,9 +34,15 @@ sealed partial class SetupForm {
             (System.Security.Principal.SecurityIdentifier)new System.Security.Principal.NTAccount(user).Translate(typeof(System.Security.Principal.SecurityIdentifier));
         if(ResolveAgentUser(profile.AdminUser).Equals(agentSid))throw new InstallationFailure("Для SSH нужен администратор, отличный от пользователя Agent.");
         Say("Подготовка OpenSSH по политике клуба…");
-        try{await ManagedSsh.Run(Root,"install",target.Address,profile,CancellationToken.None);}
+        SshResult result;
+        try{result=await ManagedSsh.Run(Root,"install",target.Address,profile,CancellationToken.None);}
+        catch(SshSetupException e){Say(e.Message);return;}
         catch(OperationCanceledException){Say("Превышено время установки. Проверьте службу sshd.");return;}
         var report=await StationPreparation.CaptureRecheck(Root,station.Id,CancellationToken.None);
+        if(result!=SshResult.Managed){
+            Say(result==SshResult.Stopped?"Версия проверена. Служба оставлена остановленной.":"Версия проверена. Сохранены настройки доступа существующей службы. Проверьте вход отдельно.");
+            return;
+        }
         if(report.SshService=="running"&&report.SshHost is {} host&&host.AdminUser==profile.AdminUser&&
            host.ServerPublicKey==profile.PublicKey&&string.Equals(host.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase))
             Say("Служба sshd запущена. После отправки отчёта подтвердите ключ станции и проверьте вход в веб-панели.");

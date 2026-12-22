@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.27','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.28','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.27','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.28','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -405,7 +405,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/defaults' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False}}, payload
+                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False,'useGitHubPackage':False}}, payload
                     fixtures['admin/bootstrap'].update(defaults=payload,automaticSshReady=True,suggestions=None)
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
@@ -847,7 +847,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.27'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.28'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1890,8 +1890,14 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('button',name='Сохранить политику').is_disabled()
             page.get_by_text('Обычный пользователь и администратор SSH должны быть разными.',exact=True).wait_for()
             page.get_by_label('Отдельный администратор SSH').fill('operator')
+            ssh_source=page.get_by_role('combobox',name='Источник OpenSSH для игровых ПК')
+            expect(ssh_source).to_have_value('github')
+            ssh_source.select_option('windows')
             page.get_by_role('button',name='Сохранить политику').click()
             page.get_by_text('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.').wait_for()
+            page.get_by_role('button',name='Изменить политику SSH').click()
+            expect(ssh_source).to_have_value('windows')
+            page.get_by_role('button',name='Отмена',exact=True).click()
             assert page.get_by_label('Код с экрана Updater').count()==0
             host={'ip':'10.0.0.10','hostname':'LAB-10','reachable':True,'deviceType':'windows-workstation','ports':['SSH'],'nameSource':'dns','checkedAt':now}
             fixtures['admin/lan']['hosts']=[host,{**host,'ip':'10.0.0.11','hostname':'LAB-11','ports':[]},{**host,'ip':'10.0.0.12','hostname':'LAB-12','reachable':False}]

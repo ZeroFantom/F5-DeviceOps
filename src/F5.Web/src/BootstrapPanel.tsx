@@ -9,7 +9,7 @@ interface Bootstrap {
  automaticReady:boolean;
  automaticSshReady?:boolean;
  origin:string|null;
- defaults?:{agentUser:string;releasePublicKey?:string|null;ssh:{adminUser:string;publicKey:string;allowPreviewMsi?:boolean}}|null;
+ defaults?:{agentUser:string;releasePublicKey?:string|null;ssh:{adminUser:string;publicKey:string;allowPreviewMsi?:boolean;useGitHubPackage?:boolean}}|null;
  suggestions?:{agentUser?:string;adminUser?:string|null;releasePublicKey?:string|null;sshPublicKey?:string|null}|null;
  sshPublicKey?:string|null;
  sshSetup:{client:string;identity:string;hostTrust:string;reason?:string};
@@ -48,6 +48,7 @@ function LinuxSetup({local,children}:{local:boolean;children:ReactNode}){
 export function BootstrapPanel(props:PageProps&{club:string}){
  const data=useResource<Bootstrap>('/bootstrap',props,3000),m=useMutation(props),b=data.data,setup=b?.sshSetup;
  const [editing,setEditing]=useState(false),[agentUser,setAgentUser]=useState(''),[sshAdmin,setSshAdmin]=useState(''),[releaseKey,setReleaseKey]=useState('');
+ const [useGitHubPackage,setUseGitHubPackage]=useState(true);
  const [platform,setPlatform]=useState<'windows'|'linux'|'local'>('windows');
  const linux=platform!=='windows',local=platform==='local';
  const publicKey=b?.sshPublicKey||b?.suggestions?.sshPublicKey||'';
@@ -78,13 +79,14 @@ export function BootstrapPanel(props:PageProps&{club:string}){
   setAgentUser(policy?.agentUser||b?.suggestions?.agentUser||'USER');
   setSshAdmin(policy?.ssh.adminUser||b?.suggestions?.adminUser||'');
   setReleaseKey(policy?.releasePublicKey||b?.suggestions?.releasePublicKey||'');
+  setUseGitHubPackage(policy?.ssh.useGitHubPackage!==false);
   setEditing(true);
  }
  async function savePolicy(){
   if(policyReason){m.setError(policyReason);return;}
-  if(!window.confirm((keyChanged?'Заменить сохранённый публичный ключ ключом сервера? ':'')+'Сохранить политику SSH для новых станций? Она разрешит доступ указанному локальному администратору Windows.'))return;
+  if(!window.confirm((keyChanged?'Заменить сохранённый публичный ключ ключом сервера? ':'')+'Сохранить политику SSH для установки и восстановления на станциях? Она разрешит доступ указанному локальному администратору Windows.'))return;
   await m.run(async()=>{
-   await writeAdmin('/bootstrap/defaults',props.session,{club:props.club,agentUser:agentUser.trim(),releasePublicKey:releaseKey.trim()||null,ssh:{adminUser:sshAdmin.trim(),publicKey,allowPreviewMsi:policy?.ssh.allowPreviewMsi??false}});
+   await writeAdmin('/bootstrap/defaults',props.session,{club:props.club,agentUser:agentUser.trim(),releasePublicKey:releaseKey.trim()||null,ssh:{adminUser:sshAdmin.trim(),publicKey,allowPreviewMsi:false,useGitHubPackage}});
    setEditing(false);data.refresh();m.setNotice('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.');
   });
  }
@@ -130,6 +132,7 @@ export function BootstrapPanel(props:PageProps&{club:string}){
     <h3>OpenSSH на станциях Windows</h3>
     {policy?<p>Локальный администратор Windows · <strong>{policy.ssh.adminUser}</strong></p>:
       <p>Для автоматической установки OpenSSH Server подготовьте пару ключей F5 и сохраните имя локального администратора Windows.</p>}
+    {policy&&!editing&&<small>Источник OpenSSH · {policy.ssh.useGitHubPackage===false?'Компонент Windows':'GitHub · Microsoft 10.4 Preview'}</small>}
     {sshProblem&&<p className="feedback" role="status">{sshProblem}</p>}
     {!editing?<div className="toolbar">
      {!keyReady&&<button type="button" className="secondary" disabled={m.busy||!clientReady||!!data.error} onClick={()=>{
@@ -144,6 +147,13 @@ export function BootstrapPanel(props:PageProps&{club:string}){
       <label>Обычный пользователь агента<input required value={agentUser} onChange={e=>setAgentUser(e.target.value)} autoComplete="off" maxLength={20}/></label>
       <label>Отдельный администратор SSH<input required value={sshAdmin} onChange={e=>setSshAdmin(e.target.value)} autoComplete="off" maxLength={20}/></label>
      </div>
+     <label>Источник OpenSSH для игровых ПК
+      <select value={useGitHubPackage?'github':'windows'} onChange={e=>setUseGitHubPackage(e.target.value==='github')}>
+       <option value="github">GitHub · Microsoft OpenSSH 10.4 Preview (x64)</option>
+       <option value="windows">Компонент Windows</option>
+      </select>
+     </label>
+     <small>{useGitHubPackage?'F5 проверит подпись и хеш. Если версия на станции старше, служба перезапустится с прежними ключами и настройками. Правила брандмауэра не меняются.':'Для новых установок нужен источник компонентов Windows. Windows может добавить правило TCP/22. Установленные версии обслуживает Windows.'}</small>
      {keyChanged&&<label>Сохранённый публичный ключ<textarea readOnly rows={2} value={policy?.ssh.publicKey}/></label>}
      <label>Публичный ключ SSH сервера<textarea readOnly rows={2} value={publicKey}/></label>
      <details>

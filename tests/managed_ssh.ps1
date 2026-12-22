@@ -6,11 +6,33 @@ $text=[IO.File]::ReadAllText($source)
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)
 if($errors.Count -or $text.Length+($text.Split('"').Length)+1024 -gt 32767){throw 'Invalid or oversized embedded command'}
-foreach($name in 'NoLink','StageEmptySsh','EmptySshFolder','FinishEmptySsh','ConfigLines','ValidProfile','CanResume','LocalAdmin','FirewallStoreReady','StageConfig','StagedConfig','AutomaticStopped'){
+if($text -match 'NetFirewall|netsh|HNetCfg'){throw 'SSH must not depend on Windows firewall policy'}
+foreach($name in 'CapabilityState','InstallCapability','NoLink','StageEmptySsh','EmptySshFolder','FinishEmptySsh','ConfigLines','ValidProfile','CanResume','LocalAdmin','StageConfig','StagedConfig','AutomaticStopped'){
     $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
     if(-not $fn){throw "Missing function $name"}
     . ([ScriptBlock]::Create($fn.Extent.Text))
 }
+# Run only decision code. Both Windows servicing entry points are replaced.
+function Get-WindowsCapability {
+    if($broken){throw 'DISM module unavailable'}
+    if($listed){[pscustomobject]@{State=$listed}}
+}
+function Add-WindowsCapability { $script:added++;[pscustomobject]@{RestartNeeded=$restart} }
+function DismCapability { $script:dismCalls++;return $dismCode }
+$added=$dismCalls=0
+$broken=$true;$dismCode=0
+if((CapabilityState) -ne 'Unknown' -or (InstallCapability (CapabilityState)) -ne 'VerifyService'){throw 'Missing DISM module'}
+$broken=$false;$listed=$null;$dismCode=3010
+if((InstallCapability (CapabilityState)) -ne 'Restart'){throw 'DISM reboot lost'}
+$dismCode=1
+if((InstallCapability (CapabilityState)) -ne 'Unavailable'){throw 'Missing component accepted'}
+$listed='NotPresent';$restart=$false
+if((InstallCapability (CapabilityState)) -ne 'Unavailable'){throw 'Unconfirmed capability'}
+$listed='Installed'
+if((InstallCapability 'NotPresent') -ne 'VerifyService'){throw 'Post-install checks skipped'}
+$restart=$true
+if((InstallCapability 'NotPresent') -ne 'Restart' -or $added -ne 3 -or $dismCalls -ne 3){throw 'Unexpected installer retry'}
+'PASS: missing capability, DISM fallback, mandatory service verification and pending reboot'
 function Get-LocalUser {throw 'LocalAccounts unavailable'}
 function Get-CimInstance {[pscustomobject]@{Name='admin';Disabled=$disabled;Lockout=$false}}
 function Get-CimAssociatedInstance {[pscustomobject]@{SID=$sid;LocalAccount=$true}}
@@ -18,12 +40,8 @@ function ServiceMatches {return $serviceOk}
 function TrustedPath {return $aclOk}
 function Digest($path){if($path.EndsWith('.pub')){return 'host'}return 'server'}
 function CheckConfig {return $configOk}
-function Get-NetFirewallProfile {$profiles|ForEach-Object {[pscustomobject]@{Enabled=$_}}}
 function ProtectDirectory {}
 function ProtectFile {}
-function Get-NetFirewallRule {[pscustomobject]@{Name=$rule;Action='Allow'}}
-function Get-NetFirewallPortFilter {process{[pscustomobject]@{Protocol='TCP';LocalPort=22}}}
-function Get-NetFirewallAddressFilter {process{[pscustomobject]@{RemoteAddress=$scope}}}
 $ssh=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $null=[IO.Directory]::CreateDirectory($ssh)
 try{
@@ -48,9 +66,9 @@ try{
             if($ok -ne ($type -eq 'Automatic' -and $status -eq 'Stopped')){throw 'Wrong service status accepted'}
         }
     }
-    $rule='mock-F5'; $guard='mock-guard'; $marker='mock-marker'
+    $marker='mock-marker'
     $r=@{root=$ssh}
-    $ip='192.168.11.10';$scope=$ip
+    $ip='192.168.11.10'
     $p=@{adminUser='admin';publicKey=('ssh-ed25519 '+('A'*68))}
     $m=@{bin=$ssh;profile=$p;serverHash='server';hostHash='host'}
     $sid='S-1-5-32-544';$disabled=$false
@@ -65,13 +83,8 @@ try{
         if($line -notin $lines){throw 'Missing SSH access restriction'}
     }
     [IO.File]::WriteAllText($keys,('from="'+$ip+'" '+$p.publicKey+[Environment]::NewLine))
-    foreach($mask in 0..7){
-        $profiles=0..2|ForEach-Object {[bool]($mask -band (1 -shl $_))}
-        if(-not (CanResume $m $ip)){throw "Valid owned automatic server rejected $mask"}
-    }
-    $profiles=@('True','Unknown','True')
-    if(CanResume $m $ip){throw 'Invalid profile state allowed'}
-    $profiles=@('False','False','False')
+    if(-not (CanResume $m $ip)){throw 'Owned server rejected without firewall provider'}
+    $configOk=$false;if(CanResume $m $ip){throw 'Invalid sshd config allowed'};$configOk=$true
     if(CanResume $m '10.3.2.1'){throw 'Unapproved address allowed with firewall off'}
     $sid='S-1-5-32-545';if(CanResume $m $ip){throw 'Non-admin allowed'};$sid='S-1-5-32-544'
     $disabled=$true;if(CanResume $m $ip){throw 'Disabled user allowed'};$disabled=$false
@@ -79,11 +92,57 @@ try{
     $aclOk=$false;if(CanResume $m $ip){throw 'Unsafe ACL allowed'};$aclOk=$true
     $m.hostHash='other';if(CanResume $m $ip){throw 'Other host key allowed'};$m.hostHash='host'
     $m.serverHash='other';if(CanResume $m $ip){throw 'Other executable allowed'};$m.serverHash='server'
-    $scope='Any';if(CanResume $m $ip){throw 'Unscoped rule allowed'};$scope=$ip
     [IO.File]::AppendAllText($keys,'second key')
     if(CanResume $m $ip){throw 'Other keys allowed'}
     [IO.File]::WriteAllText($keys,('from="'+$ip+'" '+$p.publicKey+[Environment]::NewLine))
     [IO.File]::AppendAllText($cfg,'PasswordAuthentication yes')
     if(CanResume $m $ip){throw 'Changed config allowed'}
-    'PASS: managed SSH identity, ACL, firewall, profile, keys and configuration'
+    'PASS: managed SSH identity, ACL, independent of firewall, profile, keys and configuration'
+}finally{[IO.Directory]::Delete($ssh,$true)}
+
+# Exercise the exact production version check and image swap with a fake SCM.
+# A vendor update must never write a new key, change start mode or toggle the firewall.
+foreach($name in 'CommitPackage','UpdatePackage','AllowedBin'){
+    $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
+    if(-not $fn){throw "Missing function $name"}
+    . ([ScriptBlock]::Create($fn.Extent.Text))
+}
+function Get-CimInstance {[pscustomobject]@{PathName=$script:image;State=$script:serviceState}}
+function Get-Service {[pscustomobject]@{Status=$script:serviceState}}
+function MicrosoftFile {return $true}
+function FileVersion {return $script:installedVersion}
+function FetchPackage {$script:downloads++;return $script:newBin}
+function Stop-Service {$script:serviceState='Stopped'}
+function ChangeImage($original,$image){
+    if($script:image -ne $original -or $script:serviceState -ne 'Stopped'){throw 'Invalid transition'}
+    $script:image=$image
+}
+function StartVerified {
+    if($script:rejectNew -and $script:image -ne $script:oldImage){throw 'Incompatible version'}
+    $script:serviceState='Running'
+}
+$ssh=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+$null=[IO.Directory]::CreateDirectory($ssh)
+try{
+    $marker=Join-Path $ssh 'no-marker'
+    $cfg=Join-Path $ssh 'sshd_config'
+    [IO.File]::WriteAllText($cfg,'original settings')
+    $newBin=Join-Path $ssh 'new'
+    $oldImage=Join-Path $ssh 'sshd.exe'
+    $packageVersion=[version]'10.4.0.0'
+    $p.useGitHubPackage=$true
+    $downloads=0;$rejectNew=$false;$configOk=$true;$serviceOk=$true
+    $image=$oldImage;$serviceState='Running'
+    foreach($installedVersion in [version]'10.4.0.0',[version]'10.5.0.0'){
+        if((UpdatePackage $p) -ne 41 -or $downloads -ne 0 -or $image -ne $oldImage){throw 'Unnecessary replacement'}
+    }
+    $installedVersion=[version]'9.8.0.0';$rejectNew=$true
+    try{UpdatePackage $p;throw 'Missed failure'}catch{if($failure -ne 43){throw}}
+    if($serviceState -ne 'Running' -or $image -ne $oldImage){throw 'Original service not restored'}
+    $rejectNew=$false
+    if((UpdatePackage $p) -ne 41 -or $image -eq $oldImage -or $serviceState -ne 'Running'){throw 'Upgrade failed'}
+    $image=$oldImage;$serviceState='Stopped'
+    if((UpdatePackage $p) -ne 42 -or $image -eq $oldImage -or $serviceState -ne 'Stopped'){throw 'Idle service started'}
+    if([IO.File]::ReadAllText($cfg) -ne 'original settings' -or (Test-Path $marker)){throw 'External configuration replaced'}
+    'PASS: older, equal, newer, stopped and failed OpenSSH service upgrades'
 }finally{[IO.Directory]::Delete($ssh,$true)}

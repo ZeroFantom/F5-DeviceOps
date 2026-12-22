@@ -34,6 +34,7 @@ internal static class EntryPoint {
                 // without the desktop lifetime, so no Agent window or tray is created.
                 stage="Avalonia platform initialization";
                 AppBuilder.Configure<AgentApplication>().UsePlatformDetect().SetupWithoutStarting();
+                stage="Lighting interaction";LocalWindow.LightingPermissionSelfTest();
                 stage="Neon vector icons";NeonUi.SelfTest();
                 Console.WriteLine("PASS: Neon vector icons");
                 stage="Agent button themes";AgentButtonTheme.SelfTest();

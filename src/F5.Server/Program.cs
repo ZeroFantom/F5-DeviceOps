@@ -166,18 +166,18 @@ var updaterSelfRelease=new UpdaterSelfRelease(dataDir);
 var hardware = new HardwareStore(database);
 var stationGroups=new StationGroups(database);
 var analytics=new ClubAnalytics(database);
-string? GameWindow(string id){
+string? GameWindow(string id,bool recovery=false){
     try{
         if(!store.PcServiceOnline(id))return null;
         var now=DateTimeOffset.UtcNow;
         var policy=compatibilityPolicy.Read(id);
-        // Keep explicit legacy approvals valid until they expire. New stations use verified console idle time.
+        // Keep explicit legacy approvals valid until they expire. Check recovery and unattended eligibility separately.
         if(policy.Policy.Mode=="ordinary"&&policy.Maintenance is {} window&&window.Until>now&&analytics.GameActivity(id,now)=="no-known-game")
             return window.Id;
-        return analytics.IdleWindow(id,now);
+        return recovery?analytics.RecoveryWindow(id,now):analytics.IdleWindow(id,now);
     }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return null;}
 }
-store.GameMaintenanceWindow=GameWindow;
+store.GameMaintenanceWindow=id=>GameWindow(id,recovery:true);
 var traffic=new NetworkTrafficStore(analytics);
 store.NetworkTraffic=traffic;
 var trafficLimits=new RouterTrafficLimits();
@@ -777,7 +777,7 @@ admin.MapGet("/agents/{id}/game-maintenance",(string id)=>{
     var reason=station?.ServiceOnline!=true?"service":!station.Online?"agent":reviewPending?"review":
         station.Snapshot?.GameRecoveryReady!=true||!(station.RemoteCommands||station.AdminPinReady)?"unsupported":
         store.PcBusy(id)?"busy":activity=="game-observed"?"game":activity=="unknown"?"unknown":
-        GameWindow(id)==null?"idle":null;
+        GameWindow(id,recovery:true)==null?"idle":null;
     return Results.Ok(new{mode=policy.Policy.Mode,windowUntil=policy.Maintenance?.Until,activity,ready=reason==null,reason,reviewPending,sessionState=policy.SessionState});
 });
 admin.MapGet("/agents/{id}/game-recovery-jobs",(string id)=>store.GameRecoveryJobs(id) is {} jobs?Results.Ok(jobs):Results.NotFound());

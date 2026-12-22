@@ -11,7 +11,7 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
     readonly string transaction=Path.Combine(root,"updater","transaction.json");
     readonly string installed=Path.Combine(root,"updater","version.txt");
     readonly string pending=Path.Combine(root,"ssh-after-update.json");
-    readonly string marker=Path.Combine(root,"managed-ssh.json");
+    readonly string setup=Path.Combine(root,"ssh-after-setup.json");
 
     static string Read(string path,int limit){
         var info=new FileInfo(path);
@@ -21,7 +21,7 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
     }
 
     internal bool Observe(){
-        if(File.Exists(marker))return false;
+        if(SetupCommitted())return true;
         if(File.Exists(transaction)){
             var tx=JsonSerializer.Deserialize<Transition>(Read(transaction,65536),JsonSerializerOptions.Web);
             if(tx==null||tx.Restored||tx.Version!=version||!ReleaseVersion.UpdateCompatible(tx.Previous)||
@@ -32,12 +32,21 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
         return File.Exists(pending)&&JsonSerializer.Deserialize<Intent>(Read(pending,1024))==new Intent(station,version);
     }
 
+    internal bool SetupCommitted()=>File.Exists(setup)&&
+        JsonSerializer.Deserialize<Intent>(Read(setup,1024),JsonSerializerOptions.Web)==new Intent(station,version);
+
     // Called with operation.lock held. Keep the intent across a restart during commit.
     internal bool Claim(){
-        if(File.Exists(transaction)||!File.Exists(pending)||Read(installed,128).Trim()!=version||
+        if(File.Exists(transaction)||File.Exists(Path.Combine(root,"migration.json")))return false;
+        if(SetupCommitted()){
+            File.Delete(setup);
+            if(File.Exists(pending))File.Delete(pending);
+            return true;
+        }
+        if(!File.Exists(pending)||Read(installed,128).Trim()!=version||
            JsonSerializer.Deserialize<Intent>(Read(pending,1024))!=new Intent(station,version))return false;
         File.Delete(pending);
-        return !File.Exists(marker);
+        return true;
     }
 
     static bool SeparateAccounts(string admin){
@@ -65,44 +74,62 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
         var profile=SshManagement.Validate(target.Ssh);
         if(!SeparateAccounts(profile.AdminUser))return "ssh-repair-account";
         if(await Policy()!=target||ServiceTransport.Load(Path.Combine(root,"settings.json")).Settings!=cfg||
-           File.Exists(Path.Combine(root,"migration.json"))||File.Exists(transaction)||File.Exists(marker))
+           File.Exists(Path.Combine(root,"migration.json"))||File.Exists(transaction))
             return "ssh-repair-policy";
-        await ManagedSsh.Run(root,"install",target.Address,profile,ct);
+        var result=await ManagedSsh.Run(root,"install",target.Address,profile,ct);
         var evidence=await StationPreparation.CaptureRecheck(root,station,ct);
+        if(result==SshResult.Stopped)return "ssh-repair-stopped";
+        if(result==SshResult.External)return evidence.SshService=="running"?"ssh-repair-external":"ssh-repair-evidence";
         return evidence.SshService=="running"&&evidence.SshHost is {} host&&host.AdminUser==profile.AdminUser&&
             host.ServerPublicKey==profile.PublicKey&&string.Equals(host.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase)
-            ?"ssh-repair-completed":"ssh-repair-failed";
+            ?"ssh-repair-completed":"ssh-repair-evidence";
     }
 
     internal async Task Run(Uri origin,ServiceSettings cfg,EventJournal journal,ILogger log,CancellationToken ct){
         string result;
         try{result=await Install(origin,cfg,ct);}
         catch(OperationCanceledException) when(ct.IsCancellationRequested){return;}
+        catch(OperationCanceledException){result="ssh-repair-timeout";}
         catch(SshSetupException e){
-            result=e.Issue switch{"conflict"=>"ssh-repair-conflict","account"=>"ssh-repair-account",_=>"ssh-repair-failed"};
+            result=RepairEvent(e.Issue);
             log.LogWarning("SSH setup after update: {Issue}",e.Issue);
         }
         catch(Exception e){log.LogWarning("SSH setup after update: {Type}",e.GetType().Name);result="ssh-repair-failed";}
         journal.Add(result);
     }
 
+    static string RepairEvent(string issue){
+        var code="ssh-repair-"+issue;
+        return EventCodes.Valid(code)?code:"ssh-repair-failed";
+    }
+
     internal static void SelfTest(){
+        foreach(int stage in new[]{27,28,31,32,33,34,35,36,37,39,43,44}){
+            var issue=new SshSetupException(stage).Issue;
+            if(RepairEvent(issue)!="ssh-repair-"+issue||InstallationStatus.SshIssueText(issue)==null)
+                throw new Exception("Missing SSH retry diagnostic");
+        }
+        if(RepairEvent("other")!="ssh-repair-failed")throw new Exception("Unknown SSH stage");
         var root=Directory.CreateTempSubdirectory("f5-ssh-update-").FullName;
         try{
             var up=Directory.CreateDirectory(Path.Combine(root,"updater")).FullName;
-            var check=new UpdateSshRepair(root,"station","1.1.27");
-            void Tx(string previous,bool restored=false)=>InstallerProtocol.Write(check.transaction,new{version="1.1.27",previous,restored});
+            var check=new UpdateSshRepair(root,"station","1.1.28");
+            void Tx(string previous,bool restored=false)=>InstallerProtocol.Write(check.transaction,new{version="1.1.28",previous,restored});
             if(check.Observe()||check.Claim())throw new Exception("Clean install scheduled an update repair");
-            Tx("1.1.26",true);if(check.Observe())throw new Exception("Rollback scheduled a repair");
-            Tx("1.1.27");if(check.Observe())throw new Exception("Same version scheduled a repair");
-            Tx("1.1.26");if(!check.Observe()||check.Claim())throw new Exception("Repair before commit");
-            File.WriteAllText(check.installed,"1.1.26");File.Delete(check.transaction);
-            if(check.Claim()||new UpdateSshRepair(root,"other","1.1.27").Observe())throw new Exception("Wrong version or registration");
-            File.WriteAllText(check.installed,"1.1.27");
+            Tx("1.1.27",true);if(check.Observe())throw new Exception("Rollback scheduled a repair");
+            Tx("1.1.28");if(check.Observe())throw new Exception("Same version scheduled a repair");
+            Tx("1.1.27");if(!check.Observe()||check.Claim())throw new Exception("Repair before commit");
+            File.WriteAllText(check.installed,"1.1.27");File.Delete(check.transaction);
+            if(check.Claim()||new UpdateSshRepair(root,"other","1.1.28").Observe())throw new Exception("Wrong version or registration");
+            File.WriteAllText(check.installed,"1.1.28");
             if(!check.Observe()||!check.Claim()||check.Claim()||check.Observe())throw new Exception("Repair not claimed exactly once");
-            Tx("1.1.26");File.WriteAllText(check.marker,"{}");
-            if(check.Observe())throw new Exception("Managed SSH would be overwritten");
-            Console.WriteLine("PASS: SSH retry only after remote version commit, once, preserving registration and managed SSH");
+            File.WriteAllText(Path.Combine(root,"managed-ssh.json"),"{}");
+            Tx("1.1.27");if(!check.Observe()||check.Claim())throw new Exception("Version check not staged");
+            File.Delete(check.transaction);
+            if(!check.Claim()||check.Claim())throw new Exception("Existing SSH skipped or repeated");
+            InstallerProtocol.Write(check.setup,new {station="station",version="1.1.28"});
+            if(new UpdateSshRepair(root,"other","1.1.28").SetupCommitted()||!check.Claim()||check.Claim())throw new Exception("Reinstallation check");
+            Console.WriteLine("PASS: SSH version check once per upgrade or reinstallation, after commit only");
         }finally{Directory.Delete(root,true);}
     }
 }
