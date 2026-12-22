@@ -14,7 +14,8 @@ public record RgbTargets(string? Pc=null,string? Mouse=null,
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false,bool DeviceUseEnabled=false,RgbTargets? DesiredRgb=null,RecordingOrder? Recording=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CancelJobId=null,bool ZapretAllowed=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] NetworkBadges? NetworkBadges=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? RgbRefresh=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? RgbRefresh=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? CabinetRelays=null);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null,string? OperatorNote=null);
 public record LocalPeripheralReport(string Id,string Session,JobResult Result);
 public record DiagnosticFinding(string Key,string State,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? Control=null);

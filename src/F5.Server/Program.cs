@@ -1176,9 +1176,12 @@ service.MapPost("/heartbeat", (HttpContext ctx, string id, ServiceHeartbeat req)
     compatibilityMonitor.Observe(id,req.Compatibility,DateTimeOffset.UtcNow);
     var pause=req.MaintenancePaused||releases.Target(id)?.State=="applying";
     var websites=websitePolicies.ForStation(id,req.ExtendedWebsiteRules);
+    Dictionary<string,LanLabels.Station>? stationIps=null;
+    var relays=ctx.Request.IsHttps?discovery.CabinetRelays(id,ip=>
+        (stationIps??=traffic.StationNames(store.LanStations())).ContainsKey(ip)):null;
     return store.ServiceWrite(id,Bearer(ctx),()=>{
         var job=store.Poll(id,null,true,req,pause,fromServerHost:ctx.Request.IsHttps&&BootstrapBundles.SameHost(ctx));
-        return Results.Ok(new PollResponse(job,WebsitePolicy:websites,CancelJobId:store.PendingCancellation(id,true),ZapretAllowed:store.ZapretAllowed(id)));
+        return Results.Ok(new PollResponse(job,WebsitePolicy:websites,CancelJobId:store.PendingCancellation(id,true),ZapretAllowed:store.ZapretAllowed(id),CabinetRelays:relays));
     });
 });
 service.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId, JobResult req) => {
