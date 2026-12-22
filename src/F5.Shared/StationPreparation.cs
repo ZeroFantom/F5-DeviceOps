@@ -282,6 +282,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         if(!OperatingSystem.IsWindows())return unknown;
         var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
         var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
+        ManagedSsh.UseSystemModules(start);
         foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes((prepare?"$f5Prepare=$true\n":"$f5Prepare=$false\n")+Script))})start.ArgumentList.Add(a);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var p=Process.Start(start)??throw new IOException("Preparation probe unavailable");
@@ -336,6 +337,11 @@ $r|ConvertTo-Json -Compress -Depth 4
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
     public static void SelfTest(){
+        var shell=new ProcessStartInfo(Path.Combine("WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false};
+        shell.Environment["PSModulePath"]="foreign-modules";
+        ManagedSsh.UseSystemModules(shell);
+        if(shell.Environment["PSModulePath"]!=Path.Combine("WindowsPowerShell","v1.0","Modules"))
+            throw new Exception("Windows PowerShell inherited foreign modules");
         var id=new string('a',32);
         var r=new StationPreparationReport(1,id,DateTimeOffset.UtcNow,"configured","running","LENOVO board","1.0","lenovo-thinkcentre-wol","manual-required");
         if(!Valid(r)||Valid(r with{FirmwareProfile="unknown"})||Valid(r with{SshPolicy="ready"})||Valid(r with{WakeOnLan="unsupported"})||Valid(r with{Board="x\n"})||Valid(r with{StationId="other"}))throw new Exception("Station preparation validation");
