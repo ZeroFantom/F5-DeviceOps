@@ -578,7 +578,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(hub).to_contain_text('Применено')
             page.get_by_text('Нужен Visual C++ 2013 x64.',exact=False).wait_for()
             page.get_by_text('Память остаётся под управлением FURY CTRL.',exact=False).wait_for()
-            assert page.get_by_role('button',name='ПК · Mystic Light',exact=True).is_enabled()
+            assert page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).is_enabled()
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
             page.get_by_role('button',name='Загрузить SDK',exact=True).click()
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
@@ -586,6 +586,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Нет сигнала Worker',exact=True).wait_for()
             assert page.get_by_role('button',name='Обновить G HUB',exact=True).is_disabled()
             assert page.get_by_role('button',name='Мышь · G HUB',exact=True).is_enabled()
+            # MSI Store installations may be absent from inventory with no process visible.
+            msi_process=next(x for x in station['snapshot']['rgb']['processes'] if x['key']=='msi')
+            msi_process['state']='not-observed'
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.get_by_text('MSI Center не обнаружен.',exact=False)).to_be_visible(timeout=10000)
+            page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
+            page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).click()
+            page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
+            assert commands.pop()['kind']=='rgb-pc'
+            msi_process['state']='observed'
             page.get_by_role('tab',name='Сеть',exact=True).click()
             timeline=page.get_by_role('slider',name=re.compile('История трафика'))
             timeline.wait_for()
@@ -642,7 +652,7 @@ with tempfile.TemporaryDirectory() as temp:
                 expect(marked_pc.locator('.network-tag')).to_have_text(['DE','VPN','WARP'])
                 expect(marked_pc.locator('.station-server-badge')).to_have_text('Сервер')
                 expect(page.locator('.fleet-tile .station-server-badge')).to_have_count(1)
-                expect(marked_pc.locator('[data-network=warp]')).to_have_attribute('title',re.compile('Процесс WARP'))
+                expect(marked_pc.locator('[data-network=warp]')).to_have_attribute('title',re.compile('Подключён адаптер Cloudflare WARP'))
                 expect(page.locator('.network-tag[data-network=foreign]')).to_have_count(1)
             for tag in ('Вне России','VPN','WARP'):
                 network_filters.get_by_role('button',name=tag,exact=True).click()
@@ -1714,7 +1724,7 @@ with tempfile.TemporaryDirectory() as temp:
                     expect(lan.get_by_text('Стойка 1',exact=True)).to_have_count(0)
                     lan.get_by_role('button',name='Список',exact=True).click()
                     page.get_by_role('tab',name='Трафик',exact=True).click()
-                    expect(page.locator('.tool-state')).to_have_text(['Запущен','Выключен','Нет данных']*2)
+                    expect(page.locator('.tool-state')).to_have_text(['Запущен','Не подтверждён','Нет данных']*2)
                     traffic_pc=page.get_by_role('button',name='Открыть трафик LAB-01')
                     expect(traffic_pc.locator('.network-tag')).to_have_text(['DE','VPN'])
                     expect(traffic_pc).to_have_attribute('title',re.compile('203.0.113.72'))

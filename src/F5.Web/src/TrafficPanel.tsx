@@ -135,7 +135,7 @@ export function TrafficPanel(props:PageProps&{stationId?:string}){
       <td data-field="Приём">{speed(live?x.latest?.sample.downloadMbps:null)}</td><td data-field="Отдача">{speed(live?x.latest?.sample.uploadMbps:null)}</td>
       {(['zapret','warp','fixnet'] as const).map((k,i)=>{
        const running=live?x.latest?.sample.tools?.[k]:null;
-       return <td key={k} data-field={['Zapret','WARP','Fixnet'][i]}><span title={k==='warp'?'Процесс WARP на ПК. Состояние подключения неизвестно.':'Состояние процесса на ПК'} className="tool-state" data-network={k} data-live={running}>{running==null?'Нет данных':running?'Запущен':'Выключен'}</span></td>;
+       return <td key={k} data-field={['Zapret','WARP','Fixnet'][i]}><span title={k==='warp'?'Состояние подключения адаптера Cloudflare WARP':'Состояние процесса на ПК'} className="tool-state" data-network={k} data-live={running}>{running==null?'Нет данных':k==='warp'?(running?'Подключён':'Не подтверждён'):running?'Запущен':'Выключен'}</span></td>;
       })}
       <td>{live?date(x.latest?.at):'Нет связи'}</td>
      </tr>;

@@ -35,6 +35,13 @@ sealed partial class NetworkTrafficStore {
             var local=Adapter("Ethernet","Intel Ethernet Controller");
             var vpn=Adapter("Club","WireGuard Tunnel");
             StationNetwork Inventory(params StationAdapter[] adapters)=>new(adapters,null,null);
+            var warp=Adapter("CloudflareWARP","WireGuard Tunnel");
+            bool Marked(StationNetwork? network,bool process=true)=>
+                ConfirmWarp(report.Sample with{StationNetwork=network,Tools=new(true,process,true)}).Tools?.Warp==true;
+            if(Marked(null)||Marked(Inventory(local,vpn))||Marked(Inventory(warp with{Connected=false}))||
+                Marked(Inventory(warp with{Enabled=false}))||Marked(Inventory(warp),false)||
+                !Marked(Inventory(warp))||!Marked(Inventory(Adapter("Club","Cloudflare WARP Tunnel"))))
+                throw new Exception("WARP requires an active Cloudflare tunnel");
             if(VpnStatus(Inventory(local,Adapter("VPN","Hyper-V Virtual Ethernet Adapter"),Adapter("CloudflareWARP","WireGuard Tunnel"),
                 Adapter("fixnet-tun","WireGuard Tunnel"),Adapter("VPN","Wintun Userspace Tunnel"),Adapter("Ethernet","TAP-Windows Adapter V9")))!=null||
                 VpnStatus(Inventory(vpn with{Connected=false}))!=false||

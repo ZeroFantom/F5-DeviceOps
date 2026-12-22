@@ -5,6 +5,15 @@ public sealed record NetworkTools(bool Zapret,bool Warp,bool Fixnet);
 public sealed record NetworkBadges(string? PublicIp,string? CountryCode,string? Country,string? Region,bool? Zapret,bool? Warp,bool? Fixnet,bool? Vpn);
 
 public static class NetworkRouting {
+    public static bool WarpAdapter(string name,string description){
+        static bool Match(string value){
+            var normalized=value.Replace(" ","").Replace("-","");
+            return normalized.Equals("CloudflareWARP",StringComparison.OrdinalIgnoreCase)||
+                normalized.StartsWith("CloudflareWARPTunnel",StringComparison.OrdinalIgnoreCase)||
+                normalized.StartsWith("CloudflareWARP#",StringComparison.OrdinalIgnoreCase);
+        }
+        return Match(name)||Match(description);
+    }
     public static bool IsTool(string name){
         var n=name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?name[..^4].ToLowerInvariant():name.ToLowerInvariant();
         return n is "warp" or "goodbyedpi" or "nfqws" or "cloudflare warp" or "cloudflare-warp"||
