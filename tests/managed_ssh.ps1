@@ -12,6 +12,46 @@ foreach($name in 'CapabilityState','InstallCapability','NoLink','StageEmptySsh',
     if(-not $fn){throw "Missing function $name"}
     . ([ScriptBlock]::Create($fn.Extent.Text))
 }
+# Exercise real NTFS permissions on dummy files before mocking ProtectFile.
+& {
+    foreach($name in 'ProtectFile','ProtectHostKeys'){
+        $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
+        if(-not $fn){throw "Missing function $name"}
+        . ([ScriptBlock]::Create($fn.Extent.Text))
+    }
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+    $null=[IO.Directory]::CreateDirectory($dir)
+    try{
+        $private=foreach($type in 'rsa','ecdsa','ed25519','mldsa44_ed25519'){
+            $file=Join-Path $dir "ssh_host_$($type)_key"
+            [IO.File]::WriteAllText($file,'fixture')
+            $initial=Get-Acl -LiteralPath $file
+            $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+            $initial.SetOwner($user)
+            $initial.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user,'Modify','Allow'))
+            Set-Acl -LiteralPath $file -AclObject $initial
+            $file
+        }
+        $pub=$private[2]+'.pub'
+        [IO.File]::WriteAllText($pub,'public')
+        $before=(Get-Acl -LiteralPath $pub).Sddl
+        ProtectHostKeys $dir
+        foreach($file in $private){
+            $acl=Get-Acl -LiteralPath $file
+            $rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+            if(-not $acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or
+               $rules.Count -ne 2 -or ($rules.IdentityReference.Value | Sort-Object) -join ',' -ne 'S-1-5-18,S-1-5-32-544'){
+                throw 'Unexpected host key owner or permissions'
+            }
+            foreach($rule in $rules){
+                if($rule.AccessControlType -ne 'Allow' -or $rule.FileSystemRights -ne 'FullControl'){throw 'Incorrect host key access'}
+            }
+            if([IO.File]::ReadAllText($file) -ne 'fixture'){throw 'Host key replaced'}
+        }
+        if((Get-Acl -LiteralPath $pub).Sddl -ne $before){throw 'Public file changed'}
+        'PASS: host private keys restricted to SYSTEM and Administrators'
+    }finally{[IO.Directory]::Delete($dir,$true)}
+}
 # Run only decision code. Both Windows servicing entry points are replaced.
 function Get-WindowsCapability {
     if($broken){throw 'DISM module unavailable'}
