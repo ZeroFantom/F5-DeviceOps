@@ -85,6 +85,7 @@ function ServiceMatches($bin){
     NoLink $bin;NoLink $exe
     $svc=Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop
     $image=[Environment]::ExpandEnvironmentVariables([string]$svc.PathName)
+    if($exe.Contains(' ') -and $image -eq $exe){return $false}
     return $svc.StartName -eq 'LocalSystem' -and $image -in @($exe,('"'+$exe+'"')) -and (Test-Path -LiteralPath $exe -PathType Leaf)
 }
 function Digest($path){return (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash}
@@ -253,6 +254,19 @@ function ConfirmService($bin){
 function PortFree {
     return [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -notcontains 22
 }
+function OwnsListener($processId,$port){
+    if(Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue){
+        try{if(Get-NetTCPConnection -State Listen -OwningProcess $processId -LocalPort $port -ErrorAction Stop){return $true}}catch{}
+    }
+    # Some Windows images have no working NetTCPIP module. Match PID and
+    # listening endpoint, independent of the localized state column.
+    $tool=Join-Path $env:SystemRoot 'System32\netstat.exe'
+    if(Test-Path -LiteralPath $tool -PathType Leaf){
+        $pattern='^\s*TCP\s+\S+:'+$port+'\s+(?:0\.0\.0\.0|\[::\]):0\s+\S+\s+'+$processId+'\s*$'
+        return [bool](& $tool -ano | Where-Object {$_ -match $pattern})
+    }
+    return $false
+}
 function StartVerified([int]$port=0){
     Start-Service sshd -ErrorAction Stop
     (Get-Service sshd -ErrorAction Stop).WaitForStatus('Running',[TimeSpan]::FromSeconds(15))
@@ -265,11 +279,7 @@ function StartVerified([int]$port=0){
         if(-not $port){return}
         $script:failure=49
         $svc=Get-CimInstance Win32_Service -Filter "Name='sshd'"
-        if($svc.ProcessId -gt 0){
-            if(Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue){
-                if(Get-NetTCPConnection -State Listen -OwningProcess $svc.ProcessId -LocalPort $port -ErrorAction SilentlyContinue){return}
-            }elseif([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $port){return}
-        }
+        if($svc.ProcessId -gt 0 -and (OwnsListener $svc.ProcessId $port)){return}
         Start-Sleep -Milliseconds 500
     }
     throw 'Missing listener'
@@ -498,6 +508,8 @@ try{
     $attempted=$true
     if($p.useGitHubPackage -eq $true){
         RegisterPackage $bin
+        $failure=37
+        SetPending $bin $p $ip
     }else{
         $failure=if($state -eq 'Unknown'){39}else{31}
         $result=InstallCapability $state
@@ -507,7 +519,6 @@ try{
     ConfirmService $bin
     $installed=$true
     if($p.useGitHubPackage -eq $true){
-        SetPending $bin $p $ip
         ServicePrivileges
     }else{
         DisableFailed $bin
@@ -526,7 +537,7 @@ try{
             }
         }
     }
-    catch{exit $failure}
+    catch{exit 36}
     exit $failure
 }finally{
     ClearStaging

@@ -146,3 +146,56 @@ try{
     if([IO.File]::ReadAllText($cfg) -ne 'original settings' -or (Test-Path $marker)){throw 'External configuration replaced'}
     'PASS: older, equal, newer, stopped and failed OpenSSH service upgrades'
 }finally{[IO.Directory]::Delete($ssh,$true)}
+
+# A failed first install differs from an intentional stop. This test never
+# imports the real service mutators or accesses the machine's SSH directory.
+foreach($name in 'SetPending','Incomplete','StartPrepared','DisableFailed','ResumePackage'){
+    $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
+    if(-not $fn){throw "Missing function $name"}
+    . ([ScriptBlock]::Create($fn.Extent.Text))
+}
+function Get-Service { [pscustomobject]@{Status=$script:serviceState;StartType=$script:startMode} }
+function Set-Service($name,$StartupType){$script:startMode=$StartupType}
+function PortFree {return $script:free}
+function ServicePrivileges {$script:restricted=$true}
+function PrepareKeys {$script:prepared++}
+function StartVerified($port){
+    if(-not $script:restricted -or $script:startMode -ne 'Manual' -or $port -ne 22){throw 'Wrong service start sequence'}
+    $script:serviceState='Running'
+    if($script:rejectNew){$script:failure=49;throw 'Listener failure'}
+}
+$root=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+$null=[IO.Directory]::CreateDirectory($root)
+try{
+    $ssh=Join-Path $root 'ssh'
+    $pending=Join-Path $root 'ssh-install-pending.json'
+    $first=Join-Path $root 'first-preparation.json'
+    $r=@{root=$root;localRetry=$false}
+    $aclOk=$serviceOk=$free=$true
+    $bin=Join-Path $root 'bin'
+    $serviceState='Stopped';$startMode='Disabled'
+    $prepared=0;$restricted=$false
+    StageConfig $p $ip
+    if(Incomplete $bin $p $ip $false){throw 'Disabled service without evidence accepted'}
+    [IO.File]::WriteAllText($first,'{"schema":1,"sshPolicy":"failed","sshSetupIssue":"service","sshService":"stopped"}')
+    if(-not (Incomplete $bin $p $ip $false)){throw 'Failed installation not recognized'}
+    if(Incomplete $bin $p $ip $true){throw 'Legacy managed stop automatically overridden'}
+    $r.localRetry=$true
+    if(-not (Incomplete $bin $p $ip $true)){throw 'Explicit local retry blocked'}
+    $r.localRetry=$false
+    $aclOk=$false
+    if(Incomplete $bin $p $ip $false){throw 'Untrusted report accepted'}
+    $aclOk=$true
+    $free=$false
+    try{ResumePackage $bin $p $ip $null;throw 'Port conflict missed'}catch{if($_.Exception.Message -ne 'Configuration or port changed'){throw}}
+    if($prepared -or $restricted){throw 'Attempted to reconfigure a busy service'}
+    $free=$true;$rejectNew=$true
+    try{ResumePackage $bin $p $ip $null;throw 'Bad listener accepted'}catch{if($_.Exception.Message -ne 'Listener failure'){throw}}
+    if($prepared -ne 1 -or $serviceState -ne 'Stopped' -or $startMode -ne 'Disabled' -or $failure -ne 49){throw 'Failed rollback'}
+    if(-not (Incomplete $bin $p $ip $true)){throw 'Lost pending marker'}
+    try{Incomplete $bin $p '10.0.0.2' $true;throw 'Wrong IP accepted'}catch{if($_.Exception.Message -ne 'Pending policy changed'){throw}}
+    $rejectNew=$false;$restricted=$false
+    ResumePackage $bin $p $ip @{ip=$ip}
+    if($prepared -ne 1 -or $serviceState -ne 'Running' -or $startMode -ne 'Automatic' -or (Test-Path $pending)){throw 'Pending installation not completed'}
+    'PASS: interrupted registration, manual stop, busy port, failed listener, unchanged host keys on retry'
+}finally{[IO.Directory]::Delete($root,$true)}

@@ -13,7 +13,7 @@ $text=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../src/F5.Shared/ManagedS
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Invalid script'}
-foreach($fnName in 'NoLink','ProtectFile','ProtectDirectory','TrustedPath','ServiceMatches','Digest','EmptySshFolder','ConfigLines','StageConfig','StagedConfig','MicrosoftFile','FileVersion','AllowedBin','ExpandPackage','FetchPackage','RegisterPackage','ServicePrivileges','ConfirmService','ChangeImage','StartVerified'){
+foreach($fnName in 'NoLink','ProtectFile','ProtectDirectory','TrustedPath','ServiceMatches','Digest','EmptySshFolder','ConfigLines','StageConfig','StagedConfig','MicrosoftFile','FileVersion','AllowedBin','ExpandPackage','FetchPackage','RegisterPackage','ServicePrivileges','ConfirmService','ChangeImage','OwnsListener','StartVerified'){
     $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $fnName},$false)
     if(-not $fn){throw "Missing function $fnName"}
     # Only the temporary service name and display name change. Preserve exe names and paths.
@@ -60,6 +60,10 @@ try{
     $svc=Get-CimInstance Win32_Service -Filter "Name='$name'"
     $listeners=@(Get-NetTCPConnection -State Listen -OwningProcess $svc.ProcessId)
     if($listeners.Count -ne 1 -or $listeners[0].LocalAddress -ne '127.0.0.1' -or $listeners[0].LocalPort -ne $port){throw 'Missing test listener'}
+    & {
+        function Get-NetTCPConnection {throw 'NetTCPIP unavailable'}
+        if(-not (OwnsListener $svc.ProcessId $port) -or (OwnsListener 0 $port)){throw 'Listener ownership fallback failed'}
+    }
     'PASS: isolated SSH Server started using loopback only'
     $report=& (Join-Path $PSScriptRoot '../scripts/Test-F5SshService.ps1')
     if($report -like 'Diagnostic incomplete*' -or -not ($report -like 'SCM recent events*')){throw "Installed service diagnostic failed: $report"}
