@@ -86,7 +86,7 @@ internal static partial class GHubSettings
         return matches.Count(step=>step==next) switch { 0=>UpdateStep.Wait,1=>next,_=>UpdateStep.Ambiguous };
     }
 
-    // Do not change the lighting worker's stricter rule for minimized windows.
+    // Restore only the main vendor window.
     static bool MinimizedMain(IntPtr hwnd)
     {
         if(!IsIconic(hwnd)||GetWindow(hwnd,4)!=IntPtr.Zero||!IsWindowEnabled(hwnd)||
@@ -152,7 +152,8 @@ internal static partial class GHubSettings
                 if(BannerAction(name)!=UpdateStep.Wait)buttons.Add(e);
                 if(Named(BannerText(name),["Позже","Later","Установить позже","Install later"]))defer.Add(e);
             }
-            var step=UpdateControl(type,name,e.Patterns.Toggle.IsSupported);
+            var step=SettingsIcon(e)&&!e.Patterns.Toggle.IsSupported?UpdateStep.Settings:UpdateControl(type,name,e.Patterns.Toggle.IsSupported);
+            if(step==UpdateStep.Updates)settings=true;
             if(step==UpdateStep.Updates&&e.Patterns.SelectionItem.IsSupported&&e.Patterns.SelectionItem.Pattern.IsSelected.Value)
                 appScope=true;
             if(step!=UpdateStep.Wait)matches.Add((step,e));
@@ -256,10 +257,11 @@ internal static partial class GHubSettings
                         var name=target.Name;
                         var toggle=target.Patterns.Toggle.IsSupported;
                         if(!Available(target,pid)||(UpdateControl(type,name,toggle)!=step&&
+                           !(step==UpdateStep.Settings&&!toggle&&SettingsIcon(target))&&
                            (type!=ControlType.Button||toggle||BannerAction(name)!=step))||
                            Automation.InstallerConsent.Required(target.Name,Automation.UiaSupport.OptionalId(target)))return sent??"blocked";
                         failure="uncertain";
-                        if(target.ControlType==ControlType.Button&&target.Patterns.Invoke.IsSupported){
+                        if((target.ControlType==ControlType.Button||target.ControlType==ControlType.ListItem&&step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.Invoke.IsSupported){
                             var invoke=target.Patterns.Invoke.Pattern;
                             token.ThrowIfCancellationRequested();beforeStep();
                             try{invoke.Invoke();}

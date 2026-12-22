@@ -123,6 +123,8 @@ internal static class LightingSetup {
         using var app=Process.GetProcessById(pid);
         if(!GuestAppPilot.Trusted(app,"msi",true))return "missing";
         bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
+        var previous=GetForegroundWindow();
+        var cursor=FlaUI.Core.Input.Mouse.Position;
         bool Same()=>!app.HasExited&&GuestAppPilot.MsiWindow(hwnd,pid);
         try{
             if(hidden||minimized){
@@ -133,7 +135,8 @@ internal static class LightingSetup {
             return await GuestUiaIsolation.ConfigureLighting(app,hwnd,allowed,ct,msi:true,color:color,
                 targetKind:color==null?null:targetKind??MaintenanceJobs.MsiBoth);
         }finally{
-            if((hidden||minimized)&&Same()&&GetForegroundWindow()!=hwnd)ShowWindowAsync(hwnd,hidden?0:7);
+            if((hidden||minimized)&&Same()&&(GetForegroundWindow()!=hwnd||
+                previous!=hwnd&&color!=null&&FlaUI.Core.Input.Mouse.Position==cursor))ShowWindowAsync(hwnd,hidden?0:7);
             else if(opened&&allowed()&&Same()){
                 if(Idle()&&GuestAppPilot.Active("msi",out var current)==hwnd&&current==pid)await ParkMsi(app,hwnd,allowed,ct);
                 else ShowWindowAsync(hwnd,7);
@@ -144,9 +147,10 @@ internal static class LightingSetup {
     internal static async Task<string> BoardColor(string color,Func<bool> permitted,string reason,string? targetKind=null){
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var ct=limit.Token;
-        bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning()&&
-            (targetKind!=null||DesktopShell.Idle());
-        if(!Allowed())throw new InvalidOperationException(reason+" Нужен свободный сеанс без гостя и игры."+(targetKind==null?" Для автоматического режима нужны две минуты без ввода.":""));
+        // The verified device click updates Windows' last-input clock itself.
+        // Check the idle threshold at admission and retain the live session/game guards.
+        bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+        if(!Allowed()||targetKind==null&&!DesktopShell.Idle())throw new InvalidOperationException(reason+" Нужен свободный сеанс без гостя и игры."+(targetKind==null?" Для автоматического режима нужны две минуты без ввода.":""));
         RgbLocal.CheckControllers("msi");
         var result=await MsiSession(Allowed,ct,color,targetKind);
         if(result=="board")return $"MSI Center · MB · {color}. Поля проверены.";
@@ -162,7 +166,8 @@ internal static class LightingSetup {
             "memory-locked"=>" Память исключена настройками или занята FURY CTRL.",
             "absent"=>" Вкладка DRAM отсутствует.",
             "main"=>" Включите Mystic Light в MSI Center.",
-            "profile"=>" В Mystic Light выберите профиль, MB и SELECT ALL.",
+            "selector"=>" Кнопка устройства перекрыта или окно неактивно. Откройте Mystic Light и освободите мышь.",
+            "profile"=>" Не подтверждена страница устройства в Mystic Light. Для платы нужен SELECT ALL.",
             "style"=>" Выберите «Постоянное свечение» в Mystic Light.",
             "fields"=>" В MSI Center недоступны поля R, G, B или кнопка «Применить».",
             _=>" MSI Center не подтвердил применение цвета. Проверьте профиль Mystic Light."

@@ -1,7 +1,9 @@
 ﻿# В обычном Windows PowerShell, G HUB может быть закрыт. Без параметров запуск и чтение интерфейса.
 [CmdletBinding()]
-param([switch]$Settings,[switch]$Update,[switch]$CheckUpdates)
+param([switch]$InspectSettings,[switch]$Settings,[switch]$Update,[switch]$CheckUpdates)
 $ErrorActionPreference='Stop'
+'F5 G HUB v3 | settings navigation'
+if ($InspectSettings -and ($Settings -or $CheckUpdates -or $Update)) {throw 'Use one mode at a time.'}
 if ($Settings -and ($Update -or $CheckUpdates) -or $CheckUpdates -and $Update) {throw 'Проверяйте настройки и обновление отдельно.'}
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $root=[Windows.Automation.AutomationElement]::RootElement
@@ -12,7 +14,7 @@ function Get-GHubBuild {
 }
 function Get-GHubWindow {
     $rows=@($root.FindAll([Windows.Automation.TreeScope]::Children,$any)|Where-Object {
-        !$_.Current.IsOffscreen -and $_.Current.Name -in 'G HUB','Logitech G HUB' -and
+        !$_.Current.IsOffscreen -and ($_.Current.Name -replace '\s+',' ').Trim() -in 'G HUB','Logitech G HUB' -and
         (Get-Process -Id $_.Current.ProcessId).Path -eq $path
     })
     if (!$rows.Count) {return $null}
@@ -30,10 +32,10 @@ function Get-Controls {
         $label=($c.Name -replace '\s+',' ').Trim()
         if (!$label -and $c.LabeledBy) {$label=$c.LabeledBy.Current.Name}
         $type=$c.ControlType.ProgrammaticName.Replace('ControlType.','')
-        if ($type -notin 'CheckBox','Button','ComboBox','Text','TabItem','ListItem','RadioButton','Header','Hyperlink') {continue}
+        if ($type -notin 'CheckBox','Button','ComboBox','Text','TabItem','ListItem','RadioButton','Header','Hyperlink','Group','List','Custom') {continue}
         $p=$null
         $state=if ($node.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$p)) {$p.Current.ToggleState.ToString()} else {'-'}
-        [pscustomobject]@{Type=$type;Name=$label;Id=$c.AutomationId;State=$state;Node=$node}
+        [pscustomobject]@{Type=$type;Name=$label;Id=$c.AutomationId;State=$state;Class=$c.ClassName;Node=$node}
     }
 }
 function Show-Controls($items) {
@@ -48,6 +50,10 @@ function Confirm-GHub([switch]$BeforeStart) {
 function Invoke-GHubNav([string[]]$names) {
     $controls=@(Get-Controls)
     $found=@($controls|Where-Object {$_.Type -in 'Button','TabItem','RadioButton','ListItem','Hyperlink' -and $_.Name -in $names -and $_.State -eq '-' -and $_.Node.Current.IsEnabled})
+    if ($names -contains 'Настройки') {
+        $gear=@($controls|Where-Object {$_.Id -eq 'settings' -and $_.Type -eq 'ListItem' -and $_.Name -in 'Общие настройки','General settings'})
+        if ($gear.Count) {$found=$gear}
+    }
     if ($found.Count -ne 1) {
         $controls | Where-Object {$_.Type -ne 'Text' -or $_.Name -match 'Настройки|Settings|Обновления|Общие'} | Select-Object -First 45 | ForEach-Object {Write-Host "$($_.Type) | $($_.Name) | $($_.Id)"}
         throw "Нет однозначной кнопки: $($names[0])"
@@ -63,7 +69,7 @@ function Invoke-GHubNav([string[]]$names) {
 }
 function Test-GHubPage($rows,[bool]$updates) {
     if ($updates) {return [bool]($rows.Name -match '^(Текущая версия программного обеспечения|Current software version|Последнее обновление доступно для загрузки!|Доступна новая версия G HUB\.)')}
-    return [bool]($rows.Name -match '^(Общие настройки|General settings|Управление игровой подсветкой|Game lighting control)')
+    return [bool]($rows|Where-Object {$_.Id -ne 'settings' -and $_.Name -match '^(Общие настройки|General settings|Управление игровой подсветкой|Game lighting control)'})
 }
 $session=(Get-Process -Id $PID).SessionId
 $running=@(Get-Process -Name lghub -ErrorAction SilentlyContinue|Where-Object {$_.SessionId -eq $session -and $_.Path -eq $path})
@@ -112,17 +118,27 @@ function Wait-GHubPage([string]$stage) {
 }
 Start-Sleep -Seconds 2
 $items=@(Wait-GHubPage 'startup')
-if ($Settings -or $Update -or $CheckUpdates) {
+if ($InspectSettings -or $Settings -or $Update -or $CheckUpdates) {
     $updates=($Update -or $CheckUpdates)
     if (!(Test-GHubPage $items $updates) -and !($items.Name -match '^(Общие|General|Обновления|Updates)$')) {
         Invoke-GHubNav @('Настройки','Настройки G HUB','Настройки приложения','Settings','G HUB Settings','App settings','Application settings')
         $items=@(Wait-GHubPage settings)
     }
-    if (!(Test-GHubPage $items $updates)) {
+    if (!(Test-GHubPage $items $updates) -and ($updates -or $items.Name -match '^(Общие|General)$')) {
         if ($updates) {Invoke-GHubNav @('Обновления','Updates','Обновления G HUB','G HUB updates')}
         else {Invoke-GHubNav @('Общие','General')}
         $items=if ($updates) {@(Wait-GHubPage updates)} else {@(Wait-GHubPage general)}
     }
+}
+if ($InspectSettings -or $CheckUpdates) {
+    Start-Sleep -Seconds 4
+    $items=@(Get-Controls)
+    "Page controls: $($items.Count)"
+    $items | Where-Object {$_.Id -or $_.Name -or $_.State -ne '-' -or $_.Class -match 'toggle|switch|select'} | Select-Object -First 65 | ForEach-Object {
+        $patterns=($_.Node.GetSupportedPatterns()|ForEach-Object {$_.ProgrammaticName.Replace('PatternIdentifiers.Pattern','')}) -join ','
+        "$($_.Type) | $($_.Name) | $($_.Id) | $($_.Class) | $patterns | $($_.State)"
+    }
+    return
 }
 "Visible controls: $($items.Count)"
 Show-Controls $items

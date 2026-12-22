@@ -30,13 +30,12 @@ internal static partial class MsiSettings {
         var board=All(ControlType.Button).SingleOrDefault(e=>Named(e.Name,[target]));
         if(memory&&board==null)return "absent";
         if(board==null||!board.IsEnabled||!board.Patterns.Toggle.IsSupported)return "profile";
-        if(board.Patterns.Toggle.Pattern.ToggleState.Value==ToggleState.Off){
-            Check();
-            board.Patterns.Toggle.Pattern.Toggle();
+        bool Ready()=>OnDevice()&&One(ControlType.ComboBox,"ComboBox_Style")!=null&&
+            (One(ControlType.ComboBox,"ComboBox_Device")==null)==memory&&One(ControlType.Edit,"Text_ColorR")!=null;
+        if(!Ready()){
+            if(!SelectDevice(root,board,pid,Check))return "selector";
             Thread.Sleep(2000);
         }
-        bool Ready()=>OnDevice()&&One(ControlType.ComboBox,"ComboBox_Style")!=null&&
-            (One(ControlType.ComboBox,"ComboBox_Device")==null)==memory;
         for(int i=0;i<20&&!Ready();i++){Check();Thread.Sleep(500);}
         if(!Ready())return "profile";
         bool Choose(string id,string[] labels,bool change){

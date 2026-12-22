@@ -22,7 +22,10 @@ internal static partial class GHubSettings
 
     static string App => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LGHUB","lghub.exe");
     static bool Same(string? a,string b) => string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
-    static bool Title(string? name) => Same(name,"Logitech G HUB") || Same(name,"G HUB");
+    static bool Title(string? name) {
+        var normalized=name?.Replace('\u00a0',' ').Replace('\u202f',' ');
+        return Same(normalized,"Logitech G HUB")||Same(normalized,"G HUB");
+    }
     static bool Idle() => GuestUiAutomation.GuestDesktop() && DesktopShell.Idle();
 
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback,IntPtr parameter);

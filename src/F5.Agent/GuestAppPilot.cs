@@ -34,7 +34,7 @@ internal static partial class GuestAppPilot
     internal static string Label(string kind)=>kind switch{"ghub"=>"G HUB","msi"=>"MSI Center","steam"=>"Steam",_=>""};
     static bool Same(string? a,string b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
     static bool Title(string kind,string title)=>Supports(kind)&&(Same(title,Label(kind))||
-        kind=="ghub"&&Same(title,"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
+        kind=="ghub"&&Same(title.Replace('\u00a0',' '),"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr handle,out int pid);

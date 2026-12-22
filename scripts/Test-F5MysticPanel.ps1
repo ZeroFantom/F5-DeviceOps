@@ -1,8 +1,9 @@
 ﻿# Windows PowerShell, MSI Center > Mystic Light > MB. With -Apply sets blue #00A0FF.
-param([switch]$Apply,[switch]$Dram,[switch]$Board)
+param([switch]$InspectSettings,[switch]$Settings,[switch]$Apply,[switch]$Dram,[switch]$Board)
+if (($Settings -or $InspectSettings) -and ($Apply -or $Dram -or $Board) -or ($Settings -and $InspectSettings)) {throw 'Use one mode at a time.'}
 if ($Dram -and $Board) {throw 'Use no target switch for both.'}
 $ErrorActionPreference='Stop'
-'F5 MSI v3 | window refresh | 50 s'
+'F5 MSI v5 | verified click | 50 s'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $root=[Windows.Automation.AutomationElement]::RootElement
 $any=[Windows.Automation.Condition]::TrueCondition
@@ -103,8 +104,36 @@ if ($controls.Id -notcontains 'cb_MysticLight_OnOff') {
 }
 if (!(Wait-MsiControl 'cb_MysticLight_OnOff' 40)) {Show-MsiControls;throw 'Mystic Light not ready'}
 $master=(Get-MsiControls|Where-Object Id -eq 'cb_MysticLight_OnOff').Node.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-if ($master.Current.ToggleState -eq 'Off' -and $Apply) {$master.Toggle();Start-Sleep -Seconds 2}
+if ($master.Current.ToggleState -eq 'Off' -and ($Apply -or $Settings)) {$master.Toggle();Start-Sleep -Seconds 2}
 if ($master.Current.ToggleState -ne 'On') {throw 'Mystic Light disabled'}
+if ($InspectSettings -or $Settings) {
+    Invoke-MsiTab @(Get-MsiControls|Where-Object {$_.Id -eq '4' -and $_.Type -eq 'RadioButton' -and $_.Name -in 'Tab Mystic Light Setting','Настройка Mystic Light','Mystic Light Settings'}) 'Mystic Light Settings'
+    $labels=@('Стороннее RGB','Third party RGB','Third-party RGB','Функция Mystic light выполняет перезапись стороннего ПО RGB после перезапуска системы','Mystic Light will overwrite third party RGB software after system restart')
+    for ($i=0;$i -lt 22;$i++) {
+        $rows=@(Get-MsiControls)
+        $targets=@($rows|Where-Object {
+            $_.Type -eq 'CheckBox' -and $_.Node.Current.IsEnabled -and
+            ($labels -contains ($_.Name -replace '\s+',' ').Trim().TrimEnd('.') -or
+             ($_.Node.Current.LabeledBy -and $labels -contains ($_.Node.Current.LabeledBy.Current.Name -replace '\s+',' ').Trim().TrimEnd('.')))
+        })
+        if ($targets.Count) {break}
+        Start-Sleep -Milliseconds 500
+    }
+    foreach ($row in $rows) {
+        if ($row.Type -eq 'CheckBox') {
+            $pattern=$null
+            $state=if ($row.Node.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) {$pattern.Current.ToggleState} else {'-'}
+            "CheckBox | $($row.Id) | $($row.Name) | enabled=$($row.Node.Current.IsEnabled) | $state"
+        } elseif ($row.Type -eq 'Text') {"Text | $($row.Id) | $($row.Name)"}
+    }
+    if ($InspectSettings) {return}
+    if ($targets.Count -ne 1) {throw 'Third-party RGB setting not identified uniquely. No overwrite toggle.'}
+    $toggle=$targets[0].Node.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if ($toggle.Current.ToggleState -eq 'On') {$toggle.Toggle();Start-Sleep -Seconds 2}
+    if ($toggle.Current.ToggleState -ne 'Off') {throw 'Third-party RGB overwrite not confirmed.'}
+    'Mystic Light on, third-party RGB overwrite off.'
+    return
+}
 if (!$Apply) {
     'Mystic Light ready. Use -Apply [-Board or -Dram] to set #00A0FF.'
     Show-MsiControls
@@ -152,6 +181,69 @@ function Get-MsiChannel([string]$channel) {
     if ($pattern.Current.IsReadOnly) {throw "Read-only: $channel"}
     return $pattern
 }
+Add-Type -AssemblyName WindowsBase
+if (!('F5MsiClick' -as [type])) {
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class F5MsiClick {
+    [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
+    [StructLayout(LayoutKind.Sequential)] struct Input {
+        public uint type;
+        public int x,y;
+        public uint data,flags,time;
+        public UIntPtr extra;
+    }
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetPhysicalCursorPos(out Point p);
+    [DllImport("user32.dll")] public static extern bool SetPhysicalCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count,Input[] input,int size);
+    public static bool Click(IntPtr handle,int x,int y) {
+        Point p;
+        if(!GetPhysicalCursorPos(out p)||p.X!=x||p.Y!=y||GetForegroundWindow()!=handle)return false;
+        return SendInput(2,new[]{new Input{flags=2},new Input{flags=4}},Marshal.SizeOf(typeof(Input)))==2;
+    }
+}
+'@
+}
+function Invoke-MsiSelector($element,[string]$name) {
+    $handle=[IntPtr]$w.Current.NativeWindowHandle
+    if ([F5MsiClick]::GetForegroundWindow() -ne $handle) {
+        [void][F5MsiClick]::SetForegroundWindow($handle)
+        for ($i=0;$i -lt 20 -and [F5MsiClick]::GetForegroundWindow() -ne $handle;$i++) {Start-Sleep -Milliseconds 250}
+    }
+    if ([F5MsiClick]::GetForegroundWindow() -ne $handle) {throw 'Bring MSI Center to foreground and retry.'}
+    $r=$element.Current.BoundingRectangle
+    if ($r.IsEmpty -or $r.Width -lt 6 -or $r.Height -lt 6 -or !$element.Current.IsEnabled) {throw 'Selector not clickable'}
+    $x=[int]($r.Left+$r.Width/2)
+    $y=[int]($r.Top+$r.Height/2)
+    $old=New-Object 'F5MsiClick+Point'
+    if (![F5MsiClick]::GetPhysicalCursorPos([ref]$old)) {throw 'No cursor'}
+    if (![F5MsiClick]::SetPhysicalCursorPos($x,$y)) {throw 'Cannot move cursor'}
+    try {
+        Start-Sleep -Milliseconds 220
+        $hit=[Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($x,$y))
+        $walker=[Windows.Automation.TreeWalker]::RawViewWalker
+        for ($d=0;$d -lt 6 -and $hit;$d++) {
+            if ($hit.Current.ProcessId -ne $ownerId) {throw 'Another app covers the selector'}
+            if ([Windows.Automation.Automation]::Compare($hit,$element)) {break}
+            $hit=$walker.GetParent($hit)
+        }
+        if (!$hit -or $d -ge 6 -or $hit.Current.Name -ne $name -or !$hit.Current.IsEnabled) {throw 'Pointer is outside the verified MSI selector'}
+        Write-Host "Click: $name"
+        if (![F5MsiClick]::Click($handle,$x,$y)) {throw 'Window or mouse position changed'}
+    } finally {
+        $pos=New-Object 'F5MsiClick+Point'
+        if ([F5MsiClick]::GetPhysicalCursorPos([ref]$pos) -and $pos.X -eq $x -and $pos.Y -eq $y) {[void][F5MsiClick]::SetPhysicalCursorPos($old.X,$old.Y)}
+    }
+}
+function Test-MsiPage([bool]$memory) {
+    $rows=@(Get-MsiControls)
+    $hasStyle=$rows.Id -contains 'ComboBox_Style'
+    $hasDevice=$rows.Id -contains 'ComboBox_Device'
+    return ($hasStyle -and ($hasDevice -ne $memory) -and ($rows.Id -contains 'Text_ColorR'))
+}
 function Set-MsiColor([bool]$Dram) {
 $target='Switch motherboard setting'
 if ($Dram) {
@@ -167,18 +259,20 @@ $mb=@($buttons | Where-Object {$_.Current.Name.Trim() -eq $target})
 if ($mb.Count -ne 1) {throw "Found $($mb.Count) selectors for $target. Open Mystic Light > Profile 1."}
 $state=$mb[0].GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
 "$target = $state"
-if ($state -eq 'Off') {
-    $mb[0].GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+if ($state -ne 'On' -or !(Test-MsiPage $Dram)) {
+    Invoke-MsiSelector $mb[0] $target
     Start-Sleep -Seconds 2
-    for ($n=0;$n -lt 22;$n++) {
-        $tab=@(Get-MsiControls)
-        if ($tab.Id -contains 'ComboBox_Style' -and ($tab.Id -contains 'ComboBox_Device') -eq (!$Dram)) {break}
-        Start-Sleep -Milliseconds 500
-    }
-    if ($n -eq 22) {throw 'Device page did not load'}
-    $state=$mb[0].GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
 }
-if ($state -ne 'On') {throw 'Select the target tab first'}
+for ($n=0;$n -lt 24;$n++) {
+    $buttons=@(Get-MsiControls|Where-Object {$_.Type -eq 'Button' -and $_.Name -eq $target})
+    if ($buttons.Count -eq 1) {
+        $state=$buttons[0].Node.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+        if ($state -eq 'On' -and (Test-MsiPage $Dram)) {break}
+    }
+    Start-Sleep -Milliseconds 500
+}
+if ($n -eq 24) {Show-MsiControls;throw "Device page not confirmed: $target, state=$state"}
+"Verified: $target"
 $all=@('SELECT ALL','Выбрать все','Все')
 $steady=@('Постоянное свечение','Steady','Static','No animation','NoAnimation','Steady On')
 $device=$Dram -or (Test-MsiOption 'ComboBox_Device' $all)

@@ -58,25 +58,32 @@ internal static partial class GHubSettings
         return home?[..Settings,..Gear]:Settings;
     }
 
+    static bool SettingsIcon(ControlType type,string? name,string? id)=>
+        type==ControlType.ListItem&&id=="settings"&&Named(name,GeneralTitles);
+    static bool SettingsIcon(AutomationElement e)=>SettingsIcon(e.ControlType,e.Name,e.Properties.AutomationId.ValueOrDefault);
     static bool NavigateSettings(AutomationElement root,int pid,bool opened,Action guard,out bool general){
         general=false;
         var navigation=root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(Labels(cf,
             [..Settings,..Gear,..General,..GeneralTitles,..HomeLabels,..UpdatePages])));
         if(navigation.Length>48)return false;
         var visible=navigation.Where(e=>!e.IsOffscreen&&!e.Properties.IsPassword.ValueOrDefault).ToArray();
-        var labels=SettingsTarget(visible.Select(e=>e.Name).ToArray(),opened);
-        var targets=visible.Where(e=>e.ControlType is ControlType.Button or ControlType.TabItem or ControlType.ListItem)
+        // The global settings icon and the General page heading share the same label.
+        var content=visible.Where(e=>!SettingsIcon(e)).ToArray();
+        var labels=SettingsTarget(content.Select(e=>e.Name).ToArray(),opened);
+        var targets=content.Where(e=>e.ControlType is ControlType.Button or ControlType.TabItem or ControlType.ListItem)
             .Where(e=>Named(e.Name,labels)).ToArray();
+        if(!opened&&labels.Length>0&&labels!=General&&targets.Length==0)
+            targets=visible.Where(SettingsIcon).ToArray();
         if(targets.Length!=1)return false;
         var target=targets[0];
         general=Named(target.Name,General);
         guard();
-        if(!Available(target,pid)||!Named(target.Name,labels)||target.Patterns.Toggle.IsSupported)return false;
+        if(!Available(target,pid)||(!Named(target.Name,labels)&&!SettingsIcon(target))||target.Patterns.Toggle.IsSupported)return false;
         if(target.Patterns.SelectionItem.IsSupported){
             var selection=target.Patterns.SelectionItem.Pattern;
             if(selection.IsSelected.Value)return false;
             selection.Select();
-        }else if(target.ControlType==ControlType.Button&&target.Patterns.Invoke.IsSupported)
+        }else if((target.ControlType==ControlType.Button||target.ControlType==ControlType.ListItem)&&target.Patterns.Invoke.IsSupported)
             target.Patterns.Invoke.Pattern.Invoke();
         else return false;
         return true;
@@ -195,7 +202,9 @@ internal static partial class GHubSettings
     internal static void SelfTest()
     {
         UpdateSelfTest();
-        if(!Title("Logitech G HUB")||Title("Logitech G HUB Installer")||Title("G HUB Settings - Web")||
+        if(!Title("Logitech\u00a0G\u00a0HUB")||!SettingsIcon(ControlType.ListItem,"Общие настройки","settings")||
+           SettingsIcon(ControlType.Text,"Общие настройки","settings")||SettingsIcon(ControlType.ListItem,"Общие настройки","home")||
+           !Title("Logitech G HUB")||Title("Logitech G HUB Installer")||Title("G HUB Settings - Web")||
            !Named("УПРАВЛЕНИЕ ИГРОВОЙ ПОДСВЕТКОЙ",Lighting)||!Named("Allow games & applications to control illumination",Lighting)||
            !OptionLabel("Управление игровой подсветкой\r\nРазрешить играм и приложениям управлять подсветкой",Lighting)||
            Named("Автоматически отключать подсветку",Lighting)||Named("Системные уведомления",Lighting)||
