@@ -10,7 +10,7 @@ button.traffic-pc small{display:block;color:#a6abc2;font-size:12px;font-weight:4
 .tool-state[data-live]:before{content:'';border-radius:50%;background:currentColor;width:6px;height:6px}
 
 .software-inventory .record-table h4{font-size:14px;letter-spacing:-.01em;margin:0}
-.software-inventory .client-tools,.software-inventory .app-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.software-inventory .client-tools{display:grid;gap:6px}
 .software-inventory .client-tools button{font-size:12px;padding:7px 10px;min-height:32px}
 .software-inventory .client-path{overflow-wrap:anywhere;user-select:text}
 .software-inventory .install-state{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#a8b0c5}

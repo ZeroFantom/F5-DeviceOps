@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 namespace F5.Shared;
 /// <summary>Один локальный запрос на соединение; маршрут ограничен разрешённым перечнем.</summary>
-public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null);
+public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null);
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>

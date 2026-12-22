@@ -7,7 +7,18 @@ namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
     bool CanOpenClient()=>desktopAvailable&&!exiting&&active==null&&!localBusy&&!guest.ActionRunning&&!GuestResources.GameRunning();
-    bool AppAvailable(Job job)=>DesktopApps.OpenOnly(job.Kind)?CanOpenClient():CanUseAutomation();
+    // A publisher website or signed launcher can be handed to the logged-in
+    // Explorer shell. Upgrades and media commands still require an ordinary Agent.
+    string DesktopAppStatus(){
+        if(!desktopAvailable||!Automation.Program.DesktopReady())return "locked";
+        if(exiting||active!=null||localBusy||guest.ActionRunning||automationOpen||InteractionOpen)return "busy";
+        if(GuestResources.GameRunning())return "game";
+        if(GuestUiAutomation.GuestDesktop())return "ready";
+        return GuestWindowExplorer.RecorderDesktop()&&DesktopShell.Available?"shell":"unavailable";
+    }
+    bool AppAvailable(Job job)=>DesktopAppStatus() switch{
+        "ready"=>true,"shell"=>DesktopApps.OpenOnly(job.Kind),_=>false
+    };
     string? appRequested,lastApp;
     volatile AppReceipt? appReceipt;
     Task? appTask;
@@ -50,7 +61,7 @@ internal sealed partial class LocalWindow {
            data?.ServiceJob is not {State:"delivered"} job||job.Id!=id||!DesktopApps.Allowed(job)||job.Kind==DesktopApps.Stop)return;
         lastApp=id;
         if(AgentJobControl.Matches(job,data)){appReceipt=new(id,"cancelled-before-start");return;}
-        if(automationOpen||InteractionOpen||!AppAvailable(job)||!GuestUiAutomation.GuestDesktop()||data.Recording!=null){
+        if(automationOpen||InteractionOpen||!AppAvailable(job)||data.Recording!=null){
             appReceipt=new(id,"declined");return;
         }
         var stop=lifetime.Token;
@@ -58,7 +69,7 @@ internal sealed partial class LocalWindow {
             if(stop.IsCancellationRequested)return false;
             var t=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Dispatcher.UIThread.Post(()=>t.TrySetResult(!automationOpen&&!InteractionOpen&&RemoteReady&&serviceJob?.Id==id&&!serviceJob.CancelRequested&&appRequested==id&&AppAvailable(job)));
-            try{return t.Task.WaitAsync(TimeSpan.FromSeconds(2),stop).GetAwaiter().GetResult()&&GuestUiAutomation.GuestDesktop();}
+            try{return t.Task.WaitAsync(TimeSpan.FromSeconds(2),stop).GetAwaiter().GetResult()&&Automation.Program.DesktopReady();}
             catch{return false;}
         }
         appTask=Task.Run(async()=>{

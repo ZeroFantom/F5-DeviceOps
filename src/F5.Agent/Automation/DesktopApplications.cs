@@ -57,6 +57,8 @@ internal static partial class Program {
     static void CheckApp(Func<bool> guard){if(!guard())throw new OperationCanceledException();}
     static string BrowseSite(string url,Func<bool> guard,string code){
         CheckApp(guard);
+        if(!GuestUiAutomation.GuestDesktop())
+            return DesktopShell.OpenAsDesktopUser(url,guard)?code:"shell-unavailable";
         using var browser=Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
         return code;
     }
@@ -73,6 +75,8 @@ internal static partial class Program {
         using var pin=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         VerifyLauncherFile(path,publishers,null,()=>CheckApp(guard));
         CheckApp(guard);
+        if(!GuestUiAutomation.GuestDesktop())
+            return DesktopShell.OpenAsDesktopUser(path,guard)?"opened":"shell-unavailable";
         using var process=Process.Start(new ProcessStartInfo(path){WorkingDirectory=Path.GetDirectoryName(path)!,UseShellExecute=false});
         return process!=null?"opened":"failed";
     }
@@ -87,7 +91,7 @@ internal static partial class Program {
     }
 
     internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct){
-        if(!DesktopApps.Allowed(job)||!guard())return "declined";
+        if(!DesktopApps.Allowed(job)||!guard()||!DesktopApps.OpenOnly(job.Kind)&&!GuestUiAutomation.GuestDesktop())return "declined";
         if(job.Kind==DesktopApps.Youtube){
             var confirmed=false;
             try{confirmed=GuestBrowserPilot.VerifyYouTube(guard);}catch{ /* Opening the fixed URL does not depend on WebDriver. */ }

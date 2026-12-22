@@ -20,3 +20,22 @@ export function appHelp(kind:string){
  if(kind.startsWith('app-refresh-'))return 'Закройте клиент на C: или D:. F5 загрузит установщик издателя и сверит версию. В установщике сохраните текущую папку клиента. Windows может запросить подтверждение.';
  return '';
 }
+
+const reasons:Record<string,string>={
+ locked:'Разблокируйте рабочий стол на ПК.',
+ game:'На ПК запущена игра.',
+ busy:'Завершите активное действие на ПК.',
+ paused:'Идёт обновление компонентов F5.',
+ stale:'Служба ждёт сигнал установленного агента в локальном сеансе Windows.',
+ unavailable:'Проверьте Проводник Windows и запустите Agent без повышения прав.',
+ shell:'Запуск через Проводник доступен. Для установки обновлений нужен Agent без повышения прав.'
+};
+export function launcherStatus(pc:{appsStatus?:string|null;automationStatus?:string|null;online:boolean;serviceOnline:boolean;desktopAppsReady?:boolean;launcherOpenReady?:boolean}){
+ if(!pc.serviceOnline)return 'Нет связи со службой F5.';
+ if(!pc.online)return 'Агент не в сети.';
+ if(pc.desktopAppsReady)return 'Открытие приложений доступно.';
+ if(pc.appsStatus&&reasons[pc.appsStatus])return reasons[pc.appsStatus];
+ if(pc.launcherOpenReady)return 'Можно открыть лаунчер или сайт. Для обновления дождитесь готовности Worker.';
+ if(pc.automationStatus==='occupied')return reasons.busy;
+ return 'Запуск не подтверждён. Обновите Agent и Service до 1.1.27 или новее для диагностики сеанса.';
+}

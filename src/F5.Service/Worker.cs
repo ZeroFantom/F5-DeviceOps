@@ -58,7 +58,12 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         Task<(F5.Network.NetworkSetup.Readiness Zapret,F5.Network.NetworkSetup.Readiness Warp)>? profileCheck=null;
         F5.Network.NetworkSetup.Readiness zapret=new(false,"checking"),warp=new(false,"checking");
         long nextProfiles=0;
-        var sshRefresh=ServiceBackgroundTasks.RefreshSsh(u,cfg,log,stoppingToken);
+        var repair=new UpdateSshRepair(Operations.Root,cfg.Id,ReleaseVersion.Current);
+        bool repairPending=false;
+        try{repairPending=u.Scheme=="https"&&!cfg.AllowInsecureLab&&repair.Observe();}
+        catch(Exception e){log.LogWarning("SSH update marker: {Type}",e.GetType().Name);journal.Add("ssh-repair-failed");}
+        Task? sshRepair=null;
+        var sshRefresh=ServiceBackgroundTasks.RefreshSsh(u,cfg,log,stoppingToken,()=>Volatile.Read(ref maintenanceActive)==0);
         WebsitePolicyReport? webReport=null;DateTimeOffset webChecked=DateTimeOffset.MinValue;
         Task<StationCompatibilityObservation>? compatibilityProbe=null;StationCompatibilityObservation? compatibility=null;long nextCompatibility=0;
         Job? active=null;JobCancellation? cancellation=null;Task<JobResult>? work=null;JobResult? pending=null;string? progress=null;var resultRetry=new ResultRetry();
@@ -78,7 +83,10 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){throw;}
                     catch(Exception e){resultRetry.Failed(Environment.TickCount64);journal.Add("result-delivery-failed",active?.Id);log.LogWarning("Result delivery will retry: {Type}",e.GetType().Name);Volatile.Write(ref progress,"Ожидание подтверждения результата");}
                 }
-                var migrationPaused=File.Exists(Path.Combine(Operations.Root,"migration.json"));
+                if(sshRepair is {IsCompleted:true}){
+                    await sshRepair;sshRepair=null;Volatile.Write(ref maintenanceActive,0);
+                }
+                var migrationPaused=sshRepair!=null||File.Exists(Path.Combine(Operations.Root,"migration.json"));
                 if(active==null&&!migrationPaused){
                     try{BrowserPolicy.Reconcile();}
                     catch(Exception error){log.LogWarning("Browser override check: {Type}",error.GetType().Name);}
@@ -100,7 +108,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 }
                 heartbeatPending=true;
                 var automationStatus=migrationPaused?"paused":WorkerLaunch.Status();
-                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:zapret.CanPrepare,NetworkProbe:new(zapret.Evidence,warp.Evidence),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:warp.CanPrepare,WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,LauncherOpenReady:!migrationPaused&&AppDispatch.CanOpen,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
+                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:zapret.CanPrepare,NetworkProbe:new(zapret.Evidence,warp.Evidence),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:warp.CanPrepare,WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,LauncherOpenReady:!migrationPaused&&AppDispatch.CanOpen,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready,AppsStatus:migrationPaused?"paused":AppDispatch.Status));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
                 heartbeatPending=false;failedHeartbeats=0;connectionRetry.Reset();
                 // Never reuse a previous affirmative answer across an offline or stale session.
                 Volatile.Write(ref zapretUntil,data.ZapretAllowed?Environment.TickCount64+45_000:0);
@@ -121,6 +129,17 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 if(!migrationPaused&&data.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){
                     try{webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
                     catch(Exception policyError){webChecked=DateTimeOffset.UtcNow;log.LogWarning("Website policy apply: {Type}",policyError.GetType().Name);}
+                }
+                if(repairPending&&active==null&&!migrationPaused&&data.Job==null){
+                    try{
+                        if(repair.Claim()){
+                            repairPending=false;
+                            Volatile.Write(ref maintenanceActive,1);
+                            sshRepair=Task.Run(async()=>{try{await repair.Run(u,cfg,journal,log,stoppingToken);}finally{Wake();}});
+                        }
+                    }catch(Exception e){
+                        repairPending=false;log.LogWarning("SSH update commit: {Type}",e.GetType().Name);journal.Add("ssh-repair-failed");
+                    }
                 }
                 if(active==null&&!migrationPaused&&data.Job is {} j){
                     active=j;
@@ -156,7 +175,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 if(ConnectionRetry.MayRediscover(e)){
                     failedHeartbeats=Math.Min(failedHeartbeats+1,3);
                     var now=Environment.TickCount64;
-                    if(failedHeartbeats>=3&&now>=nextDiscovery&&active==null&&operationGate!=null&&
+                    if(failedHeartbeats>=3&&now>=nextDiscovery&&active==null&&sshRepair==null&&operationGate!=null&&
                         !File.Exists(Path.Combine(Operations.Root,"migration.json"))){
                         nextDiscovery=now+60000;
                         try{
@@ -172,7 +191,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     }
                 }else failedHeartbeats=0;
             }
-            finally{if(active==null){operationGate?.Dispose();operationGate=null;}}
+            finally{if(active==null&&sshRepair==null){operationGate?.Dispose();operationGate=null;}}
             if(recovered!=null)break;
             if(Volatile.Read(ref connected)&&!stoppingToken.IsCancellationRequested)await journal.Flush(batch=>Post("events",batch));
             try{await wake.WaitAsync(TimeSpan.FromSeconds(10),stoppingToken);}catch(OperationCanceledException){break;}
@@ -181,8 +200,9 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
             var remaining=cancellation;
             _=work.ContinueWith(_=>remaining.Dispose(),CancellationToken.None,TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         }else cancellation?.Dispose();
-        operationGate?.Dispose();
         session.Cancel();
+        if(sshRepair!=null)await sshRepair;
+        operationGate?.Dispose();
         await localBridge;
         await monitoring;
         await restartMonitoring;

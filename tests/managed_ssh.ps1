@@ -6,7 +6,7 @@ $text=[IO.File]::ReadAllText($source)
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)
 if($errors.Count -or $text.Length+($text.Split('"').Length)+1024 -gt 32767){throw 'Invalid or oversized embedded command'}
-foreach($name in 'StageEmptySsh','EmptySshFolder','FinishEmptySsh','ConfigLines','ValidProfile','CanResume','LocalAdmin','ActiveFirewall','AutomaticStopped'){
+foreach($name in 'NoLink','StageEmptySsh','EmptySshFolder','FinishEmptySsh','ConfigLines','ValidProfile','CanResume','LocalAdmin','FirewallStoreReady','StageConfig','StagedConfig','AutomaticStopped'){
     $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
     if(-not $fn){throw "Missing function $name"}
     . ([ScriptBlock]::Create($fn.Extent.Text))
@@ -18,7 +18,9 @@ function ServiceMatches {return $serviceOk}
 function TrustedPath {return $aclOk}
 function Digest($path){if($path.EndsWith('.pub')){return 'host'}return 'server'}
 function CheckConfig {return $configOk}
-function Get-NetFirewallProfile {1..3|ForEach-Object {[pscustomobject]@{Enabled='True'}}}
+function Get-NetFirewallProfile {$profiles|ForEach-Object {[pscustomobject]@{Enabled=$_}}}
+function ProtectDirectory {}
+function ProtectFile {}
 function Get-NetFirewallRule {[pscustomobject]@{Name=$rule;Action='Allow'}}
 function Get-NetFirewallPortFilter {process{[pscustomobject]@{Protocol='TCP';LocalPort=22}}}
 function Get-NetFirewallAddressFilter {process{[pscustomobject]@{RemoteAddress=$scope}}}
@@ -55,9 +57,22 @@ try{
     $aclOk=$true;$serviceOk=$true;$configOk=$true
     $cfg=Join-Path $ssh 'sshd_config'
     $keys=Join-Path $ssh 'administrators_authorized_keys'
-    [IO.File]::WriteAllLines($cfg,[string[]](ConfigLines $p $ip))
+    [IO.Directory]::Delete($ssh,$false)
+    StageConfig $p $ip
+    if(-not (StagedConfig $p $ip) -or (Test-Path $keys) -or (StagedConfig $p '10.0.0.2')){throw 'Wrong protection before installation'}
+    $lines=Get-Content $cfg
+    foreach($line in 'PasswordAuthentication no','AuthenticationMethods publickey',('AllowUsers admin@'+$ip)){
+        if($line -notin $lines){throw 'Missing SSH access restriction'}
+    }
     [IO.File]::WriteAllText($keys,('from="'+$ip+'" '+$p.publicKey+[Environment]::NewLine))
-    if(-not (CanResume $m $ip)){throw 'Valid owned automatic server rejected'}
+    foreach($mask in 0..7){
+        $profiles=0..2|ForEach-Object {[bool]($mask -band (1 -shl $_))}
+        if(-not (CanResume $m $ip)){throw "Valid owned automatic server rejected $mask"}
+    }
+    $profiles=@('True','Unknown','True')
+    if(CanResume $m $ip){throw 'Invalid profile state allowed'}
+    $profiles=@('False','False','False')
+    if(CanResume $m '10.3.2.1'){throw 'Unapproved address allowed with firewall off'}
     $sid='S-1-5-32-545';if(CanResume $m $ip){throw 'Non-admin allowed'};$sid='S-1-5-32-544'
     $disabled=$true;if(CanResume $m $ip){throw 'Disabled user allowed'};$disabled=$false
     $serviceOk=$false;if(CanResume $m $ip){throw 'Other service allowed'};$serviceOk=$true

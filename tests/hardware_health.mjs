@@ -150,7 +150,7 @@ try{
  const [staleSdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(staleSdk.status,'queued');
  assert.equal((await heartbeatSdk('1.1.15')).job,null);
- await heartbeatSdk('1.1.26');
+ await heartbeatSdk('1.1.27');
  const repair={agentIds:[pc.id],kind:'fix-faceit-ac',confirmInstallation:true};
  await call('admin/jobs/batch','POST',key,{...repair,confirmInstallation:false},400);
  await call('admin/jobs/batch','POST',key,{...repair,agentIds:[pc.id,pc.id]},400);
@@ -160,11 +160,11 @@ try{
  assert.equal(aborted.status,'queued');
  assert.equal((await heartbeatSdk('1.1.25')).job,null);
  assert.equal((await call('admin/jobs/batch','POST',key,repair))[0].status,'old-service');
- await heartbeatSdk('1.1.26');
+ await heartbeatSdk('1.1.27');
  const [fix]=await call('admin/jobs/batch','POST',key,repair);
  assert.equal(fix.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const faceit=(await heartbeatSdk('1.1.26')).job;
+ const faceit=(await heartbeatSdk('1.1.27')).job;
  assert.equal(faceit.origin,'admin-api');
  assert.equal(faceit.kind,'fix-faceit-ac');
  await call(s+'/jobs/'+fix.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture only'});
@@ -172,7 +172,7 @@ try{
  const [sdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(sdk.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const {job:serviceSdk}=await heartbeatSdk('1.1.26');
+ const {job:serviceSdk}=await heartbeatSdk('1.1.27');
  assert.equal(serviceSdk.id,sdk.jobId);
  assert.equal(serviceSdk.origin,'admin-api');
  assert.equal(serviceSdk.color,null);
@@ -186,6 +186,7 @@ try{
  await call(s+'/software','POST',pc.token,{...legacySoftware,scanJobId:scan.jobId},401);
  await call(s+'/software','POST',pc.serviceToken,{...legacySoftware,games:manifestGames,scanJobId:scan.jobId},204);
  await call(s+'/jobs/'+scan.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture scan'});
+ assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).rgbRefresh,scan.jobId);
  const tagged=await call(softwarePath);
  assert.equal(tagged.sample.scanJobId,scan.jobId);checkResponse('get','/api/v1/admin/agents/{id}/software',tagged);
  await call(s+'/software','POST',pc.serviceToken,{...legacySoftware,scanJobId:scan.jobId},400);

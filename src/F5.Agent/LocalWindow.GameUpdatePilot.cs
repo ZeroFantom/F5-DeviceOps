@@ -5,14 +5,14 @@ namespace F5.AgentInternal;
 internal sealed partial class LocalWindow {
     async Task RunSteamUpdatePilot(){
         RequirePin();
-        if(!connected||!desktopAvailable||!IsActive||guest.HasGuestSession||active!=null||serviceJob!=null||localBusy||remoteJobPending||desktopJobPending)
+        if(!connected||!desktopAvailable||!IsActive||guest.ActionRunning||active!=null||serviceJob!=null||localBusy||remoteJobPending||desktopJobPending)
             throw new InvalidOperationException("Пилот требует свободную станцию, активный PIN-сеанс и отсутствие других заданий.");
         var epoch=lockEpoch;var session=adminSession!;
         await Local("Пилот Steam: запрос обновления",async()=>{
             using var cancel=CancellationTokenSource.CreateLinkedTokenSource(adminActions.Token,lifetime.Token);
             var ct=cancel.Token;int guards=0;
             bool Ready()=>!ct.IsCancellationRequested&&!exiting&&Unlocked&&connected&&desktopAvailable&&IsActive&&lockEpoch==epoch&&
-                adminSession==session&&!guest.HasGuestSession&&active==null&&serviceJob==null&&!remoteJobPending&&!desktopJobPending;
+                adminSession==session&&!guest.ActionRunning&&active==null&&serviceJob==null&&!remoteJobPending&&!desktopJobPending;
             bool Guard(){
                 var attempt=Interlocked.Increment(ref guards);
                 if(attempt>2||ct.IsCancellationRequested)return false;

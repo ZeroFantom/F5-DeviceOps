@@ -87,6 +87,7 @@ internal sealed partial class LocalWindow {
     async Task<JobResult> RemoteInventory(CancellationToken token){
         // A periodic read belongs to the agent. Cancel only this job's wait for it.
         // A job-specific scan cooperates between read-only probes.
+        StartRgbProbe();
         var shared=scanWork;
         var report=shared==null?await Task.Run(()=>Inventory.Read(token),token):await shared.WaitAsync(token);
         if(shared==null||ReferenceEquals(scanWork,shared)){

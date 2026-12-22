@@ -11,7 +11,7 @@ internal static class RgbRecommendation {
         bool msi=boardFresh&&hw!.Sample.Board?.Contains("MSI",StringComparison.OrdinalIgnoreCase)==true||boardFresh&&hw!.Sample.Board?.Contains("Micro-Star",StringComparison.OrdinalIgnoreCase)==true;
         var active=watchFresh?snapshot!.Rgb!.Processes.Where(p=>p.State=="observed").Select(p=>p.Key).ToArray():[];
         string Name(string k)=>k switch{"ghub"=>"Logitech G HUB","msi"=>"MSI Center / Mystic Light","signalrgb"=>"SignalRGB","fury-ctrl"=>"Kingston FURY CTRL",_=>"OpenRGB"};
-        string Control(string k)=>k switch{"ghub"=>"LED SDK · мышь (при наличии DLL и разрешений)","msi"=>"Mystic Light SDK · внутренние зоны","signalrgb"=>"Local API · яркость и вкл/выкл; может требовать Pro","fury-ctrl"=>"Ручное управление: публичный SDK не подтверждён",_=>"SDK · цвет выбранного устройства в Direct Mode"};
+        string Control(string k)=>k switch{"ghub"=>"LED SDK · мышь (при наличии DLL и разрешений)","msi"=>"MSI Center · плата и память через FlaUI","signalrgb"=>"Local API · яркость и вкл/выкл; может требовать Pro","fury-ctrl"=>"Ручное управление: публичный SDK не подтверждён",_=>"SDK · цвет выбранного устройства в Direct Mode"};
         var result=RgbControllers.Keys.Select(k=>{
             var installed=swFresh&&sample!.Components.Any(x=>x.Key==k&&x.State=="installed");
             var state=watchFresh?snapshot!.Rgb!.Processes.First(p=>p.Key==k).State:"unknown";

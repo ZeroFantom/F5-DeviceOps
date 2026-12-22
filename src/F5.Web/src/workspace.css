@@ -122,7 +122,9 @@ fieldset{min-width:0;border:none;padding:0;margin:0}
 .station-picker>.toolbar .ui-select-field,.section-workspace .toolbar>.ui-select-field{flex:1 1 200px;max-width:320px}
 .station-picker>.toolbar small{margin-left:auto;align-self:end;padding:10px 0}
 .station-picker .station-options{grid-template-columns:repeat(auto-fill,minmax(min(100%,165px),1fr));gap:8px;margin-top:12px}
-.station-picker .station-option{margin:0;min-width:0}
+.station-picker .station-option{margin:0;min-width:0;user-select:none;cursor:pointer}
+.station-picker .station-option:has(button:disabled){cursor:not-allowed}
+.station-picker .station-option:hover:has(button:enabled){border-color:var(--accent)}
 .station-picker .station-option[data-selected=true]{background:#292441;border-color:#73609f}
 .station-picker .station-option[data-available=false] label{color:var(--muted)}
 .station-picker .station-option[data-available=false][data-selected=false] label{cursor:not-allowed}

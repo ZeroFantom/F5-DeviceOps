@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace F5.AgentInternal.Setup;
 
 sealed partial class SetupForm {
-    // Separate local action: never retry on heartbeat, upgrade or a read-only recheck.
+    // Separate local action: independent of post-update repair and read-only rechecks.
     async Task RetrySsh(){
         RequireAdmin();CheckNoMigration();NoLink(Root);
         if(!RegisteredStationSettingsValid()||!Healthy())throw new InstallationFailure("Проверьте регистрацию и связь службы F5 с сервером.");
@@ -23,7 +23,7 @@ sealed partial class SetupForm {
             Say("Не получена политика SSH. Проверьте обновление F5 Server, локальный HTTPS и настройки развёртывания клуба.");return;
         }
         var profile=SshManagement.Validate(target.Ssh);
-        if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? Регистрация ПК сохранится. Для установки нужны включённые профили брандмауэра."))return;
+        if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? Регистрация ПК сохранится. Профили брандмауэра не изменятся. При отключённой фильтрации порт 22 может быть виден другим ПК. Вход ограничен ключом и адресом сервера F5."))return;
         using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
         using var operation=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
         if(await Policy()!=target||JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!=station)

@@ -4,7 +4,8 @@ using F5.Network;
 // The installed Agent acknowledges one delivered job on its own authenticated heartbeat.
 // Never start interactive applications from session zero or forward a launcher login to F5.
 internal static class AppDispatch {
-    sealed class Request(string id,CancellationToken cancel){
+    sealed class Request(string id,CancellationToken cancel,bool openOnly){
+        internal bool CanUseShell=>openOnly;
         internal readonly TaskCompletionSource<string> Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
         bool delivered;
 
@@ -35,19 +36,22 @@ internal static class AppDispatch {
         }
     }
     static Request? pending;
-    static long supportedAt=long.MinValue;
-    internal static bool Ready=>WorkerLaunch.Available&&CanOpen;
-    internal static bool CanOpen=>Volatile.Read(ref supportedAt)>Environment.TickCount64-35_000;
+    sealed record DesktopState(string Status,long At);
+    static DesktopState? observed;
+    internal static string Status=>Volatile.Read(ref observed) is {} s&&Environment.TickCount64-s.At<35_000?s.Status:"stale";
+    internal static bool Ready=>WorkerLaunch.Available&&Status=="ready";
+    internal static bool CanOpen=>Status is "ready" or "shell";
 
-    internal static string? Observe(bool supported,AppReceipt? receipt){
-        Volatile.Write(ref supportedAt,supported?Environment.TickCount64:long.MinValue);
+    internal static string? Observe(bool supported,AppReceipt? receipt,string? status=null){
+        var state=supported?"ready":DesktopApps.KnownStatus(status) is {} key&&key!="ready"?key:"unavailable";
+        Volatile.Write(ref observed,new(state,Environment.TickCount64));
         var request=Volatile.Read(ref pending);
-        return request?.Offer(receipt,supported);
+        return request?.Offer(receipt,supported||state=="shell"&&request.CanUseShell);
     }
 
-    static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default){
+    static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default,bool openOnly=false){
         cancel.ThrowIfCancellationRequested();
-        var request=new Request(id,cancel);
+        var request=new Request(id,cancel,openOnly);
         if(Interlocked.CompareExchange(ref pending,request,null)!=null)throw new InvalidOperationException("Уже выполняется запуск.");
         using var stop=cancel.Register(request.Withdraw);
         try{return await request.Completion.Task.WaitAsync(timeout);}
@@ -75,7 +79,7 @@ internal static class AppDispatch {
         var product=DesktopApps.Product(job.Kind);
         var before=upgrade?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
         progress(network+(upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
-        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(upgrade?16:2),cancel);
+        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind));
         if(upgrade){
             progress("Повторная инвентаризация лаунчеров");
             var after=LauncherInventory.Collect().Single(x=>x.Key==product!.Key);
@@ -122,6 +126,12 @@ internal static class AppDispatch {
             }catch(OperationCanceledException e) when(mode!="completed"&&e.CancellationToken==cancel.Token){}
             if(Observe(true,null)!=null)throw new Exception("Cancelled app request leaked");
         }
+        var open=RequestOpen(id,TimeSpan.FromSeconds(3),openOnly:true);
+        if(Observe(false,null,"locked")!=null||CanOpen||Observe(false,null,"shell")!=id||!CanOpen||Ready||
+           Observe(false,new(id,"opened"),"shell")!=null||await open!="opened")throw new Exception("Explorer launcher handoff");
+        var update=RequestOpen(id,TimeSpan.FromSeconds(3));
+        if(Observe(false,null,"shell")!=null||Observe(false,null,"ready")!=null||CanOpen||Observe(true,null)!=id||
+           Observe(true,new(id,"updated"))!=null||await update!="updated")throw new Exception("Installer cannot use shell-only handoff");
         await MediaNetwork.SelfTest();
         Console.WriteLine("PASS: fixed app commands, installed Agent handoff, scoped media profiles and station-local retry order");
     }

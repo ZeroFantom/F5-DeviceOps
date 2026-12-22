@@ -39,8 +39,13 @@ internal static class LightingSetup {
     }
     internal static bool ValidAppId(string id)=>Regex.IsMatch(id,@"\A9426MICRO-STARINTERNATION\.MSICenter_kzh8wxbdkxb8p![A-Za-z0-9.\-]{1,64}\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
-    static bool Idle()=>GuestUiAutomation.GuestDesktop()&&DesktopShell.Idle();
-    static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct,bool explicitRequest=false){
+    // Only explicit settings commands use this path. The mouse SDK never requests focus.
+    internal static bool Interactive()=>Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    internal static void Activate(IntPtr hwnd,Func<bool> verified){
+        if(GetForegroundWindow()!=hwnd&&Interactive()&&verified())SetForegroundWindow(hwnd);
+    }
+    static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct){
         var hub=key=="ghub";
         var file=new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
             .Select(root=>Path.Combine(Environment.GetFolderPath(root),hub?@"LGHUB\lghub.exe":@"MSI\MSI Center\MSI Center.exe"))
@@ -51,8 +56,10 @@ internal static class LightingSetup {
         using var locked=file==null?null:File.OpenRead(file);
         if(file!=null&&!GuestAppPilot.Signed(file,key))return false;
         ct.ThrowIfCancellationRequested();
-        if(!allowed()||(!explicitRequest&&!Idle()))return false;
+        if(!allowed()||!Interactive())return false;
         RgbLocal.CheckControllers(key);
+        if(!GuestUiAutomation.GuestDesktop())
+            return DesktopShell.OpenAsDesktopUser(file??(@"shell:AppsFolder\"+appId),allowed);
         var start=new ProcessStartInfo(file??(@"shell:AppsFolder\"+appId)){
             UseShellExecute=file==null,WorkingDirectory=file==null?Environment.SystemDirectory:Path.GetDirectoryName(file)!,
             WindowStyle=ProcessWindowStyle.Normal
@@ -64,9 +71,9 @@ internal static class LightingSetup {
 
     // A vendor UI belongs to the interactive user, never to the elevated installer.
     internal static async Task StartHubForUpdate(Func<bool> allowed,CancellationToken ct){
-        bool Ready()=>allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
-        if(!Ready()||Running("ghub"))return;
-        if(!await Launch("ghub",Ready,ct,true))return;
+        bool Ready()=>allowed()&&Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
+        if(!Ready()||GHubSettings.HasMainWindow())return;
+        if(!await Launch("ghub",Ready,ct))return;
         for(int i=0;i<40&&Ready()&&!Running("ghub");i++)await Task.Delay(250,ct);
     }
 
@@ -75,7 +82,7 @@ internal static class LightingSetup {
         var hwnd=GuestAppPilot.FindMsi(out var pid);
         bool opened=hwnd==IntPtr.Zero;
         if(opened){
-            if(!await Launch("msi",allowed,ct,true))return "missing";
+            if(!await Launch("msi",allowed,ct))return "missing";
             for(int i=0;i<90&&allowed();i++){
                 await Task.Delay(500,ct);
                 hwnd=GuestAppPilot.FindMsi(out pid);
@@ -99,6 +106,7 @@ internal static class LightingSetup {
                 for(int i=0;i<40&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)await Task.Delay(150,ct);
                 if(!IsWindowVisible(hwnd)||IsIconic(hwnd))return "hidden";
             }
+            Activate(hwnd,()=>allowed()&&Same());
             return await GuestUiaIsolation.ConfigureLighting(app,hwnd,allowed,ct,msi:true,color:color,
                 targetKind:color==null?null:targetKind??MaintenanceJobs.MsiBoth);
         }finally{
@@ -115,7 +123,7 @@ internal static class LightingSetup {
         var ct=limit.Token;
         // The verified device click updates Windows' last-input clock itself.
         // Retain the live session/game guards.
-        bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+        bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
         if(!Allowed())throw new InvalidOperationException(reason+" Нужен свободный сеанс без запущенной игры.");
         RgbLocal.CheckControllers("msi");
         var result=await MsiSession(Allowed,ct,color,targetKind);
@@ -153,8 +161,8 @@ internal static class LightingSetup {
         var ct=timeout.Token;
         bool Allowed()=>!ct.IsCancellationRequested&&permitted();
         try{
-            if(!MaintenanceJobs.LightingSetup(kind)||!Allowed()||!Idle())
-                return new("declined","Нужен свободный рабочий стол Windows без запущенной игры после двух минут бездействия.");
+            if(!MaintenanceJobs.LightingSetup(kind)||!Allowed()||!Interactive())
+                return new("declined","Нужен свободный рабочий стол Windows без запущенной игры.");
             var key=kind=="rgb-setup-ghub"?"ghub":"msi";
             RgbLocal.CheckControllers(key);
             var running=Running(key);
@@ -164,13 +172,13 @@ internal static class LightingSetup {
                     for(int i=0;i<40&&!Running(key);i++)await Task.Delay(250,ct);
                     if(!Running(key))return new("failed","Запуск G HUB не подтверждён.");
                     await Task.Delay(10000,ct);
-                    if(!Allowed()||!Idle()||!Running(key))return new("failed","G HUB недоступен после запуска.");
+                    if(!Allowed()||!Interactive()||!Running(key))return new("failed","G HUB недоступен после запуска.");
                 }
                 var result=await GHubSettings.ApplyAsync(Allowed,ct,true);
                 if(result.Ok)Lighting.ReleaseMouse();
                 return new(result.Ok?"completed":"failed",result.Message);
             }
-            var code=await MsiSession(()=>Allowed()&&Idle(),ct);
+            var code=await MsiSession(()=>Allowed()&&Interactive(),ct);
             return code switch{
                     "ready" or "applied"=>new("completed","Mystic Light включён, перезапись стороннего RGB выключена. Проверьте цвет отдельной командой."),
                     "main"=>new("failed","Не подтверждён главный переключатель Mystic Light. Проверьте модуль в MSI Center."),

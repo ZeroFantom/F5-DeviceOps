@@ -10,7 +10,7 @@ export const validColor=(value:string)=>/^#[0-9a-f]{6}$/i.test(value);
 const swatches=['#FF666E','#FFA553','#FFDC65','#8BE466','#4EE2C2','#56BBFF','#777FFF','#B695FF','#F787CA','#FFFFFF','#000000'];
 
 // Each device has its own gradients so the two previews also work with different colours.
-function Device({unit,color}:{unit:Unit;color:string}){
+export function Device({unit,color}:{unit:Unit;color:string}){
  const key=useId().replace(/[^a-z0-9]/gi,'');
  const paint=(name:string)=>'url(#'+key+name+')';
  return <svg className="policy-device" viewBox="0 0 124 120" aria-hidden="true">

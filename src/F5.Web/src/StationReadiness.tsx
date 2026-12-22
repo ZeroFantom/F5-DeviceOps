@@ -40,14 +40,14 @@ const hubStates:Record<string,string>={
  hidden:'Откройте окно G HUB',unsupported:'Проверьте параметры в G HUB',
  blocked:'Нужен обычный сеанс Windows без игры',uncertain:'Проверка не завершена'
 };
-export function LightingDefaults({check,live}:{check?:LightingCheck|null;live:boolean}){
- const age=Date.now()-Date.parse(check?.at||'');
- const key=check&&live&&age>=-5000&&age<15*60000?check.state:null;
+export function LightingDefaults({check,live,reference}:{check?:LightingCheck|null;live:boolean;reference:number}){
+ const age=reference-Date.parse(check?.at||'');
+ const key=check&&live&&age>=-60000&&age<15*60000?check.state:null;
  const ok=key==='ready'||key==='applied';
  return <div className="hub-lighting-check" data-ready={ok} aria-label="Настройки подсветки G HUB">
   <strong>G HUB</strong>
-  <span>Игровая подсветка <b>Да</b></span>
-  <span>Постоянный профиль <b>Нет</b></span>
+  {ok&&<><span>Игровая подсветка <b>Да</b></span>
+  <span>Постоянный профиль <b>Нет</b></span></>}
   <small title={check?new Date(check.at).toLocaleString('ru-RU'):undefined}>{key?hubStates[key]||'Проверка не завершена':'Нет свежей проверки'}</small>
  </div>;
 }
@@ -67,7 +67,7 @@ export function SdkStatus({sdks,live,serviceOnline,supported,busy,install}:{sdks
   <div className="section-heading"><h4><Layers3 size={17} aria-hidden="true"/> Библиотеки подсветки</h4>
    <button className="secondary" disabled={busy||!serviceOnline||!supported} onClick={install}><Download size={15} aria-hidden="true"/> Загрузить SDK</button>
   </div>
-  {!live||!sdks?.length?<p>{live?'Этот Agent не сообщает о версиях SDK. Обновите Agent для проверки библиотек.':'Нет свежих данных от Agent. Состояние библиотек пока неизвестно.'}</p>:
+  {!live||!sdks?.length?<p>{live?'Не удалось проверить библиотеку. Повторите проверку ПО.':'Состояние библиотеки пока неизвестно.'}</p>:
   <><div className="sdk-grid">{sdks.map(item=>{
    const [label,detail]=sdkStates[item.state]||sdkStates.unavailable;
    const missingRuntime=item.key==='ghub'&&item.runtimeMissing;
@@ -79,6 +79,6 @@ export function SdkStatus({sdks,live,serviceOnline,supported,busy,install}:{sdks
    </div>;
   })}</div>
   </>}
-  <small>{!serviceOnline?'Для общей загрузки SDK дождитесь подключения службы F5.':!supported?'Запустите Updater 1.1.16 или новее на этом ПК. Для загрузки из панели обновите службу F5.':'Служба проверит SDK и при необходимости установит Visual C++ 2013 x64 без перезагрузки. Для MSI Center используется управление через окно приложения.'}</small>
+  <small>{!serviceOnline?'Для общей загрузки SDK дождитесь подключения службы F5.':!supported?'Запустите Updater 1.1.16 или новее на этом ПК. Для загрузки из панели обновите службу F5.':'Служба проверит SDK и при необходимости установит Visual C++ 2013 x64 без перезагрузки. '}</small>
  </div>;
 }

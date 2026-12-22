@@ -92,27 +92,37 @@ internal static partial class GHubSettings
     static bool MinimizedMain(IntPtr hwnd)
     {
         if(!IsIconic(hwnd)||GetWindow(hwnd,4)!=IntPtr.Zero||!IsWindowEnabled(hwnd)||
-           (GetWindowLongW(hwnd,-16)&0x40000)==0||(GetWindowLongW(hwnd,-20)&0x80)!=0)return false;
+           !ClientFrame(hwnd)||(GetWindowLongW(hwnd,-20)&0x80)!=0)return false;
         var title=new StringBuilder(80);
         return GetWindowText(hwnd,title,title.Capacity)>0&&Title(title.ToString());
     }
+
+    static bool ObstructsClient(bool owned,bool enabled,bool tool,int width,int height)=>
+        owned||!enabled||(!tool&&width>0&&height>0);
 
     static (Process? Client,IntPtr Handle,bool Blocked) UpdateWindow(Dictionary<int,Process> clients)
     {
         Process? client=null;
         IntPtr handle=IntPtr.Zero;
-        bool blocked=false;
+        bool blocked=false;int count=0,visible=0;
         if(!EnumWindows((h,_)=>{
             if(GetWindowThreadProcessId(h,out var pid)!=0&&clients.TryGetValue((int)pid,out var p)){
                 if(MainWindow(h,p.Id)||MinimizedMain(h)){
-                    if(client!=null)blocked=true;
+                    count++;
+                    if(IsWindowVisible(h))visible++;
+                    else if(visible!=0)return true;
                     client=p;
                     handle=h;
-                }else if(IsWindowVisible(h))blocked=true; // Including owned dialogs.
+                }else if(IsWindowVisible(h)){
+                    // Ignore only empty infrastructure windows and unowned tool overlays.
+                    // A second application window or an owned dialog still blocks input.
+                    if(!GetClientRect(h,out var size)||ObstructsClient(GetWindow(h,4)!=IntPtr.Zero,
+                       IsWindowEnabled(h),(GetWindowLongW(h,-20)&0x80)!=0,size.Right,size.Bottom))blocked=true;
+                }
             }
             return true;
         },IntPtr.Zero))blocked=true;
-        return (client,handle,blocked);
+        return (client,handle,blocked||visible>1||visible==0&&count>1);
     }
 
     static bool UpdateDialog(AutomationElement e)=>e.Properties.IsDialog.ValueOrDefault||
@@ -197,11 +207,14 @@ internal static partial class GHubSettings
         string? sent=null;
         string failure="unverified";
         try{
-            if(token.IsCancellationRequested||!Automation.Program.DesktopReady()||GuestResources.GameRunning())return "blocked";
+            token.ThrowIfCancellationRequested();
+            if(!Automation.Program.DesktopReady())return "locked";
+            if(GuestResources.GameRunning())return "game";
             using var self=Process.GetCurrentProcess();
             // Allow time for the unelevated Agent to activate the client.
             for(int i=0;i<30&&!LightingSetup.Running("ghub");i++){
-                if(!Automation.Program.DesktopReady()||GuestResources.GameRunning())return "blocked";
+                if(!Automation.Program.DesktopReady())return "locked";
+                if(GuestResources.GameRunning())return "game";
                 await Task.Delay(500,token).ConfigureAwait(false);
             }
             var processes=Process.GetProcessesByName("lghub");
@@ -214,16 +227,19 @@ internal static partial class GHubSettings
                 if(!await VerifiedClient(file,sha256,token).ConfigureAwait(false))return "unverified";
 
                 var (app,hwnd,blocked)=UpdateWindow(clients);
-                for(int i=0;i<30&&!blocked&&app==null;i++){
+                for(int i=0;i<40&&(app==null||blocked);i++){
                     await Task.Delay(500,token).ConfigureAwait(false);
                     (app,hwnd,blocked)=UpdateWindow(clients);
                 }
-                if(blocked)return "blocked";
+                if(blocked)return "windows";
                 if(app==null)return "hidden";
                 var pid=app.Id;
                 bool SameClient()=>ProcessMatches(app,self.SessionId)&&UpdateWindow(clients)==(app,hwnd,false);
                 bool Ready()=>!token.IsCancellationRequested&&Automation.Program.DesktopReady()&&SameClient();
-                if(!Ready()||!Automation.FreeWindowPolicy.Allowed(app)||GuestResources.GameRunning())return "blocked";
+                // This fixed update flow is bound to the exact Logitech client, signed and
+                // digest-checked above. Free recordings still require a non-elevated target.
+                if(!Ready())return Automation.Program.DesktopReady()?"changed":"locked";
+                if(GuestResources.GameRunning())return "game";
                 const int ShowNoActivate=4,MinimizeNoActivate=7,Hide=0;
                 bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
                 beforeStep();
@@ -232,6 +248,7 @@ internal static partial class GHubSettings
                     for(int i=0;i<20&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)
                         await Task.Delay(100,token).ConfigureAwait(false);
                     if(!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))return "hidden";
+                    LightingSetup.Activate(hwnd,Ready);
                     failure="unsupported";
                     using var automation=new UIA3Automation();
                     bool settings=false,updates=false,checkedOnce=false;
@@ -240,14 +257,20 @@ internal static partial class GHubSettings
                         beforeStep();
                         var root=automation.FromHandle(hwnd);
                         var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null,checkedOnce);
-                        if(step==UpdateStep.Ambiguous)return sent??"blocked";
+                        if(step==UpdateStep.Ambiguous){
+                            // Chromium briefly exposes both pages during navigation.
+                            if(watch.Elapsed>=TimeSpan.FromSeconds(10))return sent??"ambiguous";
+                            await Task.Delay(400,token).ConfigureAwait(false);
+                            continue;
+                        }
                         if(step==UpdateStep.Current)return "current";
                         if(step==UpdateStep.Wait||step==UpdateStep.Settings&&watch.Elapsed<TimeSpan.FromSeconds(4)){
                             if(sent==null&&watch.Elapsed>TimeSpan.FromSeconds(settings||updates?15:45))return "unsupported";
                             await Task.Delay(sent==null?250:800,token).ConfigureAwait(false);
                             continue;
                         }
-                        if(target==null||GuestResources.GameRunning())return sent??"blocked";
+                        if(target==null)return sent??"ambiguous";
+                        if(GuestResources.GameRunning())return sent??"game";
                         // A downloaded update may already have replaced the client. Never retarget
                         // a restarted process, even if its window looks identical.
                         if(sent!=null)LauncherWorkflow.RequireOrdinaryFile(App);
@@ -255,7 +278,7 @@ internal static partial class GHubSettings
                         if(installFile!=null&&!await VerifiedClient(installFile,sha256,token).ConfigureAwait(false))return "download";
                         var fresh=UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null,checkedOnce);
                         if(fresh.Step!=step||fresh.Target==null||!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
-                            return sent??"blocked";
+                            return sent??(Automation.Program.DesktopReady()?"changed":"locked");
                         target=fresh.Target;
                         var type=target.ControlType;
                         var name=target.Name;
@@ -264,7 +287,7 @@ internal static partial class GHubSettings
                            !(step==UpdateStep.Check&&type==ControlType.Button&&!toggle&&CheckButton(name,target.Properties.AutomationId.ValueOrDefault))&&
                            !(step==UpdateStep.Settings&&!toggle&&SettingsIcon(target))&&
                            (type!=ControlType.Button||toggle||BannerAction(name)!=step))||
-                           Automation.InstallerConsent.Required(target.Name,Automation.UiaSupport.OptionalId(target)))return sent??"blocked";
+                           Automation.InstallerConsent.Required(target.Name,Automation.UiaSupport.OptionalId(target)))return sent??"ambiguous";
                         failure="uncertain";
                         if((target.ControlType==ControlType.Button||target.ControlType==ControlType.ListItem&&step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.Invoke.IsSupported){
                             var invoke=target.Patterns.Invoke.Pattern;
@@ -289,7 +312,7 @@ internal static partial class GHubSettings
                         watch.Restart();
                         await Task.Delay(2000,token).ConfigureAwait(false);
                     }
-                    return sent??"blocked";
+                    return sent??(Automation.Program.DesktopReady()?"changed":"locked");
                 }finally{
                     // Avoid hiding a dialog or a window that the user has since activated.
                     if((hidden||minimized)&&SameClient()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)&&
@@ -297,12 +320,15 @@ internal static partial class GHubSettings
                 }
             }finally{foreach(var p in processes)p.Dispose();}
         }catch(Automation.InstallerCancellation.ReviewRequired){throw;}
-        catch(OperationCanceledException){return sent??"blocked";}
+        catch(OperationCanceledException){return sent??"timeout";}
         catch{return sent??failure;}
     }
 
     static void UpdateSelfTest()
     {
+        if(ObstructsClient(false,true,true,64,64)||ObstructsClient(false,true,false,0,0)||
+           !ObstructsClient(true,true,true,20,20)||!ObstructsClient(false,true,false,600,400)||
+           !ObstructsClient(false,false,false,0,0))throw new Exception("G HUB helper window classification");
         if(!CheckButton("ПРОВЕРИТЬ, ЕСТЬ ЛИ ОБНОВЛЕНИЯ","settings-updates-check")||CheckButton("Check for updates","device"))throw new InvalidOperationException();
         static UpdateStep Button(string label)=>UpdateControl(ControlType.Button,label,false);
         const string download="Последнее обновление доступно для загрузки!",install="Доступна новая версия G HUB.";

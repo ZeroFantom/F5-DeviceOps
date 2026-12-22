@@ -1,11 +1,14 @@
+import {useSoftwareScan} from './SoftwareScan';
 import {linuxGuestAi,linuxIssue,linuxLighting,linuxMode,openRgbSetup} from './LinuxStation';
 import {StationConsole} from './SshConsole';
-import {appReady,appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
+import {appReady,launcherStatus,appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
 import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
 import type {LightingCheck,SdkReport} from './StationReadiness';
 import {DataTable,ViewSwitch,useListView} from './DataTable';
+import {Device} from './PolicyColors';
+import './StationLighting.css';
 import {StationModel} from './StationModel';
-import {MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity,CircleStop,Server} from 'lucide-react';
+import {Palette,ChevronDown,RefreshCw,SlidersHorizontal,MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity,CircleStop,Server} from 'lucide-react';
 import {WebsitePanel} from './WebsitePanel';
 import {HardwarePanel} from './HardwarePanel';
 import {TrafficPanel} from './TrafficPanel';
@@ -46,8 +49,8 @@ const msiOptions=[
 const msiHelp='FlaUI откроет MSI Center, если нужно. Цвет выбранной зоны сохранится для восстановления после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||p.snapshot?.agentVersion!==document.documentElement.dataset.release)return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
- if(key!=='rgb-msi-board'&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
 const commands=[
@@ -238,7 +241,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
   if((!serviceCommand||kind.startsWith('app-'))&&!p.online)return 'Агент не в сети';
   if(kind.startsWith('restart-'))return restartIssue(p,kind==='restart-firmware',restartMode);
-  if(kind.startsWith('app-')&&!appReady(p,kind))return 'Проверьте сеанс Windows и обновите Agent и Service';
+  if(kind.startsWith('app-')&&!appReady(p,kind))return launcherStatus(p);
   if((kind==='fix-faceit-ac'||kind.startsWith('network-stop-'))&&p.serviceVersion!==document.documentElement.dataset.release)return 'Обновите службу Windows';
   if((networkFix.has(kind)||kind==='app-youtube'||kind==='app-discord')&&!p.zapretAllowed)return 'Zapret доступен только в России. Проверьте страну внешнего IP в разделе «Трафик».';
   if(networkFix.has(kind))return networkIssue(p);
@@ -400,7 +403,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <p>«Обычный» разрешает приватные окна. «Без инкогнито» запрещает их. После изменения перезапустите браузер.</p>
 </div>}
 {group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Подсветка MSI Center" options={msiOptions} value={kind} onChange={chooseKind} disabled={m.busy}/>}
-{kind==='rgb-setup-ghub'&&<p className="command-help">Агент откроет G HUB, включит игровую подсветку и выберет «Нет» для постоянного профиля. Нужны две минуты бездействия на ПК.</p>}
+{kind==='rgb-setup-ghub'&&<p className="command-help">Агент откроет G HUB, включит игровую подсветку и выберет «Нет» для постоянного профиля. Окно может выйти на передний план.</p>}
 {kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:group==='rgb-pc'?msiHelp:'Agent применит цвет через SDK.'} Результат смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
 {processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
  processClose&&fresh&&allReady&&targets.length===1?
@@ -522,17 +525,22 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Удалить '+pc.name+', историю и отозвать токены?'))void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id),props.session);openDetail('');setSelected(old=>old.filter(x=>x!==pc.id));fleet.refresh();});}}>Удалить регистрацию ПК</button></>}</WorkspaceTabPanel></section>}</WorkspaceTabPanel></div>;
 }
 
+// Compare readings against the server's receipt of this Agent heartbeat.
+function liveLighting(pc:Pc){
+ const age=Date.parse(pc.lastSeen||'')-Date.parse(pc.snapshot?.rgb?.at||'');
+ return pc.online&&age>=-60000&&age<=90000;
+}
 const providers:Record<string,string>={ghub:'Logitech G HUB',msi:'MSI Center',openrgb:'OpenRGB',signalrgb:'SignalRGB','fury-ctrl':'Kingston FURY CTRL'};
 function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:boolean;refresh:()=>void}){
- const software=useResource<{sample?:{at:string;components:{key:string;state:string;version?:string}[]}}>(linuxMode(pc)?null:'/agents/'+pc.id+'/software',props,15000);
+ const software=useResource<{sample?:{at:string;scanJobId?:string|null;components:{key:string;state:string;version?:string}[]}}>(linuxMode(pc)?null:'/agents/'+pc.id+'/software',props,15000);
  const [color,setColor]=useState('#FF7867'),[pcLight,setPcLight]=useState('rgb-pc');
  const m=useMutation(props),watch=pc.snapshot?.rgb,inventory=software.data?.sample;
- const age=Date.now()-Date.parse(watch?.at||'');
- const live=pc.online&&age>=-5000&&age<=90000;
+ const scan=useSoftwareScan(pc,inventory,software.refresh);
+ const live=liveLighting(pc);
  const running=(key:string)=>live&&watch?.processes?.some(x=>x.key===key&&x.state==='observed');
  const installed=(key:string)=>inventory?.components.find(c=>c.key===key&&c.state==='installed');
  const present=Object.keys(providers).filter(key=>running(key)||installed(key));
- const busy=m.busy||blocked,locked=busy||!live||!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed;
+ const busy=m.busy||blocked,locked=busy||!pc.online||!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed;
  const conflict=running('signalrgb')||running('openrgb');
  const agent=pc.snapshot?.agentVersion||'';
  const legacyFury=running('fury-ctrl')&&!(/^1\.1\.\d+$/.test(agent)&&Number(agent.split('.')[2])>=16);
@@ -543,6 +551,10 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
    else{
     const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmInstallation:kind.startsWith('app-refresh-')||kind.startsWith('update-')});
     if(rows[0]?.status!=='queued')throw Error('Команда не поставлена в очередь · '+(jobStates[rows[0]?.status]||rows[0]?.status||'нет ответа'));
+    if(kind==='update-software-scan'){
+     if(!rows[0].jobId)throw Error('Сервер не вернул номер проверки.');
+     scan.request(rows[0].jobId);refresh();return;
+    }
    }
    m.setNotice('Задание отправлено. Результат появится в истории команд.');refresh();
   });
@@ -560,36 +572,73 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
    </div>
   </section>;
  }
- return <section className="settings-card">
- <div className="section-heading"><h3>Контроллеры подсветки</h3><button className="secondary" disabled={busy||!pc.serviceOnline} onClick={()=>void send('update-software-scan','Обновить инвентаризацию ПО')}>Проверить ПО</button></div>
- <Feedback notice={m.notice} error={m.error||software.error}/>
- {pc.desiredRgb&&<div className="toolbar"><strong>После перезагрузки · Плата {pc.desiredRgb.pc||'—'} · Память {pc.desiredRgb.dram||'—'} · Мышь · {pc.desiredRgb.mouse||'—'}</strong>
- <button className="secondary" disabled={busy} onClick={()=>void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id)+'/rgb-targets',props.session);refresh();})}>Не восстанавливать цвет</button></div>}
- <div className="lighting-state">{present.map(key=><span key={key} className={running(key)?'online':''}>{providers[key]} {installed(key)?.version} · {running(key)?'запущен':'установлен'}</span>)}</div>
- {!present.length&&<p>{inventory?'Контроллеры не обнаружены.':'Ожидаем инвентаризацию ПО.'}</p>}
- <small>Инвентаризация · {date(inventory?.at)} · Состояние процессов · {live?date(watch?.at):'нет свежих данных'}</small>
- {present.includes('ghub')&&<LightingDefaults live={live} check={watch?.ghubSettings}/>}
- <SdkStatus sdks={watch?.sdks} live={live} busy={busy} serviceOnline={!!pc.serviceOnline}
-  supported={/^1\.1\.\d+$/.test(pc.serviceVersion||'')&&Number(pc.serviceVersion?.split('.')[2])>=16}
-  install={()=>void send('update-rgb-sdk','Загрузить SDK Logitech и при необходимости установить Microsoft Visual C++ 2013 x64 без перезагрузки')}/>
- {running('fury-ctrl')&&present.includes('msi')&&<p>{legacyFury?'Обновите Agent для работы Mystic Light вместе с FURY CTRL.':'Память остаётся под управлением FURY CTRL.'}</p>}
- {!present.includes('msi')&&<small>{live?'MSI Center не обнаружен. Агент попробует открыть Mystic Light через меню «Пуск».':'Для управления Mystic Light дождитесь свежих данных агента.'}</small>}
- {present.includes('msi')&&<small>Для вентиляторов включите синхронизацию с платой на контроллере.</small>}
- {!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed&&<p>Для автоматической подсветки обновите Agent.</p>}
- {conflict&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}
- <CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={locked}/>
- <SelectField label="Подсветка MSI Center" options={msiOptions} value={pcLight} onChange={setPcLight} disabled={busy}/>
- <small>{msiIssue(pc,pcLight)||msiHelp}</small>
- <div className="toolbar">
- <button disabled={locked||conflict||legacyFury||!!msiIssue(pc,pcLight)} onClick={()=>void send(pcLight,(names.get(pcLight)||'Цвет ПК Mystic Light')+' '+color)}>{pcLight==='rgb-pc'?'ПК · MSI Center · Mystic Light':names.get(pcLight)}</button>
- {present.includes('ghub')&&<button disabled={locked||conflict} onClick={()=>void send('rgb-mouse','Цвет мыши G HUB '+color)}>Мышь · G HUB</button>}
+ const warning=!pc.online?'Агент не в сети':active(pc)?'ПК выполняет задание':
+  !pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed?'Обновите Agent для удалённого управления.':
+  conflict?'Закройте OpenRGB и SignalRGB перед управлением через MSI Center и G HUB.':
+  pc.appsStatus==='locked'?'Для работы с окнами разблокируйте рабочий стол на ПК.':
+  pc.appsStatus==='game'?'Завершите игру перед запуском MSI Center.':null;
+ const msiLabel=pcLight==='rgb-pc'?'ПК · MSI Center · Mystic Light':names.get(pcLight);
+ const hub=present.includes('ghub'),msi=present.includes('msi');
+ const sdk=live&&watch?.sdks?.find(s=>s.key==='ghub');
+ const needsSdk=sdk&&(sdk.runtimeMissing||['damaged','setup-required','unavailable'].includes(sdk.state));
+ return <section className="settings-card station-light">
+  <header className="section-heading">
+   <h3><Palette size={19}/>Подсветка</h3>
+   <div className="light-report">
+    <small data-live={live}>{live?'RGB · '+new Date(watch!.at).toLocaleTimeString('ru-RU'):!pc.online?'Нет связи':watch?'Последний отчёт RGB · '+date(watch.at):'Ожидаем отчёт RGB'}</small>
+    <button className="secondary" disabled={busy||!pc.serviceOnline||scan.busy} onClick={()=>void send('update-software-scan','Обновить опись ПО и состояние подсветки')}><RefreshCw size={15}/>Проверить ПО</button>
+   </div>
+  </header>
+  <Feedback notice={m.notice||(!m.error?scan.notice:undefined)} error={m.error||software.error||(!m.notice?scan.error:undefined)}/>
+  {warning&&<small className="light-warning" role="status">{warning}</small>}
+  <CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={m.busy}/>
+  <div className="light-devices">
+   <article>
+    <Device unit="pc" color={color}/>
+    <div><h4>Компьютер</h4><small>MSI Center · Mystic Light</small></div>
+    <SelectField label="Подсветка MSI Center" options={msiOptions} value={pcLight} onChange={setPcLight} disabled={busy}/>
+    <button aria-label={msiLabel} disabled={locked||conflict||legacyFury||!!msiIssue(pc,pcLight)} onClick={()=>void send(pcLight,(msiLabel||'Цвет ПК Mystic Light')+' '+color)}>Применить к ПК</button>
+    <small className="light-note">{msiIssue(pc,pcLight)||(running('fury-ctrl')?legacyFury?'Обновите Agent для работы с FURY CTRL.':'Память остаётся под управлением FURY CTRL.':'Агент откроет окно MSI Center. Оставьте мышь свободной.')}</small>
+   </article>
+   <article>
+    <Device unit="mouse" color={color}/>
+    <div><h4>Мышь</h4><small>Logitech G HUB{installed('ghub')?.version?' · '+installed('ghub')!.version:''}</small></div>
+    <div className="light-mouse"><small>Контроллер</small><span>{running('ghub')?'G HUB запущен':hub?'G HUB установлен':live?'G HUB не обнаружен':'Проверка при запуске'}</span></div>
+    <button aria-label="Мышь · G HUB" disabled={locked||conflict} onClick={()=>void send('rgb-mouse','Цвет мыши G HUB '+color)}>Применить к мыши</button>
+    <small className="light-note">{needsSdk?'Проверьте библиотеку Logitech LED в диагностике.':'Цвет передаётся через SDK. G HUB можно оставить в трее.'}</small>
+   </article>
+  </div>
+  {pc.desiredRgb&&<div className="light-remember"><strong>После перезагрузки</strong>
+    {([['Плата',pc.desiredRgb.pc],['Память',pc.desiredRgb.dram],['Мышь',pc.desiredRgb.mouse]] as const).map(([label,shade])=>shade&&/^#[a-f0-9]{6}$/i.test(shade)&&
+     <span key={label}><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill={shade} stroke="currentColor" strokeOpacity=".3"/></svg>{label} · {shade.toUpperCase()}</span>)}
+    <button className="secondary" disabled={busy} onClick={()=>void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id)+'/rgb-targets',props.session);refresh();})}>Не восстанавливать цвет</button>
+  </div>}
+  {conflict&&<div className="toolbar">
  {running('signalrgb')&&['on','off'].map(mode=><button key={mode} disabled={locked||present.some(k=>k!=='signalrgb'&&running(k))} onClick={()=>void send('signal-rgb','Изменить SignalRGB',{mode})}>SignalRGB · {mode==='on'?'Включить':'Выключить'}</button>)}
  {running('openrgb')&&watch?.openRgb?.filter(x=>x.direct&&x.target).map(x=><button key={x.target} disabled={locked||present.some(k=>k!=='openrgb'&&running(k))} onClick={()=>void send('open-rgb','Установить цвет '+x.name,{target:x.target,color})}>OpenRGB · {x.name}</button>)}
  {running('openrgb')&&!watch?.openRgb?.some(x=>x.direct&&x.target)&&<p>Нет доступных устройств режима Direct. Проверьте SDK Server в OpenRGB.</p>}
  </div>
- <WorkerStatus pc={pc}/>
- <div className="toolbar">
- <button className="secondary" disabled={locked||conflict||!watch?.setupAvailable} onClick={()=>void send('rgb-setup-ghub','Открыть G HUB, разрешить игровую подсветку и поставить постоянный профиль «Нет»')}>G HUB · настройки по умолчанию</button>
- <button disabled={busy||!!workerReason(pc)} className="secondary"  onClick={()=>void send('update-ghub',present.includes('ghub')?'Проверить и установить обновление через Logitech G HUB':'Запустить официальный установщик Logitech G HUB')}>{present.includes('ghub')?'Обновить G HUB':'Установить Logitech G HUB'}</button>
- </div></section>;
+ }
+  <div className="hub-actions">
+   <strong>Logitech G HUB</strong>
+   <button className="secondary" aria-label="G HUB · настройки по умолчанию" disabled={locked||conflict||!watch?.setupAvailable} onClick={()=>void send('rgb-setup-ghub','Открыть G HUB, разрешить игровую подсветку и поставить постоянный профиль «Нет»')}>Настройки по умолчанию</button>
+   <button disabled={busy||!!workerReason(pc)} title={workerReason(pc)||undefined} className="secondary" onClick={()=>void send('update-ghub',hub?'Проверить и установить обновление через Logitech G HUB':'Запустить официальный установщик Logitech G HUB')}>{hub?'Обновить G HUB':'Установить Logitech G HUB'}</button>
+  </div>
+  <details className="software-fold light-detail">
+   <summary><SlidersHorizontal size={17}/>Диагностика подсветки{needsSdk&&<small className="light-warning">Проверьте SDK</small>}<ChevronDown size={16}/></summary>
+   <div className="light-diagnostics">
+    <small>Опись ПО · {date(inventory?.at)}　Процессы · {date(watch?.at)}　Связь с агентом · {date(pc.lastSeen)}</small>
+    {!live&&pc.online&&<small>Опись ПО и отчёт RGB поступают отдельно. Перед изменением цвета агент проверит конфликты на ПК.</small>}
+    <div className="lighting-state">{present.map(key=><span key={key} className={running(key)?'online':''}>{providers[key]} {installed(key)?.version} · {running(key)?'запущен':'установлен'}</span>)}</div>
+    {!present.length&&<small>{inventory?'Контроллеры не обнаружены.':'Ожидаем опись ПО.'}</small>}
+    {!msi&&live&&<small>MSI Center не обнаружен. Агент попробует открыть Mystic Light через меню «Пуск».</small>}
+    {msi&&<small>Для вентиляторов включите синхронизацию с платой на контроллере.</small>}
+    {hub&&<LightingDefaults live={live} check={watch?.ghubSettings} reference={Date.parse(pc.lastSeen||'')}/>}
+    <SdkStatus sdks={watch?.sdks} live={live} busy={busy} serviceOnline={!!pc.serviceOnline}
+     supported={/^1\.1\.\d+$/.test(pc.serviceVersion||'')&&Number(pc.serviceVersion?.split('.')[2])>=16}
+     install={()=>void send('update-rgb-sdk','Загрузить SDK Logitech и при необходимости установить Microsoft Visual C++ 2013 x64 без перезагрузки')}/>
+    <WorkerStatus pc={pc}/>
+   </div>
+  </details>
+ </section>;
 }

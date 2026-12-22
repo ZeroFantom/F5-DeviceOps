@@ -24,6 +24,8 @@ internal static class GuestUiaIsolation
     // Separate launch modes; Recorder never accepts the guest Select operation.
     private static bool ModeAllowed(Mode mode, bool guestDesktop, bool recorderDesktop) =>
         mode == Mode.Recorder ? recorderDesktop : guestDesktop;
+    private static bool LightingOperation(Mode mode,string operation)=>
+        mode==Mode.Recovery&&operation is "msi-color" or "msi-settings" or "ghub-settings";
     private static bool OperationAllowed(Mode mode, string operation) =>
         mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" or "ghub-settings" or "msi-settings" or "msi-color" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message,bool unsupported=false) : IOException(message){
@@ -276,11 +278,12 @@ internal static class GuestUiaIsolation
                 }
                 var mode = recovery ? Mode.Recovery : recorder ? Mode.Recorder : Mode.Guest;
                 if (!OperationAllowed(mode, request.Operation) ||
-                    !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
+                    !(LightingOperation(mode,request.Operation)?Automation.Program.DesktopReady():
+                        ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop())) || !Guard()) return 4;
                 if(ms>12000&&request.Operation is not ("ghub-settings" or "msi-color" or "msi-settings"))return 4;
                 if(mode==Mode.Recovery)
                 {
-                    if(request.Operation is "ghub-settings" or "msi-settings" or "msi-color"){
+                    if(LightingOperation(mode,request.Operation)){
                         if(request.Snapshot!=null||request.Candidate!=null||request.Pid<=0||request.Started<=0||
                             !long.TryParse(request.Kind,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long handle)||handle<=0||
                             !Automation.ProcessTree.Update(new(){[parent.Id]=parent.StartTime.ToUniversalTime()}).Contains(self.Id))return 4;
@@ -341,7 +344,8 @@ internal static class GuestUiaIsolation
     /// <summary>Проверяет реальный IPC, жёсткий таймаут зависшего процесса, отказ и отмену без UIA.</summary>
     internal static async Task SelfTestAsync()
     {
-        if (ModeAllowed(Mode.Guest,false,true) || ModeAllowed(Mode.Recorder,true,false) ||
+        if (LightingOperation(Mode.Guest,"msi-color")||LightingOperation(Mode.Recovery,"verify-game")||
+            !LightingOperation(Mode.Recovery,"msi-color")||ModeAllowed(Mode.Guest,false,true) || ModeAllowed(Mode.Recorder,true,false) ||
             !ModeAllowed(Mode.Guest,true,false) || !ModeAllowed(Mode.Recorder,false,true) ||
             !OperationAllowed(Mode.Recorder,"inspect") || !OperationAllowed(Mode.Recorder,"invoke") ||
             OperationAllowed(Mode.Recorder,"select") || OperationAllowed(Mode.Guest,"execute"))

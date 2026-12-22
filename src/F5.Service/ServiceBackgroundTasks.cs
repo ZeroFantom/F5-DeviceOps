@@ -69,9 +69,9 @@ internal static class ServiceBackgroundTasks
     internal static async Task FlushComponentLogs(string id,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,CancellationToken stoppingToken){while(!stoppingToken.IsCancellationRequested){try{await Task.Delay(TimeSpan.FromSeconds(30+Random.Shared.Next(0,10)),stoppingToken);foreach(var source in new[]{"worker","updater"})await ComponentEventSpool.Flush(Operations.Root,source,id,batch=>Post("component-events/"+source,batch),code=>journal.Add(code));}catch(OperationCanceledException){break;}}}
 
     /// <summary>Обновляет разрешённый адрес управляющего SSH, сохраняя действующие ограничения.</summary>
-    internal static async Task RefreshSsh(Uri u,ServiceSettings cfg,ILogger log,CancellationToken stoppingToken){
+    internal static async Task RefreshSsh(Uri u,ServiceSettings cfg,ILogger log,CancellationToken stoppingToken,Func<bool> idle){
             while(!stoppingToken.IsCancellationRequested){
-                try{await Task.Delay(TimeSpan.FromMinutes(1),stoppingToken);if(!File.Exists(Path.Combine(Operations.Root,"managed-ssh.json")))continue;var ip=await SshManagement.Discover(u,cfg.Id,cfg.Token,stoppingToken,cfg.TlsPin);if(ip!=null)await ManagedSsh.Run(Operations.Root,"refresh",ip,null,stoppingToken);}
+                try{await Task.Delay(TimeSpan.FromMinutes(1),stoppingToken);if(!idle()||!File.Exists(Path.Combine(Operations.Root,"managed-ssh.json")))continue;var ip=await SshManagement.Discover(u,cfg.Id,cfg.Token,stoppingToken,cfg.TlsPin);if(ip!=null)await ManagedSsh.Run(Operations.Root,"refresh",ip,null,stoppingToken);}
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
                 catch(Exception){log.LogWarning("Managed SSH address refresh was not confirmed.");}
             }

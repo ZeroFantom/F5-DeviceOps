@@ -130,7 +130,7 @@ internal sealed partial class LocalWindow {
     }
     async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide,AgentJobControl control){
         var remainingTime=job.Created.AddMinutes(10)-DateTimeOffset.UtcNow;
-        if(!RemoteJob(job)||guest.HasGuestSession||remainingTime<=TimeSpan.Zero||remainingTime>TimeSpan.FromMinutes(10)+TimeSpan.FromSeconds(5))
+        if(!RemoteJob(job)||guest.ActionRunning||remainingTime<=TimeSpan.Zero||remainingTime>TimeSpan.FromMinutes(10)+TimeSpan.FromSeconds(5))
             return new("declined","Сеанс или запрос истёк.");
         if(InteractionOpen||checkingPin||localBusy||transfers?.Working==true)return new("declined","На станции выполняется другая операция.");
         // The technician must be able to visit the official guide without leaving an
@@ -146,7 +146,7 @@ internal sealed partial class LocalWindow {
         bool began=false;Task<GuestActionResult>? verification=null;
         JobResult? result=null;
         bool Available()=>!autoCancel.IsCancellationRequested&&IsActive&&IsVisible&&interactionLayer.Current(body)&&
-            RemoteJob(job)&&!guest.HasGuestSession&&DateTimeOffset.UtcNow<job.Created.AddMinutes(10);
+            RemoteJob(job)&&!guest.ActionRunning&&DateTimeOffset.UtcNow<job.Created.AddMinutes(10);
         var open=Portal.Button("Официальная инструкция");
         var ok=Portal.Button("Игра запускается",primary:true);
         var fail=Portal.Button("Проблема осталась");
