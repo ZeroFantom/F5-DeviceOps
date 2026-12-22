@@ -1084,7 +1084,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('switch',name='Включить · Microsoft Edge',exact=True).click()
             page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).click()
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).wait_for()
-            assert [c['kind'] for c in commands[2:]]==['browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
+            assert [c['kind'] for c in commands[2:]]==['fix-faceit-ac','browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
             station['browserModes']=[{**b,'clubState':b['state']} for b in station['browserModes']]
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker.get_by_role('searchbox').fill('приватность')
